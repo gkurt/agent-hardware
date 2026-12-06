@@ -1,0 +1,28 @@
+# Agent instructions
+
+agent-hardware: virtual peripherals for AI agents, a sibling of agent-desktop and
+agent-browser. Read [docs/DESIGN.md](docs/DESIGN.md) before changing architecture; its
+principles (one envelope per command, state in core, daemon per session, honest defaults)
+are settled.
+
+## Building and testing
+
+- `agent-hardware-core` and `agent-hardware-usb` are OS-independent: `cargo test -p
+  agent-hardware-core -p agent-hardware-usb` runs anywhere and must stay green.
+- The Linux backends build only on Linux. On the Windows dev machine, use WSL2 (Ubuntu) with
+  `CARGO_TARGET_DIR=~/.cache/agent-hardware-target` and `~/.cargo/bin/cargo`.
+- Device tests need the one-time `sudo agent-hardware setup` in WSL. Verify a device
+  end-to-end through the kernel (`/proc/bus/input/devices`, `lsusb`, reading the
+  `event_nodes` that `get` reports), not just through the envelope.
+- `cargo clippy --workspace` must be clean.
+
+## Conventions
+
+- A new device kind starts in core (`DeviceKind`, `State`, `InputEvent`), then gets a USB
+  class in `agent-hardware-usb` where a standard class exists, then native backends.
+- Every CLI command returns exactly one `Envelope`. New failure classes get an `ErrorCode`
+  and a row in the SKILL.md table.
+- Backends map core enums with exhaustive `match`es, with no wildcard arms, so a new key or
+  button fails to compile until every backend handles it.
+- Comments say why, cite the spec (USB 2.0 ch. 9, HID 1.11, kernel docs) for byte layouts,
+  and stay in step with the code.

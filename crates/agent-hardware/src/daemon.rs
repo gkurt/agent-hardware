@@ -1,0 +1,484 @@
+//! The session daemon: owns the devices, applies every event to their state, and answers one
+//! [`Request`] per connection on a Unix socket only this user can open.
+
+use crate::paths;
+use agent_hardware_core::{
+    parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton,
+    PlugSpec, Request, Result, State, Stick, Trigger, Via, VERSION,
+};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Notify;
+
+/// With no devices plugged and no requests, the daemon exits after this long.
+const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
+const MAX_REQUEST: usize = 1024 * 1024;
+/// pid.codes, the open-source USB vendor id. Its product ids 0x0001-0x000F are for testing;
+/// a released build should use a product id allocated to the project.
+const DEFAULT_VENDOR_ID: u16 = 0x1209;
+
+pub fn run(session: &str) -> i32 {
+    if let Err(e) = paths::validate_session(session) {
+        eprintln!("{e}");
+        return 2;
+    }
+    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("starting the runtime: {e}");
+            return 1;
+        }
+    };
+    match rt.block_on(serve(session.to_string())) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("daemon: {e}");
+            1
+        }
+    }
+}
+
+struct Slot {
+    id: String,
+    kind: DeviceKind,
+    via: Via,
+    name: String,
+    device: Box<dyn Device>,
+    state: Mutex<State>,
+    /// Serializes multi-event actions (a tap, a typed string) on one device.
+    sequence: tokio::sync::Mutex<()>,
+}
+
+struct Hub {
+    session: String,
+    backends: Vec<Arc<dyn Backend>>,
+    devices: Mutex<BTreeMap<String, Arc<Slot>>>,
+    last_activity: Mutex<Instant>,
+    shutdown: Notify,
+}
+
+async fn serve(session: String) -> std::io::Result<()> {
+    paths::ensure_runtime_dir()?;
+    let socket = paths::socket(&session);
+    if UnixStream::connect(&socket).await.is_ok() {
+        eprintln!("a daemon is already serving session '{session}'");
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket)?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    }
+    eprintln!("agent-hardware {VERSION} daemon for session '{session}' (pid {})", std::process::id());
+
+    let hub = Arc::new(Hub {
+        session,
+        backends: backends(),
+        devices: Mutex::new(BTreeMap::new()),
+        last_activity: Mutex::new(Instant::now()),
+        shutdown: Notify::new(),
+    });
+
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut idle = tokio::time::interval(Duration::from_secs(30));
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else { continue };
+                let hub = hub.clone();
+                tokio::spawn(async move { hub.connection(stream).await });
+            }
+            _ = hub.shutdown.notified() => break,
+            _ = sigterm.recv() => break,
+            _ = tokio::signal::ctrl_c() => break,
+            _ = idle.tick() => {
+                let quiet = hub.last_activity.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= IDLE_EXIT;
+                if quiet && hub.lock().is_empty() {
+                    eprintln!("idle with no devices; exiting");
+                    break;
+                }
+            }
+        }
+    }
+    let unplugged = hub.unplug_all();
+    eprintln!("stopped; unplugged {unplugged:?}");
+    let _ = std::fs::remove_file(&socket);
+    Ok(())
+}
+
+fn backends() -> Vec<Arc<dyn Backend>> {
+    #[cfg(target_os = "linux")]
+    {
+        agent_hardware_linux::backends(tokio::runtime::Handle::current()).into_iter().map(Arc::from).collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+impl Hub {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Slot>>> {
+        self.devices.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    async fn connection(self: Arc<Self>, stream: UnixStream) {
+        let (rd, mut wr) = stream.into_split();
+        let mut line = Vec::new();
+        let mut reader = BufReader::new(rd).take(MAX_REQUEST as u64);
+        if reader.read_until(b'\n', &mut line).await.is_err() || line.is_empty() {
+            return;
+        }
+        *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        let (envelope, stop) = match serde_json::from_slice::<Request>(&line) {
+            Ok(request) => {
+                let command = request.command();
+                let stop = matches!(request, Request::Stop);
+                (Envelope::from_result(command, self.handle(request).await), stop)
+            }
+            Err(e) => (Envelope::err("unknown", Error::invalid(format!("malformed request: {e}"))), false),
+        };
+        let mut out = serde_json::to_vec(&envelope).unwrap_or_default();
+        out.push(b'\n');
+        let _ = wr.write_all(&out).await;
+        let _ = wr.shutdown().await;
+        *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        if stop {
+            self.shutdown.notify_one();
+        }
+    }
+
+    async fn handle(self: &Arc<Self>, request: Request) -> Result<Value> {
+        match request {
+            Request::Status => Ok(self.status()),
+            Request::Plug { kind, via, id, name, vendor_id, product_id } => {
+                self.plug(&kind, &via, id, name, vendor_id, product_id).await
+            }
+            Request::Unplug { device, all } => {
+                let ids = if all {
+                    self.unplug_all()
+                } else {
+                    let id = device.ok_or_else(|| Error::invalid("name a device to unplug, or pass --all"))?;
+                    let slot = self.slot(&id)?;
+                    self.lock().remove(&id);
+                    slot.device.unplug()?;
+                    vec![id]
+                };
+                Ok(json!({ "unplugged": ids }))
+            }
+            Request::List => {
+                let slots: Vec<_> = self.lock().values().cloned().collect();
+                Ok(json!({ "devices": slots.iter().map(|s| describe(s)).collect::<Vec<_>>() }))
+            }
+            Request::Get { device } => {
+                let slot = self.slot(&device)?;
+                Ok(describe(&slot))
+            }
+            Request::Press { device, target, hold_ms, count } => {
+                let slot = self.slot(&device)?;
+                let buttons = targets(slot.kind, &target)?;
+                if count == 0 || count > 1000 {
+                    return Err(Error::invalid("--count must be 1 to 1000"));
+                }
+                let hold = Duration::from_millis(hold_ms.min(60_000));
+                let _seq = slot.sequence.lock().await;
+                for i in 0..count {
+                    if i > 0 {
+                        tokio::time::sleep(hold).await;
+                    }
+                    for b in &buttons {
+                        apply(&slot, b.event(true))?;
+                    }
+                    tokio::time::sleep(hold).await;
+                    for b in buttons.iter().rev() {
+                        apply(&slot, b.event(false))?;
+                    }
+                }
+                Ok(describe(&slot))
+            }
+            Request::Hold { device, target } => {
+                let slot = self.slot(&device)?;
+                let buttons = targets(slot.kind, &target)?;
+                let _seq = slot.sequence.lock().await;
+                for b in &buttons {
+                    apply(&slot, b.event(true))?;
+                }
+                Ok(describe(&slot))
+            }
+            Request::Release { device, target } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                let events = match target {
+                    Some(t) => targets(slot.kind, &t)?.iter().rev().map(|b| b.event(false)).collect(),
+                    None => slot.state.lock().unwrap_or_else(|e| e.into_inner()).release_all(),
+                };
+                for e in events {
+                    apply(&slot, e)?;
+                }
+                Ok(describe(&slot))
+            }
+            Request::Type { device, text, delay_ms } => {
+                let slot = self.slot(&device)?;
+                if slot.kind != DeviceKind::Keyboard {
+                    return Err(Error::new(ErrorCode::WrongKind, format!("{device} is a {}, not a keyboard", slot.kind.name())));
+                }
+                let keys = text
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        Key::for_char(c).ok_or_else(|| {
+                            Error::invalid(format!("'{}' cannot be typed on a US keyboard layout", c.escape_default()))
+                                .with_details(json!({ "index": i }))
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let delay = Duration::from_millis(delay_ms.min(10_000));
+                let _seq = slot.sequence.lock().await;
+                let shift_held = |slot: &Slot| match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+                    State::Keyboard { held } => held.contains(&Key::LeftShift) || held.contains(&Key::RightShift),
+                    _ => false,
+                };
+                for (i, (key, shift)) in keys.into_iter().enumerate() {
+                    if i > 0 && !delay.is_zero() {
+                        tokio::time::sleep(delay).await;
+                    }
+                    let add_shift = shift && !shift_held(&slot);
+                    if add_shift {
+                        apply(&slot, InputEvent::Key { key: Key::LeftShift, down: true })?;
+                    }
+                    apply(&slot, InputEvent::Key { key, down: true })?;
+                    apply(&slot, InputEvent::Key { key, down: false })?;
+                    if add_shift {
+                        apply(&slot, InputEvent::Key { key: Key::LeftShift, down: false })?;
+                    }
+                }
+                Ok(json!({ "typed": text.chars().count(), "device": describe(&slot) }))
+            }
+            Request::Move { device, dx, dy } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                apply(&slot, InputEvent::MouseMove { dx, dy })?;
+                Ok(describe(&slot))
+            }
+            Request::Scroll { device, dx, dy } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                apply(&slot, InputEvent::MouseWheel { dx, dy })?;
+                Ok(describe(&slot))
+            }
+            Request::Stick { device, stick, x, y } => {
+                let slot = self.slot(&device)?;
+                let stick = Stick::parse(&stick)?;
+                let _seq = slot.sequence.lock().await;
+                apply(&slot, InputEvent::Stick { stick, x, y })?;
+                Ok(describe(&slot))
+            }
+            Request::Trigger { device, trigger, value } => {
+                let slot = self.slot(&device)?;
+                let trigger = Trigger::parse(&trigger)?;
+                let _seq = slot.sequence.lock().await;
+                apply(&slot, InputEvent::Trigger { trigger, value })?;
+                Ok(describe(&slot))
+            }
+            Request::Stop => Ok(json!({ "stopped": true, "unplugged": self.lock().keys().cloned().collect::<Vec<_>>() })),
+        }
+    }
+
+    fn slot(&self, id: &str) -> Result<Arc<Slot>> {
+        let devices = self.lock();
+        devices.get(id).cloned().ok_or_else(|| {
+            Error::new(ErrorCode::UnknownDevice, format!("no device '{id}' in session '{}'", self.session))
+                .with_details(json!({ "devices": devices.keys().collect::<Vec<_>>() }))
+        })
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "session": self.session,
+            "daemon_pid": std::process::id(),
+            "socket": paths::socket(&self.session),
+            "platform": platform(),
+            "backends": self.backends.iter().map(|b| b.status()).collect::<Vec<_>>(),
+            "devices": self.lock().keys().collect::<Vec<_>>(),
+        })
+    }
+
+    async fn plug(
+        &self,
+        kind: &str,
+        via: &str,
+        id: Option<String>,
+        name: Option<String>,
+        vendor_id: Option<u16>,
+        product_id: Option<u16>,
+    ) -> Result<Value> {
+        let kind = DeviceKind::parse(kind)?;
+        let via = Via::parse_choice(via)?;
+        let backend = self.choose_backend(kind, via)?;
+
+        let id = match id {
+            Some(id) => {
+                if id.is_empty() || id.len() > 32 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    return Err(Error::invalid("device ids are 1-32 letters, digits, '-' or '_'"));
+                }
+                if self.lock().contains_key(&id) {
+                    return Err(Error::invalid(format!("a device '{id}' is already plugged")));
+                }
+                id
+            }
+            None => {
+                let devices = self.lock();
+                (1..).map(|n| format!("{}{n}", kind.id_prefix())).find(|c| !devices.contains_key(c)).expect("unbounded")
+            }
+        };
+        let default_name = match kind {
+            DeviceKind::Keyboard => "agent-hardware Keyboard",
+            DeviceKind::Mouse => "agent-hardware Mouse",
+            DeviceKind::Gamepad => "agent-hardware Gamepad",
+        };
+        let spec = PlugSpec {
+            serial: format!("AH{}-{id}", std::process::id()),
+            id: id.clone(),
+            kind,
+            name: name.unwrap_or_else(|| default_name.to_string()),
+            vendor_id: vendor_id.unwrap_or(DEFAULT_VENDOR_ID),
+            product_id: product_id.unwrap_or(match kind {
+                DeviceKind::Keyboard => 0x0001,
+                DeviceKind::Mouse => 0x0002,
+                DeviceKind::Gamepad => 0x0003,
+            }),
+        };
+
+        // Backends block while the OS enumerates the device.
+        let plugged = {
+            let backend = backend.clone();
+            let spec = spec.clone();
+            tokio::task::spawn_blocking(move || backend.plug(&spec))
+                .await
+                .map_err(|e| Error::internal(format!("plug task failed: {e}")))??
+        };
+        let slot = Arc::new(Slot {
+            id: id.clone(),
+            kind,
+            via: backend.via(),
+            name: spec.name,
+            device: plugged,
+            state: Mutex::new(State::new(kind)),
+            sequence: tokio::sync::Mutex::new(()),
+        });
+        let mut devices = self.lock();
+        if devices.contains_key(&id) {
+            drop(devices);
+            let _ = slot.device.unplug();
+            return Err(Error::invalid(format!("a device '{id}' was plugged concurrently")));
+        }
+        devices.insert(id, slot.clone());
+        drop(devices);
+        Ok(describe(&slot))
+    }
+
+    fn choose_backend(&self, kind: DeviceKind, via: Option<Via>) -> Result<Arc<dyn Backend>> {
+        let candidates: Vec<_> =
+            self.backends.iter().filter(|b| b.kinds().contains(&kind) && via.is_none_or(|v| b.via() == v)).collect();
+        if candidates.is_empty() {
+            let what = via.map(|v| format!(" through {}", v.name())).unwrap_or_default();
+            return Err(Error::new(ErrorCode::Unsupported, format!("this OS has no backend for a {}{what} yet", kind.name()))
+                .with_details(json!({ "platform": platform() })));
+        }
+        let statuses: Vec<_> = candidates.iter().map(|b| b.status()).collect();
+        if let Some(i) = statuses.iter().position(|s| s.available) {
+            return Ok(Arc::clone(candidates[i]));
+        }
+        let fix = statuses.iter().find_map(|s| s.fix.clone());
+        let reasons: Vec<_> = statuses.iter().filter_map(|s| s.reason.as_ref().map(|r| format!("{}: {r}", s.via.name()))).collect();
+        let mut err = Error::new(ErrorCode::BackendUnavailable, format!("cannot plug a {}: {}", kind.name(), reasons.join("; ")))
+            .with_details(json!({ "backends": statuses }));
+        if let Some(fix) = fix {
+            err = err.with_fix(fix);
+        }
+        Err(err)
+    }
+
+    /// Unplug everything; returns the ids.
+    fn unplug_all(&self) -> Vec<String> {
+        let slots: Vec<_> = std::mem::take(&mut *self.lock()).into_values().collect();
+        for slot in &slots {
+            if let Err(e) = slot.device.unplug() {
+                eprintln!("unplugging {}: {e}", slot.id);
+            }
+        }
+        slots.into_iter().map(|s| s.id.clone()).collect()
+    }
+}
+
+fn platform() -> Value {
+    #[cfg(target_os = "linux")]
+    {
+        agent_hardware_linux::platform()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        json!({ "os": std::env::consts::OS })
+    }
+}
+
+/// Apply one event: validate it against the state, render it, and only then commit the state,
+/// so a backend failure never leaves the reported state ahead of the OS.
+fn apply(slot: &Slot, event: InputEvent) -> Result<()> {
+    let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+    let mut next = state.clone();
+    if next.apply(&event)? {
+        slot.device.send(&event, &next)?;
+        *state = next;
+    }
+    Ok(())
+}
+
+fn describe(slot: &Slot) -> Value {
+    let state = slot.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut v = json!({
+        "id": slot.id,
+        "kind": slot.kind,
+        "via": slot.via,
+        "name": slot.name,
+        "state": state,
+        "os": slot.device.details(),
+    });
+    let observed = slot.device.observed();
+    if !observed.is_null() {
+        v["observed"] = observed;
+    }
+    v
+}
+
+/// A pressable thing on some kind of device.
+#[derive(Debug, Clone, Copy)]
+enum Pressable {
+    Key(Key),
+    Mouse(MouseButton),
+    Pad(GamepadButton),
+}
+
+impl Pressable {
+    fn event(self, down: bool) -> InputEvent {
+        match self {
+            Pressable::Key(key) => InputEvent::Key { key, down },
+            Pressable::Mouse(button) => InputEvent::MouseButton { button, down },
+            Pressable::Pad(button) => InputEvent::PadButton { button, down },
+        }
+    }
+}
+
+/// Parse `a+b+c` in the vocabulary of `kind`.
+fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
+    match kind {
+        DeviceKind::Keyboard => Ok(parse_combo(input)?.into_iter().map(Pressable::Key).collect()),
+        DeviceKind::Mouse => input.split('+').map(|p| MouseButton::parse(p).map(Pressable::Mouse)).collect(),
+        DeviceKind::Gamepad => input.split('+').map(|p| GamepadButton::parse(p).map(Pressable::Pad)).collect(),
+    }
+}

@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+agent-hardware-core = { path = "crates/agent-hardware-core" }
+agent-hardware-usb = { path = "crates/agent-hardware-usb" }
+agent-hardware-linux = { path = "crates/agent-hardware-linux" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time", "signal"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+libc = "0.2"
+evdev = "0.13"
+
+[profile.release]
+lto = "thin"
+strip = true

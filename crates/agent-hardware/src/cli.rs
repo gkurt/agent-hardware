@@ -1,0 +1,208 @@
+use agent_hardware_core::Request;
+use clap::{Parser, Subcommand};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "agent-hardware",
+    version,
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice and gamepads into this computer and drive them.",
+    after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
+                  Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
+)]
+pub struct Cli {
+    /// Devices belong to a session; each session has its own daemon.
+    #[arg(long, global = true, env = "AGENT_HARDWARE_SESSION", default_value = "default")]
+    pub session: String,
+
+    /// Pretty-print the envelope (the default when stdout is a terminal).
+    #[arg(long, global = true)]
+    pub pretty: bool,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Platform, available backends (and how to enable the rest), and the session's devices.
+    Status,
+
+    /// Plug in a new virtual device: keyboard, mouse or gamepad.
+    Plug {
+        /// keyboard | mouse | gamepad
+        kind: String,
+        /// auto | usb | uinput. `usb` is an emulated USB device the OS's own driver binds to;
+        /// `uinput` is a lighter, visibly virtual input device. `auto` prefers usb.
+        #[arg(long, default_value = "auto")]
+        via: String,
+        /// Device id to use instead of a generated one (kbd1, mouse1, pad1, ...).
+        #[arg(long)]
+        id: Option<String>,
+        /// Product name the OS shows.
+        #[arg(long)]
+        name: Option<String>,
+        /// USB vendor id, hex (default 1209, the pid.codes open-source vendor id).
+        #[arg(long, value_parser = parse_hex16)]
+        vendor_id: Option<u16>,
+        /// USB product id, hex.
+        #[arg(long, value_parser = parse_hex16)]
+        product_id: Option<u16>,
+    },
+
+    /// Unplug a device, or every device in the session.
+    Unplug {
+        device: Option<String>,
+        #[arg(long, conflicts_with = "device")]
+        all: bool,
+    },
+
+    /// The session's devices with their state.
+    List,
+
+    /// One device: state, where the OS put it, and what the OS told it (e.g. keyboard LEDs).
+    Get { device: String },
+
+    /// Tap: hold a key combination or button(s), then release (e.g. ctrl+shift+t, a, left).
+    Press {
+        device: String,
+        /// Keys or buttons joined by '+'.
+        target: String,
+        /// How long to hold before releasing.
+        #[arg(long, default_value_t = 30)]
+        hold_ms: u64,
+        /// Repeat the tap this many times.
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+    },
+
+    /// Mouse shortcut for `press <device> <button>`.
+    Click {
+        device: String,
+        #[arg(default_value = "left")]
+        button: String,
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+    },
+
+    /// Press and keep holding keys or buttons until `release`.
+    Hold { device: String, target: String },
+
+    /// Release held keys or buttons; with no target, release everything and center the sticks.
+    Release { device: String, target: Option<String> },
+
+    /// Type text on a keyboard (US layout).
+    Type {
+        device: String,
+        text: Option<String>,
+        /// Read the text from stdin instead, keeping it out of the process list.
+        #[arg(long, conflicts_with = "text")]
+        stdin: bool,
+        /// Pause between characters.
+        #[arg(long, default_value_t = 8)]
+        delay_ms: u64,
+    },
+
+    /// Move a mouse by a relative amount (+x right, +y down).
+    #[command(allow_negative_numbers = true)]
+    Move { device: String, dx: i32, dy: i32 },
+
+    /// Scroll a mouse wheel by notches (+dy down, +dx right).
+    #[command(allow_negative_numbers = true)]
+    Scroll {
+        device: String,
+        dy: i32,
+        #[arg(long, default_value_t = 0)]
+        dx: i32,
+    },
+
+    /// Set a gamepad stick: x and y from -1 to 1, +y up. It stays there until moved again.
+    #[command(allow_negative_numbers = true)]
+    Stick { device: String, stick: String, x: f32, y: f32 },
+
+    /// Set a gamepad trigger from 0 (released) to 1 (fully pressed).
+    Trigger { device: String, trigger: String, value: f32 },
+
+    /// Unplug everything and stop the session's daemon.
+    Stop,
+
+    /// One-time OS setup that lets this user create devices. Run with sudo.
+    Setup {
+        /// Print what would run instead of running it.
+        #[arg(long)]
+        print: bool,
+    },
+
+    /// Guides for agents.
+    Skills {
+        #[command(subcommand)]
+        action: SkillsAction,
+    },
+
+    #[command(hide = true)]
+    Daemon,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillsAction {
+    /// Print the agent guide.
+    Get,
+}
+
+fn parse_hex16(s: &str) -> Result<u16, String> {
+    let digits = s.trim_start_matches("0x").trim_start_matches("0X");
+    u16::from_str_radix(digits, 16).map_err(|_| format!("'{s}' is not a 16-bit hex number"))
+}
+
+impl Command {
+    /// The request this command sends the daemon, for commands the daemon answers.
+    /// `stdin_text` is the text read for `type --stdin`.
+    pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
+        Some(match self {
+            Command::Status => Request::Status,
+            Command::Plug { kind, via, id, name, vendor_id, product_id } => Request::Plug {
+                kind: kind.clone(),
+                via: via.clone(),
+                id: id.clone(),
+                name: name.clone(),
+                vendor_id: *vendor_id,
+                product_id: *product_id,
+            },
+            Command::Unplug { device, all } => Request::Unplug { device: device.clone(), all: *all },
+            Command::List => Request::List,
+            Command::Get { device } => Request::Get { device: device.clone() },
+            Command::Press { device, target, hold_ms, count } => {
+                Request::Press { device: device.clone(), target: target.clone(), hold_ms: *hold_ms, count: *count }
+            }
+            Command::Click { device, button, count } => {
+                Request::Press { device: device.clone(), target: button.clone(), hold_ms: 30, count: *count }
+            }
+            Command::Hold { device, target } => Request::Hold { device: device.clone(), target: target.clone() },
+            Command::Release { device, target } => Request::Release { device: device.clone(), target: target.clone() },
+            Command::Type { device, text, delay_ms, .. } => Request::Type {
+                device: device.clone(),
+                text: stdin_text.or_else(|| text.clone()).unwrap_or_default(),
+                delay_ms: *delay_ms,
+            },
+            Command::Move { device, dx, dy } => Request::Move { device: device.clone(), dx: *dx, dy: *dy },
+            Command::Scroll { device, dy, dx } => Request::Scroll { device: device.clone(), dx: *dx, dy: *dy },
+            Command::Stick { device, stick, x, y } => {
+                Request::Stick { device: device.clone(), stick: stick.clone(), x: *x, y: *y }
+            }
+            Command::Trigger { device, trigger, value } => {
+                Request::Trigger { device: device.clone(), trigger: trigger.clone(), value: *value }
+            }
+            Command::Stop => Request::Stop,
+            Command::Setup { .. } | Command::Skills { .. } | Command::Daemon => return None,
+        })
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Setup { .. } => "setup",
+            Command::Skills { .. } => "skills",
+            Command::Daemon => "daemon",
+            Command::Click { .. } => "click",
+            other => other.request(None).map(|r| r.command()).unwrap_or("unknown"),
+        }
+    }
+}

@@ -1,0 +1,96 @@
+//! What the CLI sends the daemon: one newline-terminated JSON [`Request`] per connection,
+//! answered by one newline-terminated [`crate::Envelope`].
+//!
+//! Inputs whose meaning depends on the device kind (`press kbd1 ctrl+c` vs `press pad1 a`)
+//! travel as strings and are parsed by the daemon, which knows the kind.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "kebab-case")]
+pub enum Request {
+    Status,
+    Plug {
+        kind: String,
+        /// `auto`, `usb` or `uinput`.
+        via: String,
+        id: Option<String>,
+        name: Option<String>,
+        vendor_id: Option<u16>,
+        product_id: Option<u16>,
+    },
+    Unplug {
+        device: Option<String>,
+        all: bool,
+    },
+    List,
+    Get {
+        device: String,
+    },
+    /// Tap: hold every target in order, then release in reverse.
+    Press {
+        device: String,
+        target: String,
+        hold_ms: u64,
+        count: u32,
+    },
+    Hold {
+        device: String,
+        target: String,
+    },
+    /// `target: None` releases everything and centers analog controls.
+    Release {
+        device: String,
+        target: Option<String>,
+    },
+    Type {
+        device: String,
+        text: String,
+        delay_ms: u64,
+    },
+    Move {
+        device: String,
+        dx: i32,
+        dy: i32,
+    },
+    Scroll {
+        device: String,
+        dx: i32,
+        dy: i32,
+    },
+    Stick {
+        device: String,
+        stick: String,
+        x: f32,
+        y: f32,
+    },
+    Trigger {
+        device: String,
+        trigger: String,
+        value: f32,
+    },
+    /// Unplug everything and exit the daemon.
+    Stop,
+}
+
+impl Request {
+    /// The CLI command name this request answers to, as echoed in the envelope.
+    pub fn command(&self) -> &'static str {
+        match self {
+            Request::Status => "status",
+            Request::Plug { .. } => "plug",
+            Request::Unplug { .. } => "unplug",
+            Request::List => "list",
+            Request::Get { .. } => "get",
+            Request::Press { .. } => "press",
+            Request::Hold { .. } => "hold",
+            Request::Release { .. } => "release",
+            Request::Type { .. } => "type",
+            Request::Move { .. } => "move",
+            Request::Scroll { .. } => "scroll",
+            Request::Stick { .. } => "stick",
+            Request::Trigger { .. } => "trigger",
+            Request::Stop => "stop",
+        }
+    }
+}

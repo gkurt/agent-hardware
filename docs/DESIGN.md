@@ -1,0 +1,159 @@
+# agent-hardware design
+
+agent-hardware lets an AI agent plug virtual peripherals into a computer and drive them in
+real time. It sits beside two sibling tools:
+
+| | acts through | good for |
+|---|---|---|
+| agent-browser | Chrome DevTools Protocol | web pages |
+| agent-desktop | OS accessibility trees | native app UI |
+| **agent-hardware** | **virtual devices the OS treats as hardware** | anything that reads a device: games, camera and mic apps, device hotplug, serial tools, raw input |
+
+agent-desktop and agent-browser can *inject* input wherever an injection API exists.
+agent-hardware fills in where none does (a camera, a microphone, a USB drive, a serial
+port) and where injection is detectably different from a device (raw input, device
+enumeration, hotplug events, anti-automation checks in test builds).
+
+## Principles
+
+Taken from agent-desktop and kept on purpose:
+
+1. **One JSON envelope per command**: `{version, ok, command, data | error}`. Errors carry
+   a stable `code`, a `disposition.retry` of `safe`/`unsafe`, an optional `fix` (what to
+   run), and `details`. Agents branch on codes, never on messages.
+2. **No model inside.** The agent's loop decides; this tool does exactly what it is told.
+3. **Observe, act, re-observe.** `get` reports what a device sent and what the OS told it
+   (keyboard LEDs, rumble later); the agent checks the app with its other tools.
+4. **Secrets stay out of argv**: `type --stdin`.
+5. **Platform adapters behind one trait** (`Backend`, the equivalent of agent-desktop's
+   `PlatformAdapter`), one crate per OS, chosen at compile time.
+6. **Self-documenting for agents**: `skills get` serves the guide; `status` says what
+   works here and what to run for what doesn't.
+
+What agent-hardware adds:
+
+7. **A daemon per session.** A virtual device lives exactly as long as the process that
+   holds it, so devices can't belong to a short-lived CLI process. The CLI is a thin client
+   that starts the daemon on first use (as agent-browser does) and sends it one request per
+   connection over a 0600 Unix socket. If the daemon dies, the OS removes its devices (the
+   uinput fd and the USB/IP socket close), so devices never leak.
+8. **State lives in core, not in backends.** The daemon applies every `InputEvent` to the
+   device's `State` and only then hands both to the backend, committing the new state only
+   if the backend succeeded. `get` reports the same state whichever backend renders it.
+9. **Holding is first class.** agent-desktop refuses `key-down` without a daemon; here
+   `hold`/`release` just work, because the daemon holds.
+10. **Honest by default.** Product names start with "agent-hardware", serial numbers start
+    with `AH`, and uinput devices report `BUS_VIRTUAL`. Overriding these is possible
+    (`--name`, `--vendor-id`/`--product-id`) for testing apps that filter on them, but it is
+    never the default. Virtual cameras and USB emulation can be misused (KYC bypass,
+    BadUSB); this project is for testing and sandboxes.
+
+## Fidelity tiers
+
+Each device kind can come from more than one backend. Higher tiers look more like real
+hardware and work for more OSes, but need more setup.
+
+| tier | `--via` | what the OS sees | where |
+|---|---|---|---|
+| 1. native virtual device | `uinput` (Linux), later `vcam`/`vmic` | a kernel or OS-API virtual device | the OS itself |
+| 2. **standard USB device** | `usb` | a USB device on a (virtual) host controller, bound to the OS's own class driver | any OS with a USB/IP client |
+| 3. VM | `vm` (planned) | a device the hypervisor emulates for the guest | QEMU guests: Linux, Windows |
+
+### Tier 2: standard USB over USB/IP
+
+`agent-hardware-usb` emulates USB devices in userspace, byte for byte: device and
+configuration descriptors, standard and class control requests, interrupt and (later) bulk
+and isochronous endpoints. It speaks the USB/IP protocol, so any USB/IP *client* can
+attach it:
+
+- **Linux**: `vhci-hcd`. No `usbip` tool and no network. The daemon makes a socket pair,
+  hands one end to the kernel by writing `"<port> <fd> <devid> <speed>"` to
+  `/sys/devices/platform/vhci_hcd.0/attach`, and serves the other. The kernel enumerates the
+  device and binds `usbhid` (later `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc-acm`).
+- **Windows**: usbip-win2's client, or a VM's USB redirection. Same engine, so the same
+  devices.
+- **macOS**: no USB/IP client. Tier 1 there is DriverKit and Camera/Audio extensions.
+
+Only the class implementations are new work per device kind; the transport, enumeration
+and URB plumbing are shared. Standard classes need no driver on any OS: HID, UVC (camera),
+UAC (audio), CDC-ACM (serial), MSC (storage), CCID (smartcards), plus FIDO (HID).
+
+### Tier 3: VMs (planned)
+
+`agent-hardware vm start` boots a QEMU guest (KVM on Linux and WSL2, where `/dev/kvm` is
+available) with devices attached: QEMU's own emulated devices (`usb-ccid`,
+`u2f-emulated`, swtpm, `usb-storage` hotplug, multiple displays) plus our USB devices
+through QEMU's USB/IP or chardev redirection. A Windows guest then gets real-looking
+hardware with its in-box drivers, with no driver signing on our side. The same CLI drives
+devices in a VM as on the host; `--vm <name>` selects the target.
+
+## Devices
+
+| kind | Linux | Windows | macOS | status |
+|---|---|---|---|---|
+| keyboard | usb, uinput | usb (usbip-win2) | DriverKit (entitled) | **done (Linux)** |
+| mouse | usb, uinput | usb | DriverKit | **done (Linux)** |
+| gamepad | usb (HID), uinput | usb HID; XInput needs xusb-class emulation | DriverKit | **done (Linux)** |
+| camera | usb (UVC), v4l2loopback | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | next |
+| microphone / speaker capture | usb (UAC), PipeWire virtual nodes | virtual audio driver / usb | Audio Server Plugin | next |
+| storage | usb (MSC) | usb | — | next |
+| serial | usb (CDC-ACM), pty | com0com, usb | pty | next |
+| security key | usb (FIDO HID) | usb | — | later |
+| smartcard | usb (CCID), vsmartcard | usb, TPM virtual smartcard | — | later |
+| display | VKMS, headless outputs | IddCx (signed driver) | CGVirtualDisplay | later |
+| sensors, battery, GPS | iio-dummy, test_power, gpsd fake | — | — | later |
+
+Camera, mic and speaker add *streams* to the model: `feed <id> <file|->` to push frames or
+samples into a device, `record <id>` to capture what an app plays. Storage adds
+`plug storage --from <dir>` and `eject`; serial adds `send`/`read`/`expect`.
+
+## Platform plan
+
+1. **Linux** (now). Developed and tested in WSL2, whose kernel ships `vhci-hcd`, `uinput`,
+   `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc-acm` and `/dev/kvm`. Gaps: no `uhid`,
+   no `dummy_hcd`/gadget, no VKMS, so those paths need a full Linux VM or CI runner.
+2. **VM tier** on Linux/WSL2 with KVM.
+3. **Windows**: named-pipe daemon; usbip-win2 for tier 2; Win11's virtual camera API and
+   a DirectShow filter for cameras; a virtual audio driver.
+4. **macOS**: CMIO camera extension and Audio Server Plugin; HID needs Apple's DriverKit HID
+   entitlement, so it is last.
+
+## Layout
+
+```
+crates/
+  agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
+                         envelope, error codes, daemon protocol. No OS code, no async.
+  agent-hardware-usb     USB descriptors, HID class functions, USB/IP codec and server.
+                         OS-independent, unit-tested on every OS.
+  agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
+  agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command).
+skills/agent-hardware/SKILL.md   the agent guide, served by `skills get`.
+```
+
+## CLI grammar
+
+Verb-first, device id first after the verb, kebab-case, like agent-desktop:
+
+```
+status | plug <kind> [--via] | unplug <id>|--all | list | get <id>
+press <id> <combo> | hold <id> <combo> | release <id> [<combo>] | type <id> <text>|--stdin
+move <id> <dx> <dy> | click <id> [button] | scroll <id> <dy> [--dx]
+stick <id> <left|right> <x> <y> | trigger <id> <left|right> <0..1>
+stop | setup [--print] | skills get
+```
+
+Device ids are plain words (`kbd1`), not `@`-prefixed: they are long-lived and chosen by
+the daemon, and PowerShell treats a bare `@` as splatting.
+
+Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `wait`,
+`feed`/`record` for streams, `vm`.
+
+## Open questions
+
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0003. A
+  release needs product ids allocated by pid.codes.
+- **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
+  target's layout is needed for non-US machines.
+- **XInput on Windows.** A HID gamepad is DirectInput-only on Windows; XInput games need an
+  Xbox 360 (vendor class 0xFF, xusb) emulation in the USB engine.

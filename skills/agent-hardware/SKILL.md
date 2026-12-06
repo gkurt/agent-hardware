@@ -1,0 +1,78 @@
+---
+name: agent-hardware
+description: Plug emulated keyboards, mice and gamepads into the computer and drive them, to test or operate software that reads real input devices. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+---
+
+# agent-hardware
+
+`agent-hardware` creates virtual peripherals the OS treats as real hardware, and lets you
+drive them command by command. Devices stay plugged in between commands until you unplug
+them or stop the session.
+
+## The loop
+
+1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
+2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`).
+3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`.
+4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
+   what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
+   app did with the input.
+5. `agent-hardware unplug <id>` (or `stop`) when done.
+
+## Commands
+
+```sh
+agent-hardware plug keyboard                 # --via usb|uinput, --id, --name
+agent-hardware press kbd1 ctrl+shift+t       # tap a combination
+agent-hardware type kbd1 "hello, world"      # US layout; --stdin for secrets
+agent-hardware hold kbd1 shift               # stays down...
+agent-hardware release kbd1                  # ...until released (no target = everything)
+
+agent-hardware plug mouse
+agent-hardware move mouse1 120 -40           # relative: +x right, +y down
+agent-hardware click mouse1 right
+agent-hardware scroll mouse1 3               # notches, +down; --dx for horizontal
+
+agent-hardware plug gamepad
+agent-hardware press pad1 a                  # a b x y lb rb back start guide ls rs up down left right
+agent-hardware stick pad1 left 0 1           # -1..1, +y up; stays until moved
+agent-hardware trigger pad1 rt 0.5           # 0..1
+agent-hardware release pad1                  # all buttons up, sticks centered
+
+agent-hardware list
+agent-hardware get kbd1
+agent-hardware unplug --all
+```
+
+## Backends
+
+- `usb` (default when available): an emulated USB device on a virtual host controller. The
+  OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
+- `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual.
+
+Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
+`BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
+
+## Output and errors
+
+Every command prints one JSON envelope: `{version, ok, command, data}` or
+`{version, ok: false, command, error: {code, message, disposition: {retry}, fix?, details?}}`.
+Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
+
+| code | meaning |
+|---|---|
+| `INVALID_ARGS` | bad key/button name or number; `details.valid` lists the names |
+| `UNKNOWN_DEVICE` | no such id in this session; `details.devices` lists them |
+| `WRONG_KIND` | the action doesn't apply to that device (e.g. `stick` on a keyboard) |
+| `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
+| `UNSUPPORTED` | nothing on this OS can do that yet |
+| `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
+
+## Notes
+
+- Sessions: `--session <name>` (or `AGENT_HARDWARE_SESSION`) keeps separate device sets,
+  each with its own daemon. Stopping a session unplugs its devices.
+- Text typed through a keyboard is subject to the target OS's keyboard layout; `type`
+  assumes US. Characters outside it are rejected before anything is typed.
+- Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
+  like a real one.
