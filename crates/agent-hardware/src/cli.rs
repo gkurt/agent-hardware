@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice and gamepads into this computer and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones and speakers into this computer and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -27,9 +27,9 @@ pub enum Command {
     /// Platform, available backends (and how to enable the rest), and the session's devices.
     Status,
 
-    /// Plug in a new virtual device: keyboard, mouse, gamepad, camera or microphone.
+    /// Plug in a new virtual device: keyboard, mouse, gamepad, camera, microphone or speaker.
     Plug {
-        /// keyboard | mouse | gamepad | camera | microphone
+        /// keyboard | mouse | gamepad | camera | microphone | speaker
         kind: String,
         /// auto | usb | uinput. `usb` is an emulated USB device the OS's own driver binds to;
         /// `uinput` is a lighter, visibly virtual input device. `auto` prefers usb.
@@ -141,6 +141,18 @@ pub enum Command {
         looped: bool,
     },
 
+    /// Record what a speaker plays: start a recording, then `--stop` it to get its length and
+    /// level, and with `--out` a WAV file (48 kHz stereo 16-bit).
+    Record {
+        device: String,
+        /// End the running recording and report it.
+        #[arg(long)]
+        stop: bool,
+        /// Save the stopped recording as a WAV file.
+        #[arg(long, requires = "stop")]
+        out: Option<String>,
+    },
+
     /// Unplug everything and stop the session's daemon.
     Stop,
 
@@ -191,6 +203,11 @@ impl Command {
             Command::Feed { device, source, looped } => {
                 Request::Feed { device: device.clone(), source: absolute_source(source), looped: *looped }
             }
+            Command::Record { device, stop, out } => Request::Record {
+                device: device.clone(),
+                stop: *stop,
+                out: out.as_ref().map(|o| std::path::absolute(o).map(|p| p.display().to_string()).unwrap_or_else(|_| o.clone())),
+            },
             Command::Unplug { device, all } => Request::Unplug { device: device.clone(), all: *all },
             Command::List => Request::List,
             Command::Get { device } => Request::Get { device: device.clone() },

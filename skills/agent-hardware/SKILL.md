@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, webcams and microphones into the computer and drive them, to test or operate software that reads real input devices. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, webcams, microphones and speakers into the computer and drive them, to test or operate software that reads real input devices or plays sound. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -13,9 +13,9 @@ them or stop the session.
 
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
 2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`,
-   `mic1`).
+   `mic1`, `spk1`).
 3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
-   for a camera or microphone, `feed`.
+   for a camera or microphone, `feed`; for a speaker, `record`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -52,6 +52,11 @@ agent-hardware feed mic1 ./hello.wav         # any audio file, played once, then
 agent-hardware feed mic1 ./noise.mp3 --loop  # played over and over
 agent-hardware feed mic1 tone:1000           # or tone (440 Hz), noise, silence (the default)
 
+agent-hardware plug speaker                  # 48 kHz stereo; apps can pick it as an output
+agent-hardware record spk1                   # start recording what plays
+agent-hardware record spk1 --stop            # length, peak and RMS level, silent or not
+agent-hardware record spk1 --stop --out ./played.wav   # ...and keep it as a WAV
+
 agent-hardware list
 agent-hardware get kbd1
 agent-hardware unplug --all
@@ -62,7 +67,7 @@ agent-hardware unplug --all
 - `usb` (default when available): an emulated USB device on a virtual host controller. The
   OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
-  devices only: cameras and microphones always come `--via usb`.
+  devices only: cameras, microphones and speakers always come `--via usb`.
 
 Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
@@ -97,5 +102,13 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   `duration_ms` show progress). `observed.volume_db` and `muted` are the capture volume and
   mute the OS or an app set; the microphone applies them, as hardware would. For speech, make
   a file with any text-to-speech tool and feed it.
+- A speaker records only between `record` and `record --stop`, and only what the OS sends
+  it: time when nothing plays is not in the recording, so a sound's length is its own. To
+  check that an app made a sound, start a recording, trigger it, then stop: `silent: false`
+  and `duration_ms` say whether and how long. `get spk1` shows `observed.streaming` (an app
+  has the speaker open) and `level_dbfs` (the last 100 ms, `null` when quiet) without
+  recording. Most apps play to the OS's *default* output: make the speaker the default, or
+  pick it in the app, or nothing reaches it. Its `observed.volume_db` and `muted` are the
+  OS's volume, applied to what it records, as a speaker's amplifier would.
 - Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
   like a real one.

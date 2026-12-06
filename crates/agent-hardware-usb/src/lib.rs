@@ -8,12 +8,14 @@
 //! - [`descriptors`]: device, configuration and string descriptors.
 //! - [`hid`] and [`HidDevice`]: the HID class (keyboard, mouse, gamepad).
 //! - [`uvc`] and [`UvcDevice`]: the video class (camera).
-//! - [`uac`] and [`UacDevice`]: the audio class (microphone).
+//! - [`uac`] and [`UacDevice`]: the audio class, microphone.
+//! - [`speaker`] and [`UacSpeaker`]: the audio class, speaker.
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached.
 //! - [`serve`]: drives any [`Function`] over a byte stream.
 
 pub mod descriptors;
 pub mod hid;
+pub mod speaker;
 pub mod usbip;
 pub mod uac;
 pub mod uvc;
@@ -23,6 +25,7 @@ mod server;
 
 pub use hid_device::{HidDevice, HostView};
 pub use server::{serve, standard, ControlReply, Function, Setup};
+pub use speaker::{SpeakerView, UacSpeaker};
 pub use uac::{MicrophoneView, UacDevice};
 pub use uvc::{CameraView, UvcDevice};
 

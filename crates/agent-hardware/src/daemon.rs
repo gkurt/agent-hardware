@@ -181,6 +181,10 @@ impl Hub {
                     self.feed(slot, source).await
                 }
             }
+            Request::Record { device, stop, out } => {
+                let slot = self.slot(&device)?;
+                self.record(slot, stop, out).await
+            }
             Request::Unplug { device, all } => {
                 let ids = if all {
                     self.unplug_all()
@@ -360,6 +364,7 @@ impl Hub {
             DeviceKind::Gamepad => "agent-hardware Gamepad",
             DeviceKind::Camera => "agent-hardware Camera",
             DeviceKind::Microphone => "agent-hardware Microphone",
+            DeviceKind::Speaker => "agent-hardware Speaker",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
@@ -373,6 +378,7 @@ impl Hub {
                 DeviceKind::Gamepad => 0x0003,
                 DeviceKind::Camera => 0x0004,
                 DeviceKind::Microphone => 0x0005,
+                DeviceKind::Speaker => 0x0006,
             }),
             video,
         };
@@ -479,6 +485,48 @@ impl Hub {
         Ok(describe(&slot))
     }
 
+    /// Start recording what a speaker plays, or stop and report it (saving a WAV to `out`).
+    async fn record(&self, slot: Arc<Slot>, stop: bool, out: Option<String>) -> Result<Value> {
+        let Some(recorder) = slot.device.recorder() else {
+            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a speaker", slot.id, slot.kind.name())));
+        };
+        let _seq = slot.sequence.lock().await;
+        let set_recording = |on: bool| *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Speaker { recording: on };
+        if !stop {
+            if out.is_some() {
+                return Err(Error::invalid(format!("--out goes with --stop: agent-hardware record {} --stop --out <file>", slot.id)));
+            }
+            recorder.start();
+            set_recording(true);
+            return Ok(describe(&slot));
+        }
+        // Check where the file goes before ending the recording, so a typo doesn't lose it.
+        let path = out.map(std::path::PathBuf::from);
+        if let Some(path) = &path {
+            if !path.is_absolute() {
+                return Err(Error::invalid(format!("{} is not an absolute path", path.display())));
+            }
+            if !path.parent().is_some_and(|d| d.is_dir()) {
+                return Err(Error::invalid(format!("no directory to save {} in", path.display())));
+            }
+        }
+        let Some(recording) = recorder.stop() else {
+            return Err(Error::invalid(format!("{0} is not recording; start with: agent-hardware record {0}", slot.id)));
+        };
+        set_recording(false);
+        let mut v = json!({ "recording": recording.summary() });
+        if let Some(path) = path {
+            let target = path.clone();
+            tokio::task::spawn_blocking(move || std::fs::write(&target, recording.wav()))
+                .await
+                .map_err(|e| Error::internal(format!("write task failed: {e}")))?
+                .map_err(|e| Error::from_io(&format!("writing {}", path.display()), &e))?;
+            v["saved"] = json!(path);
+        }
+        v["device"] = describe(&slot);
+        Ok(v)
+    }
+
     fn choose_backend(&self, kind: DeviceKind, via: Option<Via>) -> Result<Arc<dyn Backend>> {
         let candidates: Vec<_> =
             self.backends.iter().filter(|b| b.kinds().contains(&kind) && via.is_none_or(|v| b.via() == v)).collect();
@@ -580,5 +628,6 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Camera | DeviceKind::Microphone => {
             Err(Error::new(ErrorCode::WrongKind, format!("a {} has nothing to press; use feed", kind.name())))
         }
+        DeviceKind::Speaker => Err(Error::new(ErrorCode::WrongKind, "a speaker has nothing to press; use record")),
     }
 }

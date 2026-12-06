@@ -81,6 +81,15 @@ pub enum Request {
         #[serde(default)]
         looped: bool,
     },
+    /// Start recording what a speaker plays (`stop: false`), or stop and report it, saving a
+    /// WAV file to `out` (absolute) if given.
+    Record {
+        device: String,
+        #[serde(default)]
+        stop: bool,
+        #[serde(default)]
+        out: Option<String>,
+    },
     /// Unplug everything and exit the daemon.
     Stop,
 }
@@ -103,6 +112,7 @@ impl Request {
             Request::Stick { .. } => "stick",
             Request::Trigger { .. } => "trigger",
             Request::Feed { .. } => "feed",
+            Request::Record { .. } => "record",
             Request::Stop => "stop",
         }
     }

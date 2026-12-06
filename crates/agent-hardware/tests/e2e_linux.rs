@@ -377,6 +377,91 @@ fn usb_microphone() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Play a 1 kHz sine of `secs` through ALSA device `alsa` with ffmpeg; how long it took.
+/// ffmpeg upmixes its mono sine to stereo at -3 dB, so the peak is 1/8 × 0.707 of full scale.
+fn play(alsa: &str, secs: f32) -> Duration {
+    let start = Instant::now();
+    let status = Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", &format!("sine=frequency=1000:duration={secs}")])
+        .args(["-ac", "2", "-ar", "48000", "-sample_fmt", "s16", "-f", "alsa", alsa])
+        .status()
+        .expect("run ffmpeg");
+    assert!(status.success(), "ffmpeg could not play to {alsa}");
+    start.elapsed()
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_speaker() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "speaker"]);
+    let alsa = data["os"]["alsa_device"].as_str().unwrap_or_else(|| panic!("no ALSA device: {data:#}")).to_string();
+    let node = data["os"]["pcm_nodes"][0].as_str().unwrap().to_string();
+    assert!(node.ends_with('p'), "{node} is not a playback node");
+    assert_eq!(data["state"]["recording"], false);
+
+    // Play a second of tone through snd-usb-audio while recording: it plays in real time,
+    // `get` sees it streaming, and the recording holds exactly that tone.
+    assert_eq!(s.ok(&["record", "spk1"])["state"]["recording"], true);
+    let player = {
+        let alsa = alsa.clone();
+        std::thread::spawn(move || play(&alsa, 1.0))
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let live = s.ok(&["get", "spk1"])["observed"].clone();
+    assert_eq!(live["streaming"], true, "{live:#}");
+    let level = live["level_dbfs"].as_f64().unwrap_or_else(|| panic!("no level while playing: {live:#}"));
+    assert!((-22.0..=-20.0).contains(&level), "expected about -21 dBFS, got {level}");
+    assert!(live["recording"]["ms"].as_u64().unwrap() > 0);
+    let took = player.join().unwrap();
+    assert!(took >= Duration::from_millis(950), "1 s of audio played in {took:?}");
+
+    let dir = std::env::temp_dir().join(format!("ah-e2e-spk-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("played.wav");
+    let err = s.run(&["record", "spk1", "--stop", "--out", "/nonexistent-ah-dir/x.wav"]);
+    assert_eq!(err["error"]["code"], "INVALID_ARGS", "a bad path must not end the recording");
+    let stopped = s.ok(&["record", "spk1", "--stop", "--out", wav.to_str().unwrap()]);
+    let r = &stopped["recording"];
+    let ms = r["duration_ms"].as_u64().unwrap();
+    assert!((990..=1010).contains(&ms), "expected 1 s recorded, got {ms} ms: {r:#}");
+    let peak = r["peak_dbfs"].as_f64().unwrap();
+    assert!((-22.0..=-20.0).contains(&peak), "peak {peak}");
+    assert_eq!((r["silent"].clone(), r["channels"].clone()), (Value::Bool(false), Value::from(2)));
+    assert_eq!(stopped["device"]["state"]["recording"], false);
+
+    // The WAV: a 44-byte PCM header, then left/right pairs of the same 1 kHz tone.
+    let bytes = std::fs::read(&wav).unwrap();
+    assert_eq!((&bytes[0..4], &bytes[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
+    let samples: Vec<i16> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    assert!(samples.chunks(2).all(|f| f[0] == f[1]), "left and right differ");
+    let left: Vec<i16> = samples.iter().step_by(2).copied().collect();
+    let hz = rising_crossings(&left) as f64 / (left.len() as f64 / 48_000.0);
+    assert!((995.0..=1005.0).contains(&hz), "expected 1 kHz, recorded {hz:.1} Hz");
+
+    // Nothing plays: an empty, silent recording.
+    s.ok(&["record", "spk1"]);
+    std::thread::sleep(Duration::from_millis(200));
+    let quiet = s.ok(&["record", "spk1", "--stop"]);
+    assert_eq!((quiet["recording"]["duration_ms"].clone(), quiet["recording"]["silent"].clone()), (Value::from(0), Value::Bool(true)));
+    assert!(quiet.get("saved").is_none());
+
+    assert_eq!(s.run(&["record", "spk1", "--stop"])["error"]["code"], "INVALID_ARGS", "not recording");
+    assert_eq!(s.run(&["press", "spk1", "a"])["error"]["code"], "WRONG_KIND");
+    assert_eq!(s.run(&["feed", "spk1", "tone"])["error"]["code"], "WRONG_KIND");
+    assert_eq!(s.run(&["plug", "speaker", "--via", "uinput"])["error"]["code"], "UNSUPPORTED");
+    s.ok(&["plug", "microphone"]);
+    assert_eq!(s.run(&["record", "mic1"])["error"]["code"], "WRONG_KIND");
+
+    s.ok(&["unplug", "spk1"]);
+    let gone = Instant::now();
+    while std::path::Path::new(&node).exists() {
+        assert!(gone.elapsed() < Duration::from_secs(3), "{node} outlived its speaker");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 #[ignore = "needs `sudo agent-hardware setup`"]
 fn usb_keyboard_leds_round_trip() {

@@ -18,19 +18,82 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 const STREAM_EP: u8 = 1;
-const AS_INTERFACE: u16 = 1;
-const FEATURE_UNIT: u8 = 2;
+pub(crate) const AS_INTERFACE: u16 = 1;
+pub(crate) const FEATURE_UNIT: u8 = 2;
 /// Samples in one 1 ms packet.
 const SAMPLES_PER_PACKET: usize = SAMPLE_RATE as usize / 1000;
 const PACKET_BYTES: usize = SAMPLES_PER_PACKET * 2;
 
-const CS_INTERFACE: u8 = 0x24;
-const CS_ENDPOINT: u8 = 0x25;
+pub(crate) const CS_INTERFACE: u8 = 0x24;
+pub(crate) const CS_ENDPOINT: u8 = 0x25;
 
 /// Volume range in the 1/256 dB units of UAC 1.0 §5.2.2.4.3.2: -60 dB to 0 dB in 1 dB steps.
-const VOLUME_MIN: i16 = -60 * 256;
-const VOLUME_MAX: i16 = 0;
+pub(crate) const VOLUME_MIN: i16 = -60 * 256;
+pub(crate) const VOLUME_MAX: i16 = 0;
 const VOLUME_RES: i16 = 256;
+
+/// A feature unit with mute and volume on its master channel (§4.3.2.5), as the OS sets it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FeatureUnit {
+    pub muted: bool,
+    /// 1/256 dB.
+    pub volume: i16,
+}
+
+impl Default for FeatureUnit {
+    fn default() -> Self {
+        FeatureUnit { muted: false, volume: VOLUME_MAX }
+    }
+}
+
+impl FeatureUnit {
+    pub fn volume_db(&self) -> f32 {
+        self.volume as f32 / 256.0
+    }
+
+    /// The linear gain the settings call for.
+    pub fn gain(&self) -> f32 {
+        if self.muted { 0.0 } else { 10f32.powf(self.volume_db() / 20.0) }
+    }
+
+    /// Scale one sample by `gain`.
+    pub fn apply(gain: f32, v: i16) -> i16 {
+        if gain == 1.0 { v } else { (v as f32 * gain).round() as i16 }
+    }
+
+    /// A class request to the unit (§5.2.2.4): wValue is control selector and channel, wIndex
+    /// unit and interface. Only the master channel (0) has controls.
+    pub fn request(&mut self, setup: Setup, data: &[u8]) -> ControlReply {
+        const SET_CUR: u8 = 0x01;
+        const GET_CUR: u8 = 0x81;
+        const GET_MIN: u8 = 0x82;
+        const GET_MAX: u8 = 0x83;
+        const GET_RES: u8 = 0x84;
+        const MUTE: u8 = 0x01;
+        const VOLUME: u8 = 0x02;
+        let [channel, selector] = setup.value.to_le_bytes();
+        if channel != 0 {
+            return ControlReply::Stall;
+        }
+        let word = |v: i16| ControlReply::Data(v.to_le_bytes().to_vec());
+        match (selector, setup.request) {
+            (MUTE, GET_CUR) => ControlReply::Data(vec![self.muted as u8]),
+            (MUTE, SET_CUR) if !data.is_empty() => {
+                self.muted = data[0] != 0;
+                ControlReply::Ack
+            }
+            (VOLUME, GET_CUR) => word(self.volume),
+            (VOLUME, GET_MIN) => word(VOLUME_MIN),
+            (VOLUME, GET_MAX) => word(VOLUME_MAX),
+            (VOLUME, GET_RES) => word(VOLUME_RES),
+            (VOLUME, SET_CUR) if data.len() >= 2 => {
+                self.volume = i16::from_le_bytes([data[0], data[1]]).clamp(VOLUME_MIN, VOLUME_MAX);
+                ControlReply::Ack
+            }
+            _ => ControlReply::Stall,
+        }
+    }
+}
 
 /// The device and configuration descriptors (UAC 1.0 §4).
 pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
@@ -84,9 +147,7 @@ struct Inner {
     configured: bool,
     /// The host selected the streaming alternate setting: something is recording.
     streaming: bool,
-    muted: bool,
-    /// 1/256 dB.
-    volume: i16,
+    feature: FeatureUnit,
     player: Player,
     /// Milliseconds of audio delivered to the host.
     ms_sent: u64,
@@ -122,8 +183,7 @@ impl UacDevice {
             inner: Mutex::new(Inner {
                 configured: false,
                 streaming: false,
-                muted: false,
-                volume: VOLUME_MAX,
+                feature: FeatureUnit::default(),
                 player: Player::default(),
                 ms_sent: 0,
             }),
@@ -144,40 +204,10 @@ impl UacDevice {
         MicrophoneView {
             configured: s.configured,
             streaming: s.streaming,
-            muted: s.muted,
-            volume_db: s.volume as f32 / 256.0,
+            muted: s.feature.muted,
+            volume_db: s.feature.volume_db(),
             ms_sent: s.ms_sent,
             clip: s.player.progress(),
-        }
-    }
-
-    /// Feature unit requests (§5.2.2.4): wValue is control selector and channel, wIndex is
-    /// unit and interface.
-    fn feature(&self, request: u8, selector: u8, data: &[u8]) -> ControlReply {
-        const SET_CUR: u8 = 0x01;
-        const GET_CUR: u8 = 0x81;
-        const GET_MIN: u8 = 0x82;
-        const GET_MAX: u8 = 0x83;
-        const GET_RES: u8 = 0x84;
-        const MUTE: u8 = 0x01;
-        const VOLUME: u8 = 0x02;
-        let mut s = self.lock();
-        let word = |v: i16| ControlReply::Data(v.to_le_bytes().to_vec());
-        match (selector, request) {
-            (MUTE, GET_CUR) => ControlReply::Data(vec![s.muted as u8]),
-            (MUTE, SET_CUR) if !data.is_empty() => {
-                s.muted = data[0] != 0;
-                ControlReply::Ack
-            }
-            (VOLUME, GET_CUR) => word(s.volume),
-            (VOLUME, GET_MIN) => word(VOLUME_MIN),
-            (VOLUME, GET_MAX) => word(VOLUME_MAX),
-            (VOLUME, GET_RES) => word(VOLUME_RES),
-            (VOLUME, SET_CUR) if data.len() >= 2 => {
-                s.volume = i16::from_le_bytes([data[0], data[1]]).clamp(VOLUME_MIN, VOLUME_MAX);
-                ControlReply::Ack
-            }
-            _ => ControlReply::Stall,
         }
     }
 }
@@ -205,13 +235,7 @@ impl Function for UacDevice {
                 ControlReply::Ack
             }
             (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => ControlReply::Data(vec![self.lock().streaming as u8]),
-            (1, 1, request) if setup.index == (FEATURE_UNIT as u16) << 8 => {
-                let [channel, selector] = setup.value.to_le_bytes();
-                if channel != 0 {
-                    return ControlReply::Stall;
-                }
-                self.feature(request, selector, data)
-            }
+            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => self.lock().feature.request(setup, data),
             _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration)
                 .unwrap_or(ControlReply::Stall),
         }
@@ -238,7 +262,7 @@ impl Function for UacDevice {
         if !s.streaming {
             return Vec::new();
         }
-        let gain = if s.muted { 0.0 } else { 10f32.powf(s.volume as f32 / 256.0 / 20.0) };
+        let gain = s.feature.gain();
         let mut samples = [0i16; SAMPLES_PER_PACKET];
         let packets = lengths
             .iter()
@@ -246,8 +270,7 @@ impl Function for UacDevice {
                 s.player.fill(&mut samples);
                 let mut packet = Vec::with_capacity(PACKET_BYTES);
                 for &v in &samples {
-                    let v = if gain == 1.0 { v } else { (v as f32 * gain).round() as i16 };
-                    packet.extend_from_slice(&v.to_le_bytes());
+                    packet.extend_from_slice(&FeatureUnit::apply(gain, v).to_le_bytes());
                 }
                 // A host asking for less than a packet gets whole samples only.
                 packet.truncate(len as usize & !1);

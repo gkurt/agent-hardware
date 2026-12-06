@@ -9,10 +9,11 @@
 
 use crate::sys::{self, Nodes, FIX};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, State, Via, VideoSink,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, State, Via,
+    VideoSink,
 };
 use agent_hardware_usb::descriptors::Identity;
-use agent_hardware_usb::{hid, serve, Function, HidDevice, Speed, UacDevice, UvcDevice};
+use agent_hardware_usb::{hid, serve, Function, HidDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -45,6 +46,7 @@ enum Func {
     Hid(Arc<HidDevice>),
     Uvc(Arc<UvcDevice>),
     Uac(Arc<UacDevice>),
+    Speaker(Arc<UacSpeaker>),
 }
 
 impl Func {
@@ -53,6 +55,7 @@ impl Func {
             Func::Hid(h) => h.host_view().configured,
             Func::Uvc(u) => u.view().configured,
             Func::Uac(a) => a.view().configured,
+            Func::Speaker(s) => s.view().configured,
         }
     }
 
@@ -61,6 +64,7 @@ impl Func {
             Func::Hid(h) => h.identity(),
             Func::Uvc(u) => u.identity(),
             Func::Uac(a) => a.identity(),
+            Func::Speaker(s) => s.identity(),
         }
     }
 
@@ -69,6 +73,7 @@ impl Func {
             Func::Hid(h) => h.clone(),
             Func::Uvc(u) => u.clone(),
             Func::Uac(a) => a.clone(),
+            Func::Speaker(s) => s.clone(),
         }
     }
 }
@@ -122,6 +127,8 @@ impl Backend for UsbBackend {
             DeviceKind::Camera => (Func::Uvc(UvcDevice::new(identity, spec.video)), Speed::High),
             // 48 kHz mono 16-bit is 96 bytes a millisecond: full speed, one packet a frame.
             DeviceKind::Microphone => (Func::Uac(UacDevice::new(identity)), Speed::Full),
+            // 48 kHz stereo 16-bit is 192 bytes a millisecond: full speed too.
+            DeviceKind::Speaker => (Func::Speaker(UacSpeaker::new(identity)), Speed::Full),
         };
 
         let (ours, theirs) = UnixStream::pair().map_err(|e| Error::from_io("socketpair", &e))?;
@@ -213,7 +220,7 @@ impl UsbDevice {
             let nodes = sys::device_nodes(&sysfs);
             let bound = match self.kind {
                 DeviceKind::Camera => !nodes.video.is_empty(),
-                DeviceKind::Microphone => !nodes.pcm.is_empty(),
+                DeviceKind::Microphone | DeviceKind::Speaker => !nodes.pcm.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => !nodes.events.is_empty(),
             };
             if !bound || !self.func.configured() {
@@ -288,7 +295,7 @@ impl Device for UsbDevice {
             d["sysfs"] = json!(f.sysfs);
             match self.kind {
                 DeviceKind::Camera => d["video_nodes"] = json!(f.nodes.video),
-                DeviceKind::Microphone => {
+                DeviceKind::Microphone | DeviceKind::Speaker => {
                     if let Some((number, id)) = f.nodes.cards.first() {
                         d["alsa_card"] = json!(number);
                         d["alsa_device"] = json!(format!("hw:CARD={id},DEV=0"));
@@ -333,20 +340,42 @@ impl Device for UsbDevice {
                 }
                 o
             }
+            Func::Speaker(s) => {
+                let v = s.view();
+                let mut o = json!({
+                    "configured": v.configured,
+                    "streaming": v.streaming,
+                    "muted": v.muted,
+                    "volume_db": v.volume_db,
+                    "ms_received": v.ms_received,
+                    "level_dbfs": v.level_dbfs,
+                });
+                if let Some(ms) = v.recording_ms {
+                    o["recording"] = json!({ "ms": ms, "truncated": v.recording_truncated });
+                }
+                o
+            }
         }
     }
 
     fn video(&self) -> Option<&dyn VideoSink> {
         match &self.func {
             Func::Uvc(u) => Some(u.as_ref()),
-            Func::Hid(_) | Func::Uac(_) => None,
+            Func::Hid(_) | Func::Uac(_) | Func::Speaker(_) => None,
         }
     }
 
     fn audio(&self) -> Option<&dyn AudioSink> {
         match &self.func {
             Func::Uac(a) => Some(a.as_ref()),
-            Func::Hid(_) | Func::Uvc(_) => None,
+            Func::Hid(_) | Func::Uvc(_) | Func::Speaker(_) => None,
+        }
+    }
+
+    fn recorder(&self) -> Option<&dyn Recorder> {
+        match &self.func {
+            Func::Speaker(s) => Some(s.as_ref()),
+            Func::Hid(_) | Func::Uvc(_) | Func::Uac(_) => None,
         }
     }
 

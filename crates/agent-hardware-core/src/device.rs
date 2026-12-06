@@ -1,4 +1,4 @@
-use crate::{Error, ErrorCode, Frame, Sound, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
+use crate::{Error, ErrorCode, Frame, Recording, Sound, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -13,10 +13,11 @@ pub enum DeviceKind {
     Gamepad,
     Camera,
     Microphone,
+    Speaker,
 }
 
 impl DeviceKind {
-    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera, DeviceKind::Microphone];
+    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera, DeviceKind::Microphone, DeviceKind::Speaker];
     /// Kinds driven by input events.
     pub const INPUT: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad];
 
@@ -27,6 +28,7 @@ impl DeviceKind {
             DeviceKind::Gamepad => "gamepad",
             DeviceKind::Camera => "camera",
             DeviceKind::Microphone => "microphone",
+            DeviceKind::Speaker => "speaker",
         }
     }
 
@@ -38,6 +40,7 @@ impl DeviceKind {
             DeviceKind::Gamepad => "pad",
             DeviceKind::Camera => "cam",
             DeviceKind::Microphone => "mic",
+            DeviceKind::Speaker => "spk",
         }
     }
 
@@ -48,6 +51,7 @@ impl DeviceKind {
             "gamepad" | "pad" | "joystick" | "controller" => Ok(DeviceKind::Gamepad),
             "camera" | "cam" | "webcam" => Ok(DeviceKind::Camera),
             "microphone" | "mic" => Ok(DeviceKind::Microphone),
+            "speaker" | "speakers" | "spk" | "headphones" => Ok(DeviceKind::Speaker),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -117,6 +121,15 @@ pub trait AudioSink: Send + Sync {
     fn play(&self, sound: Sound);
 }
 
+/// A device the OS plays audio to: a speaker. It records what it plays between `start` and
+/// `stop`.
+pub trait Recorder: Send + Sync {
+    /// Start a new recording, discarding any running one.
+    fn start(&self);
+    /// End the recording; `None` if none was running.
+    fn stop(&self) -> Option<Recording>;
+}
+
 /// A plugged device, as a backend owns it. Methods are called with the daemon's per-device
 /// lock held, so implementations need not serialize their own calls.
 pub trait Device: Send + Sync {
@@ -138,6 +151,11 @@ pub trait Device: Send + Sync {
 
     /// The device's audio input, if it is a microphone.
     fn audio(&self) -> Option<&dyn AudioSink> {
+        None
+    }
+
+    /// The device's recorder, if it is a speaker.
+    fn recorder(&self) -> Option<&dyn Recorder> {
         None
     }
 
@@ -176,6 +194,8 @@ pub enum State {
     Camera { source: String },
     /// `source` is what the microphone hears: a sound name or the fed file.
     Microphone { source: String },
+    /// Whether a `record` is running.
+    Speaker { recording: bool },
 }
 
 /// A USB HID boot keyboard reports at most six non-modifier keys at once.
@@ -195,6 +215,7 @@ impl State {
             },
             DeviceKind::Camera => State::Camera { source: Pattern::Bars.name() },
             DeviceKind::Microphone => State::Microphone { source: Sound::Silence.name() },
+            DeviceKind::Speaker => State::Speaker { recording: false },
         }
     }
 
@@ -205,6 +226,7 @@ impl State {
             State::Gamepad { .. } => DeviceKind::Gamepad,
             State::Camera { .. } => DeviceKind::Camera,
             State::Microphone { .. } => DeviceKind::Microphone,
+            State::Speaker { .. } => DeviceKind::Speaker,
         }
     }
 
@@ -277,7 +299,7 @@ impl State {
                 }
                 events
             }
-            State::Camera { .. } | State::Microphone { .. } => Vec::new(),
+            State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } => Vec::new(),
         }
     }
 }

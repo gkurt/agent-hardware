@@ -87,6 +87,15 @@ pub trait Function: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// Whether `ep` is one of this device's isochronous OUT endpoints.
+    fn has_iso_out(&self, _ep: u32) -> bool {
+        false
+    }
+
+    /// The packets of one isochronous OUT transfer on `ep`, delivered when the transfer's time
+    /// is up, as a device consumes them one frame at a time.
+    fn iso_out(&self, _ep: u32, _packets: &[&[u8]]) {}
+
     /// How long one isochronous packet lasts: a 1 ms frame at full speed.
     fn iso_packet_time(&self) -> Duration {
         Duration::from_millis(1)
@@ -135,8 +144,9 @@ pub fn standard(setup: Setup, identity: &Identity, device: &[u8], configuration:
 ///
 /// The host controller (vhci) does not time isochronous transfers, so this does: each
 /// endpoint has a clock, and a transfer of `n` packets completes `n` packet times after the
-/// one before it. The device fills it at that moment, so a stream runs at exactly its
-/// nominal rate however far ahead the host queues transfers.
+/// one before it. The device fills an IN transfer, or takes an OUT transfer's data, at that
+/// moment, so a stream runs at exactly its nominal rate however far ahead the host queues
+/// transfers, in either direction.
 pub async fn serve<S, F>(stream: S, device: Arc<F>) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
@@ -165,7 +175,8 @@ where
     });
     let mut pending: VecDeque<Submit> = VecDeque::new();
     let mut iso: Vec<(Instant, Submit)> = Vec::new();
-    let mut clocks: BTreeMap<u32, Instant> = BTreeMap::new();
+    // Keyed by (IN, endpoint number): endpoint 1 IN and endpoint 1 OUT are different pipes.
+    let mut clocks: BTreeMap<(bool, u32), Instant> = BTreeMap::new();
     let packet_time = device.iso_packet_time();
     let result = async {
         loop {
@@ -193,9 +204,17 @@ where
             let now = Instant::now();
             while let Some(i) = iso.iter().enumerate().filter(|(_, (due, _))| *due <= now).min_by_key(|(_, (due, _))| *due).map(|(i, _)| i) {
                 let (_, urb) = iso.remove(i);
-                let lengths: Vec<u32> = urb.iso.iter().map(|p| p.length).collect();
-                let packets = device.iso_in(urb.ep, &lengths);
-                wr.write_all(&usbip::ret_submit_iso(&urb, 0, &packets)).await?;
+                let msg = if urb.dir_in {
+                    let lengths: Vec<u32> = urb.iso.iter().map(|p| p.length).collect();
+                    usbip::ret_submit_iso(&urb, 0, &device.iso_in(urb.ep, &lengths))
+                } else {
+                    // The reader checked every packet lies inside the transfer buffer.
+                    let packets: Vec<&[u8]> =
+                        urb.iso.iter().map(|p| &urb.data[p.offset as usize..(p.offset + p.length) as usize]).collect();
+                    device.iso_out(urb.ep, &packets);
+                    usbip::ret_submit_iso(&urb, 0, &[])
+                };
+                wr.write_all(&msg).await?;
             }
             let next_iso = iso.iter().map(|(due, _)| *due).min();
             tokio::select! {
@@ -214,11 +233,13 @@ where
                             };
                             wr.write_all(&msg).await?;
                         } else if s.is_iso() {
-                            if s.dir_in && device.has_iso_in(s.ep) {
+                            let known = if s.dir_in { device.has_iso_in(s.ep) } else { device.has_iso_out(s.ep) };
+                            if known {
                                 let now = Instant::now();
-                                let start = clocks.get(&s.ep).copied().filter(|t| *t + ISO_SLACK >= now).unwrap_or(now);
+                                let pipe = (s.dir_in, s.ep);
+                                let start = clocks.get(&pipe).copied().filter(|t| *t + ISO_SLACK >= now).unwrap_or(now);
                                 let due = start + packet_time * s.iso.len() as u32;
-                                clocks.insert(s.ep, due);
+                                clocks.insert(pipe, due);
                                 iso.push((due, s));
                             } else {
                                 wr.write_all(&usbip::ret_submit_iso(&s, usbip::STATUS_STALL, &[])).await?;
@@ -234,7 +255,7 @@ where
                         pending.retain(|u| u.seqnum != unlink_seqnum);
                         iso.retain(|(_, u)| u.seqnum != unlink_seqnum);
                         // An endpoint with nothing queued starts its clock afresh.
-                        clocks.retain(|ep, _| iso.iter().any(|(_, u)| u.ep == *ep));
+                        clocks.retain(|&(dir_in, ep), _| iso.iter().any(|(_, u)| (u.dir_in, u.ep) == (dir_in, ep)));
                         let status = if pending.len() + iso.len() < before { usbip::STATUS_UNLINKED } else { 0 };
                         wr.write_all(&usbip::ret_unlink(seqnum, status)).await?;
                     }

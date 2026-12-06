@@ -101,7 +101,7 @@ devices in a VM as on the host; `--vm <name>` selects the target.
 | gamepad | usb (HID), uinput | usb HID; XInput needs xusb-class emulation | DriverKit | **done (Linux)** |
 | camera | usb (UVC) | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | **done (Linux)** |
 | microphone | usb (UAC 1.0); later PipeWire virtual source | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
-| speaker capture | usb (UAC), PipeWire virtual sink | virtual audio driver, usb | Audio Server Plugin | next |
+| speaker | usb (UAC 1.0); later PipeWire virtual sink | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
 | storage | usb (MSC) | usb | — | next |
 | serial | usb (CDC-ACM), pty | com0com, usb | pty | next |
 | security key | usb (FIDO HID) | usb | — | later |
@@ -122,8 +122,15 @@ is *pulled*: the microphone produces samples only as the host reads them, so a c
 when an app starts recording and never plays to nobody; `get` reports how far it has
 played. The UAC 1.0 microphone is 48 kHz mono 16-bit at full speed, one 96-byte
 isochronous packet a millisecond, with a feature unit (mute, volume) whose settings it
-applies and reports, as a keyboard reports its LEDs. Speakers will add `record <id>` to
-capture what an app plays. Storage adds
+applies and reports, as a keyboard reports its LEDs.
+
+Speakers are the reverse: the OS plays into them, and `record <id>` captures what it plays
+until `record <id> --stop`, which reports the length and level and can save a WAV. The
+recording holds only what the host sent, so silence between sounds the host stopped the
+stream for is not in it. The UAC 1.0 speaker is 48 kHz stereo 16-bit at full speed, one
+192-byte packet a millisecond on an adaptive isochronous OUT endpoint, which the server
+consumes on its packet clock, so a player runs in real time. Its feature unit carries the
+OS's playback volume and mute, which it applies to the recording. Storage adds
 `plug storage --from <dir>` and `eject`; serial adds `send`/`read`/`expect`.
 
 ## Platform plan
@@ -133,8 +140,8 @@ capture what an app plays. Storage adds
    no `dummy_hcd`/gadget, no VKMS, so those paths need a full Linux VM or CI runner.
 2. **VM tier** on Linux/WSL2 with KVM.
 3. **Windows**: named-pipe daemon; usbip-win2 for tier 2; Win11's virtual camera API and
-   a DirectShow filter for cameras; a virtual audio driver (the UAC microphone should
-   need only usbip-win2 there; untested).
+   a DirectShow filter for cameras; a virtual audio driver (the UAC microphone and
+   speaker should need only usbip-win2 there; untested).
 4. **macOS**: CMIO camera extension and Audio Server Plugin; HID needs Apple's DriverKit HID
    entitlement, so it is last.
 
@@ -144,8 +151,8 @@ capture what an app plays. Storage adds
 crates/
   agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
                          envelope, error codes, daemon protocol. No OS code, no async.
-  agent-hardware-usb     USB descriptors, HID, UVC and UAC class functions, USB/IP codec and
-                         server.
+  agent-hardware-usb     USB descriptors, HID, UVC and UAC (microphone, speaker) class
+                         functions, USB/IP codec and server.
                          OS-independent, unit-tested on every OS.
   agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command).
@@ -162,18 +169,18 @@ press <id> <combo> | hold <id> <combo> | release <id> [<combo>] | type <id> <tex
 move <id> <dx> <dy> | click <id> [button] | scroll <id> <dy> [--dx]
 stick <id> <left|right> <x> <y> | trigger <id> <left|right> <0..1>
 feed <id> <bars|color:<c>|silence|tone[:hz]|noise|file> [--loop]
+record <id> [--stop [--out <file.wav>]]
 stop | setup [--print] | skills get
 ```
 
 Device ids are plain words (`kbd1`), not `@`-prefixed: they are long-lived and chosen by
 the daemon, and PowerShell treats a bare `@` as splatting.
 
-Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `wait`,
-`record` for speakers, `vm`.
+Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `wait`, `vm`.
 
 ## Open questions
 
-- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0005. A
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0006. A
   release needs product ids allocated by pid.codes.
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.

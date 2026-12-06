@@ -235,6 +235,28 @@ pub fn cmd_submit_iso_in(seqnum: u32, ep: u32, lengths: &[u32]) -> Vec<u8> {
     m
 }
 
+/// Encode an isochronous OUT `CMD_SUBMIT` carrying `packets` back to back, as vhci does: the
+/// whole transfer buffer, then one descriptor per packet.
+pub fn cmd_submit_iso_out(seqnum: u32, ep: u32, packets: &[&[u8]]) -> Vec<u8> {
+    let total: u32 = packets.iter().map(|p| p.len() as u32).sum();
+    let mut m = Vec::new();
+    for v in [CMD_SUBMIT, seqnum, 0x0001_0002, 0, ep, 0, total, 0, packets.len() as u32, 1] {
+        m.extend_from_slice(&v.to_be_bytes());
+    }
+    m.extend_from_slice(&[0u8; 8]);
+    for p in packets {
+        m.extend_from_slice(p);
+    }
+    let mut offset = 0;
+    for p in packets {
+        for v in [offset, p.len() as u32, 0, 0] {
+            m.extend_from_slice(&v.to_be_bytes());
+        }
+        offset += p.len() as u32;
+    }
+    m
+}
+
 pub fn cmd_unlink(seqnum: u32, unlink_seqnum: u32) -> Vec<u8> {
     let mut m = Vec::with_capacity(HEADER_LEN);
     for v in [CMD_UNLINK, seqnum, 0x0001_0002, 0, 0, unlink_seqnum] {
@@ -277,6 +299,22 @@ mod tests {
         let d = HEADER_LEN + 136 + 2 * ISO_DESCRIPTOR_LEN;
         assert_eq!((be32(&ret, d), be32(&ret, d + 4), be32(&ret, d + 8)), (192, 96, 40));
         assert_eq!(be32(&ret, HEADER_LEN + 136 + 8), 96, "a long packet is cut to its length");
+    }
+
+    #[tokio::test]
+    async fn iso_out_round_trip() {
+        let bytes = cmd_submit_iso_out(5, 1, &[&[1; 192], &[2; 188]]);
+        assert_eq!(bytes.len(), HEADER_LEN + 380 + 2 * ISO_DESCRIPTOR_LEN);
+        let Command::Submit(s) = read_command(&mut &bytes[..]).await.unwrap().unwrap() else { panic!("not a submit") };
+        assert!(!s.dir_in && s.is_iso());
+        assert_eq!(s.iso, vec![IsoPacket { offset: 0, length: 192 }, IsoPacket { offset: 192, length: 188 }]);
+        assert_eq!((s.data[191], s.data[192]), (1, 2));
+
+        // No data comes back; every packet reports its whole length done.
+        let ret = ret_submit_iso(&s, 0, &[]);
+        assert_eq!(ret.len(), HEADER_LEN + 2 * ISO_DESCRIPTOR_LEN);
+        assert_eq!(be32(&ret, 24), 380);
+        assert_eq!(be32(&ret, HEADER_LEN + ISO_DESCRIPTOR_LEN + 8), 188);
     }
 
     #[tokio::test]

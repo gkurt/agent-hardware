@@ -1,8 +1,8 @@
 # agent-hardware
 
-Virtual hardware for AI agents. Plug emulated keyboards, mice, gamepads, webcams and
-microphones into a computer, devices the OS treats as real hardware, and drive them from the
-command line, one JSON envelope per command.
+Virtual hardware for AI agents. Plug emulated keyboards, mice, gamepads, webcams,
+microphones and speakers into a computer, devices the OS treats as real hardware, and drive
+them from the command line, one JSON envelope per command.
 
 It complements [agent-desktop](https://github.com/vercel-labs/agent-desktop) (native UI
 through accessibility trees) and [agent-browser](https://github.com/vercel-labs/agent-browser)
@@ -18,6 +18,9 @@ $ agent-hardware plug camera
 $ agent-hardware feed cam1 ./clip.mp4      # apps now see a webcam playing the clip
 $ agent-hardware plug microphone
 $ agent-hardware feed mic1 ./hello.wav     # and hear this through a microphone
+$ agent-hardware plug speaker
+$ agent-hardware record spk1               # ...an app plays a sound...
+$ agent-hardware record spk1 --stop --out ./played.wav
 $ agent-hardware unplug pad1
 ```
 
@@ -26,8 +29,8 @@ kernel enumerates it on a virtual host controller and binds its own driver (`usb
 `uvcvideo`, `snd-usb-audio`), so nothing above the controller can tell it from hardware.
 `--via uinput` is the lighter Linux input device.
 
-**Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, webcam and
-microphone. Speakers, storage and serial ports are next; then a VM tier, Windows and macOS.
+**Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, webcam, microphone
+and speaker. Storage and serial ports are next; then a VM tier, Windows and macOS.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and

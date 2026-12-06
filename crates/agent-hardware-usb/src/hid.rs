@@ -54,7 +54,7 @@ pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
         DeviceKind::Keyboard => Some(KEYBOARD_REPORT_DESCRIPTOR),
         DeviceKind::Mouse => Some(MOUSE_REPORT_DESCRIPTOR),
         DeviceKind::Gamepad => Some(GAMEPAD_REPORT_DESCRIPTOR),
-        DeviceKind::Camera | DeviceKind::Microphone => None,
+        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker => None,
     }
 }
 
@@ -63,7 +63,7 @@ pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
         DeviceKind::Keyboard => (1, 1, 8, 1), // boot interface, keyboard
         DeviceKind::Mouse => (0, 0, 8, 1),    // report protocol only: the boot mouse format is 8-bit
         DeviceKind::Gamepad => (0, 0, 16, 4),
-        DeviceKind::Camera | DeviceKind::Microphone => return None,
+        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker => return None,
     };
     Some(HidInterface {
         subclass,
@@ -138,7 +138,7 @@ pub fn report(state: &State) -> Vec<u8> {
             }
             r
         }
-        State::Camera { .. } | State::Microphone { .. } => Vec::new(),
+        State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } => Vec::new(),
     }
 }
 
