@@ -76,7 +76,8 @@ impl Backend for UsbBackend {
                 product_id: spec.product_id,
                 bcd_device: 0x0100,
                 manufacturer: "agent-hardware".into(),
-                product: spec.name.clone(),
+                // Linux names a HID device "<manufacturer> <product>"; don't say it twice.
+                product: spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string(),
                 serial: spec.serial.clone(),
             },
         );

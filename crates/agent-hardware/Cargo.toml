@@ -22,3 +22,6 @@ libc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 agent-hardware-linux.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+evdev.workspace = true

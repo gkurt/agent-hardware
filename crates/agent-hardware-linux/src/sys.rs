@@ -78,11 +78,14 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
 }
 
 /// The root script behind `sudo agent-hardware setup`. Idempotent. It grants the `agent-hardware`
-/// group, and nobody else, the two things the backends need:
+/// group, and nobody else:
 ///
 /// - write access to `/dev/uinput`;
 /// - write access to vhci-hcd's `attach` and `detach` files (attaching a device needs no
-///   capability beyond that: the kernel takes a socket the caller already owns).
+///   capability beyond that: the kernel takes a socket the caller already owns);
+/// - read access to the event and hidraw nodes of agent-hardware's own devices (USB serial
+///   `AH…`, or a uinput name starting "agent-hardware"), so tests and agents can confirm what
+///   the kernel received. Those nodes carry nothing but what agent-hardware itself sent.
 ///
 /// and loads both modules now and at every boot.
 pub fn setup_script(user: Option<&str>) -> String {
@@ -101,6 +104,9 @@ cat > /etc/udev/rules.d/70-agent-hardware.rules <<'EOF'
 # agent-hardware: let the {GROUP} group create virtual devices.
 KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="{GROUP}", MODE="0660", OPTIONS+="static_node=uinput"
 ACTION=="add", SUBSYSTEM=="platform", KERNEL=="vhci_hcd.*", RUN+="/bin/sh -c 'chgrp {GROUP} /sys%p/attach /sys%p/detach && chmod 0220 /sys%p/attach /sys%p/detach'"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{name}}=="agent-hardware*", GROUP="{GROUP}", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 EOF
 modprobe uinput
 modprobe vhci-hcd

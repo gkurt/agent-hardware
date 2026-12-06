@@ -9,6 +9,7 @@ dependencies = [
  "agent-hardware-core",
  "agent-hardware-linux",
  "clap",
+ "evdev",
  "libc",
  "serde",
  "serde_json",
