@@ -10,9 +10,11 @@ mod envelope;
 mod error;
 mod input;
 mod protocol;
+mod video;
 
 pub use device::*;
 pub use envelope::*;
 pub use error::*;
 pub use input::*;
 pub use protocol::*;
+pub use video::*;

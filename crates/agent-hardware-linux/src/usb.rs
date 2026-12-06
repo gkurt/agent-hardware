@@ -3,15 +3,16 @@
 //! Attaching needs no `usbip` tool and no network: a connected socket pair is created, one end
 //! is handed to the kernel by writing `"<port> <fd> <devid> <speed>"` to vhci's `attach` file,
 //! and [`agent_hardware_usb::serve`] speaks USB/IP on the other end. The kernel then enumerates
-//! the device like any USB hardware. If the daemon dies, the socket closes and the kernel
-//! detaches the device itself, so devices never outlive their owner.
+//! the device like any USB hardware and binds its own class driver (`usbhid`, `uvcvideo`). If
+//! the daemon dies, the socket closes and the kernel detaches the device itself, so devices
+//! never outlive their owner.
 
-use crate::sys::{self, FIX};
+use crate::sys::{self, Nodes, FIX};
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, State, Via,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, State, Via, VideoSink,
 };
 use agent_hardware_usb::descriptors::Identity;
-use agent_hardware_usb::{hid, serve, HidDevice, Speed};
+use agent_hardware_usb::{hid, serve, Function, HidDevice, Speed, UvcDevice};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -36,6 +37,36 @@ impl UsbBackend {
 
 fn vhci(file: &str) -> PathBuf {
     Path::new(VHCI).join(file)
+}
+
+/// The USB class function behind a device.
+#[derive(Clone)]
+enum Func {
+    Hid(Arc<HidDevice>),
+    Uvc(Arc<UvcDevice>),
+}
+
+impl Func {
+    fn configured(&self) -> bool {
+        match self {
+            Func::Hid(h) => h.host_view().configured,
+            Func::Uvc(u) => u.view().configured,
+        }
+    }
+
+    fn identity(&self) -> &Identity {
+        match self {
+            Func::Hid(h) => h.identity(),
+            Func::Uvc(u) => u.identity(),
+        }
+    }
+
+    fn function(&self) -> Arc<dyn Function> {
+        match self {
+            Func::Hid(h) => h.clone(),
+            Func::Uvc(u) => u.clone(),
+        }
+    }
 }
 
 impl Backend for UsbBackend {
@@ -69,21 +100,26 @@ impl Backend for UsbBackend {
         if !status.available {
             return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(FIX));
         }
-        let hid = HidDevice::new(
-            spec.kind,
-            Identity {
-                vendor_id: spec.vendor_id,
-                product_id: spec.product_id,
-                bcd_device: 0x0100,
-                manufacturer: "agent-hardware".into(),
-                // Linux names a HID device "<manufacturer> <product>"; don't say it twice.
-                product: spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string(),
-                serial: spec.serial.clone(),
-            },
-        );
+        let identity = Identity {
+            vendor_id: spec.vendor_id,
+            product_id: spec.product_id,
+            bcd_device: 0x0100,
+            manufacturer: "agent-hardware".into(),
+            // Linux names a HID device "<manufacturer> <product>"; don't say it twice.
+            product: spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string(),
+            serial: spec.serial.clone(),
+        };
+        let (func, speed) = match spec.kind {
+            DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
+                let hid = HidDevice::new(spec.kind, identity).ok_or_else(|| Error::internal("not a HID kind"))?;
+                (Func::Hid(hid), Speed::Full)
+            }
+            // Uncompressed video needs USB 2.0 high speed: 640x480 YUY2 at 30 fps is 18 MB/s.
+            DeviceKind::Camera => (Func::Uvc(UvcDevice::new(identity, spec.video)), Speed::High),
+        };
 
         let (ours, theirs) = UnixStream::pair().map_err(|e| Error::from_io("socketpair", &e))?;
-        let port = attach(&theirs, Speed::Full)?;
+        let port = attach(&theirs, speed)?;
         // The kernel holds its own reference to the socket now.
         drop(theirs);
 
@@ -92,16 +128,17 @@ impl Backend for UsbBackend {
             let _guard = self.rt.enter();
             tokio::net::UnixStream::from_std(ours).map_err(|e| Error::from_io("socket", &e))?
         };
-        let served = hid.clone();
+        let served = func.function();
         let task = self.rt.spawn(async move {
             // The stream ends when the device is detached; an error means the kernel side
             // went away, which the next `send` reports as DEVICE_GONE.
             let _ = serve(stream, served).await;
         });
 
-        let device = UsbDevice { port, hid, task: Mutex::new(Some(task)), found: Mutex::new(None) };
-        device.locate(Duration::from_secs(3));
-        if !device.hid.host_view().configured {
+        let device = UsbDevice { port, kind: spec.kind, func, task: Mutex::new(Some(task)), found: Mutex::new(None) };
+        // A first camera loads uvcvideo, which takes longer than an already-loaded usbhid.
+        device.locate(Duration::from_secs(5));
+        if !device.func.configured() {
             let _ = device.unplug();
             return Err(Error::internal(format!("the kernel did not configure the device on vhci port {port}"))
                 .with_details(json!({ "port": port })));
@@ -112,8 +149,7 @@ impl Backend for UsbBackend {
 
 /// Attach the socket `theirs` to the first free vhci port of the right speed.
 fn attach(theirs: &UnixStream, speed: Speed) -> Result<u32> {
-    let status_path = vhci("status");
-    let status = std::fs::read_to_string(&status_path).map_err(|e| Error::from_io("reading vhci status", &e))?;
+    let status = std::fs::read_to_string(vhci("status")).map_err(|e| Error::from_io("reading vhci status", &e))?;
     // Ports on the high-speed root hub take low/full/high speed devices; "ss" ports super speed.
     let hub = match speed {
         Speed::Full | Speed::High => "hs",
@@ -151,29 +187,33 @@ fn attach(theirs: &UnixStream, speed: Speed) -> Result<u32> {
 struct Found {
     busid: String,
     sysfs: PathBuf,
-    events: Vec<PathBuf>,
-    hidraw: Vec<PathBuf>,
+    nodes: Nodes,
 }
 
 struct UsbDevice {
     port: u32,
-    hid: Arc<HidDevice>,
+    kind: DeviceKind,
+    func: Func,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     found: Mutex<Option<Found>>,
 }
 
 impl UsbDevice {
-    /// Find the device in sysfs by its serial number and wait for its input node.
+    /// Find the device in sysfs by its serial number and wait for its driver's node.
     fn locate(&self, limit: Duration) {
-        let serial = &self.hid.identity().serial;
+        let serial = &self.func.identity().serial;
         let found = sys::wait_for(limit, || {
             let sysfs = find_by_serial(serial)?;
-            let (events, hidraw) = sys::device_nodes(&sysfs);
-            if events.is_empty() || !self.hid.host_view().configured {
+            let nodes = sys::device_nodes(&sysfs);
+            let bound = match self.kind {
+                DeviceKind::Camera => !nodes.video.is_empty(),
+                DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => !nodes.events.is_empty(),
+            };
+            if !bound || !self.func.configured() {
                 return None;
             }
             let busid = sysfs.file_name()?.to_string_lossy().into_owned();
-            Some(Found { busid, sysfs, events, hidraw })
+            Some(Found { busid, sysfs, nodes })
         });
         *self.found.lock().unwrap_or_else(|e| e.into_inner()) = found;
     }
@@ -198,13 +238,16 @@ fn find_by_serial(serial: &str) -> Option<PathBuf> {
 impl Device for UsbDevice {
     fn send(&self, event: &InputEvent, state: &State) -> Result<()> {
         self.alive()?;
+        let Func::Hid(hid) = &self.func else {
+            return Err(Error::new(ErrorCode::WrongKind, "this device takes no input events"));
+        };
         match *event {
             InputEvent::MouseMove { dx, dy } => {
                 let (xs, ys) = (hid::steps(dx, i16::MAX as i32), hid::steps(dy, i16::MAX as i32));
                 for i in 0..xs.len().max(ys.len()) {
                     let x = xs.get(i).copied().unwrap_or(0) as i16;
                     let y = ys.get(i).copied().unwrap_or(0) as i16;
-                    self.hid.push_report(hid::mouse_report(state, x, y, 0, 0));
+                    hid.push_report(hid::mouse_report(state, x, y, 0, 0));
                 }
             }
             InputEvent::MouseWheel { dx, dy } => {
@@ -213,40 +256,63 @@ impl Device for UsbDevice {
                 for i in 0..xs.len().max(ys.len()) {
                     let pan = xs.get(i).copied().unwrap_or(0) as i8;
                     let wheel = ys.get(i).copied().unwrap_or(0) as i8;
-                    self.hid.push_report(hid::mouse_report(state, 0, 0, wheel, pan));
+                    hid.push_report(hid::mouse_report(state, 0, 0, wheel, pan));
                 }
             }
-            _ => self.hid.push_report(hid::report(state)),
+            _ => hid.push_report(hid::report(state)),
         }
         Ok(())
     }
 
     fn details(&self) -> Value {
         let found = self.found.lock().unwrap_or_else(|e| e.into_inner());
-        let id = self.hid.identity();
+        let id = self.func.identity();
         let mut d = json!({
             "vhci_port": self.port,
             "vendor_id": format!("{:04x}", id.vendor_id),
             "product_id": format!("{:04x}", id.product_id),
             "serial": id.serial,
         });
+        if let Func::Uvc(u) = &self.func {
+            d["format"] = json!(u.format());
+        }
         if let Some(f) = found.as_ref() {
             d["busid"] = json!(f.busid);
             d["sysfs"] = json!(f.sysfs);
-            d["event_nodes"] = json!(f.events);
-            d["hidraw_nodes"] = json!(f.hidraw);
+            match self.kind {
+                DeviceKind::Camera => d["video_nodes"] = json!(f.nodes.video),
+                DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
+                    d["event_nodes"] = json!(f.nodes.events);
+                    d["hidraw_nodes"] = json!(f.nodes.hidraw);
+                }
+            }
         }
         d
     }
 
     fn observed(&self) -> Value {
-        let host = self.hid.host_view();
-        let mut o = json!({ "configured": host.configured, "reports_delivered": host.reports_delivered });
-        if self.hid.kind() == DeviceKind::Keyboard {
-            let leds = host.output_report.unwrap_or(0);
-            o["leds"] = json!({ "num_lock": leds & 1 != 0, "caps_lock": leds & 2 != 0, "scroll_lock": leds & 4 != 0 });
+        match &self.func {
+            Func::Hid(hid) => {
+                let host = hid.host_view();
+                let mut o = json!({ "configured": host.configured, "reports_delivered": host.reports_delivered });
+                if hid.kind() == DeviceKind::Keyboard {
+                    let leds = host.output_report.unwrap_or(0);
+                    o["leds"] = json!({ "num_lock": leds & 1 != 0, "caps_lock": leds & 2 != 0, "scroll_lock": leds & 4 != 0 });
+                }
+                o
+            }
+            Func::Uvc(u) => {
+                let v = u.view();
+                json!({ "configured": v.configured, "streaming": v.streaming, "frames_sent": v.frames_sent })
+            }
         }
-        o
+    }
+
+    fn video(&self) -> Option<&dyn VideoSink> {
+        match &self.func {
+            Func::Uvc(u) => Some(u.as_ref()),
+            Func::Hid(_) => None,
+        }
     }
 
     fn unplug(&self) -> Result<()> {

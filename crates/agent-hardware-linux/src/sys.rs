@@ -41,22 +41,42 @@ pub fn wait_for<T>(limit: Duration, mut probe: impl FnMut() -> Option<T>) -> Opt
     }
 }
 
-/// `/dev` nodes of the input and hidraw interfaces under a sysfs device directory.
-pub fn device_nodes(sysfs: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let mut events = Vec::new();
-    let mut hidraw = Vec::new();
-    walk(sysfs, 0, &mut |name, _| {
-        if name.starts_with("event") && name[5..].chars().all(|c| c.is_ascii_digit()) && name.len() > 5 {
-            events.push(PathBuf::from("/dev/input").join(name));
-        } else if name.starts_with("hidraw") && name.len() > 6 && name[6..].chars().all(|c| c.is_ascii_digit()) {
-            hidraw.push(PathBuf::from("/dev").join(name));
+/// The `/dev` nodes drivers created for one device.
+#[derive(Debug, Default)]
+pub struct Nodes {
+    pub events: Vec<PathBuf>,
+    pub hidraw: Vec<PathBuf>,
+    /// V4L2 nodes, the capture node first (uvcvideo adds a metadata node after it).
+    pub video: Vec<PathBuf>,
+}
+
+/// `name` is `prefix` followed by a number.
+fn numbered(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Find the input, hidraw and V4L2 nodes under a sysfs device directory.
+pub fn device_nodes(sysfs: &Path) -> Nodes {
+    let mut nodes = Nodes::default();
+    let mut video: Vec<(u32, PathBuf)> = Vec::new();
+    walk(sysfs, 0, &mut |name, path| {
+        if numbered(name, "event") {
+            nodes.events.push(PathBuf::from("/dev/input").join(name));
+        } else if numbered(name, "hidraw") {
+            nodes.hidraw.push(PathBuf::from("/dev").join(name));
+        } else if numbered(name, "video") {
+            let index = std::fs::read_to_string(path.join("index")).ok().and_then(|s| s.trim().parse().ok());
+            video.push((index.unwrap_or(u32::MAX), PathBuf::from("/dev").join(name)));
         }
     });
-    events.sort();
-    events.dedup();
-    hidraw.sort();
-    hidraw.dedup();
-    (events, hidraw)
+    for list in [&mut nodes.events, &mut nodes.hidraw] {
+        list.sort();
+        list.dedup();
+    }
+    video.sort();
+    video.dedup();
+    nodes.video = video.into_iter().map(|(_, p)| p).collect();
+    nodes
 }
 
 fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {

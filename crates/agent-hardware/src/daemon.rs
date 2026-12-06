@@ -1,9 +1,9 @@
 //! The session daemon: owns the devices, applies every event to their state, and answers one
 //! [`Request`] per connection on a Unix socket only this user can open.
 
-use crate::paths;
+use crate::{feed, paths};
 use agent_hardware_core::{
-    parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton,
+    parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, Pattern, VideoFormat, VideoSink,
     PlugSpec, Request, Result, State, Stick, Trigger, Via, VERSION,
 };
 use serde_json::{json, Value};
@@ -51,6 +51,22 @@ struct Slot {
     state: Mutex<State>,
     /// Serializes multi-event actions (a tap, a typed string) on one device.
     sequence: tokio::sync::Mutex<()>,
+    /// A camera's running video decoder.
+    feeding: Mutex<Option<feed::Feeding>>,
+}
+
+impl feed::AsVideo for Slot {
+    fn as_video(&self) -> Option<&dyn VideoSink> {
+        self.device.video()
+    }
+}
+
+impl Slot {
+    /// Stop any feed, then remove the device from the OS.
+    fn unplug(&self) -> Result<()> {
+        self.feeding.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.device.unplug()
+    }
 }
 
 struct Hub {
@@ -156,8 +172,10 @@ impl Hub {
     async fn handle(self: &Arc<Self>, request: Request) -> Result<Value> {
         match request {
             Request::Status => Ok(self.status()),
-            Request::Plug { kind, via, id, name, vendor_id, product_id } => {
-                self.plug(&kind, &via, id, name, vendor_id, product_id).await
+            plug @ Request::Plug { .. } => self.plug(plug).await,
+            Request::Feed { device, source } => {
+                let slot = self.slot(&device)?;
+                self.feed(slot, source).await
             }
             Request::Unplug { device, all } => {
                 let ids = if all {
@@ -166,7 +184,7 @@ impl Hub {
                     let id = device.ok_or_else(|| Error::invalid("name a device to unplug, or pass --all"))?;
                     let slot = self.slot(&id)?;
                     self.lock().remove(&id);
-                    slot.device.unplug()?;
+                    slot.unplug()?;
                     vec![id]
                 };
                 Ok(json!({ "unplugged": ids }))
@@ -308,17 +326,13 @@ impl Hub {
         })
     }
 
-    async fn plug(
-        &self,
-        kind: &str,
-        via: &str,
-        id: Option<String>,
-        name: Option<String>,
-        vendor_id: Option<u16>,
-        product_id: Option<u16>,
-    ) -> Result<Value> {
-        let kind = DeviceKind::parse(kind)?;
-        let via = Via::parse_choice(via)?;
+    async fn plug(&self, request: Request) -> Result<Value> {
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps } = request else {
+            return Err(Error::internal("plug called with another request"));
+        };
+        let kind = DeviceKind::parse(&kind)?;
+        let via = Via::parse_choice(&via)?;
+        let video = VideoFormat::parse(size.as_deref(), fps)?;
         let backend = self.choose_backend(kind, via)?;
 
         let id = match id {
@@ -340,6 +354,7 @@ impl Hub {
             DeviceKind::Keyboard => "agent-hardware Keyboard",
             DeviceKind::Mouse => "agent-hardware Mouse",
             DeviceKind::Gamepad => "agent-hardware Gamepad",
+            DeviceKind::Camera => "agent-hardware Camera",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
@@ -351,7 +366,9 @@ impl Hub {
                 DeviceKind::Keyboard => 0x0001,
                 DeviceKind::Mouse => 0x0002,
                 DeviceKind::Gamepad => 0x0003,
+                DeviceKind::Camera => 0x0004,
             }),
+            video,
         };
 
         // Backends block while the OS enumerates the device.
@@ -370,6 +387,7 @@ impl Hub {
             device: plugged,
             state: Mutex::new(State::new(kind)),
             sequence: tokio::sync::Mutex::new(()),
+            feeding: Mutex::new(None),
         });
         let mut devices = self.lock();
         if devices.contains_key(&id) {
@@ -379,6 +397,51 @@ impl Hub {
         }
         devices.insert(id, slot.clone());
         drop(devices);
+        Ok(describe(&slot))
+    }
+
+    /// Point a camera at a pattern, an image or a looping video.
+    async fn feed(&self, slot: Arc<Slot>, source: String) -> Result<Value> {
+        let Some(sink) = slot.device.video() else {
+            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a camera", slot.id, slot.kind.name())));
+        };
+        let format = sink.format();
+        let _seq = slot.sequence.lock().await;
+        let shown = match Pattern::parse(&source) {
+            Some(pattern) => {
+                let pattern = pattern?;
+                slot.feeding.lock().unwrap_or_else(|e| e.into_inner()).take();
+                sink.show_pattern(pattern);
+                pattern.name()
+            }
+            None => {
+                let path = std::path::PathBuf::from(&source);
+                if !path.is_absolute() {
+                    return Err(Error::invalid(format!("'{source}' is not a pattern (bars, color:<color>) or an absolute path")));
+                }
+                if !path.is_file() {
+                    return Err(Error::invalid(format!("no file at {}", path.display())));
+                }
+                if feed::is_image(&path) {
+                    let decode = path.clone();
+                    let frame = tokio::task::spawn_blocking(move || feed::image(&decode, format))
+                        .await
+                        .map_err(|e| Error::internal(format!("decode task failed: {e}")))??;
+                    slot.feeding.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    sink.show_frame(Arc::new(frame));
+                } else {
+                    let frames = feed::frames_to(slot.clone());
+                    let decode = path.clone();
+                    let feeding = tokio::task::spawn_blocking(move || feed::video(&decode, frames, format))
+                        .await
+                        .map_err(|e| Error::internal(format!("decode task failed: {e}")))??;
+                    // Replacing the old decoder stops it.
+                    *slot.feeding.lock().unwrap_or_else(|e| e.into_inner()) = Some(feeding);
+                }
+                path.display().to_string()
+            }
+        };
+        *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Camera { source: shown };
         Ok(describe(&slot))
     }
 
@@ -408,7 +471,7 @@ impl Hub {
     fn unplug_all(&self) -> Vec<String> {
         let slots: Vec<_> = std::mem::take(&mut *self.lock()).into_values().collect();
         for slot in &slots {
-            if let Err(e) = slot.device.unplug() {
+            if let Err(e) = slot.unplug() {
                 eprintln!("unplugging {}: {e}", slot.id);
             }
         }
@@ -480,5 +543,6 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Keyboard => Ok(parse_combo(input)?.into_iter().map(Pressable::Key).collect()),
         DeviceKind::Mouse => input.split('+').map(|p| MouseButton::parse(p).map(Pressable::Mouse)).collect(),
         DeviceKind::Gamepad => input.split('+').map(|p| GamepadButton::parse(p).map(Pressable::Pad)).collect(),
+        DeviceKind::Camera => Err(Error::new(ErrorCode::WrongKind, "a camera has nothing to press; use feed")),
     }
 }

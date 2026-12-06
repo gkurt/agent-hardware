@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice and gamepads into the computer and drive them, to test or operate software that reads real input devices. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads and webcams into the computer and drive them, to test or operate software that reads real input devices. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -12,8 +12,9 @@ them or stop the session.
 ## The loop
 
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
-2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`).
-3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`.
+2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`).
+3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
+   for a camera, `feed`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -39,6 +40,12 @@ agent-hardware stick pad1 left 0 1           # -1..1, +y up; stays until moved
 agent-hardware trigger pad1 rt 0.5           # 0..1
 agent-hardware release pad1                  # all buttons up, sticks centered
 
+agent-hardware plug camera                   # --size 1280x720 --fps 30 (default 640x480 at 30)
+agent-hardware feed cam1 bars                # moving color bars (the default)
+agent-hardware feed cam1 color:#00ff80       # or a name: red, green, blue, white, black, gray
+agent-hardware feed cam1 ./face.jpg          # image, letterboxed to the camera size
+agent-hardware feed cam1 ./clip.mp4          # video, looped in real time (needs ffmpeg)
+
 agent-hardware list
 agent-hardware get kbd1
 agent-hardware unplug --all
@@ -48,7 +55,8 @@ agent-hardware unplug --all
 
 - `usb` (default when available): an emulated USB device on a virtual host controller. The
   OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
-- `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual.
+- `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
+  devices only: cameras always come `--via usb`.
 
 Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
@@ -74,5 +82,8 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   each with its own daemon. Stopping a session unplugs its devices.
 - Text typed through a keyboard is subject to the target OS's keyboard layout; `type`
   assumes US. Characters outside it are rejected before anything is typed.
+- A camera streams continuously at its own frame rate whenever an app has it open;
+  `get cam1` shows `observed.streaming` and `frames_sent`. Feeding files needs `ffmpeg`;
+  patterns don't.
 - Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
   like a real one.

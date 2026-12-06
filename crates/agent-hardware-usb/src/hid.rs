@@ -48,28 +48,31 @@ pub const KEYBOARD_REPORT_LEN: usize = 8;
 pub const MOUSE_REPORT_LEN: usize = 7;
 pub const GAMEPAD_REPORT_LEN: usize = 15;
 
-pub fn report_descriptor(kind: DeviceKind) -> &'static [u8] {
+/// The report descriptor for a HID kind; `None` for kinds that are not HID (cameras).
+pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
     match kind {
-        DeviceKind::Keyboard => KEYBOARD_REPORT_DESCRIPTOR,
-        DeviceKind::Mouse => MOUSE_REPORT_DESCRIPTOR,
-        DeviceKind::Gamepad => GAMEPAD_REPORT_DESCRIPTOR,
+        DeviceKind::Keyboard => Some(KEYBOARD_REPORT_DESCRIPTOR),
+        DeviceKind::Mouse => Some(MOUSE_REPORT_DESCRIPTOR),
+        DeviceKind::Gamepad => Some(GAMEPAD_REPORT_DESCRIPTOR),
+        DeviceKind::Camera => None,
     }
 }
 
-pub fn interface(kind: DeviceKind) -> HidInterface {
-    let (subclass, protocol, max_packet) = match kind {
-        DeviceKind::Keyboard => (1, 1, 8), // boot interface, keyboard
-        DeviceKind::Mouse => (0, 0, 8),    // report protocol only: the boot mouse format is 8-bit
-        DeviceKind::Gamepad => (0, 0, 16),
+pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
+    let (subclass, protocol, max_packet, interval) = match kind {
+        DeviceKind::Keyboard => (1, 1, 8, 1), // boot interface, keyboard
+        DeviceKind::Mouse => (0, 0, 8, 1),    // report protocol only: the boot mouse format is 8-bit
+        DeviceKind::Gamepad => (0, 0, 16, 4),
+        DeviceKind::Camera => return None,
     };
-    HidInterface {
+    Some(HidInterface {
         subclass,
         protocol,
-        report_descriptor_len: report_descriptor(kind).len() as u16,
+        report_descriptor_len: report_descriptor(kind)?.len() as u16,
         endpoint: 1,
         max_packet,
-        interval: if kind == DeviceKind::Gamepad { 4 } else { 1 },
-    }
+        interval,
+    })
 }
 
 /// HID Keyboard/Keypad page usage for `key`.
@@ -135,6 +138,7 @@ pub fn report(state: &State) -> Vec<u8> {
             }
             r
         }
+        State::Camera { .. } => Vec::new(),
     }
 }
 

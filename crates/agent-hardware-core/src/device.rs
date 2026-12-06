@@ -1,4 +1,4 @@
-use crate::{Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, Result, Stick, Trigger};
+use crate::{Error, ErrorCode, Frame, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -11,16 +11,20 @@ pub enum DeviceKind {
     Keyboard,
     Mouse,
     Gamepad,
+    Camera,
 }
 
 impl DeviceKind {
-    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad];
+    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera];
+    /// Kinds driven by input events.
+    pub const INPUT: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad];
 
     pub fn name(self) -> &'static str {
         match self {
             DeviceKind::Keyboard => "keyboard",
             DeviceKind::Mouse => "mouse",
             DeviceKind::Gamepad => "gamepad",
+            DeviceKind::Camera => "camera",
         }
     }
 
@@ -30,6 +34,7 @@ impl DeviceKind {
             DeviceKind::Keyboard => "kbd",
             DeviceKind::Mouse => "mouse",
             DeviceKind::Gamepad => "pad",
+            DeviceKind::Camera => "cam",
         }
     }
 
@@ -38,6 +43,7 @@ impl DeviceKind {
             "keyboard" | "kbd" => Ok(DeviceKind::Keyboard),
             "mouse" => Ok(DeviceKind::Mouse),
             "gamepad" | "pad" | "joystick" | "controller" => Ok(DeviceKind::Gamepad),
+            "camera" | "cam" | "webcam" => Ok(DeviceKind::Camera),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -86,6 +92,19 @@ pub struct PlugSpec {
     pub product_id: u16,
     /// Unique per device; also how a backend finds its device again in sysfs.
     pub serial: String,
+    /// What a camera streams. Ignored by other kinds.
+    pub video: VideoFormat,
+}
+
+/// A device that streams video to the OS: a camera. The daemon decides what to show; the
+/// backend shows the newest frame at the camera's own frame rate, and repeats it until told
+/// otherwise, as a camera pointed at a still scene does.
+pub trait VideoSink: Send + Sync {
+    fn format(&self) -> VideoFormat;
+    /// Generate frames from a built-in pattern.
+    fn show_pattern(&self, pattern: Pattern);
+    /// Show this frame (exactly `format().frame_len()` bytes of YUYV) until the next one.
+    fn show_frame(&self, frame: Frame);
 }
 
 /// A plugged device, as a backend owns it. Methods are called with the daemon's per-device
@@ -100,6 +119,11 @@ pub trait Device: Send + Sync {
     /// What the OS has told the device since it was plugged (keyboard LEDs, rumble, ...).
     fn observed(&self) -> Value {
         Value::Null
+    }
+
+    /// The device's video input, if it is a camera.
+    fn video(&self) -> Option<&dyn VideoSink> {
+        None
     }
 
     /// Remove the device from the OS. Called once.
@@ -133,6 +157,8 @@ pub enum State {
     Keyboard { held: BTreeSet<Key> },
     Mouse { held: BTreeSet<MouseButton> },
     Gamepad { held: BTreeSet<GamepadButton>, left_stick: [f32; 2], right_stick: [f32; 2], left_trigger: f32, right_trigger: f32 },
+    /// `source` is what the camera shows: a pattern name or the fed file.
+    Camera { source: String },
 }
 
 /// A USB HID boot keyboard reports at most six non-modifier keys at once.
@@ -150,6 +176,7 @@ impl State {
                 left_trigger: 0.0,
                 right_trigger: 0.0,
             },
+            DeviceKind::Camera => State::Camera { source: Pattern::Bars.name() },
         }
     }
 
@@ -158,6 +185,7 @@ impl State {
             State::Keyboard { .. } => DeviceKind::Keyboard,
             State::Mouse { .. } => DeviceKind::Mouse,
             State::Gamepad { .. } => DeviceKind::Gamepad,
+            State::Camera { .. } => DeviceKind::Camera,
         }
     }
 
@@ -230,6 +258,7 @@ impl State {
                 }
                 events
             }
+            State::Camera { .. } => Vec::new(),
         }
     }
 }

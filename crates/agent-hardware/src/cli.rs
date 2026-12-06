@@ -47,6 +47,12 @@ pub enum Command {
         /// USB product id, hex.
         #[arg(long, value_parser = parse_hex16)]
         product_id: Option<u16>,
+        /// Camera frame size (default 640x480).
+        #[arg(long)]
+        size: Option<String>,
+        /// Camera frame rate (default 30).
+        #[arg(long)]
+        fps: Option<u16>,
     },
 
     /// Unplug a device, or every device in the session.
@@ -122,6 +128,13 @@ pub enum Command {
     /// Set a gamepad trigger from 0 (released) to 1 (fully pressed).
     Trigger { device: String, trigger: String, value: f32 },
 
+    /// Choose what a camera shows: bars (default), color:<#rrggbb|name>, an image, or a video (looped).
+    Feed {
+        device: String,
+        /// A pattern or a file path. Files are decoded with ffmpeg.
+        source: String,
+    },
+
     /// Unplug everything and stop the session's daemon.
     Stop,
 
@@ -159,14 +172,17 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
                 name: name.clone(),
                 vendor_id: *vendor_id,
                 product_id: *product_id,
+                size: size.clone(),
+                fps: *fps,
             },
+            Command::Feed { device, source } => Request::Feed { device: device.clone(), source: absolute_source(source) },
             Command::Unplug { device, all } => Request::Unplug { device: device.clone(), all: *all },
             Command::List => Request::List,
             Command::Get { device } => Request::Get { device: device.clone() },
@@ -205,4 +221,13 @@ impl Command {
             other => other.request(None).map(|r| r.command()).unwrap_or("unknown"),
         }
     }
+}
+
+/// A pattern passes through; a path is made absolute, since the daemon's working directory is
+/// not the caller's.
+fn absolute_source(source: &str) -> String {
+    if agent_hardware_core::Pattern::parse(source).is_some() {
+        return source.to_string();
+    }
+    std::path::absolute(source).map(|p| p.display().to_string()).unwrap_or_else(|_| source.to_string())
 }

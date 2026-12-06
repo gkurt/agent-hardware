@@ -1,23 +1,27 @@
 //! Standard USB devices, emulated in userspace and served over USB/IP.
 //!
-//! A USB/IP *client* — Linux's `vhci-hcd`, usbip-win2 on Windows, a VM's USB redirection —
+//! A USB/IP *client* (Linux's `vhci-hcd`, usbip-win2 on Windows, a VM's USB redirection)
 //! presents the device to its OS as if it were plugged into a real port, and the OS binds its
 //! own in-box class driver. That is the point: one implementation here, every OS's real
 //! driver stack above it.
 //!
 //! - [`descriptors`]: device, configuration and string descriptors.
-//! - [`hid`]: the HID class functions (keyboard, mouse, gamepad) and their reports.
-//! - [`usbip`]: the USB/IP wire format from the moment a device is attached
-//!   (`CMD_SUBMIT`/`RET_SUBMIT`, `CMD_UNLINK`/`RET_UNLINK`).
-//! - [`serve`]: drives one attached device over any byte stream.
+//! - [`hid`] and [`HidDevice`]: the HID class (keyboard, mouse, gamepad).
+//! - [`uvc`] and [`UvcDevice`]: the video class (camera).
+//! - [`usbip`]: the USB/IP wire format from the moment a device is attached.
+//! - [`serve`]: drives any [`Function`] over a byte stream.
 
 pub mod descriptors;
 pub mod hid;
 pub mod usbip;
+pub mod uvc;
 
+mod hid_device;
 mod server;
 
-pub use server::{serve, ControlReply, HidDevice, Setup};
+pub use hid_device::{HidDevice, HostView};
+pub use server::{serve, standard, ControlReply, Function, Setup};
+pub use uvc::{CameraView, UvcDevice};
 
 /// The USB speed a device reports to the host controller, as `enum usb_device_speed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

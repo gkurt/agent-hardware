@@ -24,12 +24,13 @@ pub struct Identity {
     pub serial: String,
 }
 
-/// An 18-byte device descriptor for a USB 2.0 full-speed device whose class is declared per
-/// interface. `bcdUSB` 0x0200 keeps hosts from asking for a BOS descriptor.
-pub fn device(id: &Identity, max_packet_size0: u8) -> Vec<u8> {
+/// An 18-byte USB 2.0 device descriptor. Class 0 declares the class per interface; a
+/// composite device with an interface association uses 0xEF/0x02/0x01. `bcdUSB` 0x0200 keeps
+/// hosts from asking for a BOS descriptor.
+pub fn device(id: &Identity, max_packet_size0: u8, class: u8, subclass: u8, protocol: u8) -> Vec<u8> {
     let mut d = vec![18, DT_DEVICE];
     d.extend_from_slice(&0x0200u16.to_le_bytes());
-    d.extend_from_slice(&[0x00, 0x00, 0x00, max_packet_size0]);
+    d.extend_from_slice(&[class, subclass, protocol, max_packet_size0]);
     d.extend_from_slice(&id.vendor_id.to_le_bytes());
     d.extend_from_slice(&id.product_id.to_le_bytes());
     d.extend_from_slice(&id.bcd_device.to_le_bytes());
@@ -107,7 +108,7 @@ mod tests {
 
     #[test]
     fn device_descriptor_layout() {
-        let d = device(&identity(), 64);
+        let d = device(&identity(), 64, 0, 0, 0);
         assert_eq!(d.len(), 18);
         assert_eq!(&d[8..12], &[0x09, 0x12, 0x01, 0x00]);
         assert_eq!(d[7], 64);

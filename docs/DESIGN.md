@@ -94,7 +94,7 @@ devices in a VM as on the host; `--vm <name>` selects the target.
 | keyboard | usb, uinput | usb (usbip-win2) | DriverKit (entitled) | **done (Linux)** |
 | mouse | usb, uinput | usb | DriverKit | **done (Linux)** |
 | gamepad | usb (HID), uinput | usb HID; XInput needs xusb-class emulation | DriverKit | **done (Linux)** |
-| camera | usb (UVC), v4l2loopback | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | next |
+| camera | usb (UVC) | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | **done (Linux)** |
 | microphone / speaker capture | usb (UAC), PipeWire virtual nodes | virtual audio driver / usb | Audio Server Plugin | next |
 | storage | usb (MSC) | usb | — | next |
 | serial | usb (CDC-ACM), pty | com0com, usb | pty | next |
@@ -103,8 +103,13 @@ devices in a VM as on the host; `--vm <name>` selects the target.
 | display | VKMS, headless outputs | IddCx (signed driver) | CGVirtualDisplay | later |
 | sensors, battery, GPS | iio-dummy, test_power, gpsd fake | — | — | later |
 
-Camera, mic and speaker add *streams* to the model: `feed <id> <file|->` to push frames or
-samples into a device, `record <id>` to capture what an app plays. Storage adds
+Cameras add *streams* to the model: `feed <id> <source>` points a camera at a pattern, an
+image or a looping video. The camera streams at its own frame rate, repeating the newest
+frame, as a real camera pointed at a still scene does. The UVC camera is uncompressed YUY2 at
+one size and rate chosen at plug time, over a bulk endpoint (UVC allows bulk or isochronous;
+bulk carries no per-packet descriptors over USB/IP). Files are decoded by `ffmpeg` into
+frames, so no codec lives in the binary. Microphones and speakers will follow the same
+shape: `feed` for a mic, `record <id>` to capture what an app plays. Storage adds
 `plug storage --from <dir>` and `eject`; serial adds `send`/`read`/`expect`.
 
 ## Platform plan
@@ -124,7 +129,7 @@ samples into a device, `record <id>` to capture what an app plays. Storage adds
 crates/
   agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
                          envelope, error codes, daemon protocol. No OS code, no async.
-  agent-hardware-usb     USB descriptors, HID class functions, USB/IP codec and server.
+  agent-hardware-usb     USB descriptors, HID and UVC class functions, USB/IP codec and server.
                          OS-independent, unit-tested on every OS.
   agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command).
@@ -140,6 +145,7 @@ status | plug <kind> [--via] | unplug <id>|--all | list | get <id>
 press <id> <combo> | hold <id> <combo> | release <id> [<combo>] | type <id> <text>|--stdin
 move <id> <dx> <dy> | click <id> [button] | scroll <id> <dy> [--dx]
 stick <id> <left|right> <x> <y> | trigger <id> <left|right> <0..1>
+feed <id> <bars|color:<c>|file>
 stop | setup [--print] | skills get
 ```
 
@@ -147,11 +153,11 @@ Device ids are plain words (`kbd1`), not `@`-prefixed: they are long-lived and c
 the daemon, and PowerShell treats a bare `@` as splatting.
 
 Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `wait`,
-`feed`/`record` for streams, `vm`.
+`record` for audio, `vm`.
 
 ## Open questions
 
-- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0003. A
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0004. A
   release needs product ids allocated by pid.codes.
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.

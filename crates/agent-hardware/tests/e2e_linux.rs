@@ -41,6 +41,12 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.run(&["stop"]);
+        // Keep the daemon log of a failed test; drop the rest.
+        if !std::thread::panicking() {
+            if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+                let _ = std::fs::remove_file(std::path::Path::new(&dir).join("agent-hardware").join(format!("{}.log", self.0)));
+            }
+        }
     }
 }
 
@@ -204,6 +210,79 @@ fn uinput_mouse() {
 #[ignore = "needs `sudo agent-hardware setup`"]
 fn uinput_gamepad() {
     gamepad("uinput");
+}
+
+/// Capture frames from a V4L2 node with ffmpeg, as an application would open the camera.
+fn capture(node: &str, args: &[&str]) -> std::process::Output {
+    let out = Command::new("ffmpeg")
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-f", "v4l2", "-i", node])
+        .args(args)
+        .output()
+        .expect("camera tests need ffmpeg");
+    assert!(out.status.success(), "ffmpeg: {}", String::from_utf8_lossy(&out.stderr));
+    out
+}
+
+/// The RGB of the center pixel of the camera's next frame.
+fn center_pixel(node: &str, w: u16, h: u16) -> [u8; 3] {
+    let crop = format!("crop=1:1:{}:{}", w / 2, h / 2);
+    let out = capture(node, &["-frames:v", "2", "-vf", &crop, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]);
+    let px = &out.stdout[out.stdout.len() - 3..];
+    [px[0], px[1], px[2]]
+}
+
+fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 8)
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup` and ffmpeg"]
+fn usb_camera() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "camera", "--size", "320x240", "--fps", "15"]);
+    let node = data["os"]["video_nodes"][0].as_str().unwrap_or_else(|| panic!("no video node: {data:#}")).to_string();
+    assert_eq!(data["state"]["source"], "bars");
+    assert_eq!(data["observed"]["streaming"], false);
+
+    // A pattern, read back through uvcvideo.
+    s.ok(&["feed", "cam1", "color:#ff0000"]);
+    let px = center_pixel(&node, 320, 240);
+    assert!(near(px, [255, 0, 0]), "expected red, got {px:?}");
+
+    // An image file, decoded by ffmpeg and letterboxed to the camera's size.
+    let dir = std::env::temp_dir().join(format!("ah-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let image = dir.join("blue.png");
+    let made = Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=0x0000ff:s=64x48", "-frames:v", "1"])
+        .arg(&image)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    s.ok(&["feed", "cam1", image.to_str().unwrap()]);
+    let px = center_pixel(&node, 320, 240);
+    assert!(near(px, [0, 0, 255]), "expected blue, got {px:?}");
+
+    // The camera keeps its own frame rate: 15 fps for 2 seconds.
+    let out = capture(&node, &["-t", "2", "-f", "framemd5", "-"]);
+    let frames = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#')).count();
+    assert!((27..=33).contains(&frames), "expected ~30 frames in 2 s at 15 fps, got {frames}");
+    assert!(s.ok(&["get", "cam1"])["observed"]["frames_sent"].as_u64().unwrap() >= 30);
+
+    let err = s.run(&["feed", "cam1", "/no/such/file.png"]);
+    assert_eq!(err["error"]["code"], "INVALID_ARGS");
+    let err = s.run(&["press", "cam1", "a"]);
+    assert_eq!(err["error"]["code"], "WRONG_KIND");
+    let err = s.run(&["plug", "camera", "--via", "uinput"]);
+    assert_eq!(err["error"]["code"], "UNSUPPORTED");
+
+    s.ok(&["unplug", "cam1"]);
+    let gone = Instant::now();
+    while std::path::Path::new(&node).exists() {
+        assert!(gone.elapsed() < Duration::from_secs(3), "{node} outlived its camera");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

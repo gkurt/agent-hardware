@@ -18,6 +18,9 @@ pub enum Request {
         name: Option<String>,
         vendor_id: Option<u16>,
         product_id: Option<u16>,
+        /// Camera frame size, `WIDTHxHEIGHT`.
+        size: Option<String>,
+        fps: Option<u16>,
     },
     Unplug {
         device: Option<String>,
@@ -69,6 +72,11 @@ pub enum Request {
         trigger: String,
         value: f32,
     },
+    /// What a camera shows: `bars`, `color:<color>`, or an absolute path to an image or video.
+    Feed {
+        device: String,
+        source: String,
+    },
     /// Unplug everything and exit the daemon.
     Stop,
 }
@@ -90,6 +98,7 @@ impl Request {
             Request::Scroll { .. } => "scroll",
             Request::Stick { .. } => "stick",
             Request::Trigger { .. } => "trigger",
+            Request::Feed { .. } => "feed",
             Request::Stop => "stop",
         }
     }

@@ -28,7 +28,7 @@ impl Backend for UinputBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        DeviceKind::ALL
+        DeviceKind::INPUT
     }
 
     fn status(&self) -> BackendStatus {
@@ -94,6 +94,9 @@ impl Backend for UinputBackend {
                     b = b.with_absolute_axis(&UinputAbsSetup::new(axis, info)).map_err(io)?;
                 }
                 b.build().map_err(io)?
+            }
+            DeviceKind::Camera => {
+                return Err(Error::new(ErrorCode::Unsupported, "uinput creates input devices only; plug cameras --via usb"));
             }
         };
         let events = sys::wait_for(Duration::from_secs(2), || {
