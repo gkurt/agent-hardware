@@ -27,9 +27,9 @@ pub enum Command {
     /// Platform, available backends (and how to enable the rest), and the session's devices.
     Status,
 
-    /// Plug in a new virtual device: keyboard, mouse or gamepad.
+    /// Plug in a new virtual device: keyboard, mouse, gamepad, camera or microphone.
     Plug {
-        /// keyboard | mouse | gamepad
+        /// keyboard | mouse | gamepad | camera | microphone
         kind: String,
         /// auto | usb | uinput. `usb` is an emulated USB device the OS's own driver binds to;
         /// `uinput` is a lighter, visibly virtual input device. `auto` prefers usb.
@@ -128,11 +128,17 @@ pub enum Command {
     /// Set a gamepad trigger from 0 (released) to 1 (fully pressed).
     Trigger { device: String, trigger: String, value: f32 },
 
-    /// Choose what a camera shows: bars (default), color:<#rrggbb|name>, an image, or a video (looped).
+    /// Choose what a camera shows or a microphone hears.
+    ///
+    /// Camera: bars (default), color:<#rrggbb|name>, an image, or a video (looped).
+    /// Microphone: silence (default), tone[:hz], noise, or an audio file (played once).
     Feed {
         device: String,
-        /// A pattern or a file path. Files are decoded with ffmpeg.
+        /// A built-in source or a file path. Files are decoded with ffmpeg.
         source: String,
+        /// Play an audio file over and over instead of once.
+        #[arg(long = "loop")]
+        looped: bool,
     },
 
     /// Unplug everything and stop the session's daemon.
@@ -182,7 +188,9 @@ impl Command {
                 size: size.clone(),
                 fps: *fps,
             },
-            Command::Feed { device, source } => Request::Feed { device: device.clone(), source: absolute_source(source) },
+            Command::Feed { device, source, looped } => {
+                Request::Feed { device: device.clone(), source: absolute_source(source), looped: *looped }
+            }
             Command::Unplug { device, all } => Request::Unplug { device: device.clone(), all: *all },
             Command::List => Request::List,
             Command::Get { device } => Request::Get { device: device.clone() },
@@ -223,10 +231,10 @@ impl Command {
     }
 }
 
-/// A pattern passes through; a path is made absolute, since the daemon's working directory is
+/// A built-in pattern or sound passes through; a path is made absolute, since the daemon's working directory is
 /// not the caller's.
 fn absolute_source(source: &str) -> String {
-    if agent_hardware_core::Pattern::parse(source).is_some() {
+    if agent_hardware_core::Pattern::parse(source).is_some() || agent_hardware_core::Sound::parse(source).is_some() {
         return source.to_string();
     }
     std::path::absolute(source).map(|p| p.display().to_string()).unwrap_or_else(|_| source.to_string())

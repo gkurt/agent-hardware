@@ -48,6 +48,10 @@ pub struct Nodes {
     pub hidraw: Vec<PathBuf>,
     /// V4L2 nodes, the capture node first (uvcvideo adds a metadata node after it).
     pub video: Vec<PathBuf>,
+    /// ALSA sound cards: number and id (`hw:CARD=<id>`).
+    pub cards: Vec<(u32, String)>,
+    /// ALSA PCM nodes, `/dev/snd/pcmC<card>D<device><c or p>`.
+    pub pcm: Vec<PathBuf>,
 }
 
 /// `name` is `prefix` followed by a number.
@@ -55,7 +59,7 @@ fn numbered(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Find the input, hidraw and V4L2 nodes under a sysfs device directory.
+/// Find the input, hidraw, V4L2 and ALSA nodes under a sysfs device directory.
 pub fn device_nodes(sysfs: &Path) -> Nodes {
     let mut nodes = Nodes::default();
     let mut video: Vec<(u32, PathBuf)> = Vec::new();
@@ -64,12 +68,19 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.events.push(PathBuf::from("/dev/input").join(name));
         } else if numbered(name, "hidraw") {
             nodes.hidraw.push(PathBuf::from("/dev").join(name));
+        } else if numbered(name, "card") {
+            let id = std::fs::read_to_string(path.join("id")).map(|s| s.trim().to_string()).unwrap_or_default();
+            nodes.cards.push((name[4..].parse().unwrap_or(0), id));
+        } else if name.starts_with("pcmC") && (name.ends_with('c') || name.ends_with('p')) {
+            nodes.pcm.push(PathBuf::from("/dev/snd").join(name));
         } else if numbered(name, "video") {
             let index = std::fs::read_to_string(path.join("index")).ok().and_then(|s| s.trim().parse().ok());
             video.push((index.unwrap_or(u32::MAX), PathBuf::from("/dev").join(name)));
         }
     });
-    for list in [&mut nodes.events, &mut nodes.hidraw] {
+    nodes.cards.sort();
+    nodes.cards.dedup();
+    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm] {
         list.sort();
         list.dedup();
     }

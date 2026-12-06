@@ -13,6 +13,8 @@ pub const RET_SUBMIT: u32 = 0x0003;
 pub const RET_UNLINK: u32 = 0x0004;
 
 pub const HEADER_LEN: usize = 48;
+/// An isochronous packet descriptor: offset, length, actual_length, status.
+pub const ISO_DESCRIPTOR_LEN: usize = 16;
 
 /// `-EPIPE`: the endpoint stalled (an unsupported request).
 pub const STATUS_STALL: i32 = -32;
@@ -38,6 +40,21 @@ pub struct Submit {
     pub setup: [u8; 8],
     /// Host-to-device payload (empty for IN transfers).
     pub data: Vec<u8>,
+    /// The packets of an isochronous transfer; empty for any other kind.
+    pub iso: Vec<IsoPacket>,
+}
+
+impl Submit {
+    pub fn is_iso(&self) -> bool {
+        !self.iso.is_empty()
+    }
+}
+
+/// One packet of an isochronous transfer: where it sits in the transfer buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IsoPacket {
+    pub offset: u32,
+    pub length: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,14 +94,23 @@ pub async fn read_command<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Op
                 data = vec![0u8; transfer_buffer_length as usize];
                 r.read_exact(&mut data).await?;
             }
-            // Isochronous packet descriptors follow the payload. No device here uses
-            // isochronous endpoints yet; consume them so the stream stays in step.
+            // Isochronous packet descriptors follow the payload, in both directions (vhci sends
+            // them for IN transfers too). Non-isochronous transfers carry 0, or -1 from some
+            // clients.
+            let mut iso = Vec::new();
             if number_of_packets > 0 && number_of_packets != -1 {
                 if number_of_packets > MAX_ISO_PACKETS {
                     return Err(bad(format!("{number_of_packets} iso packets")));
                 }
-                let mut skip = vec![0u8; number_of_packets as usize * 16];
-                r.read_exact(&mut skip).await?;
+                let mut raw = vec![0u8; number_of_packets as usize * ISO_DESCRIPTOR_LEN];
+                r.read_exact(&mut raw).await?;
+                iso = raw
+                    .chunks_exact(ISO_DESCRIPTOR_LEN)
+                    .map(|d| IsoPacket { offset: be32(d, 0), length: be32(d, 4) })
+                    .collect();
+                if iso.iter().any(|p| p.offset.saturating_add(p.length) > transfer_buffer_length) {
+                    return Err(bad("iso packet outside its transfer buffer".into()));
+                }
             }
             let mut setup = [0u8; 8];
             setup.copy_from_slice(&h[40..48]);
@@ -99,6 +125,7 @@ pub async fn read_command<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Op
                 interval: be32(&h, 36) as i32,
                 setup,
                 data,
+                iso,
             })))
         }
         CMD_UNLINK => Ok(Some(Command::Unlink { seqnum, unlink_seqnum: be32(&h, 20) })),
@@ -130,6 +157,45 @@ pub fn ret_submit(submit: &Submit, status: i32, data: &[u8]) -> Vec<u8> {
     m
 }
 
+/// `RET_SUBMIT` for an isochronous `submit`. For IN, `packets` holds each packet's data (at
+/// most its requested length; missing packets are empty), sent back to back with no gaps, as
+/// the Linux stub driver does; vhci spreads them to their offsets from the descriptors that
+/// follow. For OUT, `packets` is ignored and every packet reports its full length.
+pub fn ret_submit_iso(submit: &Submit, status: i32, packets: &[Vec<u8>]) -> Vec<u8> {
+    let actual: Vec<u32> = submit
+        .iso
+        .iter()
+        .enumerate()
+        .map(|(i, p)| match (submit.dir_in, status) {
+            (_, s) if s != 0 => 0,
+            (true, _) => packets.get(i).map_or(0, |d| (d.len() as u32).min(p.length)),
+            (false, _) => p.length,
+        })
+        .collect();
+    let total: u32 = actual.iter().sum();
+    let mut m = header(RET_SUBMIT, submit.seqnum);
+    m.extend_from_slice(&status.to_be_bytes());
+    m.extend_from_slice(&total.to_be_bytes());
+    m.extend_from_slice(&0u32.to_be_bytes()); // start_frame
+    m.extend_from_slice(&(submit.iso.len() as u32).to_be_bytes());
+    m.extend_from_slice(&0u32.to_be_bytes()); // error_count
+    m.extend_from_slice(&[0u8; 8]);
+    if submit.dir_in {
+        for (i, &n) in actual.iter().enumerate() {
+            if n > 0 {
+                m.extend_from_slice(&packets[i][..n as usize]);
+            }
+        }
+    }
+    for (p, n) in submit.iso.iter().zip(&actual) {
+        m.extend_from_slice(&p.offset.to_be_bytes());
+        m.extend_from_slice(&p.length.to_be_bytes());
+        m.extend_from_slice(&n.to_be_bytes());
+        m.extend_from_slice(&if status != 0 { status } else { 0 }.to_be_bytes());
+    }
+    m
+}
+
 /// `RET_UNLINK`: `status` is [`STATUS_UNLINKED`] if the URB was still pending, else 0.
 pub fn ret_unlink(seqnum: u32, status: i32) -> Vec<u8> {
     let mut m = header(RET_UNLINK, seqnum);
@@ -147,6 +213,24 @@ pub fn cmd_submit(seqnum: u32, dir_in: bool, ep: u32, length: u32, setup: [u8; 8
     m.extend_from_slice(&setup);
     if !dir_in {
         m.extend_from_slice(data);
+    }
+    m
+}
+
+/// Encode an isochronous IN `CMD_SUBMIT` of packets of the given lengths, as vhci does.
+pub fn cmd_submit_iso_in(seqnum: u32, ep: u32, lengths: &[u32]) -> Vec<u8> {
+    let total: u32 = lengths.iter().sum();
+    let mut m = Vec::new();
+    for v in [CMD_SUBMIT, seqnum, 0x0001_0002, 1, ep, 0, total, 0, lengths.len() as u32, 1] {
+        m.extend_from_slice(&v.to_be_bytes());
+    }
+    m.extend_from_slice(&[0u8; 8]);
+    let mut offset = 0;
+    for &len in lengths {
+        for v in [offset, len, 0, 0] {
+            m.extend_from_slice(&v.to_be_bytes());
+        }
+        offset += len;
     }
     m
 }
@@ -176,6 +260,23 @@ mod tests {
         assert_eq!(ret.len(), HEADER_LEN);
         assert_eq!(be32(&ret, 0), RET_SUBMIT);
         assert_eq!(be32(&ret, 24), 1, "OUT transfer reports its full length as done");
+    }
+
+    #[tokio::test]
+    async fn iso_round_trip() {
+        let bytes = cmd_submit_iso_in(3, 1, &[96, 96, 96]);
+        assert_eq!(bytes.len(), HEADER_LEN + 3 * ISO_DESCRIPTOR_LEN);
+        let Command::Submit(s) = read_command(&mut &bytes[..]).await.unwrap().unwrap() else { panic!("not a submit") };
+        assert_eq!(s.iso, vec![IsoPacket { offset: 0, length: 96 }, IsoPacket { offset: 96, length: 96 }, IsoPacket { offset: 192, length: 96 }]);
+
+        // Packed data (96 + 0 + 40 bytes), then descriptors keeping the requested offsets.
+        let ret = ret_submit_iso(&s, 0, &[vec![1; 100], vec![], vec![2; 40]]);
+        assert_eq!(ret.len(), HEADER_LEN + 136 + 3 * ISO_DESCRIPTOR_LEN);
+        assert_eq!((be32(&ret, 24), be32(&ret, 32)), (136, 3), "actual_length and number_of_packets");
+        assert_eq!(&ret[HEADER_LEN + 95..HEADER_LEN + 97], &[1, 2]);
+        let d = HEADER_LEN + 136 + 2 * ISO_DESCRIPTOR_LEN;
+        assert_eq!((be32(&ret, d), be32(&ret, d + 4), be32(&ret, d + 8)), (192, 96, 40));
+        assert_eq!(be32(&ret, HEADER_LEN + 136 + 8), 96, "a long packet is cut to its length");
     }
 
     #[tokio::test]

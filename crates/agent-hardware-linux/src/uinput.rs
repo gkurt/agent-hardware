@@ -95,8 +95,11 @@ impl Backend for UinputBackend {
                 }
                 b.build().map_err(io)?
             }
-            DeviceKind::Camera => {
-                return Err(Error::new(ErrorCode::Unsupported, "uinput creates input devices only; plug cameras --via usb"));
+            DeviceKind::Camera | DeviceKind::Microphone => {
+                return Err(Error::new(
+                    ErrorCode::Unsupported,
+                    format!("uinput creates input devices only; plug a {} --via usb", spec.kind.name()),
+                ));
             }
         };
         let events = sys::wait_for(Duration::from_secs(2), || {

@@ -3,7 +3,7 @@
 
 use crate::{feed, paths};
 use agent_hardware_core::{
-    parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, Pattern, VideoFormat, VideoSink,
+    parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, Pattern, Sound, VideoFormat, VideoSink,
     PlugSpec, Request, Result, State, Stick, Trigger, Via, VERSION,
 };
 use serde_json::{json, Value};
@@ -173,9 +173,13 @@ impl Hub {
         match request {
             Request::Status => Ok(self.status()),
             plug @ Request::Plug { .. } => self.plug(plug).await,
-            Request::Feed { device, source } => {
+            Request::Feed { device, source, looped } => {
                 let slot = self.slot(&device)?;
-                self.feed(slot, source).await
+                if slot.device.audio().is_some() {
+                    self.feed_audio(slot, source, looped).await
+                } else {
+                    self.feed(slot, source).await
+                }
             }
             Request::Unplug { device, all } => {
                 let ids = if all {
@@ -355,6 +359,7 @@ impl Hub {
             DeviceKind::Mouse => "agent-hardware Mouse",
             DeviceKind::Gamepad => "agent-hardware Gamepad",
             DeviceKind::Camera => "agent-hardware Camera",
+            DeviceKind::Microphone => "agent-hardware Microphone",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
@@ -367,6 +372,7 @@ impl Hub {
                 DeviceKind::Mouse => 0x0002,
                 DeviceKind::Gamepad => 0x0003,
                 DeviceKind::Camera => 0x0004,
+                DeviceKind::Microphone => 0x0005,
             }),
             video,
         };
@@ -403,7 +409,7 @@ impl Hub {
     /// Point a camera at a pattern, an image or a looping video.
     async fn feed(&self, slot: Arc<Slot>, source: String) -> Result<Value> {
         let Some(sink) = slot.device.video() else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a camera", slot.id, slot.kind.name())));
+            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a camera or microphone", slot.id, slot.kind.name())));
         };
         let format = sink.format();
         let _seq = slot.sequence.lock().await;
@@ -442,6 +448,34 @@ impl Hub {
             }
         };
         *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Camera { source: shown };
+        Ok(describe(&slot))
+    }
+
+    /// Give a microphone a sound to hear, or an audio file to play once (or loop).
+    async fn feed_audio(&self, slot: Arc<Slot>, source: String, looped: bool) -> Result<Value> {
+        let _seq = slot.sequence.lock().await;
+        let sound = match Sound::parse(&source) {
+            Some(sound) => sound?,
+            None => {
+                let path = std::path::PathBuf::from(&source);
+                if !path.is_absolute() {
+                    return Err(Error::invalid(format!(
+                        "'{source}' is not a sound (silence, tone[:hz], noise) or an absolute path"
+                    )));
+                }
+                if !path.is_file() {
+                    return Err(Error::invalid(format!("no file at {}", path.display())));
+                }
+                let decode = path.clone();
+                let samples = tokio::task::spawn_blocking(move || feed::audio(&decode))
+                    .await
+                    .map_err(|e| Error::internal(format!("decode task failed: {e}")))??;
+                Sound::Clip { samples: Arc::new(samples), name: path.display().to_string(), looped }
+            }
+        };
+        let name = sound.name();
+        slot.device.audio().ok_or_else(|| Error::internal("the microphone lost its audio input"))?.play(sound);
+        *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Microphone { source: name };
         Ok(describe(&slot))
     }
 
@@ -543,6 +577,8 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Keyboard => Ok(parse_combo(input)?.into_iter().map(Pressable::Key).collect()),
         DeviceKind::Mouse => input.split('+').map(|p| MouseButton::parse(p).map(Pressable::Mouse)).collect(),
         DeviceKind::Gamepad => input.split('+').map(|p| GamepadButton::parse(p).map(Pressable::Pad)).collect(),
-        DeviceKind::Camera => Err(Error::new(ErrorCode::WrongKind, "a camera has nothing to press; use feed")),
+        DeviceKind::Camera | DeviceKind::Microphone => {
+            Err(Error::new(ErrorCode::WrongKind, format!("a {} has nothing to press; use feed", kind.name())))
+        }
     }
 }

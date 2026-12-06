@@ -1,0 +1,393 @@
+//! A USB Audio Class 1.0 microphone: 48 kHz mono 16-bit PCM over one isochronous endpoint,
+//! with a feature unit for mute and volume.
+//!
+//! UAC 1.0 rather than 2.0: every OS's in-box driver takes it (Windows has had UAC 2.0 only
+//! since Windows 10 1703), and a full-speed device needs nothing 2.0 adds. Audio streaming
+//! must be isochronous (UAC 1.0 §3.7.2.1); [`crate::serve`] paces the transfers. Each 1 ms
+//! packet carries exactly 48 samples, so the endpoint can be asynchronous with no feedback:
+//! the host takes what each packet holds.
+//!
+//! The feature unit gives the OS a capture volume and mute switch (ALSA's "Mic Capture
+//! Volume"). The microphone applies both to what it sends, as hardware gain would, and
+//! reports them, so an agent can see what an app or the user set.
+
+use crate::descriptors::{self, Identity};
+use crate::server::{standard, ControlReply, Function, Setup};
+use agent_hardware_core::{AudioSink, ClipProgress, Player, Sound, SAMPLE_RATE};
+use std::sync::{Arc, Mutex};
+use tokio::sync::Notify;
+
+const STREAM_EP: u8 = 1;
+const AS_INTERFACE: u16 = 1;
+const FEATURE_UNIT: u8 = 2;
+/// Samples in one 1 ms packet.
+const SAMPLES_PER_PACKET: usize = SAMPLE_RATE as usize / 1000;
+const PACKET_BYTES: usize = SAMPLES_PER_PACKET * 2;
+
+const CS_INTERFACE: u8 = 0x24;
+const CS_ENDPOINT: u8 = 0x25;
+
+/// Volume range in the 1/256 dB units of UAC 1.0 §5.2.2.4.3.2: -60 dB to 0 dB in 1 dB steps.
+const VOLUME_MIN: i16 = -60 * 256;
+const VOLUME_MAX: i16 = 0;
+const VOLUME_RES: i16 = 256;
+
+/// The device and configuration descriptors (UAC 1.0 §4).
+pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
+    let device = descriptors::device(identity, 64, 0, 0, 0);
+
+    // Microphone input terminal (§4.3.2.1): ITT 0x0201, one channel, no spatial position.
+    let input_terminal = [12, CS_INTERFACE, 0x02, 1, 0x01, 0x02, 0, 1, 0, 0, 0, 0];
+    // Feature unit (§4.3.2.5): fed by the terminal, one-byte controls, mute and volume on
+    // the master channel, nothing per channel.
+    let feature_unit = [9, CS_INTERFACE, 0x06, FEATURE_UNIT, 1, 1, 0x03, 0x00, 0];
+    // Output terminal (§4.3.2.2): USB streaming, fed by the feature unit.
+    let output_terminal = [9, CS_INTERFACE, 0x03, 3, 0x01, 0x01, 0, FEATURE_UNIT, 0];
+    let ac_total = (9 + input_terminal.len() + feature_unit.len() + output_terminal.len()) as u16;
+
+    let mut body = Vec::new();
+    // Interface 0: audio control, no endpoints.
+    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 0, 0, 0, 0x01, 0x01, 0, 0]);
+    // Class-specific AC header (§4.3.2): ADC 1.0, one streaming interface.
+    body.extend_from_slice(&[9, CS_INTERFACE, 0x01, 0x00, 0x01]);
+    body.extend_from_slice(&ac_total.to_le_bytes());
+    body.extend_from_slice(&[1, AS_INTERFACE as u8]);
+    body.extend_from_slice(&input_terminal);
+    body.extend_from_slice(&feature_unit);
+    body.extend_from_slice(&output_terminal);
+    // Interface 1, alt 0: zero bandwidth, so the host can idle the stream (§4.5.1).
+    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, AS_INTERFACE as u8, 0, 0, 0x01, 0x02, 0, 0]);
+    // Interface 1, alt 1: streaming, one endpoint.
+    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, AS_INTERFACE as u8, 1, 1, 0x01, 0x02, 0, 0]);
+    // AS general (§4.5.2): linked to the output terminal, 1 frame of delay, PCM.
+    body.extend_from_slice(&[7, CS_INTERFACE, 0x01, 3, 1, 0x01, 0x00]);
+    // Type I format (Formats 1.0 §2.2.5): mono, 2-byte subframes, 16 bits, one fixed rate.
+    let rate = SAMPLE_RATE.to_le_bytes();
+    body.extend_from_slice(&[11, CS_INTERFACE, 0x02, 1, 1, 2, 16, 1, rate[0], rate[1], rate[2]]);
+    // Standard AS isochronous endpoint (§4.6.1.1, 9 bytes): IN, asynchronous, one packet a
+    // frame.
+    body.extend_from_slice(&[9, descriptors::DT_ENDPOINT, 0x80 | STREAM_EP, 0x05]);
+    body.extend_from_slice(&(PACKET_BYTES as u16).to_le_bytes());
+    body.extend_from_slice(&[1, 0, 0]);
+    // Class-specific endpoint (§4.6.1.2): no sampling frequency or pitch control.
+    body.extend_from_slice(&[7, CS_ENDPOINT, 0x01, 0x00, 0, 0, 0]);
+
+    let total = (9 + body.len()) as u16;
+    let mut configuration = vec![9, descriptors::DT_CONFIGURATION];
+    configuration.extend_from_slice(&total.to_le_bytes());
+    configuration.extend_from_slice(&[2, 1, 0, 0x80, 50]);
+    configuration.extend_from_slice(&body);
+    (device, configuration)
+}
+
+struct Inner {
+    configured: bool,
+    /// The host selected the streaming alternate setting: something is recording.
+    streaming: bool,
+    muted: bool,
+    /// 1/256 dB.
+    volume: i16,
+    player: Player,
+    /// Milliseconds of audio delivered to the host.
+    ms_sent: u64,
+}
+
+/// What the host has done with the microphone, for `get`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MicrophoneView {
+    pub configured: bool,
+    pub streaming: bool,
+    pub muted: bool,
+    pub volume_db: f32,
+    pub ms_sent: u64,
+    pub clip: Option<ClipProgress>,
+}
+
+pub struct UacDevice {
+    identity: Identity,
+    device_descriptor: Vec<u8>,
+    configuration: Vec<u8>,
+    inner: Mutex<Inner>,
+    /// Never signalled: isochronous transfers complete on the server's clock.
+    ready: Notify,
+}
+
+impl UacDevice {
+    pub fn new(identity: Identity) -> Arc<Self> {
+        let (device_descriptor, configuration) = descriptors(&identity);
+        Arc::new(UacDevice {
+            identity,
+            device_descriptor,
+            configuration,
+            inner: Mutex::new(Inner {
+                configured: false,
+                streaming: false,
+                muted: false,
+                volume: VOLUME_MAX,
+                player: Player::default(),
+                ms_sent: 0,
+            }),
+            ready: Notify::new(),
+        })
+    }
+
+    pub fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn view(&self) -> MicrophoneView {
+        let s = self.lock();
+        MicrophoneView {
+            configured: s.configured,
+            streaming: s.streaming,
+            muted: s.muted,
+            volume_db: s.volume as f32 / 256.0,
+            ms_sent: s.ms_sent,
+            clip: s.player.progress(),
+        }
+    }
+
+    /// Feature unit requests (§5.2.2.4): wValue is control selector and channel, wIndex is
+    /// unit and interface.
+    fn feature(&self, request: u8, selector: u8, data: &[u8]) -> ControlReply {
+        const SET_CUR: u8 = 0x01;
+        const GET_CUR: u8 = 0x81;
+        const GET_MIN: u8 = 0x82;
+        const GET_MAX: u8 = 0x83;
+        const GET_RES: u8 = 0x84;
+        const MUTE: u8 = 0x01;
+        const VOLUME: u8 = 0x02;
+        let mut s = self.lock();
+        let word = |v: i16| ControlReply::Data(v.to_le_bytes().to_vec());
+        match (selector, request) {
+            (MUTE, GET_CUR) => ControlReply::Data(vec![s.muted as u8]),
+            (MUTE, SET_CUR) if !data.is_empty() => {
+                s.muted = data[0] != 0;
+                ControlReply::Ack
+            }
+            (VOLUME, GET_CUR) => word(s.volume),
+            (VOLUME, GET_MIN) => word(VOLUME_MIN),
+            (VOLUME, GET_MAX) => word(VOLUME_MAX),
+            (VOLUME, GET_RES) => word(VOLUME_RES),
+            (VOLUME, SET_CUR) if data.len() >= 2 => {
+                s.volume = i16::from_le_bytes([data[0], data[1]]).clamp(VOLUME_MIN, VOLUME_MAX);
+                ControlReply::Ack
+            }
+            _ => ControlReply::Stall,
+        }
+    }
+}
+
+impl AudioSink for UacDevice {
+    fn play(&self, sound: Sound) {
+        self.lock().player.play(sound);
+    }
+}
+
+impl Function for UacDevice {
+    fn control(&self, setup: Setup, data: &[u8]) -> ControlReply {
+        const SET_CONFIGURATION: u8 = 0x09;
+        const GET_INTERFACE: u8 = 0x0A;
+        const SET_INTERFACE: u8 = 0x0B;
+        match (setup.kind(), setup.recipient(), setup.request) {
+            (0, 0, SET_CONFIGURATION) => {
+                let mut s = self.lock();
+                s.configured = setup.value == 1;
+                s.streaming = false;
+                ControlReply::Ack
+            }
+            (0, 1, SET_INTERFACE) if setup.index == AS_INTERFACE => {
+                self.lock().streaming = setup.value == 1;
+                ControlReply::Ack
+            }
+            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => ControlReply::Data(vec![self.lock().streaming as u8]),
+            (1, 1, request) if setup.index == (FEATURE_UNIT as u16) << 8 => {
+                let [channel, selector] = setup.value.to_le_bytes();
+                if channel != 0 {
+                    return ControlReply::Stall;
+                }
+                self.feature(request, selector, data)
+            }
+            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration)
+                .unwrap_or(ControlReply::Stall),
+        }
+    }
+
+    fn poll_in(&self, _ep: u32, _max_len: usize) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn has_in(&self, _ep: u32) -> bool {
+        false
+    }
+
+    fn ready(&self) -> &Notify {
+        &self.ready
+    }
+
+    fn has_iso_in(&self, ep: u32) -> bool {
+        ep == STREAM_EP as u32
+    }
+
+    fn iso_in(&self, _ep: u32, lengths: &[u32]) -> Vec<Vec<u8>> {
+        let mut s = self.lock();
+        if !s.streaming {
+            return Vec::new();
+        }
+        let gain = if s.muted { 0.0 } else { 10f32.powf(s.volume as f32 / 256.0 / 20.0) };
+        let mut samples = [0i16; SAMPLES_PER_PACKET];
+        let packets = lengths
+            .iter()
+            .map(|&len| {
+                s.player.fill(&mut samples);
+                let mut packet = Vec::with_capacity(PACKET_BYTES);
+                for &v in &samples {
+                    let v = if gain == 1.0 { v } else { (v as f32 * gain).round() as i16 };
+                    packet.extend_from_slice(&v.to_le_bytes());
+                }
+                // A host asking for less than a packet gets whole samples only.
+                packet.truncate(len as usize & !1);
+                packet
+            })
+            .collect();
+        s.ms_sent += lengths.len() as u64;
+        packets
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::serve;
+    use crate::server::testing::*;
+    use crate::usbip::{cmd_submit_iso_in, HEADER_LEN, ISO_DESCRIPTOR_LEN};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+    use tokio::time::{timeout, Duration, Instant};
+
+    fn identity() -> Identity {
+        Identity {
+            vendor_id: 0x1209,
+            product_id: 0x0005,
+            bcd_device: 0x0100,
+            manufacturer: "agent-hardware".into(),
+            product: "Microphone".into(),
+            serial: "AH-mic".into(),
+        }
+    }
+
+    #[test]
+    fn descriptor_layout() {
+        let (device, config) = descriptors(&identity());
+        assert_eq!((device.len(), device[4]), (18, 0));
+        assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, config.len());
+        let mut kinds = Vec::new();
+        let mut i = 0;
+        while i < config.len() {
+            let (len, kind) = (config[i] as usize, config[i + 1]);
+            assert!(len >= 2 && i + len <= config.len(), "descriptor at {i} overruns");
+            kinds.push((kind, if kind >= CS_INTERFACE { config[i + 2] } else { 0 }));
+            i += len;
+        }
+        assert_eq!(
+            kinds,
+            vec![
+                (2, 0), (4, 0), (CS_INTERFACE, 1), (CS_INTERFACE, 2), (CS_INTERFACE, 6), (CS_INTERFACE, 3),
+                (4, 0), (4, 0), (CS_INTERFACE, 1), (CS_INTERFACE, 2), (5, 0), (CS_ENDPOINT, 1),
+            ]
+        );
+        // The AC header's wTotalLength covers itself, both terminals and the feature unit.
+        assert_eq!(u16::from_le_bytes([config[18 + 5], config[18 + 6]]), 9 + 12 + 9 + 9);
+    }
+
+    /// Read one isochronous RET_SUBMIT of `n` packets: (status, packed data, actual lengths).
+    async fn iso_reply(host: &mut DuplexStream, n: usize) -> (i32, Vec<u8>, Vec<u32>) {
+        let mut h = [0u8; HEADER_LEN];
+        timeout(Duration::from_secs(2), host.read_exact(&mut h)).await.expect("reply in time").unwrap();
+        let be = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+        let mut data = vec![0u8; be(&h, 24) as usize];
+        host.read_exact(&mut data).await.unwrap();
+        let mut desc = vec![0u8; n * ISO_DESCRIPTOR_LEN];
+        host.read_exact(&mut desc).await.unwrap();
+        let actual = desc.chunks(ISO_DESCRIPTOR_LEN).map(|d| be(d, 8)).collect();
+        (be(&h, 20) as i32, data, actual)
+    }
+
+    async fn start(mic: &Arc<UacDevice>) -> DuplexStream {
+        let (mut host, dev_end) = tokio::io::duplex(256 * 1024);
+        tokio::spawn(serve(dev_end, mic.clone()));
+        // SET_INTERFACE(1, alt 1): start streaming.
+        assert_eq!(control_out(&mut host, 1, [0x01, 0x0B, 1, 0, 1, 0, 0, 0], &[]).await.status, 0);
+        host
+    }
+
+    #[tokio::test]
+    async fn streams_paced_samples() {
+        let mic = UacDevice::new(identity());
+        mic.play(Sound::Tone { hz: 1000.0 });
+        let mut host = start(&mic).await;
+        assert!(mic.view().streaming);
+
+        // Queue three 10-packet transfers at once, as a driver does; they complete 10 ms apart.
+        let began = Instant::now();
+        for seq in 2..5 {
+            host.write_all(&cmd_submit_iso_in(seq, 1, &[PACKET_BYTES as u32; 10])).await.unwrap();
+        }
+        let mut samples = Vec::new();
+        for _ in 0..3 {
+            let (status, data, actual) = iso_reply(&mut host, 10).await;
+            assert_eq!(status, 0);
+            assert!(actual.iter().all(|&n| n as usize == PACKET_BYTES));
+            samples.extend(data.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
+        }
+        let elapsed = began.elapsed();
+        assert!(elapsed >= Duration::from_millis(29), "30 ms of audio took only {elapsed:?}");
+        assert_eq!(samples.len(), 30 * SAMPLES_PER_PACKET);
+        // 1 kHz is 48 samples a cycle: 30 rising zero crossings in 30 ms.
+        let rising = samples.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
+        assert_eq!(rising, 29, "the 30th crossing is at the very end");
+        assert_eq!(mic.view().ms_sent, 30);
+    }
+
+    #[tokio::test]
+    async fn volume_and_mute_controls() {
+        let mic = UacDevice::new(identity());
+        mic.play(Sound::Tone { hz: 1000.0 });
+        let mut host = start(&mic).await;
+        // GET_MIN of the volume: -60 dB.
+        let min = control_in(&mut host, 2, [0xA1, 0x82, 0, 2, 0, 2, 2, 0]).await;
+        assert_eq!(i16::from_le_bytes([min.data[0], min.data[1]]), VOLUME_MIN);
+        // SET_CUR volume to -20 dB: the peak falls to a tenth.
+        let v = (-20i16 * 256).to_le_bytes();
+        assert_eq!(control_out(&mut host, 3, [0x21, 0x01, 0, 2, 0, 2, 2, 0], &v).await.status, 0);
+        assert_eq!(mic.view().volume_db, -20.0);
+        host.write_all(&cmd_submit_iso_in(4, 1, &[PACKET_BYTES as u32])).await.unwrap();
+        let (_, data, _) = iso_reply(&mut host, 1).await;
+        let peak = data.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).max().unwrap();
+        assert!((815..=825).contains(&peak), "peak {peak}");
+        // Mute: silence.
+        assert_eq!(control_out(&mut host, 5, [0x21, 0x01, 0, 1, 0, 2, 1, 0], &[1]).await.status, 0);
+        host.write_all(&cmd_submit_iso_in(6, 1, &[PACKET_BYTES as u32])).await.unwrap();
+        let (_, data, _) = iso_reply(&mut host, 1).await;
+        assert!(data.iter().all(|&b| b == 0));
+        assert!(mic.view().muted);
+    }
+
+    #[tokio::test]
+    async fn unlinked_transfers_never_complete() {
+        let mic = UacDevice::new(identity());
+        let mut host = start(&mic).await;
+        host.write_all(&cmd_submit_iso_in(2, 1, &[PACKET_BYTES as u32; 50])).await.unwrap();
+        host.write_all(&crate::usbip::cmd_unlink(3, 2)).await.unwrap();
+        let r = reply_dir(&mut host, false).await;
+        assert_eq!((r.command, r.status), (crate::usbip::RET_UNLINK, crate::usbip::STATUS_UNLINKED));
+        // The next transfer runs on a fresh clock: 1 ms, not 51.
+        let began = Instant::now();
+        host.write_all(&cmd_submit_iso_in(4, 1, &[PACKET_BYTES as u32])).await.unwrap();
+        iso_reply(&mut host, 1).await;
+        assert!(began.elapsed() < Duration::from_millis(40));
+    }
+}

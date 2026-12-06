@@ -3,16 +3,16 @@
 //! Attaching needs no `usbip` tool and no network: a connected socket pair is created, one end
 //! is handed to the kernel by writing `"<port> <fd> <devid> <speed>"` to vhci's `attach` file,
 //! and [`agent_hardware_usb::serve`] speaks USB/IP on the other end. The kernel then enumerates
-//! the device like any USB hardware and binds its own class driver (`usbhid`, `uvcvideo`). If
-//! the daemon dies, the socket closes and the kernel detaches the device itself, so devices
-//! never outlive their owner.
+//! the device like any USB hardware and binds its own class driver (`usbhid`, `uvcvideo`,
+//! `snd-usb-audio`). If the daemon dies, the socket closes and the kernel detaches the device
+//! itself, so devices never outlive their owner.
 
 use crate::sys::{self, Nodes, FIX};
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, State, Via, VideoSink,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, State, Via, VideoSink,
 };
 use agent_hardware_usb::descriptors::Identity;
-use agent_hardware_usb::{hid, serve, Function, HidDevice, Speed, UvcDevice};
+use agent_hardware_usb::{hid, serve, Function, HidDevice, Speed, UacDevice, UvcDevice};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -44,6 +44,7 @@ fn vhci(file: &str) -> PathBuf {
 enum Func {
     Hid(Arc<HidDevice>),
     Uvc(Arc<UvcDevice>),
+    Uac(Arc<UacDevice>),
 }
 
 impl Func {
@@ -51,6 +52,7 @@ impl Func {
         match self {
             Func::Hid(h) => h.host_view().configured,
             Func::Uvc(u) => u.view().configured,
+            Func::Uac(a) => a.view().configured,
         }
     }
 
@@ -58,6 +60,7 @@ impl Func {
         match self {
             Func::Hid(h) => h.identity(),
             Func::Uvc(u) => u.identity(),
+            Func::Uac(a) => a.identity(),
         }
     }
 
@@ -65,6 +68,7 @@ impl Func {
         match self {
             Func::Hid(h) => h.clone(),
             Func::Uvc(u) => u.clone(),
+            Func::Uac(a) => a.clone(),
         }
     }
 }
@@ -116,6 +120,8 @@ impl Backend for UsbBackend {
             }
             // Uncompressed video needs USB 2.0 high speed: 640x480 YUY2 at 30 fps is 18 MB/s.
             DeviceKind::Camera => (Func::Uvc(UvcDevice::new(identity, spec.video)), Speed::High),
+            // 48 kHz mono 16-bit is 96 bytes a millisecond: full speed, one packet a frame.
+            DeviceKind::Microphone => (Func::Uac(UacDevice::new(identity)), Speed::Full),
         };
 
         let (ours, theirs) = UnixStream::pair().map_err(|e| Error::from_io("socketpair", &e))?;
@@ -207,6 +213,7 @@ impl UsbDevice {
             let nodes = sys::device_nodes(&sysfs);
             let bound = match self.kind {
                 DeviceKind::Camera => !nodes.video.is_empty(),
+                DeviceKind::Microphone => !nodes.pcm.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => !nodes.events.is_empty(),
             };
             if !bound || !self.func.configured() {
@@ -281,6 +288,13 @@ impl Device for UsbDevice {
             d["sysfs"] = json!(f.sysfs);
             match self.kind {
                 DeviceKind::Camera => d["video_nodes"] = json!(f.nodes.video),
+                DeviceKind::Microphone => {
+                    if let Some((number, id)) = f.nodes.cards.first() {
+                        d["alsa_card"] = json!(number);
+                        d["alsa_device"] = json!(format!("hw:CARD={id},DEV=0"));
+                    }
+                    d["pcm_nodes"] = json!(f.nodes.pcm);
+                }
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
                     d["event_nodes"] = json!(f.nodes.events);
                     d["hidraw_nodes"] = json!(f.nodes.hidraw);
@@ -305,13 +319,34 @@ impl Device for UsbDevice {
                 let v = u.view();
                 json!({ "configured": v.configured, "streaming": v.streaming, "frames_sent": v.frames_sent })
             }
+            Func::Uac(a) => {
+                let v = a.view();
+                let mut o = json!({
+                    "configured": v.configured,
+                    "streaming": v.streaming,
+                    "muted": v.muted,
+                    "volume_db": v.volume_db,
+                    "ms_sent": v.ms_sent,
+                });
+                if let Some(clip) = v.clip {
+                    o["clip"] = json!(clip);
+                }
+                o
+            }
         }
     }
 
     fn video(&self) -> Option<&dyn VideoSink> {
         match &self.func {
             Func::Uvc(u) => Some(u.as_ref()),
-            Func::Hid(_) => None,
+            Func::Hid(_) | Func::Uac(_) => None,
+        }
+    }
+
+    fn audio(&self) -> Option<&dyn AudioSink> {
+        match &self.func {
+            Func::Uac(a) => Some(a.as_ref()),
+            Func::Hid(_) | Func::Uvc(_) => None,
         }
     }
 

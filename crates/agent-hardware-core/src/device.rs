@@ -1,4 +1,4 @@
-use crate::{Error, ErrorCode, Frame, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
+use crate::{Error, ErrorCode, Frame, Sound, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -12,10 +12,11 @@ pub enum DeviceKind {
     Mouse,
     Gamepad,
     Camera,
+    Microphone,
 }
 
 impl DeviceKind {
-    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera];
+    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera, DeviceKind::Microphone];
     /// Kinds driven by input events.
     pub const INPUT: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad];
 
@@ -25,6 +26,7 @@ impl DeviceKind {
             DeviceKind::Mouse => "mouse",
             DeviceKind::Gamepad => "gamepad",
             DeviceKind::Camera => "camera",
+            DeviceKind::Microphone => "microphone",
         }
     }
 
@@ -35,6 +37,7 @@ impl DeviceKind {
             DeviceKind::Mouse => "mouse",
             DeviceKind::Gamepad => "pad",
             DeviceKind::Camera => "cam",
+            DeviceKind::Microphone => "mic",
         }
     }
 
@@ -44,6 +47,7 @@ impl DeviceKind {
             "mouse" => Ok(DeviceKind::Mouse),
             "gamepad" | "pad" | "joystick" | "controller" => Ok(DeviceKind::Gamepad),
             "camera" | "cam" | "webcam" => Ok(DeviceKind::Camera),
+            "microphone" | "mic" => Ok(DeviceKind::Microphone),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -107,6 +111,12 @@ pub trait VideoSink: Send + Sync {
     fn show_frame(&self, frame: Frame);
 }
 
+/// A device that streams audio to the OS: a microphone. It plays the sound to whatever reads it,
+/// at its own sample clock.
+pub trait AudioSink: Send + Sync {
+    fn play(&self, sound: Sound);
+}
+
 /// A plugged device, as a backend owns it. Methods are called with the daemon's per-device
 /// lock held, so implementations need not serialize their own calls.
 pub trait Device: Send + Sync {
@@ -123,6 +133,11 @@ pub trait Device: Send + Sync {
 
     /// The device's video input, if it is a camera.
     fn video(&self) -> Option<&dyn VideoSink> {
+        None
+    }
+
+    /// The device's audio input, if it is a microphone.
+    fn audio(&self) -> Option<&dyn AudioSink> {
         None
     }
 
@@ -159,6 +174,8 @@ pub enum State {
     Gamepad { held: BTreeSet<GamepadButton>, left_stick: [f32; 2], right_stick: [f32; 2], left_trigger: f32, right_trigger: f32 },
     /// `source` is what the camera shows: a pattern name or the fed file.
     Camera { source: String },
+    /// `source` is what the microphone hears: a sound name or the fed file.
+    Microphone { source: String },
 }
 
 /// A USB HID boot keyboard reports at most six non-modifier keys at once.
@@ -177,6 +194,7 @@ impl State {
                 right_trigger: 0.0,
             },
             DeviceKind::Camera => State::Camera { source: Pattern::Bars.name() },
+            DeviceKind::Microphone => State::Microphone { source: Sound::Silence.name() },
         }
     }
 
@@ -186,6 +204,7 @@ impl State {
             State::Mouse { .. } => DeviceKind::Mouse,
             State::Gamepad { .. } => DeviceKind::Gamepad,
             State::Camera { .. } => DeviceKind::Camera,
+            State::Microphone { .. } => DeviceKind::Microphone,
         }
     }
 
@@ -258,7 +277,7 @@ impl State {
                 }
                 events
             }
-            State::Camera { .. } => Vec::new(),
+            State::Camera { .. } | State::Microphone { .. } => Vec::new(),
         }
     }
 }

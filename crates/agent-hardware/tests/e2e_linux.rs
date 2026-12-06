@@ -285,6 +285,98 @@ fn usb_camera() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Record exactly `samples` 48 kHz mono samples from an ALSA device through ffmpeg; returns
+/// them and how long they took to arrive, first byte to last.
+///
+/// Counted, not timed with `-t`: ffmpeg's ALSA input stamps packets from the wall clock and
+/// smooths the stamps, and under WSL that estimate sometimes runs ahead, ending a `-t`
+/// recording early. Its exit can also lag the last sample by a second or more. Neither says
+/// anything about the device.
+fn record(alsa: &str, samples: usize) -> (Vec<i16>, Duration) {
+    use std::io::Read;
+    let mut child = Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-f", "alsa", "-channels", "1", "-sample_rate", "48000", "-i", alsa])
+        .args(["-f", "s16le", "-"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run ffmpeg");
+    let mut out = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut first = [0u8; 2];
+        let read = out.read_exact(&mut first).and_then(|_| {
+            let start = Instant::now();
+            let mut rest = vec![0u8; samples * 2 - 2];
+            out.read_exact(&mut rest).map(|_| (first.iter().chain(&rest).copied().collect::<Vec<u8>>(), start.elapsed()))
+        });
+        let _ = tx.send(read);
+    });
+    let got = rx.recv_timeout(Duration::from_secs(samples as u64 / 48_000 + 10));
+    let _ = child.kill();
+    let _ = child.wait();
+    let (bytes, took) = got.expect("recording timed out").unwrap_or_else(|e| panic!("recording {alsa}: {e}"));
+    (bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect(), took)
+}
+
+fn rising_crossings(samples: &[i16]) -> usize {
+    samples.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count()
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_microphone() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "microphone"]);
+    let alsa = data["os"]["alsa_device"].as_str().unwrap_or_else(|| panic!("no ALSA device: {data:#}")).to_string();
+    let node = data["os"]["pcm_nodes"][0].as_str().unwrap().to_string();
+    assert_eq!(data["state"]["source"], "silence");
+
+    // A tone, recorded through snd-usb-audio: right pitch, right level, in real time.
+    s.ok(&["feed", "mic1", "tone:1000"]);
+    let (samples, took) = record(&alsa, 96_000);
+    assert!(took >= Duration::from_millis(1900), "2 s of audio arrived in {took:?}");
+    let steady = &samples[4800..];
+    let hz = rising_crossings(steady) as f64 / (steady.len() as f64 / 48_000.0);
+    assert!((995.0..=1005.0).contains(&hz), "expected 1 kHz, heard {hz:.1} Hz");
+    let peak = steady.iter().copied().max().unwrap();
+    assert!((8100..=8200).contains(&peak), "expected a -12 dBFS peak (8192), got {peak}");
+
+    // A clip waits for a listener, plays once, then the microphone is silent.
+    let dir = std::env::temp_dir().join(format!("ah-e2e-mic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let clip = dir.join("half-second.wav");
+    let made = Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let fed = s.ok(&["feed", "mic1", clip.to_str().unwrap()]);
+    assert_eq!(fed["observed"]["clip"]["duration_ms"], 500);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(s.ok(&["get", "mic1"])["observed"]["clip"]["played_ms"], 0, "nothing was listening");
+    let (samples, _) = record(&alsa, 48_000);
+    let (sound, rest) = samples.split_at(24_000);
+    assert!(rising_crossings(sound) >= 215, "expected 0.5 s of 440 Hz first");
+    assert!(rest[2400..].iter().all(|&v| v == 0), "expected silence after the clip");
+    assert_eq!(s.ok(&["get", "mic1"])["observed"]["clip"]["done"], true);
+
+    let err = s.run(&["feed", "mic1", "tone:5"]);
+    assert_eq!(err["error"]["code"], "INVALID_ARGS");
+    let err = s.run(&["press", "mic1", "a"]);
+    assert_eq!(err["error"]["code"], "WRONG_KIND");
+    let err = s.run(&["plug", "microphone", "--via", "uinput"]);
+    assert_eq!(err["error"]["code"], "UNSUPPORTED");
+
+    s.ok(&["unplug", "mic1"]);
+    let gone = Instant::now();
+    while std::path::Path::new(&node).exists() {
+        assert!(gone.elapsed() < Duration::from_secs(3), "{node} outlived its microphone");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 #[ignore = "needs `sudo agent-hardware setup`"]
 fn usb_keyboard_leds_round_trip() {

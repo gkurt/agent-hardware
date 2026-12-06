@@ -1,6 +1,6 @@
-//! What a camera shows. Patterns are built in; image and video files are decoded by `ffmpeg`
-//! into YUYV frames at the camera's exact size (letterboxed to keep the aspect ratio), so no
-//! codec lives in this binary.
+//! What a camera shows and a microphone hears. Patterns and sounds are built in; files are
+//! decoded by `ffmpeg`, into YUYV frames at the camera's exact size (letterboxed to keep the
+//! aspect ratio) or into 48 kHz mono samples, so no codec lives in this binary.
 
 use agent_hardware_core::{Error, ErrorCode, Result, VideoFormat, VideoSink};
 use std::io::Read;
@@ -43,7 +43,7 @@ fn ffmpeg(args: &[&str]) -> Result<Child> {
         .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Error::new(ErrorCode::Unsupported, "feeding files needs ffmpeg, which is not installed")
-                .with_fix("Install ffmpeg (e.g. `sudo apt install ffmpeg`), or feed a pattern: bars, color:<color>"),
+                .with_fix("Install ffmpeg (e.g. `sudo apt install ffmpeg`), or feed a built-in source: bars or color:<color> to a camera, silence, tone or noise to a microphone"),
             _ => Error::from_io("starting ffmpeg", &e),
         })
 }
@@ -136,4 +136,25 @@ pub fn frames_to(device: Arc<dyn AsVideo>) -> Arc<dyn Fn(Vec<u8>) + Send + Sync>
 /// Something that may hold a camera (a plugged device slot).
 pub trait AsVideo: Send + Sync {
     fn as_video(&self) -> Option<&dyn VideoSink>;
+}
+
+/// Longest audio file a microphone takes, so a mistaken feed can't fill memory (ten minutes
+/// is 55 MB of samples).
+const MAX_AUDIO_SECONDS: u32 = 600;
+
+/// Decode an audio file (or a video's soundtrack) to 48 kHz mono samples, the whole file at
+/// once: the microphone plays it at its own pace, and a decode failure fails the command.
+pub fn audio(path: &Path) -> Result<Vec<i16>> {
+    let input = path.to_string_lossy();
+    let rate = agent_hardware_core::SAMPLE_RATE.to_string();
+    let limit = MAX_AUDIO_SECONDS.to_string();
+    let mut child = ffmpeg(&["-i", &input, "-t", &limit, "-vn", "-ac", "1", "-ar", &rate, "-f", "s16le", "-"])?;
+    let stderr = drain_stderr(&mut child);
+    let mut raw = Vec::new();
+    child.stdout.take().expect("piped").read_to_end(&mut raw).map_err(|e| Error::from_io("reading ffmpeg", &e))?;
+    let status = child.wait().map_err(|e| Error::from_io("waiting for ffmpeg", &e))?;
+    if !status.success() || raw.len() < 2 {
+        return Err(decode_failed(path, &stderr));
+    }
+    Ok(raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())
 }

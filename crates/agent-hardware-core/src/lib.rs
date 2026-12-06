@@ -5,6 +5,7 @@
 //! [`InputEvent`] to it before handing both to the backend, so the state an agent reads back
 //! (`get`) is the same whichever backend renders it.
 
+mod audio;
 mod device;
 mod envelope;
 mod error;
@@ -12,6 +13,7 @@ mod input;
 mod protocol;
 mod video;
 
+pub use audio::*;
 pub use device::*;
 pub use envelope::*;
 pub use error::*;

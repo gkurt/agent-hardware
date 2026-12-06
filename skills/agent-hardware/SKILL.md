@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads and webcams into the computer and drive them, to test or operate software that reads real input devices. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, webcams and microphones into the computer and drive them, to test or operate software that reads real input devices. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -12,9 +12,10 @@ them or stop the session.
 ## The loop
 
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
-2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`).
+2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`,
+   `mic1`).
 3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
-   for a camera, `feed`.
+   for a camera or microphone, `feed`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -46,6 +47,11 @@ agent-hardware feed cam1 color:#00ff80       # or a name: red, green, blue, whit
 agent-hardware feed cam1 ./face.jpg          # image, letterboxed to the camera size
 agent-hardware feed cam1 ./clip.mp4          # video, looped in real time (needs ffmpeg)
 
+agent-hardware plug microphone               # 48 kHz mono
+agent-hardware feed mic1 ./hello.wav         # any audio file, played once, then silence
+agent-hardware feed mic1 ./noise.mp3 --loop  # played over and over
+agent-hardware feed mic1 tone:1000           # or tone (440 Hz), noise, silence (the default)
+
 agent-hardware list
 agent-hardware get kbd1
 agent-hardware unplug --all
@@ -56,7 +62,7 @@ agent-hardware unplug --all
 - `usb` (default when available): an emulated USB device on a virtual host controller. The
   OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
-  devices only: cameras always come `--via usb`.
+  devices only: cameras and microphones always come `--via usb`.
 
 Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
@@ -85,5 +91,11 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 - A camera streams continuously at its own frame rate whenever an app has it open;
   `get cam1` shows `observed.streaming` and `frames_sent`. Feeding files needs `ffmpeg`;
   patterns don't.
+- A microphone plays to whatever is recording: a clip starts when an app reads the mic and
+  waits while nothing does, so feed it before or after the app starts listening. To know when
+  a clip has been heard, poll `get mic1` until `observed.clip.done` is true (`played_ms` and
+  `duration_ms` show progress). `observed.volume_db` and `muted` are the capture volume and
+  mute the OS or an app set; the microphone applies them, as hardware would. For speech, make
+  a file with any text-to-speech tool and feed it.
 - Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
   like a real one.

@@ -62,20 +62,25 @@ hardware and work for more OSes, but need more setup.
 ### Tier 2: standard USB over USB/IP
 
 `agent-hardware-usb` emulates USB devices in userspace, byte for byte: device and
-configuration descriptors, standard and class control requests, interrupt and (later) bulk
-and isochronous endpoints. It speaks the USB/IP protocol, so any USB/IP *client* can
-attach it:
+configuration descriptors, standard and class control requests, and interrupt, bulk and
+isochronous endpoints. It speaks the USB/IP protocol, so any USB/IP *client* can attach it:
 
 - **Linux**: `vhci-hcd`. No `usbip` tool and no network. The daemon makes a socket pair,
   hands one end to the kernel by writing `"<port> <fd> <devid> <speed>"` to
   `/sys/devices/platform/vhci_hcd.0/attach`, and serves the other. The kernel enumerates the
-  device and binds `usbhid` (later `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc-acm`).
+  device and binds `usbhid`, `uvcvideo` or `snd-usb-audio` (later `usb-storage`,
+  `cdc-acm`).
 - **Windows**: usbip-win2's client, or a VM's USB redirection. Same engine, so the same
   devices.
 - **macOS**: no USB/IP client. Tier 1 there is DriverKit and Camera/Audio extensions.
 
 Only the class implementations are new work per device kind; the transport, enumeration
-and URB plumbing are shared. Standard classes need no driver on any OS: HID, UVC (camera),
+and URB plumbing are shared. A USB/IP host controller does not time isochronous transfers
+(nothing on a socket has a bus clock), so the server does: each isochronous endpoint has a
+clock, and a transfer of `n` packets completes `n` packet times after the one before it,
+which keeps an audio stream at exactly its nominal rate.
+
+Standard classes need no driver on any OS: HID, UVC (camera),
 UAC (audio), CDC-ACM (serial), MSC (storage), CCID (smartcards), plus FIDO (HID).
 
 ### Tier 3: VMs (planned)
@@ -95,7 +100,8 @@ devices in a VM as on the host; `--vm <name>` selects the target.
 | mouse | usb, uinput | usb | DriverKit | **done (Linux)** |
 | gamepad | usb (HID), uinput | usb HID; XInput needs xusb-class emulation | DriverKit | **done (Linux)** |
 | camera | usb (UVC) | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | **done (Linux)** |
-| microphone / speaker capture | usb (UAC), PipeWire virtual nodes | virtual audio driver / usb | Audio Server Plugin | next |
+| microphone | usb (UAC 1.0); later PipeWire virtual source | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
+| speaker capture | usb (UAC), PipeWire virtual sink | virtual audio driver, usb | Audio Server Plugin | next |
 | storage | usb (MSC) | usb | — | next |
 | serial | usb (CDC-ACM), pty | com0com, usb | pty | next |
 | security key | usb (FIDO HID) | usb | — | later |
@@ -108,8 +114,16 @@ image or a looping video. The camera streams at its own frame rate, repeating th
 frame, as a real camera pointed at a still scene does. The UVC camera is uncompressed YUY2 at
 one size and rate chosen at plug time, over a bulk endpoint (UVC allows bulk or isochronous;
 bulk carries no per-packet descriptors over USB/IP). Files are decoded by `ffmpeg` into
-frames, so no codec lives in the binary. Microphones and speakers will follow the same
-shape: `feed` for a mic, `record <id>` to capture what an app plays. Storage adds
+frames, so no codec lives in the binary.
+
+Microphones take `feed` too: a generated sound (`silence`, `tone[:hz]`, `noise`) or an audio
+file, decoded once to 48 kHz mono and played once (`--loop` to repeat). Unlike video, sound
+is *pulled*: the microphone produces samples only as the host reads them, so a clip starts
+when an app starts recording and never plays to nobody; `get` reports how far it has
+played. The UAC 1.0 microphone is 48 kHz mono 16-bit at full speed, one 96-byte
+isochronous packet a millisecond, with a feature unit (mute, volume) whose settings it
+applies and reports, as a keyboard reports its LEDs. Speakers will add `record <id>` to
+capture what an app plays. Storage adds
 `plug storage --from <dir>` and `eject`; serial adds `send`/`read`/`expect`.
 
 ## Platform plan
@@ -119,7 +133,8 @@ shape: `feed` for a mic, `record <id>` to capture what an app plays. Storage add
    no `dummy_hcd`/gadget, no VKMS, so those paths need a full Linux VM or CI runner.
 2. **VM tier** on Linux/WSL2 with KVM.
 3. **Windows**: named-pipe daemon; usbip-win2 for tier 2; Win11's virtual camera API and
-   a DirectShow filter for cameras; a virtual audio driver.
+   a DirectShow filter for cameras; a virtual audio driver (the UAC microphone should
+   need only usbip-win2 there; untested).
 4. **macOS**: CMIO camera extension and Audio Server Plugin; HID needs Apple's DriverKit HID
    entitlement, so it is last.
 
@@ -129,7 +144,8 @@ shape: `feed` for a mic, `record <id>` to capture what an app plays. Storage add
 crates/
   agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
                          envelope, error codes, daemon protocol. No OS code, no async.
-  agent-hardware-usb     USB descriptors, HID and UVC class functions, USB/IP codec and server.
+  agent-hardware-usb     USB descriptors, HID, UVC and UAC class functions, USB/IP codec and
+                         server.
                          OS-independent, unit-tested on every OS.
   agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command).
@@ -145,7 +161,7 @@ status | plug <kind> [--via] | unplug <id>|--all | list | get <id>
 press <id> <combo> | hold <id> <combo> | release <id> [<combo>] | type <id> <text>|--stdin
 move <id> <dx> <dy> | click <id> [button] | scroll <id> <dy> [--dx]
 stick <id> <left|right> <x> <y> | trigger <id> <left|right> <0..1>
-feed <id> <bars|color:<c>|file>
+feed <id> <bars|color:<c>|silence|tone[:hz]|noise|file> [--loop]
 stop | setup [--print] | skills get
 ```
 
@@ -153,11 +169,11 @@ Device ids are plain words (`kbd1`), not `@`-prefixed: they are long-lived and c
 the daemon, and PowerShell treats a bare `@` as splatting.
 
 Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `wait`,
-`record` for audio, `vm`.
+`record` for speakers, `vm`.
 
 ## Open questions
 
-- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0004. A
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0005. A
   release needs product ids allocated by pid.codes.
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.

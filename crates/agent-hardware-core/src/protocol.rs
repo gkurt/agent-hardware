@@ -72,10 +72,14 @@ pub enum Request {
         trigger: String,
         value: f32,
     },
-    /// What a camera shows: `bars`, `color:<color>`, or an absolute path to an image or video.
+    /// What a camera shows (`bars`, `color:<color>`, an image or a video) or a microphone hears
+    /// (`silence`, `tone[:hz]`, `noise`, an audio file). Paths are absolute.
     Feed {
         device: String,
         source: String,
+        /// Repeat an audio file instead of playing it once. Camera videos always loop.
+        #[serde(default)]
+        looped: bool,
     },
     /// Unplug everything and exit the daemon.
     Stop,

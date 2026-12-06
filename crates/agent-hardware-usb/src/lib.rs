@@ -8,12 +8,14 @@
 //! - [`descriptors`]: device, configuration and string descriptors.
 //! - [`hid`] and [`HidDevice`]: the HID class (keyboard, mouse, gamepad).
 //! - [`uvc`] and [`UvcDevice`]: the video class (camera).
+//! - [`uac`] and [`UacDevice`]: the audio class (microphone).
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached.
 //! - [`serve`]: drives any [`Function`] over a byte stream.
 
 pub mod descriptors;
 pub mod hid;
 pub mod usbip;
+pub mod uac;
 pub mod uvc;
 
 mod hid_device;
@@ -21,6 +23,7 @@ mod server;
 
 pub use hid_device::{HidDevice, HostView};
 pub use server::{serve, standard, ControlReply, Function, Setup};
+pub use uac::{MicrophoneView, UacDevice};
 pub use uvc::{CameraView, UvcDevice};
 
 /// The USB speed a device reports to the host controller, as `enum usb_device_speed`.
