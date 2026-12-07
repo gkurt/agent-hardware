@@ -89,7 +89,7 @@ agent-hardware unplug --all
 - `usb` (default when available): an emulated USB device on a virtual host controller. The
   OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
 - `vm`: the same USB device, plugged into a QEMU guest's USB controller with `--vm <name>`.
-  The guest's own drivers bind it, Windows guests included.
+  The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
   devices only: cameras, microphones, speakers, storage and serial
   ports always come `--via usb`.
@@ -163,7 +163,8 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   needs `qemu-guest-agent` there. A `warning` in `vm start` means no KVM: the guest is
   emulated and much slower. Ubuntu's *minimal* images lack most USB class drivers
   (`cdc_acm`, `uvcvideo`, `snd-usb-audio`): `vm exec <vm> -- sh -c 'apt-get install -y
-  linux-modules-extra-$(uname -r)'`, or use the standard image. VMs and their devices go
-  when the session stops.
+  linux-modules-extra-$(uname -r)'`, or use the standard image. A speaker in a VM records
+  about 120 ms of silence after each sound ends (the guest's queued audio), so allow for it
+  in `duration_ms`. VMs and their devices go when the session stops.
 - Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
   like a real one.

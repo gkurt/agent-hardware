@@ -200,8 +200,12 @@ impl Vm {
             "std".into(),
             "-display".into(),
             "none".into(),
+            // 15 USB 2 and 15 USB 3 root ports, the most xHCI allows (QEMU defaults to 4). A
+            // device beyond the root ports lands behind a hub QEMU adds by itself, and that hub
+            // is full speed: a high-speed camera behind it enumerates at 12 Mbit/s, too slow
+            // for its isochronous stream, and the guest gets no frames.
             "-device".into(),
-            "qemu-xhci,id=xhci".into(),
+            "qemu-xhci,id=xhci,p2=15,p3=15".into(),
             "-drive".into(),
             format!(
                 "file={},format={format},if=virtio,snapshot={}",

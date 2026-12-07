@@ -782,6 +782,25 @@ fn guest(s: &Session, script: &str) -> String {
     r["stdout"].as_str().unwrap().to_string()
 }
 
+/// Run `script` in the guest until it prints something (a driver binding takes a moment);
+/// returns that, trimmed.
+fn poll_guest(s: &Session, what: &str, script: &str) -> String {
+    let start = Instant::now();
+    loop {
+        let out = guest(s, &format!("{script}; true"));
+        if !out.trim().is_empty() {
+            return out.trim().to_string();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "the guest never showed {what}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// A guest script printing the number of the ALSA card with this USB vendor:product id.
+fn card(usbid: &str) -> String {
+    format!("for c in /proc/asound/card[0-9]*; do [ \"$(cat $c/usbid 2>/dev/null)\" = {usbid} ] && echo ${{c#/proc/asound/card}}; done")
+}
+
 #[test]
 #[ignore = "needs `sudo agent-hardware setup`, QEMU and a cloud image (see test_image)"]
 fn vm_guest_devices() {
@@ -801,14 +820,18 @@ fn vm_guest_devices() {
     assert_eq!((kbd["via"].as_str(), kbd["vm"].as_str()), (Some("vm"), Some("vm1")));
     s.ok(&["plug", "storage", "--vm", "vm1", "--from", dir.join("src").to_str().unwrap()]);
     s.ok(&["plug", "serial", "--vm", "vm1"]);
+    // Small and slow: the camera's isochronous stream crosses QEMU's xHCI emulation.
+    s.ok(&["plug", "camera", "--vm", "vm1", "--size", "320x240", "--fps", "15"]);
+    s.ok(&["plug", "microphone", "--vm", "vm1"]);
+    s.ok(&["plug", "speaker", "--vm", "vm1"]);
 
     // First boot installs the guest agent (cloud-init), which takes a few minutes.
     let waited = s.run(&["vm", "wait", "vm1", "--timeout-ms", "900000"]);
     assert_eq!(waited["ok"], true, "the guest never came up: {waited:#}");
 
-    // The guest's own USB stack sees all three, from the same ids as on the host.
+    // The guest's own USB stack sees all six, from the same ids as on the host.
     let lsusb = guest(&s, "lsusb");
-    for pid in ["1209:0001", "1209:0007", "1209:0008"] {
+    for pid in ["1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008"] {
         assert!(lsusb.contains(pid), "{pid} missing from the guest's lsusb:\n{lsusb}");
     }
 
@@ -850,18 +873,94 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
     let names: Vec<_> = listing["entries"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap().to_string()).collect();
     assert!(names.iter().any(|n| n == "reply.txt"), "the guest's file is not on the disk: {names:?}");
 
-    // Serial: a conversation with a program in the guest. Ubuntu's minimal images leave most
-    // USB class drivers (cdc_acm, uvcvideo, snd-usb-audio) to linux-modules-extra; loading
-    // the driver binds it to the port that is already plugged.
+    // Ubuntu's minimal images leave most USB class drivers (cdc_acm, uvcvideo, snd-usb-audio)
+    // to linux-modules-extra; loading a driver binds it to the device already plugged. The
+    // guest also needs programs that open a camera and a sound card: v4l-utils, alsa-utils.
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c",
-        "modprobe cdc_acm 2>/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && modprobe cdc_acm; }"]);
-    assert_eq!(r["exit_code"], 0, "no cdc_acm driver in the guest: {r:#}");
+        "{ modprobe -a cdc_acm uvcvideo snd-usb-audio && command -v v4l2-ctl && command -v arecord; } >/dev/null 2>&1 || \
+         { DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils >/dev/null \
+           && modprobe -a cdc_acm uvcvideo snd-usb-audio; }"]);
+    assert_eq!(r["exit_code"], 0, "no USB class drivers in the guest: {r:#}");
+
+    // Serial: a conversation with a program in the guest.
     guest(&s, "for i in $(seq 50); do [ -c /dev/ttyACM0 ] && exit 0; sleep 0.1; done; exit 1");
     guest(&s,"stty -F /dev/ttyACM0 115200 raw -echo; printf 'AT\r\n' > /dev/ttyACM0");
     s.ok(&["expect", "serial1", r"AT\r\n", "--timeout-ms", "5000"]);
     s.ok(&["send", "serial1", r"OK\r\n"]);
     assert_eq!(guest(&s, "timeout 5 head -c 4 /dev/ttyACM0"), "OK\r\n");
     assert_eq!(s.ok(&["get", "serial1"])["observed"]["line"], "115200 8N1");
+
+    // Camera: uvcvideo streams it in the guest, at the camera's own rate, in the fed color.
+    // It makes two nodes, capture (index 0) and metadata; found by the USB device above them.
+    let dev = poll_guest(&s, "the camera's video node",
+        "for d in /sys/class/video4linux/video*; do [ \"$(cat $d/device/../idVendor):$(cat $d/device/../idProduct):$(cat $d/index)\" = 1209:0004:0 ] \
+         && echo /dev/${d##*/}; done");
+    s.ok(&["feed", "cam1", "color:#ff0000"]);
+    let cam = guest(&s, &r#"set -e; a=$(date +%s.%N)
+v4l2-ctl -d DEV --set-fmt-video=width=320,height=240,pixelformat=YUYV --stream-mmap --stream-count=30 --stream-to=/tmp/cam.raw
+b=$(date +%s.%N)
+python3 - $a $b <<'PY'
+import sys
+data = open('/tmp/cam.raw', 'rb').read()
+size = 320 * 240 * 2
+center = data[-size:][(120 * 320 + 160) * 2:]
+print(len(data) // size, len(data) % size, center[0], center[1], center[3], float(sys.argv[2]) - float(sys.argv[1]))
+PY"#.replace("DEV", &dev));
+    let f: Vec<f64> = cam.split_whitespace().map(|v| v.parse().unwrap()).collect();
+    assert_eq!((f[0], f[1]), (30.0, 0.0), "expected 30 whole 320x240 frames: {cam}");
+    // Red in BT.601 studio range is Y 82, U 90, V 240.
+    for (got, want) in [(f[2], 82.0), (f[3], 90.0), (f[4], 240.0)] {
+        assert!((got - want).abs() <= 8.0, "expected red (Y 82 U 90 V 240), got {cam}");
+    }
+    assert!(f[5] >= 1.7, "30 frames at 15 fps came in {}s", f[5]);
+    assert!(s.ok(&["get", "cam1"])["observed"]["frames_sent"].as_u64().unwrap() >= 30);
+
+    // Microphone and speaker: snd-usb-audio makes each a sound card. The guest's mixer sets
+    // their volume through the feature unit; at full volume they pass audio unchanged.
+    let mic = poll_guest(&s, "the microphone's sound card", &card("1209:0005"));
+    let spk = poll_guest(&s, "the speaker's sound card", &card("1209:0006"));
+    for c in [&mic, &spk] {
+        guest(&s, &format!("amixer -c {c} scontrols | sed \"s/^[^']*'\\([^']*\\)'.*/\\1/\" | while read -r n; do \
+            amixer -q -c {c} sset \"$n\" 100% unmute 2>/dev/null; amixer -q -c {c} sset \"$n\" cap 2>/dev/null; done; true"));
+    }
+    for id in ["mic1", "spk1"] {
+        wait_observed(&s, id, "full volume, unmuted", |o| o["volume_db"].as_f64() == Some(0.0) && o["muted"] == false);
+    }
+
+    // A 1 kHz tone at -12 dBFS (peak 8192), recorded in the guest: two seconds of it.
+    s.ok(&["feed", "mic1", "tone:1000"]);
+    let heard = guest(&s, &r#"set -e; a=$(date +%s.%N)
+arecord -q -D hw:CARD,0 -f S16_LE -r 48000 -c 1 -t raw -s 96000 /tmp/mic.raw
+b=$(date +%s.%N)
+python3 - $a $b <<'PY'
+import array, sys
+s = array.array('h', open('/tmp/mic.raw', 'rb').read())[4800:]
+crossings = sum(1 for x, y in zip(s, s[1:]) if x < 0 <= y)
+print(len(s) + 4800, crossings / (len(s) / 48000), max(s), float(sys.argv[2]) - float(sys.argv[1]))
+PY"#.replace("CARD", &mic));
+    let m: Vec<f64> = heard.split_whitespace().map(|v| v.parse().unwrap()).collect();
+    assert_eq!(m[0], 96_000.0, "{heard}");
+    assert!((995.0..=1005.0).contains(&m[1]), "expected 1 kHz, the guest heard {heard}");
+    assert!((8100.0..=8200.0).contains(&m[2]), "expected a peak of 8192, the guest heard {heard}");
+    assert!(m[3] >= 1.9, "2 s of audio arrived in {}s", m[3]);
+
+    // The guest plays one second of 1 kHz at -18 dBFS (peak 4096) to the speaker.
+    s.ok(&["record", "spk1"]);
+    guest(&s, &r#"set -e
+python3 - <<'PY'
+import array, math
+frames = (round(4096 * math.sin(2 * math.pi * 1000 * i / 48000)) for i in range(48000))
+open('/tmp/tone.raw', 'wb').write(array.array('h', (v for f in frames for v in (f, f))).tobytes())
+PY
+aplay -q -D hw:CARD,0 -f S16_LE -r 48000 -c 2 -t raw /tmp/tone.raw"#.replace("CARD", &spk));
+    let r = s.ok(&["record", "spk1", "--stop"])["recording"].clone();
+    let ms = r["duration_ms"].as_u64().unwrap();
+    // The second of tone, then 120 ms of zeros: when playback ends, snd-usb-audio's queued
+    // URBs are already silence, and QEMU's xHCI sends them where vhci-hcd's unlink drops them.
+    assert!((990..=1150).contains(&ms), "expected 1 s and a little silence recorded, got {ms} ms: {r:#}");
+    let peak = r["peak_dbfs"].as_f64().unwrap();
+    assert!((-18.5..=-17.5).contains(&peak), "expected a -18 dBFS peak: {r:#}");
+    assert_eq!(r["silent"], false);
 
     // The screen, as a PNG.
     let png = dir.join("screen.png");

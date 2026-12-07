@@ -38,7 +38,7 @@ kernel enumerates it on a virtual host controller and binds its own driver (`usb
 can tell it from hardware.
 `--via uinput` is the lighter Linux input device. With `--vm <name>` the same USB device goes
 into a QEMU guest (`vm start`) through QEMU's USB redirection, and the guest's own drivers
-bind it, so it works for Windows guests too.
+bind it. Verified with Linux guests; Windows guests should work the same way but are untested.
 
 **Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, webcam, microphone,
 speaker, USB storage and serial port, on the host or in QEMU guests. Next: Windows and macOS.

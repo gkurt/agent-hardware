@@ -57,7 +57,7 @@ hardware and work for more OSes, but need more setup.
 |---|---|---|---|
 | 1. native virtual device | `uinput` (Linux), later `vcam`/`vmic` | a kernel or OS-API virtual device | the OS itself |
 | 2. **standard USB device** | `usb` | a USB device on a (virtual) host controller, bound to the OS's own class driver | any OS with a USB/IP client |
-| 3. VM | `vm` (`--vm <name>`) | our USB device on the guest's xHCI controller, through QEMU's USB redirection | QEMU guests: Linux, Windows |
+| 3. VM | `vm` (`--vm <name>`) | our USB device on the guest's xHCI controller, through QEMU's USB redirection | QEMU guests: Linux (verified), Windows (untested) |
 
 ### Tier 2: standard USB over USB/IP
 
@@ -96,18 +96,25 @@ image create an `agent` user and install `qemu-guest-agent` on first boot.
 serves it with usbredir, the protocol of QEMU's `usb-redir` device (spice's
 `usbredirproto.h`): the daemon listens on a socket, adds a QMP `chardev-add` that connects
 to it and a `device_add usb-redir` on the guest's xHCI bus. The guest enumerates the device
-on its own USB stack and binds its in-box driver, so a Windows guest gets real-looking
-hardware with no driver signing on our side. Unlike USB/IP, usbredir carries configuration
+on its own USB stack and binds its in-box driver, so a Windows guest should get
+real-looking hardware with no driver signing on our side (not yet tried). Unlike USB/IP, usbredir carries configuration
 and alternate-setting changes as their own packets, and interrupt and isochronous IN data
 is pushed by the device once the guest starts an endpoint; the server paces isochronous IN
 packets by the device's packet time, as the USB/IP server does. QEMU's xHCI support needs
-64-bit packet ids, 32-bit bulk lengths and endpoint max-packet info, all offered.
+64-bit packet ids, 32-bit bulk lengths and endpoint max-packet info, all offered. The
+controller gets 15 USB 2 root ports (`p2=15`; QEMU's default is 4): past the root ports
+QEMU adds a full-speed hub by itself, and a high-speed camera behind it is too slow to
+stream.
 
 `vm exec` is the guest agent's `guest-exec`; `vm screenshot` is QMP `screendump` (PNG);
 `vm wait` polls `guest-sync-delimited` until the agent answers. Verified with an Ubuntu
-24.04 guest: keyboard (key events in the guest's input layer), USB stick (mounted and
-written by the guest) and serial port (a conversation with a program in the guest).
-Cameras and audio take the same path but are not yet verified in a guest. Next: QEMU's own
+24.04 guest, all six devices at once: keyboard (key events in the guest's input layer), USB
+stick (mounted and written by the guest), serial port (a conversation with a program in the
+guest), camera (`v4l2-ctl` captures 30 frames at 15 fps in the fed color), microphone
+(`arecord` hears the fed tone at its pitch and level, in real time) and speaker (`aplay`'s
+tone recorded sample-exact, the guest's mixer volume applied). One difference from the host:
+a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-audio had
+queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
 emulated devices (`usb-ccid`, `u2f-emulated`, swtpm, multiple displays) as more `--vm`
 kinds, and a Windows guest in CI.
 
