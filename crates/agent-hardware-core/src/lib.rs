@@ -6,21 +6,29 @@
 //! (`get`) is the same whichever backend renders it.
 
 mod audio;
+mod battery;
 mod device;
 mod envelope;
 mod error;
+mod gps;
 mod input;
 mod protocol;
+mod sensor;
 mod serial;
+mod smartcard;
 mod storage;
 mod video;
 
 pub use audio::*;
+pub use battery::*;
 pub use device::*;
 pub use envelope::*;
 pub use error::*;
+pub use gps::*;
 pub use input::*;
 pub use protocol::*;
+pub use sensor::*;
 pub use serial::*;
+pub use smartcard::*;
 pub use storage::*;
 pub use video::*;

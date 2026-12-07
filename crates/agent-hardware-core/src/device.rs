@@ -1,6 +1,6 @@
 use crate::{
-    DiskSpec, Error, ErrorCode, Frame, GamepadButton, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton, Pattern, PenState, Point,
-    Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
+    BatteryState, CardSpec, DiskSpec, Error, ErrorCode, Frame, GamepadButton, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
+    Pattern, PenState, Point, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -23,6 +23,10 @@ pub enum DeviceKind {
     Pen,
     #[serde(rename = "security-key")]
     SecurityKey,
+    Gps,
+    Sensors,
+    Battery,
+    Smartcard,
 }
 
 impl DeviceKind {
@@ -38,6 +42,10 @@ impl DeviceKind {
         DeviceKind::Touchscreen,
         DeviceKind::Pen,
         DeviceKind::SecurityKey,
+        DeviceKind::Gps,
+        DeviceKind::Sensors,
+        DeviceKind::Battery,
+        DeviceKind::Smartcard,
     ];
     /// Kinds driven by input events.
     pub const INPUT: &'static [DeviceKind] =
@@ -56,6 +64,10 @@ impl DeviceKind {
             DeviceKind::Touchscreen => "touchscreen",
             DeviceKind::Pen => "pen",
             DeviceKind::SecurityKey => "security-key",
+            DeviceKind::Gps => "gps",
+            DeviceKind::Sensors => "sensors",
+            DeviceKind::Battery => "battery",
+            DeviceKind::Smartcard => "smartcard",
         }
     }
 
@@ -73,6 +85,10 @@ impl DeviceKind {
             DeviceKind::Touchscreen => "touch",
             DeviceKind::Pen => "pen",
             DeviceKind::SecurityKey => "key",
+            DeviceKind::Gps => "gps",
+            DeviceKind::Sensors => "sensors",
+            DeviceKind::Battery => "bat",
+            DeviceKind::Smartcard => "card",
         }
     }
 
@@ -89,6 +105,10 @@ impl DeviceKind {
             "touchscreen" | "touch" | "multitouch" | "touchpanel" => Ok(DeviceKind::Touchscreen),
             "pen" | "stylus" => Ok(DeviceKind::Pen),
             "security-key" | "securitykey" | "key" | "fido" | "fido2" | "u2f" | "webauthn" | "passkey" => Ok(DeviceKind::SecurityKey),
+            "gps" | "gnss" | "location" => Ok(DeviceKind::Gps),
+            "sensors" | "sensor" | "sensor-hub" | "accelerometer" | "imu" | "motion" => Ok(DeviceKind::Sensors),
+            "battery" | "ups" | "bat" => Ok(DeviceKind::Battery),
+            "smartcard" | "smart-card" | "card" | "piv" | "ccid" | "card-reader" => Ok(DeviceKind::Smartcard),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -147,6 +167,8 @@ pub struct PlugSpec {
     pub disk: Option<DiskSpec>,
     /// How a security key is touched, and its PIN. Ignored by other kinds.
     pub key: KeySpec,
+    /// A smart card's PIN and identity. Ignored by other kinds.
+    pub card: CardSpec,
 }
 
 /// Who touches a security key when a site asks for it.
@@ -264,6 +286,12 @@ pub trait Device: Send + Sync {
         None
     }
 
+    /// Report `state` from now on: a GPS fix and route, sensor readings, a battery's charge,
+    /// whether a card is in the reader. Kinds the daemon sets as a whole rather than by events.
+    fn report(&self, state: &State) -> Result<()> {
+        Err(Error::new(ErrorCode::WrongKind, format!("a {} has no state to report", state.kind().name())))
+    }
+
     /// Remove the device from the OS. Called once.
     fn unplug(&self) -> Result<()>;
 }
@@ -331,6 +359,12 @@ pub enum State {
     /// Who touches the key; its credentials and requests are in `observed`.
     #[serde(rename = "security-key")]
     SecurityKey { presence: PresenceMode },
+    /// Where the receiver was put and the route it follows; where it is now is in `observed`.
+    Gps(GpsState),
+    Sensors(Readings),
+    Battery(BatteryState),
+    /// Whether the card is in the reader; what the host did with it is in `observed`.
+    Smartcard { inserted: bool },
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -368,6 +402,11 @@ impl State {
             DeviceKind::Touchscreen => State::Touchscreen { contacts: [None; MAX_TOUCHES] },
             DeviceKind::Pen => State::Pen(PenState::default()),
             DeviceKind::SecurityKey => State::SecurityKey { presence: PresenceMode::Auto },
+            // No fix until the agent says where the receiver is: a receiver indoors.
+            DeviceKind::Gps => State::Gps(GpsState { fix: None, route: Vec::new() }),
+            DeviceKind::Sensors => State::Sensors(Readings::default()),
+            DeviceKind::Battery => State::Battery(BatteryState::default()),
+            DeviceKind::Smartcard => State::Smartcard { inserted: true },
         }
     }
 
@@ -384,6 +423,10 @@ impl State {
             State::Touchscreen { .. } => DeviceKind::Touchscreen,
             State::Pen(_) => DeviceKind::Pen,
             State::SecurityKey { .. } => DeviceKind::SecurityKey,
+            State::Gps(_) => DeviceKind::Gps,
+            State::Sensors(_) => DeviceKind::Sensors,
+            State::Battery(_) => DeviceKind::Battery,
+            State::Smartcard { .. } => DeviceKind::Smartcard,
         }
     }
 
@@ -493,7 +536,11 @@ impl State {
             | State::Speaker { .. }
             | State::Storage { .. }
             | State::Serial(_)
-            | State::SecurityKey { .. } => Vec::new(),
+            | State::SecurityKey { .. }
+            | State::Gps(_)
+            | State::Sensors(_)
+            | State::Battery(_)
+            | State::Smartcard { .. } => Vec::new(),
         }
     }
 }

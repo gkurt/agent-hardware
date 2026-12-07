@@ -575,6 +575,11 @@ impl Device for VmDevice {
         self.func.security_key()
     }
 
+    fn report(&self, state: &State) -> Result<()> {
+        self.alive()?;
+        self.func.report(state)
+    }
+
     fn unplug(&self) -> Result<()> {
         let task = self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
         if self.vm.running() {

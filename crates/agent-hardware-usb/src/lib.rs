@@ -13,18 +13,29 @@
 //! - [`msc`] and [`MscDevice`]: mass storage (a USB stick).
 //! - [`cdc`] and [`CdcAcm`]: a serial port (CDC-ACM).
 //! - [`fido`] and [`FidoKey`]: a FIDO2 security key (CTAPHID), with [`ctap`] its authenticator.
+//! - [`gps`] and [`GpsDevice`]: a GPS receiver (NMEA over CDC-ACM).
+//! - [`sensors`] and [`SensorHub`]: a HID sensor hub (accelerometer, gyroscope, magnetometer,
+//!   ambient light).
+//! - [`battery`] and [`BatteryDevice`]: a HID Power Device battery.
+//! - [`ccid`] and [`CardReader`]: a smart card reader (CCID) holding a PIV card ([`piv`]).
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached.
 //! - [`usbredir`]: QEMU's USB redirection protocol, to plug a device into a VM.
 //! - [`UsbFunction`]: the class function for a device kind, whichever transport serves it.
 //! - [`serve`]: drives any [`Function`] over a byte stream.
 
+pub mod battery;
+pub mod ccid;
 pub mod cdc;
 mod class;
 pub mod ctap;
 pub mod fido;
 pub mod descriptors;
+pub mod gps;
 pub mod hid;
+pub mod hid_reports;
 pub mod msc;
+pub mod piv;
+pub mod sensors;
 pub mod speaker;
 pub mod usbip;
 pub mod usbredir;
@@ -39,6 +50,10 @@ pub use server::{serve, standard, ControlReply, Function, Setup};
 pub use usbredir::serve_redir;
 pub use cdc::{CdcAcm, SerialView};
 pub use fido::FidoKey;
+pub use gps::GpsDevice;
+pub use sensors::SensorHub;
+pub use battery::BatteryDevice;
+pub use ccid::CardReader;
 pub use class::UsbFunction;
 pub use msc::{BlockStore, FileStore, MemStore, MscDevice, MscView};
 pub use speaker::{SpeakerView, UacSpeaker};

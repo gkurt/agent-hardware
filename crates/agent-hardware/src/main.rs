@@ -31,7 +31,7 @@ use std::io::{IsTerminal, Read, Write};
 const GUIDE: &str = include_str!("../../../skills/agent-hardware/SKILL.md");
 
 fn main() {
-    let cli = match Cli::try_parse() {
+    let cli = match Cli::try_parse_from(cli::points_last(std::env::args_os().collect())) {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;

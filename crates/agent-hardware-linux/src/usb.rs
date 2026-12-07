@@ -69,11 +69,35 @@ impl Backend for UsbBackend {
         // Without hid-multitouch, hid-generic binds a touchscreen and reads one finger's worth
         // of its report: the device enumerates, but multi-touch is lost. Distribution kernels
         // ship the driver; WSL's does not.
-        (kind == DeviceKind::Touchscreen && !sys::has_module("hid-multitouch")).then(|| {
-            "this kernel has no hid-multitouch driver, so a USB touchscreen would be read as a single \
-             pointer; --via uinput makes a full multi-touch device"
-                .to_string()
-        })
+        match kind {
+            DeviceKind::Touchscreen if !sys::has_module("hid-multitouch") => Some(
+                "this kernel has no hid-multitouch driver, so a USB touchscreen would be read as a single \
+                 pointer; --via uinput makes a full multi-touch device"
+                    .to_string(),
+            ),
+            // The sensors still enumerate and their reports reach hidraw, but nothing turns
+            // them into IIO devices for iio-sensor-proxy and apps.
+            DeviceKind::Sensors if !sys::has_module("hid-sensor-hub") => Some(
+                "this kernel has no hid-sensor-hub driver, so the sensors appear only as a raw HID device \
+                 (hidraw); in a VM guest with the driver (--vm) they become IIO sensors"
+                    .to_string(),
+            ),
+            DeviceKind::Keyboard
+            | DeviceKind::Mouse
+            | DeviceKind::Gamepad
+            | DeviceKind::Camera
+            | DeviceKind::Microphone
+            | DeviceKind::Speaker
+            | DeviceKind::Storage
+            | DeviceKind::Serial
+            | DeviceKind::Touchscreen
+            | DeviceKind::Pen
+            | DeviceKind::SecurityKey
+            | DeviceKind::Gps
+            | DeviceKind::Sensors
+            | DeviceKind::Battery
+            | DeviceKind::Smartcard => None,
+        }
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
@@ -184,7 +208,12 @@ impl UsbDevice {
                 DeviceKind::Camera => !nodes.video.is_empty(),
                 DeviceKind::Microphone | DeviceKind::Speaker => !nodes.pcm.is_empty(),
                 DeviceKind::Storage => !nodes.block.is_empty(),
-                DeviceKind::Serial => !nodes.tty.is_empty(),
+                DeviceKind::Serial | DeviceKind::Gps => !nodes.tty.is_empty(),
+                // hid-generic gives a sensor hub a hidraw node; hid-sensor-hub, IIO devices.
+                DeviceKind::Sensors => !nodes.hidraw.is_empty() || !nodes.iio.is_empty(),
+                DeviceKind::Battery => !nodes.hidraw.is_empty() || !nodes.hiddev.is_empty(),
+                // No kernel driver: pcscd opens the reader through usbfs.
+                DeviceKind::Smartcard => true,
                 // Browsers and libfido2 reach a security key through its hidraw node.
                 DeviceKind::SecurityKey => !nodes.hidraw.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
@@ -243,8 +272,22 @@ impl Device for UsbDevice {
                     d["pcm_nodes"] = json!(f.nodes.pcm);
                 }
                 DeviceKind::Storage => d["block_nodes"] = json!(f.nodes.block),
-                DeviceKind::Serial => d["tty_nodes"] = json!(f.nodes.tty),
+                DeviceKind::Serial | DeviceKind::Gps => d["tty_nodes"] = json!(f.nodes.tty),
                 DeviceKind::SecurityKey => d["hidraw_nodes"] = json!(f.nodes.hidraw),
+                DeviceKind::Sensors => {
+                    d["iio_nodes"] = json!(f.nodes.iio);
+                    d["hidraw_nodes"] = json!(f.nodes.hidraw);
+                }
+                DeviceKind::Battery => {
+                    d["hiddev_nodes"] = json!(f.nodes.hiddev);
+                    d["hidraw_nodes"] = json!(f.nodes.hidraw);
+                }
+                DeviceKind::Smartcard => {
+                    let read = |name: &str| std::fs::read_to_string(f.sysfs.join(name)).ok().and_then(|s| s.trim().parse::<u32>().ok());
+                    if let (Some(bus), Some(dev)) = (read("busnum"), read("devnum")) {
+                        d["usb_node"] = json!(format!("/dev/bus/usb/{bus:03}/{dev:03}"));
+                    }
+                }
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                     d["event_nodes"] = json!(f.nodes.events);
                     d["hidraw_nodes"] = json!(f.nodes.hidraw);
@@ -276,6 +319,11 @@ impl Device for UsbDevice {
 
     fn security_key(&self) -> Option<&dyn SecurityKey> {
         self.func.security_key()
+    }
+
+    fn report(&self, state: &State) -> Result<()> {
+        self.alive()?;
+        self.func.report(state)
     }
 
     fn unplug(&self) -> Result<()> {

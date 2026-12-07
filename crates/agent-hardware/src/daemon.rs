@@ -4,9 +4,9 @@
 use crate::gesture::{self, FRAME};
 use crate::{disk, feed, paths, serial, vm};
 use agent_hardware_core::{
-    parse_bytes, parse_combo, parse_signals, point, Backend, Device, DeviceKind, DiskSpec, Envelope, Error, ErrorCode, GamepadButton, InputEvent,
-    Key, KeySpec, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request, Result, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink,
-    MAX_TOUCHES, VERSION,
+    check_card_pin, parse_bytes, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, CardSpec, Device, DeviceKind, DiskSpec, Envelope,
+    Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -538,6 +538,83 @@ impl Hub {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             }
+            Request::Position { device, points, alt, speed, heading, satellites, hdop, lost } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                let State::Gps(now) = current(&slot) else { return Err(wrong_kind(&slot, "position takes a GPS receiver")) };
+                let next = if lost {
+                    if !points.is_empty() || alt.is_some() || speed.is_some() || heading.is_some() || satellites.is_some() || hdop.is_some() {
+                        return Err(Error::invalid("--lost takes no place or values: the receiver has no fix"));
+                    }
+                    GpsState { fix: None, route: Vec::new() }
+                } else if points.is_empty() {
+                    // New values for the fix where it is.
+                    let Some(fix) = now.fix else {
+                        return Err(Error::invalid(format!("{device} has no fix; put it somewhere first: position {device} <lat,lon>")));
+                    };
+                    if !now.route.is_empty() {
+                        return Err(Error::invalid("the receiver is following a route; give the points again to change how"));
+                    }
+                    let fix = Fix {
+                        alt: alt.unwrap_or(fix.alt),
+                        speed: speed.unwrap_or(fix.speed),
+                        heading: heading.or(fix.heading),
+                        satellites: satellites.unwrap_or(fix.satellites),
+                        hdop: hdop.unwrap_or(fix.hdop),
+                        ..fix
+                    };
+                    GpsState { fix: Some(fix), route: Vec::new() }
+                } else {
+                    let coords = points.iter().map(|p| parse_coord(p)).collect::<Result<Vec<_>>>()?;
+                    // A new place starts still, keeping the receiver's altitude and signal.
+                    let base = now.fix.unwrap_or_else(|| Fix::at(coords[0]));
+                    let fix = Fix {
+                        lat: coords[0][0],
+                        lon: coords[0][1],
+                        alt: alt.unwrap_or(base.alt),
+                        // A route without a speed is walked (1.4 m/s); a place alone stands still.
+                        speed: speed.unwrap_or(if coords.len() > 1 { 1.4 } else { 0.0 }),
+                        heading,
+                        satellites: satellites.unwrap_or(base.satellites),
+                        hdop: hdop.unwrap_or(base.hdop),
+                    };
+                    GpsState { fix: Some(fix), route: coords[1..].to_vec() }
+                };
+                next.validate()?;
+                report(&slot, State::Gps(next))?;
+                Ok(describe(&slot))
+            }
+            Request::Sensor { device, sensor, values } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                let State::Sensors(mut readings) = current(&slot) else { return Err(wrong_kind(&slot, "sensor takes a sensor hub")) };
+                readings.set(Sensor::parse(&sensor)?, &values)?;
+                report(&slot, State::Sensors(readings))?;
+                Ok(describe(&slot))
+            }
+            Request::Battery { device, level, plugged, charging, minutes } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                let State::Battery(now) = current(&slot) else { return Err(wrong_kind(&slot, "battery takes a battery")) };
+                report(&slot, State::Battery(now.with(level, plugged, charging, minutes)?))?;
+                Ok(describe(&slot))
+            }
+            Request::Card { device, action } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                if !matches!(current(&slot), State::Smartcard { .. }) {
+                    return Err(wrong_kind(&slot, "card takes a smart card reader"));
+                }
+                let inserted = match action.as_str() {
+                    "insert" | "in" => true,
+                    "remove" | "out" | "eject" => false,
+                    other => {
+                        return Err(Error::invalid(format!("unknown card action '{other}'")).with_details(json!({ "valid": ["insert", "remove"] })))
+                    }
+                };
+                report(&slot, State::Smartcard { inserted })?;
+                Ok(describe(&slot))
+            }
             Request::Tap { device, at, hold_ms, count } => {
                 let slot = self.slot(&device)?;
                 point(at)?;
@@ -759,7 +836,8 @@ impl Hub {
     }
 
     async fn plug(&self, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence } = request else {
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file } = request
+        else {
             return Err(Error::internal("plug called with another request"));
         };
         let kind = DeviceKind::parse(&kind)?;
@@ -775,18 +853,36 @@ impl Hub {
         if kind != DeviceKind::Storage && (from.is_some() || image.is_some() || read_only) {
             return Err(Error::invalid("--from, --image and --read-only are for storage"));
         }
-        if kind != DeviceKind::SecurityKey && (pin.is_some() || presence.is_some()) {
-            return Err(Error::invalid("--pin and --presence are for security keys"));
+        if kind != DeviceKind::SecurityKey && presence.is_some() {
+            return Err(Error::invalid("--presence is for security keys"));
         }
-        let key = KeySpec {
-            presence: presence.as_deref().map(PresenceMode::parse).transpose()?.unwrap_or_default(),
-            // CTAP 2.0 §5.5.5: at least 4 characters, at most 63 bytes.
-            pin: match pin {
-                Some(p) if p.chars().count() < 4 || p.len() > 63 => {
-                    return Err(Error::invalid("a PIN is 4 to 63 bytes, at least 4 characters"))
-                }
-                p => p,
-            },
+        if !matches!(kind, DeviceKind::SecurityKey | DeviceKind::Smartcard) && pin.is_some() {
+            return Err(Error::invalid("--pin is for security keys and smart cards"));
+        }
+        if kind != DeviceKind::Smartcard && (cert.is_some() || key_file.is_some()) {
+            return Err(Error::invalid("--cert and --key are for smart cards"));
+        }
+        let (key, card) = if kind == DeviceKind::Smartcard {
+            let pin = pin.unwrap_or_else(|| DEFAULT_CARD_PIN.to_string());
+            check_card_pin(&pin)?;
+            let identity = match (cert, key_file) {
+                (Some(c), Some(k)) => Some(card_identity(&c, &k).await?),
+                (None, None) => None,
+                _ => return Err(Error::invalid("give --cert and --key together")),
+            };
+            (KeySpec::default(), CardSpec { pin, identity, ..CardSpec::default() })
+        } else {
+            let key = KeySpec {
+                presence: presence.as_deref().map(PresenceMode::parse).transpose()?.unwrap_or_default(),
+                // CTAP 2.0 §5.5.5: at least 4 characters, at most 63 bytes.
+                pin: match pin {
+                    Some(p) if p.chars().count() < 4 || p.len() > 63 => {
+                        return Err(Error::invalid("a PIN is 4 to 63 bytes, at least 4 characters"))
+                    }
+                    p => p,
+                },
+            };
+            (key, CardSpec::default())
         };
         // A VM target replaces backend choice: the device goes into that guest over usbredir.
         let target_vm = match (&vm, via) {
@@ -836,6 +932,10 @@ impl Hub {
             DeviceKind::Touchscreen => "agent-hardware Touchscreen",
             DeviceKind::Pen => "agent-hardware Pen",
             DeviceKind::SecurityKey => "agent-hardware Security Key",
+            DeviceKind::Gps => "agent-hardware GPS",
+            DeviceKind::Sensors => "agent-hardware Sensors",
+            DeviceKind::Battery => "agent-hardware Battery",
+            DeviceKind::Smartcard => "agent-hardware Smart Card Reader",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
@@ -855,10 +955,15 @@ impl Hub {
                 DeviceKind::Touchscreen => 0x0009,
                 DeviceKind::Pen => 0x000A,
                 DeviceKind::SecurityKey => 0x000B,
+                DeviceKind::Gps => 0x000C,
+                DeviceKind::Sensors => 0x000D,
+                DeviceKind::Battery => 0x000E,
+                DeviceKind::Smartcard => 0x000F,
             }),
             video,
             disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
             key: key.clone(),
+            card,
         };
 
         // Backends block while the OS enumerates the device.
@@ -1192,7 +1297,42 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Touchscreen => Err(Error::new(ErrorCode::WrongKind, "a touchscreen has nothing to press; use tap, swipe, pinch or touch")),
         DeviceKind::Pen => Err(Error::new(ErrorCode::WrongKind, "a pen has nothing to press; use tap, swipe or pen (--barrel for its button)")),
         DeviceKind::SecurityKey => Err(Error::new(ErrorCode::WrongKind, "a security key is touched with approve (when plugged with --presence manual)")),
+        DeviceKind::Gps => Err(Error::new(ErrorCode::WrongKind, "a GPS receiver has nothing to press; use position")),
+        DeviceKind::Sensors => Err(Error::new(ErrorCode::WrongKind, "a sensor hub has nothing to press; use sensor")),
+        DeviceKind::Battery => Err(Error::new(ErrorCode::WrongKind, "a battery has nothing to press; use battery")),
+        DeviceKind::Smartcard => Err(Error::new(ErrorCode::WrongKind, "a smart card reader has nothing to press; use card")),
     }
+}
+
+/// The device's state now.
+fn current(slot: &Slot) -> State {
+    slot.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Have the device report `next`, then make it the state: as `apply`, the reported state is
+/// never ahead of the OS.
+fn report(slot: &Slot, next: State) -> Result<()> {
+    slot.device.report(&next)?;
+    *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = next;
+    Ok(())
+}
+
+/// A smart card's certificate and key from their files (PEM or DER).
+async fn card_identity(cert: &str, key: &str) -> Result<(Vec<u8>, Vec<u8>)> {
+    let read = |p: &str| {
+        let path = std::path::PathBuf::from(p);
+        if !path.is_absolute() {
+            return Err(Error::invalid(format!("{p} is not an absolute path")));
+        }
+        std::fs::read(&path).map_err(|e| match e.kind() {
+            // A file that is not there is a wrong argument, not a fault of the daemon.
+            std::io::ErrorKind::NotFound => Error::invalid(format!("{} does not exist", path.display())),
+            _ => Error::from_io(&format!("reading {}", path.display()), &e),
+        })
+    };
+    let cert = pem_or_der(&read(cert)?, &["CERTIFICATE"])?;
+    let key = pem_or_der(&read(key)?, &["PRIVATE KEY", "EC PRIVATE KEY"])?;
+    Ok((cert, key))
 }
 
 /// Pressure for a pen that is put down without one: halfway, a natural writing pressure.

@@ -1361,6 +1361,397 @@ fn usb_security_key() {
     }
 }
 
+/// Read NMEA sentences from a GPS receiver's port until one starting `$<kind>,` passes `check`
+/// (its fields after the name), or fail.
+fn nmea(tty: &mut std::fs::File, kind: &str, check: impl Fn(&[&str]) -> bool) -> Vec<String> {
+    use std::io::Read;
+    let start = Instant::now();
+    let (mut text, mut buf) = (String::new(), [0u8; 1024]);
+    let mut last = None;
+    loop {
+        assert!(start.elapsed() < Duration::from_secs(5), "no {kind} sentence passed; last {last:?}\n{text}");
+        match tty.read(&mut buf) {
+            Ok(n) => text.push_str(&String::from_utf8_lossy(&buf[..n])),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => panic!("reading the receiver: {e}"),
+        }
+        // Split at LF alone: what came before the port was raw had its CR turned into LF.
+        while let Some(end) = text.find('\n') {
+            let line: String = text.drain(..end + 1).collect();
+            // NMEA 0183: $<talker><type>,<fields>*<XOR of everything between $ and *>.
+            let Some((body, sum)) = line.trim_end().strip_prefix('$').and_then(|l| l.split_once('*')) else { continue };
+            assert_eq!(u8::from_str_radix(sum, 16).ok(), Some(body.bytes().fold(0, |a, b| a ^ b)), "checksum of {line:?}");
+            let fields: Vec<&str> = body.split(',').collect();
+            if fields[0] == kind {
+                if check(&fields[1..]) {
+                    return fields[1..].iter().map(|f| f.to_string()).collect();
+                }
+                last = Some(body.to_string());
+            }
+        }
+    }
+}
+
+/// Degrees from an NMEA ddmm.mmmmm field and its hemisphere.
+fn nmea_degrees(value: &str, hemisphere: &str) -> f64 {
+    let v: f64 = value.parse().unwrap();
+    let d = (v / 100.0).trunc() + (v % 100.0) / 60.0;
+    if hemisphere == "S" || hemisphere == "W" { -d } else { d }
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_gps() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "gps"]);
+    assert_eq!((data["kind"].as_str(), data["id"].as_str()), (Some("gps"), Some("gps1")));
+    let node = data["os"]["tty_nodes"][0].as_str().unwrap_or_else(|| panic!("no tty node: {data:#}")).to_string();
+    let mut tty = open_tty(&node, libc::B9600);
+
+    // Before a place is given the receiver has no fix, as one just switched on indoors.
+    nmea(&mut tty, "GPRMC", |f| f[1] == "V");
+    s.ok(&["position", "gps1", "51.5007,-0.1246", "--alt", "12", "--satellites", "7"]);
+    let gga = nmea(&mut tty, "GPGGA", |f| f[5] == "1");
+    let (lat, lon) = (nmea_degrees(&gga[1], &gga[2]), nmea_degrees(&gga[3], &gga[4]));
+    assert!((lat - 51.5007).abs() < 1e-6 && (lon + 0.1246).abs() < 1e-6, "{gga:?}");
+    assert_eq!((gga[6].as_str(), gga[8].as_str()), ("07", "12.0"), "satellites and altitude: {gga:?}");
+    let rmc = nmea(&mut tty, "GPRMC", |f| f[1] == "A");
+    assert_eq!(rmc[6].parse::<f64>().unwrap(), 0.0, "standing still: {rmc:?}");
+
+    // Along a route at 30 m/s (58.3 knots), heading east: the reported position moves east.
+    s.ok(&["position", "gps1", "51.5007,-0.1246", "51.5007,-0.1000", "--speed", "30"]);
+    let rmc = nmea(&mut tty, "GPRMC", |f| f[1] == "A" && f[6].parse::<f64>().is_ok_and(|k| k > 50.0));
+    assert!((rmc[6].parse::<f64>().unwrap() - 58.32).abs() < 0.1, "knots: {rmc:?}");
+    assert!((rmc[7].parse::<f64>().unwrap() - 90.0).abs() < 1.0, "course: {rmc:?}");
+    let before = nmea_degrees(&rmc[4], &rmc[5]);
+    let later = nmea(&mut tty, "GPRMC", |f| f[1] == "A" && nmea_degrees(f[4], f[5]) > before + 0.0003);
+    assert!(nmea_degrees(&later[4], &later[5]) < -0.1000, "not past the route's end: {later:?}");
+    let o = wait_observed(&s, "gps1", "a program reading", |o| o["open"] == true);
+    assert_eq!(o["arrived"], false, "{o:#}");
+    assert!(o["epochs"].as_u64().unwrap() >= 3, "{o:#}");
+
+    s.ok(&["position", "gps1", "--lost"]);
+    nmea(&mut tty, "GPGGA", |f| f[5] == "0");
+    assert_eq!(s.ok(&["get", "gps1"])["observed"]["position"], Value::Null);
+
+    for (args, code) in [
+        (vec!["position", "gps1", "91,0"], "INVALID_ARGS"),
+        (vec!["position", "gps1", "london"], "INVALID_ARGS"),
+        (vec!["position", "gps1", "--alt", "5"], "INVALID_ARGS"),
+        (vec!["position", "gps1", "1,2", "--satellites", "13"], "INVALID_ARGS"),
+        (vec!["press", "gps1", "a"], "WRONG_KIND"),
+        (vec!["plug", "gps", "--via", "uinput"], "UNSUPPORTED"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+}
+
+/// Wait for a hidraw input report whose first byte is `id` and that passes `check`, or fail.
+fn hid_input(dev: &mut std::fs::File, id: u8, check: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    use std::io::Read;
+    let start = Instant::now();
+    let mut buf = [0u8; 64];
+    let mut last = None;
+    loop {
+        assert!(start.elapsed() < Duration::from_secs(5), "no input report {id} passed; last {last:?}");
+        match dev.read(&mut buf) {
+            Ok(n) if n > 0 && buf[0] == id => {
+                if check(&buf[..n]) {
+                    return buf[..n].to_vec();
+                }
+                last = Some(buf[..n].to_vec());
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+            Err(e) => panic!("reading hidraw: {e}"),
+        }
+    }
+}
+
+/// HIDIOCGFEATURE / HIDIOCSFEATURE (include/uapi/linux/hidraw.h): `_IOC(READ|WRITE, 'H', nr,
+/// len)`; the buffer starts with the report ID.
+fn hid_feature(dev: &std::fs::File, set: bool, buf: &mut [u8]) -> usize {
+    use std::os::fd::AsRawFd;
+    let request = 0xC000_0000u64 | ((buf.len() as u64) << 16) | (b'H' as u64) << 8 | if set { 0x06 } else { 0x07 };
+    // SAFETY: a valid fd and a buffer of the length the request encodes.
+    let n = unsafe { libc::ioctl(dev.as_raw_fd(), request as _, buf.as_mut_ptr()) };
+    assert!(n >= 0, "feature report {}: {}", buf[0], std::io::Error::last_os_error());
+    n as usize
+}
+
+fn open_rw(node: &str) -> std::fs::File {
+    use std::os::unix::fs::OpenOptionsExt;
+    let start = Instant::now();
+    loop {
+        match std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(node) {
+            Ok(f) => return f,
+            Err(e) if start.elapsed() > Duration::from_secs(3) => panic!("open {node}: {e} (rerun `sudo agent-hardware setup`?)"),
+            Err(_) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+}
+
+fn i32s(report: &[u8], from: usize) -> Vec<i32> {
+    report[from..].chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_sensors() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "sensors"]);
+    assert_eq!((data["kind"].as_str(), data["id"].as_str()), (Some("sensors"), Some("sensors1")));
+    // A sensor hub: the HID Sensor usage page, whatever driver the kernel binds.
+    let node = hidraw_node(&data);
+    let descriptor = std::fs::read(format!("/sys/class/hidraw/{}/device/report_descriptor", node.trim_start_matches("/dev/"))).unwrap();
+    assert_eq!(&descriptor[..2], &[0x05, 0x20], "usage page 0x20");
+    let mut dev = open_rw(&node);
+
+    // Accelerometer report 1, in milli-g: a pose, then raw values in m/s².
+    s.ok(&["sensor", "sensors1", "accel", "portrait"]);
+    hid_input(&mut dev, 1, |r| i32s(r, 3) == [0, -1000, 0]);
+    s.ok(&["sensor", "sensors1", "accel", "4.903325", "0", "-8.4922"]);
+    hid_input(&mut dev, 1, |r| i32s(r, 3) == [500, 0, -866]);
+    // Gyro report 2 in milli-degrees a second, compass report 3 in milligauss with exponent
+    // -3, ambient light report 4 in centilux.
+    s.ok(&["sensor", "sensors1", "gyro", "1.5", "0", "-90"]);
+    hid_input(&mut dev, 2, |r| i32s(r, 3) == [1500, 0, -90_000]);
+    s.ok(&["sensor", "sensors1", "magnet", "20", "0", "-44"]);
+    hid_input(&mut dev, 3, |r| i32s(r, 3) == [200_000, 0, -440_000]);
+    s.ok(&["sensor", "sensors1", "light", "512.5"]);
+    hid_input(&mut dev, 4, |r| i32s(r, 3) == [51_250]);
+    assert_eq!(s.ok(&["get", "sensors1"])["state"]["light"], 512.5);
+
+    // The host's side, as hid-sensor-hub drives it: properties in feature reports. Turning the
+    // light sensor's reporting off stops its reports; the agent sees the host's settings.
+    let mut feature = [0u8; 17];
+    feature[0] = 4;
+    assert_eq!(hid_feature(&dev, false, &mut feature), 17);
+    assert_eq!(&feature[1..5], &[1, 2, 2, 2], "integrated, reporting all, D0, ready");
+    feature[2] = 1; // reporting: none
+    feature[9..13].copy_from_slice(&250u32.to_le_bytes());
+    hid_feature(&dev, true, &mut feature);
+    let light = wait_observed(&s, "sensors1", "the host's light settings", |o| o["sensors"]["light"]["reporting"] == "none");
+    assert_eq!(light["sensors"]["light"]["interval_ms"], 250, "{light:#}");
+    s.ok(&["sensor", "sensors1", "light", "3"]);
+    s.ok(&["sensor", "sensors1", "accel", "flat"]);
+    // The accelerometer's report comes; the light sensor's, which would come first, does not.
+    hid_input(&mut dev, 1, |r| i32s(r, 3) == [0, 0, -1000]);
+    std::thread::sleep(Duration::from_millis(300));
+    let mut buf = [0u8; 64];
+    while let Ok(n) = std::io::Read::read(&mut dev, &mut buf) {
+        assert!(n == 0 || buf[0] != 4 || i32s(&buf[..n], 3) != [300], "the light sensor reported while off");
+    }
+
+    for (args, code) in [
+        (vec!["sensor", "sensors1", "smell", "1"], "INVALID_ARGS"),
+        (vec!["sensor", "sensors1", "accel", "1", "2"], "INVALID_ARGS"),
+        (vec!["sensor", "sensors1", "accel", "sideways"], "INVALID_ARGS"),
+        (vec!["sensor", "sensors1", "light", "-1"], "INVALID_ARGS"),
+        (vec!["move", "sensors1", "1", "1"], "WRONG_KIND"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_battery() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "battery"]);
+    assert_eq!((data["kind"].as_str(), data["id"].as_str()), (Some("battery"), Some("bat1")));
+    assert_eq!(data["observed"]["status"], serde_json::json!(["ac-present", "battery-present"]), "full on the charger: {data:#}");
+    let node = hidraw_node(&data);
+    let descriptor = std::fs::read(format!("/sys/class/hidraw/{}/device/report_descriptor", node.trim_start_matches("/dev/"))).unwrap();
+    assert_eq!(&descriptor[..4], &[0x05, 0x84, 0x09, 0x04], "a UPS in the Power Device page");
+    let mut dev = open_rw(&node);
+
+    // Report 2: charge, seconds left, status bits (charging, discharging, AC, present,
+    // below the low limit, time expired, replace, shutdown imminent).
+    s.ok(&["battery", "bat1", "40", "--unplugged", "--minutes", "90"]);
+    let r = hid_input(&mut dev, 2, |r| r[1] == 40);
+    assert_eq!((u32::from_le_bytes(r[2..6].try_into().unwrap()), r[6]), (5400, 0b0000_1010), "{r:?}");
+    s.ok(&["battery", "bat1", "3", "--minutes", "4"]);
+    let r = hid_input(&mut dev, 2, |r| r[1] == 3);
+    assert_eq!(r[6], 0b0001_1010, "below the low limit (5%): {r:?}");
+    s.ok(&["battery", "bat1", "--plugged"]);
+    let r = hid_input(&mut dev, 2, |r| r[6] & 0b100 != 0);
+    assert_eq!((r[1], r[6]), (3, 0b0001_1101), "charging on AC: {r:?}");
+    let o = s.ok(&["get", "bat1"]);
+    assert_eq!(o["observed"]["status"], serde_json::json!(["charging", "ac-present", "battery-present", "below-limit"]), "{o:#}");
+
+    // The host reads the same report on request, and may set the warning and low limits, as
+    // UPS monitors (NUT, apcupsd) do.
+    let mut status = [2u8, 0, 0, 0, 0, 0, 0];
+    hid_feature(&dev, false, &mut status);
+    assert_eq!(status[1], 3);
+    let mut limits = [0u8; 13];
+    limits[0] = 1;
+    assert_eq!(hid_feature(&dev, false, &mut limits), 13);
+    assert_eq!((limits[9], limits[10]), (10, 5), "warning and low limits");
+    (limits[9], limits[10]) = (20, 2);
+    hid_feature(&dev, true, &mut limits);
+    let o = wait_observed(&s, "bat1", "the new limits", |o| o["warning_level"] == 20);
+    assert_eq!((o["low_level"].as_u64(), o["status"].as_array().unwrap().len()), (Some(2), 3), "no longer below the limit: {o:#}");
+
+    for (args, code) in [
+        (vec!["battery", "bat1", "101"], "INVALID_ARGS"),
+        (vec!["battery", "bat1", "50", "--unplugged", "--charging", "true"], "INVALID_ARGS"),
+        (vec!["position", "bat1", "1,2"], "WRONG_KIND"),
+        (vec!["plug", "battery", "--via", "uinput"], "UNSUPPORTED"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+}
+
+/// A CCID host on a reader's usbfs node, as pcscd's libccid is: bulk messages (CCID 1.1 §6)
+/// through USBDEVFS ioctls (include/uapi/linux/usbdevice_fs.h).
+struct Ccid {
+    dev: std::fs::File,
+    seq: u8,
+}
+
+#[repr(C)]
+struct BulkTransfer {
+    ep: u32,
+    len: u32,
+    timeout: u32,
+    data: *mut libc::c_void,
+}
+
+impl Ccid {
+    fn open(node: &str) -> Self {
+        use std::os::fd::AsRawFd;
+        let start = Instant::now();
+        let dev = loop {
+            match std::fs::OpenOptions::new().read(true).write(true).open(node) {
+                Ok(f) => break f,
+                Err(e) if start.elapsed() > Duration::from_secs(3) => panic!("open {node}: {e} (rerun `sudo agent-hardware setup`)"),
+                Err(_) => std::thread::sleep(Duration::from_millis(25)),
+            }
+        };
+        // USBDEVFS_CLAIMINTERFACE = _IOR('U', 15, unsigned int); the reader has no kernel driver.
+        let mut interface: u32 = 0;
+        // SAFETY: a valid fd and the int the request reads.
+        assert_eq!(unsafe { libc::ioctl(dev.as_raw_fd(), 0x8004_550F_u64 as _, &mut interface) }, 0, "claiming the CCID interface");
+        Ccid { dev, seq: 0 }
+    }
+
+    fn bulk(&self, ep: u32, data: &mut [u8]) -> usize {
+        use std::os::fd::AsRawFd;
+        let mut t = BulkTransfer { ep, len: data.len() as u32, timeout: 3000, data: data.as_mut_ptr().cast() };
+        // USBDEVFS_BULK = _IOWR('U', 2, struct usbdevfs_bulktransfer).
+        let request = 0xC000_0000u64 | (std::mem::size_of::<BulkTransfer>() as u64) << 16 | 0x5502;
+        // SAFETY: a valid fd and a transfer whose buffer outlives the call.
+        let n = unsafe { libc::ioctl(self.dev.as_raw_fd(), request as _, &mut t) };
+        assert!(n >= 0, "bulk transfer on {ep:#x}: {}", std::io::Error::last_os_error());
+        n as usize
+    }
+
+    /// One command message and its response: (message type, status byte, error, data).
+    fn message(&mut self, kind: u8, specific: [u8; 3], data: &[u8]) -> (u8, u8, u8, Vec<u8>) {
+        self.seq = self.seq.wrapping_add(1);
+        let mut out = vec![kind];
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&[0, self.seq]);
+        out.extend_from_slice(&specific);
+        out.extend_from_slice(data);
+        assert_eq!(self.bulk(0x02, &mut out), out.len());
+        let mut reply = vec![0u8; 512];
+        let n = self.bulk(0x81, &mut reply);
+        assert!(n >= 10 && reply[6] == self.seq, "a response to message {}: {:?}", self.seq, &reply[..n]);
+        let len = u32::from_le_bytes(reply[1..5].try_into().unwrap()) as usize;
+        (reply[0], reply[7], reply[8], reply[10..10 + len].to_vec())
+    }
+
+    /// An APDU through XfrBlock, following 61xx with GET RESPONSE: the data and the status.
+    fn apdu(&mut self, command: &[u8]) -> (Vec<u8>, u16) {
+        let (mut data, mut command) = (Vec::new(), command.to_vec());
+        loop {
+            let (kind, status, _, r) = self.message(0x6F, [0, 0, 0], &command);
+            assert_eq!((kind, status & 0x43), (0x80, 0), "a DataBlock with the card active: {r:?}");
+            let (body, sw) = r.split_at(r.len() - 2);
+            data.extend_from_slice(body);
+            let sw = u16::from_be_bytes([sw[0], sw[1]]);
+            if sw >> 8 != 0x61 {
+                return (data, sw);
+            }
+            command = vec![0x00, 0xC0, 0x00, 0x00, sw as u8];
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_smartcard() {
+    use p256::ecdsa::signature::hazmat::PrehashVerifier;
+    let s = Session::new();
+    let data = s.ok(&["plug", "smartcard", "--pin", "24681357"]);
+    assert_eq!((data["kind"].as_str(), data["id"].as_str()), (Some("smartcard"), Some("card1")));
+    assert_eq!(data["state"]["inserted"], true);
+    let node = data["os"]["usb_node"].as_str().unwrap_or_else(|| panic!("no usb node: {data:#}")).to_string();
+    // A CCID reader as smart card stacks find one: interface class 0x0B.
+    let sysfs = data["os"]["sysfs"].as_str().unwrap().to_string();
+    let interface = format!("{sysfs}/{}:1.0/bInterfaceClass", sysfs.rsplit('/').next().unwrap());
+    assert_eq!(std::fs::read_to_string(&interface).unwrap().trim(), "0b", "{interface}");
+    let mut ccid = Ccid::open(&node);
+
+    // Power the card: its ATR (ISO 7816-3 §8) names T=1 and the card.
+    let (kind, status, _, atr) = ccid.message(0x62, [0, 0, 0], &[]);
+    assert_eq!((kind, status & 3), (0x80, 0), "a powered card");
+    assert_eq!(&atr[..2], &[0x3B, 0x8E], "{atr:02x?}");
+    assert!(atr.windows(12).any(|w| w == b"agent-hw PIV"), "{atr:02x?}");
+    assert_eq!(atr.iter().fold(0, |a, b| a ^ b) ^ atr[0], 0, "TCK");
+
+    // PIV (NIST SP 800-73-4): select the application, read the authentication certificate,
+    // prove the PIN, sign a digest, check the signature with the certificate's key.
+    let (_, sw) = ccid.apdu(&[0x00, 0xA4, 0x04, 0x00, 0x09, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x00]);
+    assert_eq!(sw, 0x9000, "select PIV");
+    let (cert, sw) = ccid.apdu(&[0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C, 0x03, 0x5F, 0xC1, 0x05, 0x00]);
+    assert_eq!((sw, cert[0]), (0x9000, 0x53), "certificate object");
+    // The certificate's P-256 key: its subjectPublicKey BIT STRING, an uncompressed point.
+    let at = cert.windows(4).position(|w| w == [0x03, 0x42, 0x00, 0x04]).expect("a P-256 public key in the certificate");
+    let public = p256::ecdsa::VerifyingKey::from_sec1_bytes(&cert[at + 3..at + 3 + 65]).unwrap();
+    let digest = [0x5Au8; 32];
+    let mut sign = vec![0x00, 0x87, 0x11, 0x9A, 38, 0x7C, 36, 0x82, 0x00, 0x81, 0x20];
+    sign.extend_from_slice(&digest);
+    sign.push(0x00);
+    assert_eq!(ccid.apdu(&sign).1, 0x6982, "no signature before the PIN");
+    let mut verify = vec![0x00, 0x20, 0x00, 0x80, 0x08];
+    verify.extend_from_slice(b"12345678");
+    assert_eq!(ccid.apdu(&verify).1, 0x63C2, "a wrong PIN: two tries left");
+    let mut verify = vec![0x00, 0x20, 0x00, 0x80, 0x08];
+    verify.extend_from_slice(b"24681357");
+    assert_eq!(ccid.apdu(&verify).1, 0x9000);
+    let (template, sw) = ccid.apdu(&sign);
+    assert_eq!((sw, &template[..1]), (0x9000, &[0x7C][..]));
+    let signature = p256::ecdsa::Signature::from_der(&template[4..]).unwrap();
+    public.verify_prehash(&digest, &signature).expect("the card's signature verifies");
+
+    let o = s.ok(&["get", "card1"])["observed"].clone();
+    assert_eq!((o["signatures"].as_u64(), o["pin"]["verified"].as_bool(), o["pin"]["tries_left"].as_u64()), (Some(1), Some(true), Some(3)), "{o:#}");
+    assert_eq!(o["powered"], true);
+
+    // Taking the card out: the reader says so, and the card forgets the PIN.
+    s.ok(&["card", "card1", "remove"]);
+    let (_, status, error, _) = ccid.message(0x62, [0, 0, 0], &[]);
+    assert_eq!((status & 3, error), (2, 0xFE), "no card in the reader (ICC_MUTE)");
+    s.ok(&["card", "card1", "insert"]);
+    ccid.message(0x62, [0, 0, 0], &[]);
+    ccid.apdu(&[0x00, 0xA4, 0x04, 0x00, 0x09, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x00]);
+    assert_eq!(ccid.apdu(&sign).1, 0x6982, "the PIN is asked again after a reinsert");
+
+    for (args, code) in [
+        (vec!["card", "card1", "shuffle"], "INVALID_ARGS"),
+        (vec!["plug", "smartcard", "--pin", "12ab56"], "INVALID_ARGS"),
+        (vec!["plug", "smartcard", "--cert", "/nonexistent.pem", "--key", "/nonexistent.key"], "INVALID_ARGS"),
+        (vec!["plug", "keyboard", "--cert", "/a", "--key", "/b"], "INVALID_ARGS"),
+        (vec!["type", "card1", "hi"], "WRONG_KIND"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+}
+
 /// The guest image for the VM test: `AGENT_HARDWARE_TEST_IMAGE`, or the Ubuntu minimal cloud
 /// image in agent-hardware's cache.
 fn test_image() -> Option<String> {
@@ -1431,6 +1822,11 @@ fn guest_events(s: &Session, out: &str, wanted: &[(u16, u16, i32)]) -> Vec<(u16,
     }
 }
 
+/// A guest script printing the tty node of the USB serial port with this vendor:product id.
+fn tty(usbid: &str) -> String {
+    format!("for d in /sys/class/tty/ttyACM*; do [ \"$(cat $d/device/../idVendor):$(cat $d/device/../idProduct)\" = {usbid} ] && echo /dev/${{d##*/}}; done")
+}
+
 /// A guest script printing the number of the ALSA card with this USB vendor:product id.
 fn card(usbid: &str) -> String {
     format!("for c in /proc/asound/card[0-9]*; do [ \"$(cat $c/usbid 2>/dev/null)\" = {usbid} ] && echo ${{c#/proc/asound/card}}; done")
@@ -1462,14 +1858,21 @@ fn vm_guest_devices() {
     s.ok(&["plug", "touchscreen", "--vm", "vm1"]);
     s.ok(&["plug", "pen", "--vm", "vm1"]);
     s.ok(&["plug", "security-key", "--vm", "vm1"]);
+    s.ok(&["plug", "gps", "--vm", "vm1"]);
+    s.ok(&["plug", "sensors", "--vm", "vm1"]);
+    s.ok(&["plug", "battery", "--vm", "vm1"]);
+    s.ok(&["plug", "smartcard", "--vm", "vm1"]);
 
     // First boot installs the guest agent (cloud-init), which takes a few minutes.
     let waited = s.run(&["vm", "wait", "vm1", "--timeout-ms", "900000"]);
     assert_eq!(waited["ok"], true, "the guest never came up: {waited:#}");
 
-    // The guest's own USB stack sees all nine, from the same ids as on the host.
+    // The guest's own USB stack sees all thirteen, from the same ids as on the host.
     let lsusb = guest(&s, "lsusb");
-    for pid in ["1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008", "1209:0009", "1209:000a", "1209:000b"] {
+    for pid in [
+        "1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008", "1209:0009", "1209:000a", "1209:000b", "1209:000c",
+        "1209:000d", "1209:000e", "1209:000f",
+    ] {
         assert!(lsusb.contains(pid), "{pid} missing from the guest's lsusb:\n{lsusb}");
     }
 
@@ -1512,21 +1915,25 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
     assert!(names.iter().any(|n| n == "reply.txt"), "the guest's file is not on the disk: {names:?}");
 
     // Ubuntu's minimal images leave most USB class drivers (cdc_acm, uvcvideo, snd-usb-audio,
-    // hid-multitouch) to linux-modules-extra; loading a driver binds it to the device already
-    // plugged, hid-multitouch taking the touchscreen over from hid-generic. The guest also
-    // needs programs that open a camera and a sound card: v4l-utils, alsa-utils.
-    let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c",
-        "{ modprobe -a cdc_acm uvcvideo snd-usb-audio hid_multitouch && command -v v4l2-ctl && command -v arecord; } >/dev/null 2>&1 || \
-         { DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils >/dev/null \
-           && modprobe -a cdc_acm uvcvideo snd-usb-audio hid_multitouch; }"]);
+    // hid-multitouch, the HID sensor drivers) to linux-modules-extra; loading a driver binds it
+    // to the device already plugged, hid-multitouch taking the touchscreen over from
+    // hid-generic, hid-sensor-hub the sensors. The guest also needs programs that open a
+    // camera, a sound card and a smart card: v4l-utils, alsa-utils, pcscd with libccid, OpenSC,
+    // and polkitd, which pcscd asks whether a client may use it (refusing all without it).
+    let modules = "cdc_acm uvcvideo snd-usb-audio hid_multitouch hid_sensor_hub hid_sensor_accel_3d hid_sensor_gyro_3d hid_sensor_magn_3d hid_sensor_als";
+    let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c", &format!(
+        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool; }} >/dev/null 2>&1 || \
+         {{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils pcscd libccid opensc polkitd >/dev/null \
+           && modprobe -a {modules}; }}")]);
     assert_eq!(r["exit_code"], 0, "no USB class drivers in the guest: {r:#}");
 
-    // Serial: a conversation with a program in the guest.
-    guest(&s, "for i in $(seq 50); do [ -c /dev/ttyACM0 ] && exit 0; sleep 0.1; done; exit 1");
-    guest(&s,"stty -F /dev/ttyACM0 115200 raw -echo; printf 'AT\r\n' > /dev/ttyACM0");
+    // Serial: a conversation with a program in the guest. Its port and the GPS receiver's are
+    // both cdc_acm ttys, told apart by product id.
+    let serial = poll_guest(&s, "the serial port's tty", &tty("1209:0008"));
+    guest(&s, &format!("stty -F {serial} 115200 raw -echo; printf 'AT\r\n' > {serial}"));
     s.ok(&["expect", "serial1", r"AT\r\n", "--timeout-ms", "5000"]);
     s.ok(&["send", "serial1", r"OK\r\n"]);
-    assert_eq!(guest(&s, "timeout 5 head -c 4 /dev/ttyACM0"), "OK\r\n");
+    assert_eq!(guest(&s, &format!("timeout 5 head -c 4 {serial}")), "OK\r\n");
     assert_eq!(s.ok(&["get", "serial1"])["observed"]["line"], "115200 8N1");
 
     // Camera: uvcvideo streams it in the guest, at the camera's own rate, in the fed color.
@@ -1646,6 +2053,65 @@ cmd, r = recv()
 print(cmd, r[0], b'FIDO_2_0' in r)
 PY"#);
     assert_eq!(fido.trim(), "16 0 True", "getInfo from the guest: CBOR reply, status OK, FIDO_2_0");
+
+    // GPS: a program in the guest reads NMEA from the receiver's tty, as gpsd would.
+    let gps = poll_guest(&s, "the GPS receiver's tty", &tty("1209:000c"));
+    s.ok(&["position", "gps1", "-33.8568,151.2153", "--alt", "4"]);
+    let gga = guest(&s, &format!("stty -F {gps} raw -echo; timeout 5 grep -a -m1 '^.GPGGA,[0-9.]*,3351' {gps}"));
+    assert!(gga.contains(",3351.40800,S,15112.91800,E,1,09,0.9,4.0,M"), "the guest read {gga:?}");
+
+    // Sensors: hid-sensor-hub makes IIO devices of them, which iio-sensor-proxy and apps read;
+    // a raw value read asks the hub for a fresh report.
+    s.ok(&["sensor", "sensors1", "accel", "portrait"]);
+    s.ok(&["sensor", "sensors1", "light", "512.5"]);
+    let iio = |name: &str, channel: &str, shared: &str| {
+        let out = poll_guest(&s, name, &format!(
+            "for d in /sys/bus/iio/devices/iio:device*; do [ \"$(cat $d/name)\" = {name} ] && \
+             python3 -c 'import sys; print((float(sys.argv[1]) + float(sys.argv[3])) * float(sys.argv[2]))' \
+             $(cat $d/in_{channel}_raw) $(cat $d/in_{shared}_scale 2>/dev/null || echo 1) \
+             $(cat $d/in_{shared}_offset 2>/dev/null || echo 0); done"));
+        out.parse::<f64>().unwrap_or_else(|_| panic!("{name} {channel}: {out}"))
+    };
+    let y = iio("accel_3d", "accel_y", "accel");
+    assert!((y + 9.80665).abs() < 0.05, "portrait: y is -1 g in m/s², the guest read {y}");
+    let lux = iio("als", "illuminance", "illuminance");
+    assert!((lux - 512.5).abs() < 1.0, "the guest read {lux} lux");
+
+    // Battery: the guest reads the UPS's charge through hiddev, as UPower and NUT do:
+    // HIDIOCGUSAGE (include/uapi/linux/hiddev.h) for RemainingCapacity (0x850066).
+    s.ok(&["battery", "bat1", "37", "--unplugged"]);
+    let charge = guest(&s, r#"python3 - <<'PY'
+import fcntl, glob, os, struct, time
+node = next('/dev/usb/' + os.path.basename(d) for d in glob.glob('/sys/class/usbmisc/hiddev*')
+            if open(d + '/device/../idProduct').read().strip() == '000e')
+f = os.open(node, os.O_RDONLY)
+for _ in range(50):
+    # struct hiddev_usage_ref: report type (input), any report, field, usage index, usage, value.
+    ref = fcntl.ioctl(f, 0xC018480B, struct.pack('IIIIIi', 1, 0xFFFFFFFF, 0, 0, 0x850066, 0))
+    value = struct.unpack('IIIIIi', ref)[5]
+    if value == 37:
+        break
+    time.sleep(0.1)
+print(value)
+PY"#);
+    assert_eq!(charge.trim(), "37", "the charge the guest read");
+
+    // Smart card: pcscd and libccid find the reader once setup's libccid step has listed it,
+    // OpenSC the PIV card; a PKCS#11 signature made with the PIN verifies against the card's
+    // certificate.
+    let setup = s.ok(&["setup", "--print"])["script"].as_str().unwrap().to_string();
+    let listing = &setup[setup.find("# >>> libccid").expect("setup lists the reader with libccid")..setup.find("# <<< libccid").unwrap()];
+    guest(&s, &format!("set -e; {listing}"));
+    let signed = guest(&s, r#"set -e; cd /tmp; m=$(find /usr/lib -name opensc-pkcs11.so | head -1); printf hello > msg
+systemctl start pcscd.socket 2>/dev/null || true
+for i in $(seq 50); do pkcs11-tool --module $m -T 2>/dev/null | grep -q 'token' && break; sleep 0.2; done
+pkcs11-tool --module $m --read-object --type cert --id 01 -o cert.der >/dev/null 2>&1
+pkcs11-tool --module $m --login --pin 123456 --sign --mechanism ECDSA-SHA256 --id 01 --signature-format openssl -i msg -o sig >/dev/null 2>&1
+openssl x509 -inform der -in cert.der -pubkey -noout > pub.pem
+openssl dgst -sha256 -verify pub.pem -signature sig msg"#);
+    assert_eq!(signed.trim(), "Verified OK");
+    let card = s.ok(&["get", "card1"])["observed"].clone();
+    assert_eq!((card["signatures"].as_u64(), card["pin"]["verified"].as_bool()), (Some(1), Some(true)), "{card:#}");
 
     // The screen, as a PNG.
     let png = dir.join("screen.png");

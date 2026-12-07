@@ -3,7 +3,7 @@
 //! [`UsbFunction`], so a device behaves the same on the host and in a guest.
 
 use crate::descriptors::Identity;
-use crate::{hid, CdcAcm, FidoKey, FileStore, Function, HidDevice, MscDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
+use crate::{hid, BatteryDevice, CardReader, CdcAcm, FidoKey, FileStore, Function, GpsDevice, HidDevice, MscDevice, SensorHub, Speed, UacDevice, UacSpeaker, UvcDevice};
 use agent_hardware_core::{AudioSink, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, VideoSink};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -18,6 +18,10 @@ pub enum UsbFunction {
     Msc(Arc<MscDevice>),
     Serial(Arc<CdcAcm>),
     Fido(Arc<FidoKey>),
+    Gps(Arc<GpsDevice>),
+    Sensors(Arc<SensorHub>),
+    Battery(Arc<BatteryDevice>),
+    Smartcard(Arc<CardReader>),
 }
 
 impl UsbFunction {
@@ -54,6 +58,12 @@ impl UsbFunction {
             DeviceKind::Serial => (UsbFunction::Serial(CdcAcm::new(identity)), Speed::Full),
             // Security keys are full speed: 64-byte reports, a few a second.
             DeviceKind::SecurityKey => (UsbFunction::Fido(FidoKey::new(identity, spec.key.presence, spec.key.pin.as_deref())), Speed::Full),
+            // A receiver's few hundred bytes a second, and a few reports a second from the
+            // sensors and the battery: full speed, like the parts they stand in for.
+            DeviceKind::Gps => (UsbFunction::Gps(GpsDevice::new(identity)), Speed::Full),
+            DeviceKind::Sensors => (UsbFunction::Sensors(SensorHub::new(identity)), Speed::Full),
+            DeviceKind::Battery => (UsbFunction::Battery(BatteryDevice::new(identity)), Speed::Full),
+            DeviceKind::Smartcard => (UsbFunction::Smartcard(CardReader::new(identity, &spec.card)?), Speed::Full),
         })
     }
 
@@ -67,6 +77,10 @@ impl UsbFunction {
             UsbFunction::Msc(m) => m.view().configured,
             UsbFunction::Serial(s) => s.view().configured,
             UsbFunction::Fido(k) => k.configured(),
+            UsbFunction::Gps(g) => g.port().view().configured,
+            UsbFunction::Sensors(s) => s.configured(),
+            UsbFunction::Battery(b) => b.configured(),
+            UsbFunction::Smartcard(c) => c.configured(),
         }
     }
 
@@ -79,6 +93,10 @@ impl UsbFunction {
             UsbFunction::Msc(m) => m.identity(),
             UsbFunction::Serial(s) => s.identity(),
             UsbFunction::Fido(k) => k.identity(),
+            UsbFunction::Gps(g) => g.identity(),
+            UsbFunction::Sensors(s) => s.identity(),
+            UsbFunction::Battery(b) => b.identity(),
+            UsbFunction::Smartcard(c) => c.identity(),
         }
     }
 
@@ -92,6 +110,10 @@ impl UsbFunction {
             UsbFunction::Msc(m) => m.clone(),
             UsbFunction::Serial(s) => s.clone(),
             UsbFunction::Fido(k) => k.clone(),
+            UsbFunction::Gps(g) => g.port().clone(),
+            UsbFunction::Sensors(s) => s.clone(),
+            UsbFunction::Battery(b) => b.clone(),
+            UsbFunction::Smartcard(c) => c.clone(),
         }
     }
 
@@ -215,6 +237,10 @@ impl UsbFunction {
                 })
             }
             UsbFunction::Fido(k) => k.view(),
+            UsbFunction::Gps(g) => g.view(),
+            UsbFunction::Sensors(s) => s.view(),
+            UsbFunction::Battery(b) => b.view(),
+            UsbFunction::Smartcard(c) => c.view(),
             UsbFunction::Speaker(s) => {
                 let v = s.view();
                 let mut o = json!({
@@ -236,35 +262,47 @@ impl UsbFunction {
     pub fn video(&self) -> Option<&dyn VideoSink> {
         match self {
             UsbFunction::Uvc(u) => Some(u.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
         }
     }
 
     pub fn audio(&self) -> Option<&dyn AudioSink> {
         match self {
             UsbFunction::Uac(a) => Some(a.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
         }
     }
 
     pub fn recorder(&self) -> Option<&dyn Recorder> {
         match self {
             UsbFunction::Speaker(s) => Some(s.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
         }
     }
 
     pub fn serial(&self) -> Option<&dyn SerialPort> {
         match self {
             UsbFunction::Serial(s) => Some(s.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
         }
+    }
+
+    /// Report a state the daemon set as a whole: a GPS fix, sensor readings, a battery, a card.
+    pub fn report(&self, state: &State) -> Result<()> {
+        match (self, state) {
+            (UsbFunction::Gps(g), State::Gps(gps)) => g.follow(gps),
+            (UsbFunction::Sensors(s), State::Sensors(readings)) => s.set(readings),
+            (UsbFunction::Battery(b), State::Battery(battery)) => b.set(battery),
+            (UsbFunction::Smartcard(c), State::Smartcard { inserted }) => c.insert(*inserted),
+            _ => return Err(Error::new(ErrorCode::WrongKind, format!("this device cannot report a {}", state.kind().name()))),
+        }
+        Ok(())
     }
 
     pub fn security_key(&self) -> Option<&dyn SecurityKey> {
         match self {
             UsbFunction::Fido(k) => Some(k.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
         }
     }
 }

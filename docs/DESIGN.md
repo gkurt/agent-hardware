@@ -108,17 +108,19 @@ stream.
 
 `vm exec` is the guest agent's `guest-exec`; `vm screenshot` is QMP `screendump` (PNG);
 `vm wait` polls `guest-sync-delimited` until the agent answers. Verified with an Ubuntu
-24.04 guest, all nine devices at once: keyboard (key events in the guest's input layer), USB
+24.04 guest, all thirteen devices at once: keyboard (key events in the guest's input layer), USB
 stick (mounted and written by the guest), serial port (a conversation with a program in the
 guest), camera (`v4l2-ctl` captures 30 frames at 15 fps in the fed color), microphone
 (`arecord` hears the fed tone at its pitch and level, in real time), touchscreen
 (hid-multitouch switches it to multi-touch and tracks each contact), pen (pressure and tool
-through hid-generic), security key (getInfo over the guest's hidraw) and speaker (`aplay`'s
-tone recorded sample-exact, the guest's mixer volume applied). One difference from the host:
+through hid-generic), security key (getInfo over the guest's hidraw), speaker (`aplay`'s
+tone recorded sample-exact, the guest's mixer volume applied), GPS receiver (NMEA read from
+the guest's tty), sensors (IIO accelerometer and light values through hid-sensor-hub),
+battery (the charge through hiddev, as UPower reads a UPS) and smart card reader (pcscd,
+libccid and OpenSC make a PKCS#11 signature that verifies against the card's certificate). One difference from the host:
 a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-audio had
 queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
-emulated devices (`usb-ccid`, swtpm, multiple displays) as more `--vm`
-kinds, and a Windows guest in CI.
+emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows guest in CI.
 
 ## Devices
 
@@ -135,9 +137,11 @@ kinds, and a Windows guest in CI.
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | — | **done (Linux)** |
 | serial | usb (CDC-ACM); later pty | usb, com0com | pty | **done (Linux)** |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done (Linux)** |
-| smartcard | usb (CCID), vsmartcard | usb, TPM virtual smartcard | — | later |
+| GPS | usb (CDC-ACM, NMEA 0183) | usb (a COM port; the Windows location service wants a sensor driver) | usb | **done (Linux)** |
+| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver) | — | **done (Linux)** |
+| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done (Linux)** |
+| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers) | usb | **done (Linux)** |
 | display | VKMS, headless outputs | IddCx (signed driver) | CGVirtualDisplay | later |
-| sensors, battery, GPS | iio-dummy, test_power, gpsd fake | — | — | later |
 
 Cameras add *streams* to the model: `feed <id> <source>` points a camera at a pattern, an
 image or a looping video. The camera streams at its own frame rate, repeating the newest
@@ -212,6 +216,44 @@ keepalives meanwhile. Credentials and the PIN live in the daemon's memory: a key
 each time it is plugged. Keeping one across sessions (`--state <file>`) is the obvious
 next step, and needs the private keys on disk.
 
+A GPS receiver is a CDC-ACM serial port, as most USB receivers are, writing an NMEA 0183
+epoch (RMC, GGA, GSA, GSV, VTG; talker GP) at the top of each second. What the host has not
+read of the last epoch is dropped first, as a receiver's small buffer overflows: a program
+that opens the port late reads the newest position, not a backlog. A route is interpolated
+along great circles (haversine distance, initial bearing) at its speed, from the time it was
+given. No standard USB class carries location to an OS's location service (Windows wants a
+sensor driver, Linux's GeoClue reads gpsd or ModemManager), so a serial receiver is what
+reaches the most programs.
+
+Sensors are a HID sensor hub (HID Sensor Usage Tables, usage page 0x20): one application
+collection holding an accelerometer, gyroscope, compass and ambient light sensor, each a
+physical collection with its own report ID, an input report (sensor state, event, values)
+and a feature report (connection type, reporting state, power state, sensor state, minimum
+and current report interval, sensitivity) in the layout Windows' in-box driver and Linux's
+hid-sensor-hub read. Values are fixed-point with a unit exponent: milli-g, milli-degrees a
+second, milligauss and centilux. A sensor reports on change, and periodically at the
+host's interval while its reporting state is "all events" and its power state D0; a
+GET_REPORT for input answers with the current value, which is how Linux reads a raw IIO
+value. Named arrays (reporting and power state) count from 1, as Linux's driver assumes.
+
+A battery is a HID Power Device (USB Power Device Class 1.0): a UPS application collection
+with a PowerSummary, the layout Windows maps to the system battery and UPower, NUT and
+apcupsd read through hiddev. Report 1 (feature) holds the constants and the two limits the
+host may set, warning and low capacity; report 2 (input and feature) the charge in
+percent, the seconds left and the status bits (charging, discharging, AC present, battery
+present, below the low limit, time expired, needs replacement, shutdown imminent).
+
+A smart card reader is CCID 1.1 (one slot, short APDU exchange, T=1), the class every OS
+has a driver for, with a PIV card (NIST SP 800-73-4) behind it: SELECT, GET DATA (CHUID,
+the authentication certificate, discovery and key history objects), VERIFY, CHANGE
+REFERENCE DATA and GENERAL AUTHENTICATE (ECDSA P-256 over a digest the host gives), with
+61xx/GET RESPONSE for long answers. Insertion and removal are NotifySlotChange messages on
+its interrupt endpoint; removing the card forgets a verified PIN. Card management (PUT DATA,
+key generation) is left to plug time, where `--cert` and `--key` put an identity on it.
+On Linux, pcscd's libccid drives only readers its Info.plist lists by vendor and product
+id, class driver included, so `setup` adds 1209:000f there, as libccid documents for a new
+reader; the reader needs nothing else from the host.
+
 ## Platform plan
 
 1. **Linux** (now). Developed and tested in WSL2, whose kernel ships `vhci-hcd`, `uinput`,
@@ -230,8 +272,10 @@ next step, and needs the private keys on disk.
 crates/
   agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
                          envelope, error codes, daemon protocol. No OS code, no async.
-  agent-hardware-usb     USB descriptors, HID, UVC, UAC (microphone, speaker), mass
-                         storage and CDC-ACM class functions, USB/IP and usbredir servers.
+  agent-hardware-usb     USB descriptors, HID (input, digitizers, FIDO, sensors, power
+                         devices), UVC, UAC (microphone, speaker), mass storage, CDC-ACM
+                         (serial, GPS) and CCID (PIV) class functions, USB/IP and usbredir
+                         servers.
                          OS-independent, unit-tested on every OS.
   agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command);
@@ -252,6 +296,9 @@ feed <id> <bars|color:<c>|silence|tone[:hz]|noise|file> [--loop]
 record <id> [--stop [--out <file.wav>]]
 files <id> [--out <dir>]
 send <id> <text>|--hex <hex> | read <id> [--wait-ms] [--max] | expect <id> <pattern> [--regex] [--timeout-ms]
+position <id> [<lat,lon>...] [--alt] [--speed] [--heading] [--satellites] [--hdop] | position <id> --lost
+sensor <id> <accel|gyro|magnet|light> <values...> | battery <id> [<percent>] [--plugged|--unplugged] [--charging] [--minutes]
+card <id> <insert|remove> | approve <id> [--deny]
 vm start <image> [--name] [--memory] [--cpus] [--persist] [--user-data|--no-seed] [--cdrom] [--accel]
 vm stop <name>|--all | vm list | vm get <name> | vm wait <name> | vm exec <name> -- <argv...>
 vm screenshot <name> --out <file.png> | plug <kind> --vm <name>
@@ -265,7 +312,7 @@ Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `w
 
 ## Open questions
 
-- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x000B. A
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x000F. A
   release needs product ids allocated by pid.codes.
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.

@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, USB sticks, serial ports and FIDO2 security keys into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey or security key, or talks to a device over a serial port; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries and smart card readers into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -13,12 +13,14 @@ them or stop the session.
 
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
 2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`,
-   `mic1`, `spk1`, `disk1`, `serial1`, `touch1`, `pen1`, `key1`).
+   `mic1`, `spk1`, `disk1`, `serial1`, `touch1`, `pen1`, `key1`, `gps1`, `sensors1`, `bat1`,
+   `card1`).
 3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
    for a camera or microphone, `feed`; for a speaker, `record`; for storage, `files`;
    for a touchscreen, `tap`, `swipe`, `pinch` and `touch`; for a pen, `pen`, `tap` and
    `swipe`; for a serial port, `send`, `read`, `expect` and `signal`; for a security key,
-   `approve`.
+   `approve`; for a GPS receiver, `position`; for sensors, `sensor`; for a battery,
+   `battery`; for a smart card reader, `card`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -94,6 +96,27 @@ agent-hardware plug security-key --presence manual   # each request waits for ap
 agent-hardware approve key1                  # touch it for the waiting request (waits --timeout-ms 10000 for one)
 agent-hardware approve key1 --deny           # or refuse it, as a user who says no
 
+agent-hardware plug gps                      # a USB GPS receiver: NMEA on /dev/ttyACM0, COM4, ...
+agent-hardware position gps1 51.5007,-0.1246 --alt 12   # a fix here (lat,lon in degrees)
+agent-hardware position gps1 51.5007,-0.1246 51.5033,-0.1196 --speed 14   # travel a route, m/s
+agent-hardware position gps1 --hdop 6 --satellites 4   # a poor fix where it is
+agent-hardware position gps1 --lost          # no fix: satellites lost
+
+agent-hardware plug sensors                  # accelerometer, gyroscope, compass, ambient light
+agent-hardware sensor sensors1 accel portrait   # a pose: flat, face-down, portrait, portrait-flipped, landscape-left, landscape-right
+agent-hardware sensor sensors1 accel 0 -9.8 0   # or x y z in m/s²
+agent-hardware sensor sensors1 gyro 0 0 30   # degrees a second
+agent-hardware sensor sensors1 magnet 20 0 -44   # microtesla
+agent-hardware sensor sensors1 light 5       # lux: a dark room (sunlight is 30000 and more)
+
+agent-hardware plug battery                  # a battery (a UPS to the OS), full and charging
+agent-hardware battery bat1 15 --unplugged   # 15 %, on battery; time left follows unless --minutes
+agent-hardware battery bat1 --plugged --charging false   # on the charger but held, as battery care does
+
+agent-hardware plug smartcard                # a reader with a PIV card in it (PIN 123456)
+agent-hardware plug smartcard --pin 24681357 --cert ./me.pem --key ./me.key   # your certificate and P-256 key
+agent-hardware card card1 remove             # take the card out; insert puts it back
+
 agent-hardware vm start ./ubuntu.img         # boot a guest; --memory 4G --cpus 4 --persist --cdrom x.iso
 agent-hardware vm wait vm1                   # until its guest agent answers (first boot: minutes)
 agent-hardware plug keyboard --vm vm1        # any device kind, into the guest instead of this computer
@@ -114,10 +137,12 @@ agent-hardware unplug --all
 - `vm`: the same USB device, plugged into a QEMU guest's USB controller with `--vm <name>`.
   The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
-  devices only: cameras, microphones, speakers, storage, serial ports and security keys
-  always come `--via usb`. A touchscreen comes `--via uinput` by default where the
+  devices only: cameras, microphones, speakers, storage, serial ports, security keys, GPS
+  receivers, sensors, batteries and smart card readers always come `--via usb`. A touchscreen comes `--via uinput` by default where the
   kernel has no `hid-multitouch` driver (WSL's kernel, for one): over USB it would be read as
-  a single pointer, and `plug --via usb` says so in a `warning`.
+  a single pointer, and `plug --via usb` says so in a `warning`. A kernel without
+  `hid-sensor-hub` (WSL's) gives sensors only a raw HID node, and `plug sensors` warns the
+  same way: plug them `--vm` into a guest with the driver for IIO sensors.
 
 Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
@@ -194,6 +219,44 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   stopping the session, forgets them, so a test that registers and then signs in must keep
   the key plugged in between. It speaks CTAP2 only, not the older U2F (CTAP1); current
   browsers and libfido2 use CTAP2 with any key that offers it.
+- A GPS receiver is a USB serial port sending NMEA 0183 (RMC, GGA, GSA, GSV, VTG) once a
+  second, as most USB receivers do: gpsd, ModemManager-free Linux location stacks and
+  navigation apps read it; on Windows, apps that read a COM port. It has no fix until
+  `position` gives one. A route is travelled in order at `--speed` (default 1.4 m/s, a
+  walk), the heading following each leg; `observed.arrived` turns true at its last point,
+  where the receiver stays. `get gps1` shows `observed.position` (rounded as a receiver
+  reports it), `open` (a program has the port) and `epochs` sent. A program that does not
+  read the port misses nothing it needs: each second's sentences replace the last unread
+  ones. `--hdop` 5 and above, or fewer than 4 satellites, is a fix apps should distrust.
+- Sensors are one HID sensor hub (the kind laptops and tablets have): accelerometer,
+  gyroscope, compass and ambient light. Windows and Linux (`hid-sensor-hub`, then IIO and
+  iio-sensor-proxy) read it for screen rotation, auto-brightness and motion. Values hold
+  until changed. The accelerometer measures the push against gravity, so a device lying
+  flat reads z = -9.8 m/s² (`flat`); the poses set it for each orientation, which the OS
+  turns into screen rotation. The host chooses how often a sensor reports, or turns it off:
+  `get sensors1` shows each sensor's `reporting`, `power` and `interval_ms`, as the OS set
+  them, and `polls` (reads on request). A sensor the OS has not turned on reports nothing.
+- A battery shows to the OS as a UPS (USB HID Power Device), the one battery a USB device
+  can be: Windows shows it as the system battery, Linux's UPower (after `setup`, which tags
+  it) and NUT as a UPS. `battery` sets the charge and `--plugged`/`--unplugged`; charging
+  follows (plugged and not full) unless `--charging`, and minutes left follow the charge
+  unless `--minutes`. `get bat1` shows `observed.status` (charging, discharging,
+  ac-present, below-limit, shutdown-imminent, ...) and the `warning_level` and `low_level`
+  the OS set; at or under the low level the battery says it is below its limit, which is
+  what makes an OS warn, hibernate or shut down: try that in a VM, not on this computer.
+- A smart card reader holds a PIV card (NIST SP 800-73): one P-256 key in its
+  authentication slot (9A) with a self-signed certificate for `CN=agent-hardware`, or
+  your own with `--cert` and `--key` (PEM or DER; the key P-256). OpenSC, Windows' built-in
+  PIV minidriver, browsers' client certificates, SSH (PKCS#11) and smart card logins use it.
+  The PIN is 123456 unless `--pin` (6 to 8 digits); three wrong tries block it, as on a
+  real card, until it is plugged again. The reader is CCID: Linux needs `pcscd` with
+  `libccid` (`sudo apt install pcscd libccid opensc`), and then `sudo agent-hardware setup`
+  (again after a libccid upgrade): libccid drives only readers on its list, and setup adds
+  this one. Without that, pcscd shows no reader and `observed.messages` stays 0. A reader
+  plugged with its own `--vendor-id`/`--product-id` is not on the list. `card remove` and `card insert` pull
+  and push the card, forgetting a verified PIN. `get card1` shows `observed.inserted`,
+  `powered` (a program is using it), `pin` (`verified`, `tries_left`, `blocked`),
+  `certificate` (subject, SHA-256, PEM), `signatures` made and `recent` commands.
 - A VM is a QEMU guest the session owns: `vm start` boots a disk image (cloud images work
   as they are) and returns at once; `vm wait` blocks until the guest agent answers. The
   image is not changed unless `--persist`: the guest writes to a throwaway overlay. By

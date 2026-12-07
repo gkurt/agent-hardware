@@ -218,6 +218,18 @@ impl CdcAcm {
         self.port.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Queue `data` in place of whatever the host has not read yet: for output that is a
+    /// current value (a GPS receiver's latest epoch) rather than a stream to deliver in full.
+    /// A host that reads continuously has taken the last lot long before the next arrives.
+    pub fn replace_pending(&self, data: &[u8]) {
+        {
+            let mut p = self.lock();
+            p.outbox.clear();
+            p.outbox.extend(data);
+        }
+        self.ready.notify_one();
+    }
+
     pub fn view(&self) -> SerialView {
         let (received, unread, dropped) = {
             let inbox = self.inbox();

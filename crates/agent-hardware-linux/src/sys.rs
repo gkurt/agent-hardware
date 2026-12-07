@@ -70,6 +70,10 @@ pub struct Nodes {
     pub block: Vec<PathBuf>,
     /// TTY nodes (`/dev/ttyACM0`), from `.../tty/<name>` in sysfs.
     pub tty: Vec<PathBuf>,
+    /// IIO devices (`/dev/iio:device0`), as the HID sensor drivers make them.
+    pub iio: Vec<PathBuf>,
+    /// hiddev nodes (`/dev/usb/hiddev0`), for HID devices that are not input devices.
+    pub hiddev: Vec<PathBuf>,
 }
 
 /// `name` is `prefix` followed by a number.
@@ -86,6 +90,10 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.events.push(PathBuf::from("/dev/input").join(name));
         } else if numbered(name, "hidraw") {
             nodes.hidraw.push(PathBuf::from("/dev").join(name));
+        } else if numbered(name, "hiddev") {
+            nodes.hiddev.push(PathBuf::from("/dev/usb").join(name));
+        } else if numbered(name, "iio:device") {
+            nodes.iio.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "card") {
             let id = std::fs::read_to_string(path.join("id")).map(|s| s.trim().to_string()).unwrap_or_default();
             nodes.cards.push((name[4..].parse().unwrap_or(0), id));
@@ -102,7 +110,7 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
     });
     nodes.cards.sort();
     nodes.cards.dedup();
-    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block, &mut nodes.tty] {
+    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block, &mut nodes.tty, &mut nodes.iio, &mut nodes.hiddev] {
         list.sort();
         list.dedup();
     }
@@ -141,8 +149,18 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
 ///   the kernel received. Those nodes carry nothing but what agent-hardware itself sent;
 /// - read and write access to the block devices of agent-hardware's own USB sticks (serial
 ///   `AH…`): their disks are image files this user already owns;
-/// - read and write access to the tty nodes of agent-hardware's own serial ports, which
-///   ModemManager is told to leave alone (it would otherwise probe them with AT commands);
+/// - read and write access to the tty nodes of agent-hardware's own serial ports (and GPS
+///   receivers), which ModemManager is told to leave alone (it would otherwise probe them
+///   with AT commands);
+/// - read access to the hiddev nodes of agent-hardware's own HID devices, and for its battery
+///   (product 1209:000e) the tag that makes UPower read it as a UPS;
+/// - read and write access to the usbfs nodes of agent-hardware's own devices (serial `AH…`),
+///   which are this user's already: a smart card reader has no kernel driver, and programs of
+///   this user talk CCID to it through usbfs as pcscd does;
+/// - where libccid (pcscd's CCID driver) is installed, its list of readers gains
+///   agent-hardware's (1209:000f): libccid runs only readers its Info.plist names, so a
+///   new reader, real or not, is added there (libccid's README, "unsupported readers"). A
+///   libccid upgrade replaces the file; setup puts the reader back;
 /// - read and write access to `/dev/kvm`, by an ACL entry beside the distribution's own `kvm`
 ///   group, so `vm start` runs guests with hardware virtualization. An ACL rather than
 ///   membership of `kvm` because group membership only applies to new logins.
@@ -167,6 +185,9 @@ ACTION=="add", SUBSYSTEM=="platform", KERNEL=="vhci_hcd.*", RUN+="/bin/sh -c 'ch
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{name}}=="agent-hardware*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="hidraw", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
+SUBSYSTEM=="usbmisc", KERNEL=="hiddev*", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
+SUBSYSTEM=="usbmisc", KERNEL=="hiddev*", ATTRS{{serial}}=="AH*", ATTRS{{idVendor}}=="1209", ATTRS{{idProduct}}=="000e", ENV{{UPOWER_BATTERY_TYPE}}="ups", ENV{{UPOWER_VENDOR}}="agent-hardware"
+SUBSYSTEM=="usb", ENV{{DEVTYPE}}=="usb_device", ATTR{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="block", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="tty", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660", ENV{{ID_MM_DEVICE_IGNORE}}="1"
 KERNEL=="kvm", SUBSYSTEM=="misc", RUN+="/bin/sh -c 'command -v setfacl >/dev/null && setfacl -m g:{GROUP}:rw /dev/kvm || true'"
@@ -178,6 +199,20 @@ udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=kvm
 udevadm trigger --action=add --subsystem-match=platform --sysname-match='vhci_hcd.*'
 udevadm settle
-"#
+{CCID_READER_SCRIPT}"#
     )
 }
+
+/// The part of [`setup_script`] that lists agent-hardware's smart card reader with libccid:
+/// as the first entry of each of the three parallel arrays (vendor, product, name), once.
+/// Between markers, so a test can run it in a VM guest.
+const CCID_READER_SCRIPT: &str = r#"# >>> libccid
+plist=/usr/lib/pcsc/drivers/ifd-ccid.bundle/Contents/Info.plist
+if [ -f "$plist" ] && ! grep -q 'agent-hardware Smart Card Reader' "$plist"; then
+  sed -i -e '/<key>ifdVendorID<\/key>/,/<array>/s|<array>|<array>\n\t\t<string>0x1209</string>|' \
+    -e '/<key>ifdProductID<\/key>/,/<array>/s|<array>|<array>\n\t\t<string>0x000F</string>|' \
+    -e '/<key>ifdFriendlyName<\/key>/,/<array>/s|<array>|<array>\n\t\t<string>agent-hardware Smart Card Reader</string>|' "$plist"
+  systemctl try-restart pcscd.service 2>/dev/null || true
+fi
+# <<< libccid
+"#;

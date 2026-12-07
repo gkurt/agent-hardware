@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks, serial ports and security keys into this computer or a QEMU guest and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks, serial ports, security keys, GPS receivers, motion and light sensors, batteries and smart cards into this computer or a QEMU guest and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -28,9 +28,10 @@ pub enum Command {
     Status,
 
     /// Plug in a new virtual device: keyboard, mouse, gamepad, touchscreen, pen, camera,
-    /// microphone, speaker, storage (a USB stick) or serial (a USB serial port).
+    /// microphone, speaker, storage (a USB stick), serial (a USB serial port), security-key,
+    /// gps, sensors, battery or smartcard (a reader with a PIV card).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard
         kind: String,
         /// auto | usb | uinput | vm. `usb` is an emulated USB device the OS's own driver binds
         /// to; `uinput` is a lighter, visibly virtual input device; `vm` (with --vm) is the usb
@@ -68,14 +69,22 @@ pub enum Command {
         /// Plug into this VM's guest (see `vm start`) instead of this computer.
         #[arg(long)]
         vm: Option<String>,
-        /// Security key: a PIN it already has, as a key someone set up (a test PIN: it is
-        /// visible to other programs on this computer while plug runs).
+        /// Security key: a PIN it already has, as a key someone set up. Smart card: its PIN,
+        /// 6 to 8 digits (default 123456). A test PIN: other programs on this computer can see
+        /// it while plug runs.
         #[arg(long)]
         pin: Option<String>,
         /// Security key: `auto` touches the key for every request; `manual` holds each
         /// request until `approve`.
         #[arg(long)]
         presence: Option<String>,
+        /// Smart card: a certificate (PEM or DER) for its authentication slot, instead of a new
+        /// self-signed one. Goes with --key.
+        #[arg(long, requires = "key")]
+        cert: Option<String>,
+        /// Smart card: the certificate's P-256 private key (PEM or DER, PKCS #8 or SEC1).
+        #[arg(long, requires = "cert")]
+        key: Option<String>,
     },
 
     /// Unplug a device, or every device in the session.
@@ -234,6 +243,72 @@ pub enum Command {
         deny: bool,
         #[arg(long, default_value_t = 10_000)]
         timeout_ms: u64,
+    },
+
+    /// Put a GPS receiver somewhere (lat,lon in degrees), or send it along a route: more
+    /// points, travelled in order at --speed. Without a place, change the fix's values where
+    /// it is; --lost takes the fix away.
+    #[command(allow_negative_numbers = true)]
+    Position {
+        device: String,
+        /// lat,lon: where it is; further points are a route from there.
+        points: Vec<String>,
+        /// Metres above sea level.
+        #[arg(long)]
+        alt: Option<f64>,
+        /// Metres a second: along the route (default 1.4, a walk), or reported where it stands.
+        #[arg(long)]
+        speed: Option<f64>,
+        /// Course in degrees from true north (a route works out its own).
+        #[arg(long)]
+        heading: Option<f64>,
+        /// Satellites in the fix, 0 to 12 (default 9).
+        #[arg(long)]
+        satellites: Option<u8>,
+        /// Horizontal dilution of precision (default 0.9; 5 and above is a poor fix).
+        #[arg(long)]
+        hdop: Option<f64>,
+        /// No fix: the receiver lost the satellites.
+        #[arg(long, conflicts_with = "points")]
+        lost: bool,
+    },
+
+    /// Set what one sensor of a sensor hub reads: accel x y z in m/s² (or a pose: flat,
+    /// face-down, portrait, portrait-flipped, landscape-left, landscape-right), gyro x y z in
+    /// degrees a second, magnet x y z in microtesla, light in lux.
+    #[command(allow_negative_numbers = true)]
+    Sensor {
+        device: String,
+        /// accel | gyro | magnet | light
+        sensor: String,
+        #[arg(required = true, num_args = 1..=3)]
+        values: Vec<String>,
+    },
+
+    /// Set a battery: its charge in percent, and whether the charger is plugged in. Charging
+    /// follows (plugged in and not full) unless set; time left follows the charge unless set.
+    Battery {
+        device: String,
+        /// Percent, 0 to 100.
+        level: Option<f32>,
+        #[arg(long, conflicts_with = "unplugged")]
+        plugged: bool,
+        #[arg(long)]
+        unplugged: bool,
+        /// Whether it takes charge while plugged in (false: plugged in but held, as battery
+        /// care modes do).
+        #[arg(long)]
+        charging: Option<bool>,
+        /// Minutes of use left.
+        #[arg(long)]
+        minutes: Option<u32>,
+    },
+
+    /// Put the card into a smart card reader, or take it out.
+    Card {
+        device: String,
+        /// insert | remove
+        action: String,
     },
 
     /// Tap a touchscreen or a pen at a point: x,y from 0,0 (top left) to 1,1 (bottom right).
@@ -441,7 +516,7 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -456,7 +531,34 @@ impl Command {
                 vm: vm.clone(),
                 pin: pin.clone(),
                 presence: presence.clone(),
+                cert: cert.as_deref().map(absolute),
+                key: key.as_deref().map(absolute),
             },
+            Command::Position { device, points, alt, speed, heading, satellites, hdop, lost } => Request::Position {
+                device: device.clone(),
+                points: points.clone(),
+                alt: *alt,
+                speed: *speed,
+                heading: *heading,
+                satellites: *satellites,
+                hdop: *hdop,
+                lost: *lost,
+            },
+            Command::Sensor { device, sensor, values } => {
+                Request::Sensor { device: device.clone(), sensor: sensor.clone(), values: values.clone() }
+            }
+            Command::Battery { device, level, plugged, unplugged, charging, minutes } => Request::Battery {
+                device: device.clone(),
+                level: *level,
+                plugged: match (plugged, unplugged) {
+                    (true, _) => Some(true),
+                    (_, true) => Some(false),
+                    _ => None,
+                },
+                charging: *charging,
+                minutes: *minutes,
+            },
+            Command::Card { device, action } => Request::Card { device: device.clone(), action: action.clone() },
             Command::Vm { action } => match action {
                 VmAction::Start { image, name, memory, cpus, persist, user_data, no_seed, cdrom, accel } => Request::VmStart {
                     name: name.clone(),
@@ -577,4 +679,66 @@ fn absolute_source(source: &str) -> String {
         return source.to_string();
     }
     std::path::absolute(source).map(|p| p.display().to_string()).unwrap_or_else(|_| source.to_string())
+}
+
+/// `args` with `position`'s points moved after a `--` when one starts with a hyphen
+/// (`-33.86,151.21`, south or west), so clap takes it as a point rather than an unknown
+/// option: `allow_negative_numbers` covers only whole numbers, and `allow_hyphen_values` would
+/// take every option after the first point as a point too. All points move, in order, so a
+/// route keeps its order.
+pub fn points_last(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let text: Vec<Option<&str>> = args.iter().map(|a| a.to_str()).collect();
+    // The subcommand: the first word past the program that is no global option or its value.
+    let mut at = 1;
+    while let Some(Some(a)) = text.get(at) {
+        match *a {
+            "--session" => at += 2,
+            a if a.starts_with("--session=") || a == "--pretty" => at += 1,
+            _ => break,
+        }
+    }
+    let point = |a: &Option<&str>| {
+        a.and_then(|a| a.split_once(',')).is_some_and(|(lat, lon)| lat.parse::<f64>().is_ok() && lon.parse::<f64>().is_ok())
+    };
+    let hyphen_point = |a: &Option<&str>| point(a) && a.is_some_and(|a| a.starts_with('-'));
+    if text.get(at) != Some(&Some("position")) || text.contains(&Some("--")) || !text[at..].iter().any(hyphen_point) {
+        return args;
+    }
+    let moved: Vec<bool> = text.iter().enumerate().map(|(i, t)| i > at && point(t)).collect();
+    let (mut kept, mut points) = (Vec::new(), Vec::new());
+    for (arg, moved) in args.into_iter().zip(moved) {
+        if moved { points.push(arg) } else { kept.push(arg) }
+    }
+    kept.push("--".into());
+    kept.extend(points);
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Vec<std::ffi::OsString> {
+        line.split(' ').map(Into::into).collect()
+    }
+
+    #[test]
+    fn points_south_and_west_parse_beside_options() {
+        let parsed = |line: &str| match Cli::try_parse_from(points_last(args(line))).unwrap().command {
+            Command::Position { points, alt, speed, .. } => (points, alt, speed),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            parsed("ah position gps1 51.5,0.1 -33.86,151.21 --alt 4 --speed 3"),
+            (vec!["51.5,0.1".to_string(), "-33.86,151.21".to_string()], Some(4.0), Some(3.0))
+        );
+        assert_eq!(
+            parsed("ah --session x position gps1 --alt 7 -33.86,-151.21 40.7,-74.0"),
+            (vec!["-33.86,-151.21".to_string(), "40.7,-74.0".to_string()], Some(7.0), None)
+        );
+        // Untouched where nothing needs it: no hyphen point, another command, an explicit --.
+        for line in ["ah position gps1 51.5,-0.1 --alt 4", "ah sensor s1 accel -1 0 9", "ah position gps1 --alt 4 -- -1,2"] {
+            assert_eq!(points_last(args(line)), args(line));
+        }
+    }
 }

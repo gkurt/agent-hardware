@@ -1,7 +1,8 @@
 # agent-hardware
 
 Virtual hardware for AI agents. Plug emulated keyboards, mice, gamepads, touchscreens, pens,
-webcams, microphones, speakers, USB sticks, serial ports and security keys into a computer,
+webcams, microphones, speakers, USB sticks, serial ports, security keys, GPS receivers, motion
+and light sensors, batteries and smart card readers into a computer,
 or into a virtual machine, as devices the OS treats as real hardware, and drive them from the command
 line, one JSON envelope per command.
 
@@ -28,6 +29,13 @@ $ agent-hardware plug pen
 $ agent-hardware swipe pen1 0.2,0.2 0.8,0.6 --pressure 0.7  # one stroke of a stylus
 $ agent-hardware plug security-key --presence manual   # a FIDO2 key for passkeys
 $ agent-hardware approve key1                     # ...touched when the site asks
+$ agent-hardware plug gps
+$ agent-hardware position gps1 48.8584,2.2945 48.8606,2.3376 --speed 12   # drive across Paris
+$ agent-hardware plug sensors
+$ agent-hardware sensor sensors1 accel landscape-left   # the screen rotates
+$ agent-hardware plug battery
+$ agent-hardware battery bat1 4 --unplugged       # ...and the low-battery warning shows
+$ agent-hardware plug smartcard                   # a PIV card in a CCID reader
 $ agent-hardware plug storage --from ./fixtures   # a USB stick with these files on it
 $ agent-hardware files disk1 --out ./exported     # what the app left on it
 $ agent-hardware plug serial                      # /dev/ttyACM0 to the app
@@ -41,15 +49,16 @@ $ agent-hardware unplug pad1
 
 With `--via usb` (the default when available) the device is an emulated USB device: the
 kernel enumerates it on a virtual host controller and binds its own driver (`usbhid`,
-`hid-multitouch`, `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc_acm`), so nothing above
+`hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc_acm`;
+pcscd for the smart card reader), so nothing above
 the controller can tell it from hardware.
 `--via uinput` is the lighter Linux input device. With `--vm <name>` the same USB device goes
 into a QEMU guest (`vm start`) through QEMU's USB redirection, and the guest's own drivers
 bind it. Verified with Linux guests; Windows guests should work the same way but are untested.
 
 **Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, touchscreen, pen,
-webcam, microphone, speaker, USB storage, serial port and security key, on the host or in
-QEMU guests. Next: Windows and macOS.
+webcam, microphone, speaker, USB storage, serial port, security key, GPS receiver, sensors,
+battery and smart card reader, on the host or in QEMU guests. Next: Windows and macOS.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and
@@ -65,8 +74,9 @@ sudo ~/.local/bin/agent-hardware setup     # once; review first with: agent-hard
 
 `setup` creates an `agent-hardware` group with access to `/dev/uinput` and the USB/IP
 virtual host controller (and to agent-hardware's own devices' nodes, so their input and
-disks can be checked), adds you to it, and loads the `uinput` and `vhci-hcd` modules now and
-at boot. Rerun it after upgrading. Open a new shell afterwards (on WSL: `wsl --terminate <distro>` from Windows).
+disks can be checked), adds you to it, loads the `uinput` and `vhci-hcd` modules now and
+at boot, and, where pcscd's libccid is installed, adds the smart card reader to its list of
+readers (libccid drives only the readers it lists). Rerun it after upgrading. Open a new shell afterwards (on WSL: `wsl --terminate <distro>` from Windows).
 
 ## Use
 

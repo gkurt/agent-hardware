@@ -34,12 +34,18 @@ pub enum Request {
         /// Plug into this VM's guest instead of the host.
         #[serde(default)]
         vm: Option<String>,
-        /// Security key: a PIN already set.
+        /// Security key: a PIN already set. Smart card: its PIN (default 123456).
         #[serde(default)]
         pin: Option<String>,
         /// Security key: `auto` touches every request, `manual` waits for `approve`.
         #[serde(default)]
         presence: Option<String>,
+        /// Smart card: a certificate for its authentication slot (PEM or DER, absolute path).
+        #[serde(default)]
+        cert: Option<String>,
+        /// Smart card: the certificate's P-256 private key (PEM or DER, absolute path).
+        #[serde(default)]
+        key: Option<String>,
     },
     Unplug {
         device: Option<String>,
@@ -153,6 +159,52 @@ pub enum Request {
     Signal {
         device: String,
         signals: Vec<String>,
+    },
+    /// Put a GPS receiver at the first point (`lat,lon`), travelling through the rest at
+    /// `speed`; or take its fix away (`lost`). Values left out keep their current setting.
+    Position {
+        device: String,
+        #[serde(default)]
+        points: Vec<String>,
+        #[serde(default)]
+        alt: Option<f64>,
+        /// Metres a second.
+        #[serde(default)]
+        speed: Option<f64>,
+        /// Degrees clockwise from true north.
+        #[serde(default)]
+        heading: Option<f64>,
+        #[serde(default)]
+        satellites: Option<u8>,
+        #[serde(default)]
+        hdop: Option<f64>,
+        #[serde(default)]
+        lost: bool,
+    },
+    /// Set what one sensor of a sensor hub reads: `accel x y z` (m/s², or a pose), `gyro x y
+    /// z` (°/s), `magnet x y z` (µT), `light lux`.
+    Sensor {
+        device: String,
+        sensor: String,
+        values: Vec<String>,
+    },
+    /// Set a battery's charge (percent), charger and time left; values left out keep their
+    /// current setting, or follow from the rest.
+    Battery {
+        device: String,
+        #[serde(default)]
+        level: Option<f32>,
+        #[serde(default)]
+        plugged: Option<bool>,
+        #[serde(default)]
+        charging: Option<bool>,
+        #[serde(default)]
+        minutes: Option<u32>,
+    },
+    /// Put the card into a smart card reader, or take it out: `insert` or `remove`.
+    Card {
+        device: String,
+        action: String,
     },
     /// Touch a touchscreen (or a pen's tip) at a point, hold, lift; `count` times.
     Tap {
@@ -283,6 +335,10 @@ impl Request {
             Request::Pinch { .. } => "pinch",
             Request::Touch { .. } => "touch",
             Request::Pen { .. } => "pen",
+            Request::Position { .. } => "position",
+            Request::Sensor { .. } => "sensor",
+            Request::Battery { .. } => "battery",
+            Request::Card { .. } => "card",
             Request::VmStart { .. } => "vm start",
             Request::VmStop { .. } => "vm stop",
             Request::VmList => "vm list",
