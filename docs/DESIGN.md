@@ -252,7 +252,8 @@ its interrupt endpoint; removing the card forgets a verified PIN. Card managemen
 key generation) is left to plug time, where `--cert` and `--key` put an identity on it.
 On Linux, pcscd's libccid drives only readers its Info.plist lists by vendor and product
 id, class driver included, so `setup` adds 1209:000f there, as libccid documents for a new
-reader; the reader needs nothing else from the host.
+reader. pcsc-lite's polkit policy serves only active local sessions; `setup --pcsc` adds a
+rule for the group, opt-in because it opens every reader, not just this one.
 
 ## Platform plan
 

@@ -1686,7 +1686,9 @@ impl Ccid {
 fn usb_smartcard() {
     use p256::ecdsa::signature::hazmat::PrehashVerifier;
     let s = Session::new();
-    let data = s.ok(&["plug", "smartcard", "--pin", "24681357"]);
+    // A product id libccid does not list, so a running pcscd leaves the reader to this test
+    // instead of claiming its interface (pcscd's path is the VM test's).
+    let data = s.ok(&["plug", "smartcard", "--pin", "24681357", "--product-id", "00ff"]);
     assert_eq!((data["kind"].as_str(), data["id"].as_str()), (Some("smartcard"), Some("card1")));
     assert_eq!(data["state"]["inserted"], true);
     let node = data["os"]["usb_node"].as_str().unwrap_or_else(|| panic!("no usb node: {data:#}")).to_string();

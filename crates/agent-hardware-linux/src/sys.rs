@@ -165,11 +165,17 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
 ///   group, so `vm start` runs guests with hardware virtualization. An ACL rather than
 ///   membership of `kvm` because group membership only applies to new logins.
 ///
-/// and loads both modules now and at every boot.
-pub fn setup_script(user: Option<&str>) -> String {
+/// and loads both modules now and at every boot. With `pcsc`, a polkit rule lets the group
+/// use pcscd from any session (see [`PCSC_RULE`]); without it, setup removes that rule.
+pub fn setup_script(user: Option<&str>, pcsc: bool) -> String {
     let add_user = match user {
         Some(u) if !u.is_empty() && u != "root" => format!("usermod -aG {GROUP} {u}\n"),
         _ => String::new(),
+    };
+    let pcsc = if pcsc {
+        format!("mkdir -p /etc/polkit-1/rules.d\ncat > {PCSC_RULE_PATH} <<'EOF'\n{PCSC_RULE}EOF\n")
+    } else {
+        format!("rm -f {PCSC_RULE_PATH}\n")
     };
     format!(
         r#"set -eu
@@ -199,9 +205,27 @@ udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=kvm
 udevadm trigger --action=add --subsystem-match=platform --sysname-match='vhci_hcd.*'
 udevadm settle
-{CCID_READER_SCRIPT}"#
+{CCID_READER_SCRIPT}{pcsc}"#
     )
 }
+
+const PCSC_RULE_PATH: &str = "/etc/polkit-1/rules.d/70-agent-hardware-pcsc.rules";
+
+/// pcsc-lite asks polkit before serving a client, and its policy
+/// (org.debian.pcsc-lite.policy) allows only active local sessions: a shell in WSL, over SSH
+/// or in a container is turned away, root aside. This rule, written only with `setup --pcsc`,
+/// allows the agent-hardware group both of pcscd's actions (the daemon, and a card) from any
+/// session. polkit takes it at once; pcscd needs no restart.
+const PCSC_RULE: &str = r#"// agent-hardware setup --pcsc: the agent-hardware group may use pcscd from any session,
+// not only a local login. Applies to every reader. `agent-hardware setup` without --pcsc
+// removes this file.
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.debian.pcsc-lite.access_pcsc" || action.id == "org.debian.pcsc-lite.access_card")
+        && subject.isInGroup("agent-hardware")) {
+        return polkit.Result.YES;
+    }
+});
+"#;
 
 /// The part of [`setup_script`] that lists agent-hardware's smart card reader with libccid:
 /// as the first entry of each of the three parallel arrays (vendor, product, name), once.

@@ -76,7 +76,10 @@ sudo ~/.local/bin/agent-hardware setup     # once; review first with: agent-hard
 virtual host controller (and to agent-hardware's own devices' nodes, so their input and
 disks can be checked), adds you to it, loads the `uinput` and `vhci-hcd` modules now and
 at boot, and, where pcscd's libccid is installed, adds the smart card reader to its list of
-readers (libccid drives only the readers it lists). Rerun it after upgrading. Open a new shell afterwards (on WSL: `wsl --terminate <distro>` from Windows).
+readers (libccid drives only the readers it lists). Rerun it after upgrading. pcscd serves
+only users logged in at the machine; for smart cards from WSL or SSH, `setup --pcsc` adds a
+polkit rule letting the group use every reader from any session (setup without it removes
+the rule). Open a new shell afterwards (on WSL: `wsl --terminate <distro>` from Windows).
 
 ## Use
 

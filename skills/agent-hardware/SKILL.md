@@ -253,7 +253,12 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   `libccid` (`sudo apt install pcscd libccid opensc`), and then `sudo agent-hardware setup`
   (again after a libccid upgrade): libccid drives only readers on its list, and setup adds
   this one. Without that, pcscd shows no reader and `observed.messages` stays 0. A reader
-  plugged with its own `--vendor-id`/`--product-id` is not on the list. `card remove` and `card insert` pull
+  plugged with its own `--vendor-id`/`--product-id` is not on the list. pcscd also serves
+  only users logged in at the machine: from WSL, SSH or a container it refuses everyone
+  but root ("not authorized for action: access_pcsc" in its log) unless the user runs
+  `sudo agent-hardware setup --pcsc`, which lets the agent-hardware group in from any
+  session, for every reader on the machine, real ones included. Setup without `--pcsc`
+  takes that away again. `card remove` and `card insert` pull
   and push the card, forgetting a verified PIN. `get card1` shows `observed.inserted`,
   `powered` (a program is using it), `pin` (`verified`, `tries_left`, `blocked`),
   `certificate` (subject, SHA-256, PEM), `signatures` made and `recent` commands.

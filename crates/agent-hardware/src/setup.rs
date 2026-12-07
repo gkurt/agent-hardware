@@ -5,19 +5,20 @@ use agent_hardware_core::{Envelope, Error, ErrorCode};
 use serde_json::json;
 
 #[cfg(target_os = "linux")]
-pub fn run(print_only: bool) -> Envelope {
+pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     // SAFETY: geteuid has no preconditions.
     let root = unsafe { libc::geteuid() } == 0;
     let user = std::env::var("SUDO_USER").ok().or_else(|| (!root).then(|| std::env::var("USER").ok()).flatten());
-    let script = agent_hardware_linux::setup_script(user.as_deref());
+    let script = agent_hardware_linux::setup_script(user.as_deref(), pcsc);
     if print_only || !root {
-        let mut data = json!({ "ran": false, "user": user, "script": script });
+        let mut data = json!({ "ran": false, "user": user, "pcsc": pcsc, "script": script });
         if !root && !print_only {
-            data["run"] = json!("sudo agent-hardware setup");
+            let run = if pcsc { "sudo agent-hardware setup --pcsc" } else { "sudo agent-hardware setup" };
+            data["run"] = json!(run);
             return Envelope::err(
                 "setup",
                 Error::new(ErrorCode::PermissionDenied, "setup changes system configuration and must run as root")
-                    .with_fix("sudo agent-hardware setup  (add --print to review the script first)")
+                    .with_fix(format!("{run}  (add --print to review the script first)"))
                     .with_details(data),
             );
         }
@@ -30,6 +31,7 @@ pub fn run(print_only: bool) -> Envelope {
             json!({
                 "ran": true,
                 "user": user,
+                "pcsc": pcsc,
                 "next": "Group membership applies to new logins: open a new shell (on WSL, `wsl --terminate <distro>` from Windows), then run `agent-hardware stop` so the daemon restarts with it.",
             }),
         ),
@@ -39,6 +41,6 @@ pub fn run(print_only: bool) -> Envelope {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn run(_print_only: bool) -> Envelope {
+pub fn run(_print_only: bool, _pcsc: bool) -> Envelope {
     Envelope::err("setup", Error::new(ErrorCode::Unsupported, "setup is only needed, and only implemented, on Linux so far"))
 }

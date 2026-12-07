@@ -62,7 +62,7 @@ fn main() {
 fn run(cli: &Cli) -> Envelope {
     let name = cli.command.name();
     match &cli.command {
-        Command::Setup { print } => return setup::run(*print),
+        Command::Setup { print, pcsc } => return setup::run(*print, *pcsc),
         Command::Skills { action: SkillsAction::Get } => {
             return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE }));
         }

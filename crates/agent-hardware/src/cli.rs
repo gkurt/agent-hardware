@@ -409,6 +409,12 @@ pub enum Command {
         /// Print what would run instead of running it.
         #[arg(long)]
         print: bool,
+        /// Also let the agent-hardware group use pcscd from any session (a polkit rule).
+        /// pcsc-lite lets in only users logged in at the machine, so a WSL or SSH shell gets
+        /// no smart cards without this. It opens every reader, real ones too, to the group,
+        /// remote sessions included. Setup without it takes the rule away again.
+        #[arg(long)]
+        pcsc: bool,
     },
 
     /// Guides for agents.
