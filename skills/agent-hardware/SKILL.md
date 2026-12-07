@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries and smart card readers into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -14,13 +14,13 @@ them or stop the session.
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
 2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`,
    `mic1`, `spk1`, `disk1`, `serial1`, `touch1`, `pen1`, `key1`, `gps1`, `sensors1`, `bat1`,
-   `card1`).
+   `card1`, `display1`).
 3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
    for a camera or microphone, `feed`; for a speaker, `record`; for storage, `files`;
    for a touchscreen, `tap`, `swipe`, `pinch` and `touch`; for a pen, `pen`, `tap` and
    `swipe`; for a serial port, `send`, `read`, `expect` and `signal`; for a security key,
    `approve`; for a GPS receiver, `position`; for sensors, `sensor`; for a battery,
-   `battery`; for a smart card reader, `card`.
+   `battery`; for a smart card reader, `card`; for a display, `screenshot`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -117,6 +117,10 @@ agent-hardware plug smartcard                # a reader with a PIV card in it (P
 agent-hardware plug smartcard --pin 24681357 --cert ./me.pem --key ./me.key   # your certificate and P-256 key
 agent-hardware card card1 remove             # take the card out; insert puts it back
 
+agent-hardware plug display --vm vm1         # a monitor the OS extends its desktop onto; --size 2560x1440 --refresh 75 (default 1920x1080 at 60)
+agent-hardware screenshot display1 --out ./screen.png   # exactly the pixels the OS sent it
+agent-hardware screenshot display1 --out ./screen.png --settle-ms 500   # once nothing changed for 500 ms
+
 agent-hardware vm start ./ubuntu.img         # boot a guest; --memory 4G --cpus 4 --persist --cdrom x.iso
 agent-hardware vm wait vm1                   # until its guest agent answers (first boot: minutes)
 agent-hardware plug keyboard --vm vm1        # any device kind, into the guest instead of this computer
@@ -138,11 +142,13 @@ agent-hardware unplug --all
   The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
   devices only: cameras, microphones, speakers, storage, serial ports, security keys, GPS
-  receivers, sensors, batteries and smart card readers always come `--via usb`. A touchscreen comes `--via uinput` by default where the
+  receivers, sensors, batteries, smart card readers and displays always come `--via usb`. A touchscreen comes `--via uinput` by default where the
   kernel has no `hid-multitouch` driver (WSL's kernel, for one): over USB it would be read as
   a single pointer, and `plug --via usb` says so in a `warning`. A kernel without
   `hid-sensor-hub` (WSL's) gives sensors only a raw HID node, and `plug sensors` warns the
-  same way: plug them `--vm` into a guest with the driver for IIO sensors.
+  same way: plug them `--vm` into a guest with the driver for IIO sensors. A display needs
+  the `gud` driver (Linux 5.13+, Ubuntu's `linux-modules-extra`); WSL's kernel has none, so
+  there a display enumerates but nothing draws on it, and `plug` warns: plug it `--vm`.
 
 Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
@@ -162,7 +168,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 | `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
 | `UNSUPPORTED` | nothing on this OS can do that yet |
 | `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
-| `TIMEOUT` | `expect` saw no match in time (nothing consumed; `details.unread` shows what came), or `approve` found no request waiting |
+| `TIMEOUT` | `expect` saw no match in time (nothing consumed; `details.unread` shows what came), `approve` found no request waiting, or `screenshot` found no mode set or no settled screen |
 
 ## Notes
 
@@ -262,6 +268,21 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   and push the card, forgetting a verified PIN. `get card1` shows `observed.inserted`,
   `powered` (a program is using it), `pin` (`verified`, `tries_left`, `blocked`),
   `certificate` (subject, SHA-256, PEM), `signatures` made and `recent` commands.
+- A display is a USB monitor (the Generic USB Display protocol): Linux's `gud` driver makes it
+  a DRM output like any monitor's (`HDMI-A-n`), so the console, a compositor (GNOME, KDE,
+  sway, weston) or any DRM program draws on it, and its picture is exactly what the OS sent,
+  not a capture. It offers its native mode (preferred) and the standard smaller sizes that
+  fit, with an EDID naming it `agent-hw` at 96 dpi; the OS picks the mode. `screenshot`
+  waits up to `--timeout-ms` (10000) for the OS to set a mode, then saves an RGB PNG at the
+  mode's size; `--settle-ms` also waits until the OS has sent nothing for that long, so a
+  window still opening is not caught halfway. A blinking cursor or a clock never settles:
+  the `TIMEOUT` says where the last change was, and a `--settle-ms` under its period (200
+  ms for the Linux console's cursor) works. `get display1` shows `observed.mode` (what the
+  OS drives, `null` before it takes the display into use or after it lets go), `on` (not
+  blanked), `updates` and `bytes` received, `ms_since_update`, `last_update_rect`
+  (x, y, width, height) and `modesets`. A new display starts black. Which screen a
+  touchscreen maps to is the OS's choice. Windows has no GUD driver: there, displays need
+  a different backend (later).
 - A VM is a QEMU guest the session owns: `vm start` boots a disk image (cloud images work
   as they are) and returns at once; `vm wait` blocks until the guest agent answers. The
   image is not changed unless `--persist`: the guest writes to a throwaway overlay. By

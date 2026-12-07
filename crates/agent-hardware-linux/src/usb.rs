@@ -9,7 +9,7 @@
 
 use crate::sys::{self, Nodes, FIX};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, Via,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Monitor, Recorder, Result, SecurityKey, SerialPort, State, Via,
     VideoSink,
 };
 use agent_hardware_usb::{serve, Speed, UsbFunction};
@@ -82,6 +82,13 @@ impl Backend for UsbBackend {
                  (hidraw); in a VM guest with the driver (--vm) they become IIO sensors"
                     .to_string(),
             ),
+            // Without the gud driver the monitor enumerates but no DRM device appears, so
+            // nothing draws on it.
+            DeviceKind::Display if !sys::has_module("gud") => Some(
+                "this kernel has no gud driver, so the display enumerates but the OS cannot draw on it; \
+                 in a VM guest with the driver (--vm) it becomes a monitor"
+                    .to_string(),
+            ),
             DeviceKind::Keyboard
             | DeviceKind::Mouse
             | DeviceKind::Gamepad
@@ -96,7 +103,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Gps
             | DeviceKind::Sensors
             | DeviceKind::Battery
-            | DeviceKind::Smartcard => None,
+            | DeviceKind::Smartcard
+            | DeviceKind::Display => None,
         }
     }
 
@@ -214,6 +222,8 @@ impl UsbDevice {
                 DeviceKind::Battery => !nodes.hidraw.is_empty() || !nodes.hiddev.is_empty(),
                 // No kernel driver: pcscd opens the reader through usbfs.
                 DeviceKind::Smartcard => true,
+                // gud makes a DRM device; without the driver there is nothing to wait for.
+                DeviceKind::Display => !nodes.drm.is_empty() || !sys::has_module("gud"),
                 // Browsers and libfido2 reach a security key through its hidraw node.
                 DeviceKind::SecurityKey => !nodes.hidraw.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
@@ -282,6 +292,10 @@ impl Device for UsbDevice {
                     d["hiddev_nodes"] = json!(f.nodes.hiddev);
                     d["hidraw_nodes"] = json!(f.nodes.hidraw);
                 }
+                DeviceKind::Display => {
+                    d["drm_nodes"] = json!(f.nodes.drm);
+                    d["fb_nodes"] = json!(f.nodes.fb);
+                }
                 DeviceKind::Smartcard => {
                     let read = |name: &str| std::fs::read_to_string(f.sysfs.join(name)).ok().and_then(|s| s.trim().parse::<u32>().ok());
                     if let (Some(bus), Some(dev)) = (read("busnum"), read("devnum")) {
@@ -319,6 +333,10 @@ impl Device for UsbDevice {
 
     fn security_key(&self) -> Option<&dyn SecurityKey> {
         self.func.security_key()
+    }
+
+    fn monitor(&self) -> Option<&dyn Monitor> {
+        self.func.monitor()
     }
 
     fn report(&self, state: &State) -> Result<()> {

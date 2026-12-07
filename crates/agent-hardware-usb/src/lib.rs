@@ -18,6 +18,7 @@
 //!   ambient light).
 //! - [`battery`] and [`BatteryDevice`]: a HID Power Device battery.
 //! - [`ccid`] and [`CardReader`]: a smart card reader (CCID) holding a PIV card ([`piv`]).
+//! - [`gud`] and [`GudDisplay`]: a monitor (Generic USB Display).
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached.
 //! - [`usbredir`]: QEMU's USB redirection protocol, to plug a device into a VM.
 //! - [`UsbFunction`]: the class function for a device kind, whichever transport serves it.
@@ -31,6 +32,7 @@ pub mod ctap;
 pub mod fido;
 pub mod descriptors;
 pub mod gps;
+pub mod gud;
 pub mod hid;
 pub mod hid_reports;
 pub mod msc;
@@ -51,6 +53,7 @@ pub use usbredir::serve_redir;
 pub use cdc::{CdcAcm, SerialView};
 pub use fido::FidoKey;
 pub use gps::GpsDevice;
+pub use gud::GudDisplay;
 pub use sensors::SensorHub;
 pub use battery::BatteryDevice;
 pub use ccid::CardReader;

@@ -74,6 +74,10 @@ pub struct Nodes {
     pub iio: Vec<PathBuf>,
     /// hiddev nodes (`/dev/usb/hiddev0`), for HID devices that are not input devices.
     pub hiddev: Vec<PathBuf>,
+    /// DRM devices (`/dev/dri/card1`), from `.../drm/<name>` in sysfs.
+    pub drm: Vec<PathBuf>,
+    /// Framebuffer devices (`/dev/fb0`) a DRM driver emulates, from `.../graphics/<name>`.
+    pub fb: Vec<PathBuf>,
 }
 
 /// `name` is `prefix` followed by a number.
@@ -94,6 +98,11 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.hiddev.push(PathBuf::from("/dev/usb").join(name));
         } else if numbered(name, "iio:device") {
             nodes.iio.push(PathBuf::from("/dev").join(name));
+        } else if numbered(name, "card") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "drm") {
+            // A DRM device is "card<N>" too, under "drm" where an ALSA card is under "sound".
+            nodes.drm.push(PathBuf::from("/dev/dri").join(name));
+        } else if numbered(name, "fb") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "graphics") {
+            nodes.fb.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "card") {
             let id = std::fs::read_to_string(path.join("id")).map(|s| s.trim().to_string()).unwrap_or_default();
             nodes.cards.push((name[4..].parse().unwrap_or(0), id));
@@ -110,7 +119,7 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
     });
     nodes.cards.sort();
     nodes.cards.dedup();
-    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block, &mut nodes.tty, &mut nodes.iio, &mut nodes.hiddev] {
+    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block, &mut nodes.tty, &mut nodes.iio, &mut nodes.hiddev, &mut nodes.drm, &mut nodes.fb] {
         list.sort();
         list.dedup();
     }

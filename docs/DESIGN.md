@@ -80,7 +80,9 @@ clock, and a transfer of `n` packets completes `n` packet times after the one be
 which keeps an audio stream at exactly its nominal rate.
 
 Standard classes need no driver on any OS: HID, UVC (camera),
-UAC (audio), CDC-ACM (serial), MSC (storage), CCID (smartcards), plus FIDO (HID).
+UAC (audio), CDC-ACM (serial), MSC (storage), CCID (smartcards), plus FIDO (HID). Displays
+are the exception: USB has no display class, and GUD (Generic USB Display, a vendor
+protocol with a driver in Linux since 5.13) is the one any stock kernel binds.
 
 ### Tier 3: VMs
 
@@ -108,7 +110,7 @@ stream.
 
 `vm exec` is the guest agent's `guest-exec`; `vm screenshot` is QMP `screendump` (PNG);
 `vm wait` polls `guest-sync-delimited` until the agent answers. Verified with an Ubuntu
-24.04 guest, all thirteen devices at once: keyboard (key events in the guest's input layer), USB
+24.04 guest, all fourteen devices at once: keyboard (key events in the guest's input layer), USB
 stick (mounted and written by the guest), serial port (a conversation with a program in the
 guest), camera (`v4l2-ctl` captures 30 frames at 15 fps in the fed color), microphone
 (`arecord` hears the fed tone at its pitch and level, in real time), touchscreen
@@ -117,7 +119,9 @@ through hid-generic), security key (getInfo over the guest's hidraw), speaker (`
 tone recorded sample-exact, the guest's mixer volume applied), GPS receiver (NMEA read from
 the guest's tty), sensors (IIO accelerometer and light values through hid-sensor-hub),
 battery (the charge through hiddev, as UPower reads a UPS) and smart card reader (pcscd,
-libccid and OpenSC make a PKCS#11 signature that verifies against the card's certificate). One difference from the host:
+libccid and OpenSC make a PKCS#11 signature that verifies against the card's certificate)
+and display (gud's framebuffer console, then pixels written to its fbdev and modetest's
+pattern at a mode it set, each read back exactly in a screenshot). One difference from the host:
 a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-audio had
 queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
 emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows guest in CI.
@@ -141,7 +145,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver) | — | **done (Linux)** |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done (Linux)** |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers) | usb | **done (Linux)** |
-| display | VKMS, headless outputs | IddCx (signed driver) | CGVirtualDisplay | later |
+| display | usb (GUD, where the kernel has `gud`) | IddCx (signed driver) | CGVirtualDisplay | **done (Linux)** |
 
 Cameras add *streams* to the model: `feed <id> <source>` points a camera at a pattern, an
 image or a looping video. The camera streams at its own frame rate, repeating the newest
@@ -255,11 +259,24 @@ id, class driver included, so `setup` adds 1209:000f there, as libccid documents
 reader. pcsc-lite's polkit policy serves only active local sessions; `setup --pcsc` adds a
 rule for the group, opt-in because it opens every reader, not just this one.
 
+A display is a GUD device (include/drm/gud.h): vendor requests on endpoint 0 describe it
+(descriptor, formats, connectors, modes, EDID) and carry the host's state (mode check and
+commit, controller and display enable), and each update is a SET_BUFFER naming a rectangle,
+followed by its pixels on a bulk endpoint. It offers XRGB8888 only (the format compositors
+draw in; offering RGB565 would make the host pick 16 bits), no compression, one HDMI
+connector always connected, and CVT reduced-blanking modes: the native one, preferred,
+then standard smaller sizes. The EDID (1.4) gives a physical size at 96 dpi so desktops
+choose no scaling. A failed request stalls, and GET_STATUS says why. Transfers are capped at
+256 KiB (the descriptor's max_buffer_size): with whole frames (4 MB at 1280x800) QEMU 8.2's
+xHCI never delivered gud's scatter-gather transfers on four boots of four, and capped they
+went through every time. The device keeps the picture; `screenshot` encodes it as a PNG.
+Windows has no GUD driver; there a display needs an IddCx driver, which must be signed.
+
 ## Platform plan
 
 1. **Linux** (now). Developed and tested in WSL2, whose kernel ships `vhci-hcd`, `uinput`,
    `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc-acm` and `/dev/kvm`. Gaps: no `uhid`,
-   no `dummy_hcd`/gadget, no VKMS, so those paths need a full Linux VM or CI runner.
+   no `dummy_hcd`/gadget, no VKMS, no `gud`, so those paths need a full Linux VM or CI runner.
 2. **VM tier** on Linux/WSL2 (done; KVM when available).
 3. **Windows**: named-pipe daemon; usbip-win2 for tier 2; Win11's virtual camera API and
    a DirectShow filter for cameras; a virtual audio driver (the UAC microphone and
@@ -300,6 +317,7 @@ send <id> <text>|--hex <hex> | read <id> [--wait-ms] [--max] | expect <id> <patt
 position <id> [<lat,lon>...] [--alt] [--speed] [--heading] [--satellites] [--hdop] | position <id> --lost
 sensor <id> <accel|gyro|magnet|light> <values...> | battery <id> [<percent>] [--plugged|--unplugged] [--charging] [--minutes]
 card <id> <insert|remove> | approve <id> [--deny]
+screenshot <id> --out <file.png> [--settle-ms] [--timeout-ms]
 vm start <image> [--name] [--memory] [--cpus] [--persist] [--user-data|--no-seed] [--cdrom] [--accel]
 vm stop <name>|--all | vm list | vm get <name> | vm wait <name> | vm exec <name> -- <argv...>
 vm screenshot <name> --out <file.png> | plug <kind> --vm <name>
@@ -314,7 +332,8 @@ Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `w
 ## Open questions
 
 - **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x000F. A
-  release needs product ids allocated by pid.codes.
+  release needs product ids allocated by pid.codes. A display uses 1d50:614d, the id gud
+  binds (OpenMoko's, for the protocol's reference device).
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.
 - **XInput on Windows.** A HID gamepad is DirectInput-only on Windows; XInput games need an

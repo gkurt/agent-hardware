@@ -153,7 +153,8 @@ impl Backend for UinputBackend {
             | DeviceKind::Gps
             | DeviceKind::Sensors
             | DeviceKind::Battery
-            | DeviceKind::Smartcard => {
+            | DeviceKind::Smartcard
+            | DeviceKind::Display => {
                 return Err(Error::new(
                     ErrorCode::Unsupported,
                     format!("uinput creates input devices only; plug a {} --via usb", spec.kind.name()),

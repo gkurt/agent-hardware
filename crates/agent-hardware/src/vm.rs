@@ -575,6 +575,10 @@ impl Device for VmDevice {
         self.func.security_key()
     }
 
+    fn monitor(&self) -> Option<&dyn agent_hardware_core::Monitor> {
+        self.func.monitor()
+    }
+
     fn report(&self, state: &State) -> Result<()> {
         self.alive()?;
         self.func.report(state)

@@ -29,9 +29,9 @@ pub enum Command {
 
     /// Plug in a new virtual device: keyboard, mouse, gamepad, touchscreen, pen, camera,
     /// microphone, speaker, storage (a USB stick), serial (a USB serial port), security-key,
-    /// gps, sensors, battery or smartcard (a reader with a PIV card).
+    /// gps, sensors, battery, smartcard (a reader with a PIV card) or display (a monitor).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard | display
         kind: String,
         /// auto | usb | uinput | vm. `usb` is an emulated USB device the OS's own driver binds
         /// to; `uinput` is a lighter, visibly virtual input device; `vm` (with --vm) is the usb
@@ -44,19 +44,23 @@ pub enum Command {
         /// Product name the OS shows.
         #[arg(long)]
         name: Option<String>,
-        /// USB vendor id, hex (default 1209, the pid.codes open-source vendor id).
+        /// USB vendor id, hex (default 1209, the pid.codes open-source vendor id; a display's
+        /// is 1d50:614d, the id the gud driver binds).
         #[arg(long, value_parser = parse_hex16)]
         vendor_id: Option<u16>,
         /// USB product id, hex.
         #[arg(long, value_parser = parse_hex16)]
         product_id: Option<u16>,
-        /// Camera frame size (default 640x480), or storage capacity (default 64M, or what
-        /// --from needs).
+        /// Camera frame size (default 640x480), display native resolution (default 1920x1080),
+        /// or storage capacity (default 64M, or what --from needs).
         #[arg(long)]
         size: Option<String>,
         /// Camera frame rate (default 30).
         #[arg(long)]
         fps: Option<u16>,
+        /// Display native refresh rate in Hz (default 60).
+        #[arg(long)]
+        refresh: Option<u32>,
         /// Storage: put a copy of this directory's files on the new disk.
         #[arg(long, conflicts_with = "image")]
         from: Option<String>,
@@ -233,6 +237,20 @@ pub enum Command {
         device: String,
         #[arg(required = true)]
         signals: Vec<String>,
+    },
+
+    /// Save what a display shows as a PNG: the pixels the OS sent it. Waits for the OS to take
+    /// the display into use, and with --settle-ms for the screen to stop changing that long.
+    Screenshot {
+        device: String,
+        #[arg(long)]
+        out: String,
+        /// Wait until the OS has sent no update for this long, so an animation or a window
+        /// still opening is not caught halfway.
+        #[arg(long, default_value_t = 0)]
+        settle_ms: u64,
+        #[arg(long, default_value_t = 10_000)]
+        timeout_ms: u64,
     },
 
     /// Touch a security key (plugged with --presence manual) for the request waiting on it,
@@ -522,7 +540,7 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, refresh, from, image, read_only, vm, pin, presence, cert, key } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -539,6 +557,7 @@ impl Command {
                 presence: presence.clone(),
                 cert: cert.as_deref().map(absolute),
                 key: key.as_deref().map(absolute),
+                refresh: *refresh,
             },
             Command::Position { device, points, alt, speed, heading, satellites, hdop, lost } => Request::Position {
                 device: device.clone(),
@@ -596,6 +615,12 @@ impl Command {
             },
             Command::Files { device, out } => Request::Files { device: device.clone(), out: out.as_deref().map(absolute) },
             Command::Signal { device, signals } => Request::Signal { device: device.clone(), signals: signals.clone() },
+            Command::Screenshot { device, out, settle_ms, timeout_ms } => Request::Screenshot {
+                device: device.clone(),
+                out: absolute(out),
+                settle_ms: *settle_ms,
+                timeout_ms: *timeout_ms,
+            },
             Command::Approve { device, deny, timeout_ms } => {
                 Request::Approve { device: device.clone(), deny: *deny, timeout_ms: *timeout_ms }
             }

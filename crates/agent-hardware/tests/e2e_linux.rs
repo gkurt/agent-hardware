@@ -1612,6 +1612,127 @@ struct Ccid {
 }
 
 #[repr(C)]
+struct ControlTransfer {
+    request_type: u8,
+    request: u8,
+    value: u16,
+    index: u16,
+    length: u16,
+    timeout: u32,
+    data: *mut libc::c_void,
+}
+
+/// A control transfer on endpoint 0 through usbfs: the bytes moved, or the errno (EPIPE for a
+/// stall).
+fn usbfs_control(dev: &std::fs::File, request_type: u8, request: u8, value: u16, data: &mut [u8]) -> Result<usize, i32> {
+    use std::os::fd::AsRawFd;
+    let mut t = ControlTransfer { request_type, request, value, index: 0, length: data.len() as u16, timeout: 3000, data: data.as_mut_ptr().cast() };
+    // USBDEVFS_CONTROL = _IOWR('U', 0, struct usbdevfs_ctrltransfer).
+    let ioctl = 0xC000_0000u64 | (std::mem::size_of::<ControlTransfer>() as u64) << 16 | 0x5500;
+    // SAFETY: a valid fd and a transfer whose buffer outlives the call.
+    let n = unsafe { libc::ioctl(dev.as_raw_fd(), ioctl as _, &mut t) };
+    if n < 0 { Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0)) } else { Ok(n as usize) }
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_display() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "display", "--size", "1280x800", "--refresh", "75"]);
+    assert_eq!((data["kind"].as_str(), data["id"].as_str(), data["os"]["vendor_id"].as_str()), (Some("display"), Some("display1"), Some("1d50")));
+    assert_eq!(data["state"]["native"], serde_json::json!({ "width": 1280, "height": 800, "refresh": 75 }));
+    let sysfs = data["os"]["sysfs"].as_str().unwrap().to_string();
+    if data["warning"].is_null() {
+        // This kernel has gud: it took the display, and it is a DRM device.
+        assert!(!data["os"]["drm_nodes"].as_array().unwrap().is_empty(), "{data:#}");
+        return;
+    }
+    assert!(data["warning"].as_str().unwrap().contains("no gud driver"), "{data:#}");
+    // Before the OS sets a mode there is nothing to see.
+    let err = s.run(&["screenshot", "display1", "--out", "/tmp/ah-none.png", "--timeout-ms", "200"]);
+    assert_eq!(err["error"]["code"], "TIMEOUT", "{err:#}");
+
+    // Without the driver, this test drives the display as gud does, through usbfs: vendor
+    // requests to interface 0 (include/drm/gud.h), pixels on bulk endpoint 1.
+    let read = |name: &str| std::fs::read_to_string(format!("{sysfs}/{name}")).unwrap().trim().parse::<u32>().unwrap();
+    let node = format!("/dev/bus/usb/{:03}/{:03}", read("busnum"), read("devnum"));
+    let gud = Ccid::open(&node).dev;
+    let get = |request: u8, len: usize| {
+        let mut b = vec![0u8; len];
+        let n = usbfs_control(&gud, 0xC1, request, 0, &mut b).unwrap_or_else(|e| panic!("request {request:#x}: errno {e}"));
+        b.truncate(n);
+        b
+    };
+    let set = |request: u8, data: &[u8]| usbfs_control(&gud, 0x41, request, 0, &mut data.to_vec());
+    let desc = get(0x01, 30);
+    assert_eq!((u32::from_le_bytes(desc[0..4].try_into().unwrap()), desc[4]), (0x1d50_614d, 1), "GUD magic, version 1");
+    assert_eq!(u32::from_le_bytes(desc[10..14].try_into().unwrap()), 256 * 1024, "strips of at most 256 KiB");
+    assert_eq!(get(0x40, 32), [0x80], "XRGB8888 only");
+    assert_eq!(get(0x50, 160), [7, 0, 0, 0, 0], "one HDMI connector");
+    assert_eq!(get(0x54, 1), [1], "connected");
+    let edid = get(0x56, 2048);
+    assert_eq!((edid.len(), edid.iter().fold(0u8, |a, b| a.wrapping_add(*b))), (128, 0), "an EDID block with its checksum");
+    let modes = get(0x55, 3072);
+    let mode = |m: &[u8]| (u16::from_le_bytes([m[4], m[5]]), u16::from_le_bytes([m[12], m[13]]), u32::from_le_bytes(m[20..24].try_into().unwrap()) & 1 << 10 != 0);
+    let list: Vec<_> = modes.chunks(24).map(mode).collect();
+    assert_eq!(list, [(1280, 800, true), (1280, 720, false), (1024, 768, false)], "the native mode first, preferred");
+
+    // Set 1280x720 as gud_pipe_update does, then draw a gradient in strips of 40 rows.
+    let mut state = modes[24..48].to_vec();
+    state.extend_from_slice(&[0x80, 0]);
+    set(0x61, &state).unwrap();
+    set(0x63, &[1]).unwrap();
+    set(0x62, &[]).unwrap();
+    set(0x64, &[1]).unwrap();
+    let pixel = |x: u32, y: u32| [(x % 256) as u8, (y % 256) as u8, 0x80, 0];
+    for top in (0..720).step_by(40) {
+        let mut buffer = Vec::new();
+        for v in [0u32, top, 1280, 40, 1280 * 40 * 4] {
+            buffer.extend_from_slice(&v.to_le_bytes());
+        }
+        buffer.extend_from_slice(&[0, 0, 0, 0, 0]);
+        set(0x60, &buffer).unwrap();
+        let mut rows: Vec<u8> = (top..top + 40).flat_map(|y| (0..1280).flat_map(move |x| pixel(x, y))).collect();
+        let ccid = Ccid { dev: gud.try_clone().unwrap(), seq: 0 };
+        assert_eq!(ccid.bulk(0x01, &mut rows), rows.len());
+    }
+    let shot = std::env::temp_dir().join(format!("ah-e2e-display-{}.png", std::process::id()));
+    let taken = s.ok(&["screenshot", "display1", "--out", shot.to_str().unwrap(), "--settle-ms", "100"]);
+    assert_eq!((taken["width"].as_u64(), taken["height"].as_u64(), taken["updates"].as_u64()), (Some(1280), Some(720), Some(18)), "{taken:#}");
+    let (w, rgb) = read_png(&shot);
+    for (x, y) in [(0, 0), (300, 17), (1279, 719), (640, 400)] {
+        let [b, g, r, _] = pixel(x as u32, y as u32);
+        assert_eq!(&rgb[(y * w + x) * 3..(y * w + x) * 3 + 3], &[r, g, b], "pixel {x},{y}");
+    }
+    let _ = std::fs::remove_file(&shot);
+    let o = s.ok(&["get", "display1"])["observed"].clone();
+    assert_eq!((o["mode"].as_str(), o["on"].as_bool(), o["bytes"].as_u64()), (Some("1280x720@60"), Some(true), Some(1280 * 720 * 4)), "{o:#}");
+
+    // A strip off the screen stalls, and GET_STATUS says why: invalid parameter.
+    let mut buffer = Vec::new();
+    for v in [1270u32, 0, 20, 1, 80] {
+        buffer.extend_from_slice(&v.to_le_bytes());
+    }
+    buffer.extend_from_slice(&[0, 0, 0, 0, 0]);
+    assert_eq!(set(0x60, &buffer), Err(libc::EPIPE));
+    assert_eq!(get(0x00, 1), [4]);
+    // Blanking: the OS turns the display off.
+    set(0x64, &[0]).unwrap();
+    assert_eq!(s.ok(&["get", "display1"])["observed"]["on"], false);
+
+    for (args, code) in [
+        (vec!["press", "display1", "a"], "WRONG_KIND"),
+        (vec!["screenshot", "display1"], "INVALID_ARGS"),
+        (vec!["plug", "display", "--size", "1366x700x"], "INVALID_ARGS"),
+        (vec!["plug", "display", "--size", "4096x2160"], "INVALID_ARGS"),
+        (vec!["plug", "display", "--refresh", "200"], "INVALID_ARGS"),
+        (vec!["plug", "keyboard", "--refresh", "60"], "INVALID_ARGS"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+}
+
+#[repr(C)]
 struct BulkTransfer {
     ep: u32,
     len: u32,
@@ -1765,6 +1886,17 @@ fn test_image() -> Option<String> {
 
 /// Run a shell command in the guest (as root: the guest agent runs as root); returns stdout,
 /// failing on a non-zero exit.
+/// A PNG's width and its pixels as RGB.
+fn read_png(path: &std::path::Path) -> (usize, Vec<u8>) {
+    let decoder = png::Decoder::new(std::fs::File::open(path).unwrap());
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    buf.truncate(info.buffer_size());
+    (info.width as usize, buf)
+}
+
 fn guest(s: &Session, script: &str) -> String {
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "60000", "--", "sh", "-c", script]);
     assert_eq!(r["exit_code"], 0, "guest `{script}` failed: {r:#}");
@@ -1864,16 +1996,18 @@ fn vm_guest_devices() {
     s.ok(&["plug", "sensors", "--vm", "vm1"]);
     s.ok(&["plug", "battery", "--vm", "vm1"]);
     s.ok(&["plug", "smartcard", "--vm", "vm1"]);
+    let display = s.ok(&["plug", "display", "--vm", "vm1", "--size", "1280x800"]);
+    assert_eq!(display["os"]["vendor_id"], "1d50");
 
     // First boot installs the guest agent (cloud-init), which takes a few minutes.
     let waited = s.run(&["vm", "wait", "vm1", "--timeout-ms", "900000"]);
     assert_eq!(waited["ok"], true, "the guest never came up: {waited:#}");
 
-    // The guest's own USB stack sees all thirteen, from the same ids as on the host.
+    // The guest's own USB stack sees all fourteen, from the same ids as on the host.
     let lsusb = guest(&s, "lsusb");
     for pid in [
         "1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008", "1209:0009", "1209:000a", "1209:000b", "1209:000c",
-        "1209:000d", "1209:000e", "1209:000f",
+        "1209:000d", "1209:000e", "1209:000f", "1d50:614d",
     ] {
         assert!(lsusb.contains(pid), "{pid} missing from the guest's lsusb:\n{lsusb}");
     }
@@ -1919,13 +2053,14 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
     // Ubuntu's minimal images leave most USB class drivers (cdc_acm, uvcvideo, snd-usb-audio,
     // hid-multitouch, the HID sensor drivers) to linux-modules-extra; loading a driver binds it
     // to the device already plugged, hid-multitouch taking the touchscreen over from
-    // hid-generic, hid-sensor-hub the sensors. The guest also needs programs that open a
-    // camera, a sound card and a smart card: v4l-utils, alsa-utils, pcscd with libccid, OpenSC,
-    // and polkitd, which pcscd asks whether a client may use it (refusing all without it).
-    let modules = "cdc_acm uvcvideo snd-usb-audio hid_multitouch hid_sensor_hub hid_sensor_accel_3d hid_sensor_gyro_3d hid_sensor_magn_3d hid_sensor_als";
+    // hid-generic, hid-sensor-hub the sensors, gud the display. The guest also needs programs
+    // that open a camera, a sound card, a smart card and a display: v4l-utils, alsa-utils,
+    // pcscd with libccid, OpenSC, polkitd, which pcscd asks whether a client may use it
+    // (refusing all without it), and libdrm's modetest.
+    let modules = "cdc_acm uvcvideo snd-usb-audio hid_multitouch hid_sensor_hub hid_sensor_accel_3d hid_sensor_gyro_3d hid_sensor_magn_3d hid_sensor_als gud";
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c", &format!(
-        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool; }} >/dev/null 2>&1 || \
-         {{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils pcscd libccid opensc polkitd >/dev/null \
+        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool && command -v modetest; }} >/dev/null 2>&1 || \
+         {{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils pcscd libccid opensc polkitd libdrm-tests >/dev/null \
            && modprobe -a {modules}; }}")]);
     assert_eq!(r["exit_code"], 0, "no USB class drivers in the guest: {r:#}");
 
@@ -2115,6 +2250,43 @@ openssl dgst -sha256 -verify pub.pem -signature sig msg"#);
     let card = s.ok(&["get", "card1"])["observed"].clone();
     assert_eq!((card["signatures"].as_u64(), card["pin"]["verified"].as_bool()), (Some(1), Some(true)), "{card:#}");
 
+    // Display: gud makes it a DRM device with a framebuffer console, which sets the native
+    // mode. Pixels written to the framebuffer come back exactly in the screenshot.
+    let fb = poll_guest(&s, "the display's framebuffer", "grep -l guddrmfb /sys/class/graphics/fb*/name | cut -d/ -f5");
+    guest(&s, &format!(
+        "echo 0 > /sys/class/graphics/fbcon/cursor_blink; python3 -c '
+import struct
+w, h = 1280, 800
+px = lambda c: struct.pack(\"<I\", c)
+band = px(0x00FF00) * w
+row = px(0xFF0000) * 640 + px(0x0000FF) * 640
+open(\"/dev/{fb}\", \"wb\").write(band * 100 + row * (h - 100))
+'"
+    ));
+    let shot = dir.join("display.png");
+    let taken = s.ok(&["screenshot", "display1", "--out", shot.to_str().unwrap(), "--settle-ms", "300"]);
+    assert_eq!((taken["width"].as_u64(), taken["height"].as_u64(), taken["on"].as_bool()), (Some(1280), Some(800), Some(true)), "{taken:#}");
+    let (w, rgb) = read_png(&shot);
+    let at = |x: usize, y: usize| rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].to_vec();
+    assert_eq!((at(5, 5), at(1279, 99), at(10, 100), at(639, 799), at(640, 400)), (vec![0, 255, 0], vec![0, 255, 0], vec![255, 0, 0], vec![255, 0, 0], vec![0, 0, 255]));
+    // A DRM client sets a smaller mode of the ones the monitor offers and draws its test
+    // pattern; the screenshot follows the mode. modetest holds the mode while its input is open.
+    guest(&s, "c=$(modetest -M gud -c | awk '/\\tconnected\\t/ {print $1; exit}'); r=$(modetest -M gud -p | awk '/^CRTCs/ {getline; getline; print $1; exit}'); \
+               (timeout 30 sh -c \"sleep 30 | modetest -M gud -s $c@$r:1024x768\" >/dev/null 2>&1 &)");
+    let start = Instant::now();
+    while s.ok(&["get", "display1"])["observed"]["mode"] != "1024x768@60" {
+        assert!(start.elapsed() < Duration::from_secs(10), "the guest never set 1024x768: {:#}", s.ok(&["get", "display1"]));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let taken = s.ok(&["screenshot", "display1", "--out", shot.to_str().unwrap(), "--settle-ms", "300"]);
+    assert_eq!((taken["width"].as_u64(), taken["height"].as_u64()), (Some(1024), Some(768)));
+    let (w, rgb) = read_png(&shot);
+    // modetest's SMPTE bars: grey, yellow, cyan, ... across the top.
+    let at = |x: usize, y: usize| rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].to_vec();
+    assert_eq!((at(70, 200), at(220, 200)), (vec![192, 192, 192], vec![192, 192, 0]));
+    let observed = s.ok(&["get", "display1"])["observed"].clone();
+    assert_eq!((observed["rejected"].as_u64(), observed["native"].as_str()), (Some(0), Some("1280x800@60")), "{observed:#}");
+
     // The screen, as a PNG.
     let png = dir.join("screen.png");
     s.ok(&["vm", "screenshot", "vm1", "--out", png.to_str().unwrap()]);
@@ -2135,6 +2307,7 @@ openssl dgst -sha256 -verify pub.pem -signature sig msg"#);
         (vec!["plug", "mouse", "--vm", "vm1", "--via", "uinput"], "INVALID_ARGS"),
         (vec!["vm", "start", "/nonexistent-ah.img"], "INVALID_ARGS"),
         (vec!["vm", "start", &image, "--name", "vm1"], "INVALID_ARGS"),
+        (vec!["screenshot", "serial1", "--out", "/tmp/x.png"], "WRONG_KIND"),
     ] {
         assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
     }

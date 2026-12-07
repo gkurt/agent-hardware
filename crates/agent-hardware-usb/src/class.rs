@@ -3,8 +3,8 @@
 //! [`UsbFunction`], so a device behaves the same on the host and in a guest.
 
 use crate::descriptors::Identity;
-use crate::{hid, BatteryDevice, CardReader, CdcAcm, FidoKey, FileStore, Function, GpsDevice, HidDevice, MscDevice, SensorHub, Speed, UacDevice, UacSpeaker, UvcDevice};
-use agent_hardware_core::{AudioSink, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, VideoSink};
+use crate::{hid, BatteryDevice, CardReader, CdcAcm, FidoKey, FileStore, Function, GpsDevice, GudDisplay, HidDevice, MscDevice, SensorHub, Speed, UacDevice, UacSpeaker, UvcDevice};
+use agent_hardware_core::{AudioSink, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, VideoSink};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -22,6 +22,7 @@ pub enum UsbFunction {
     Sensors(Arc<SensorHub>),
     Battery(Arc<BatteryDevice>),
     Smartcard(Arc<CardReader>),
+    Display(Arc<GudDisplay>),
 }
 
 impl UsbFunction {
@@ -64,6 +65,9 @@ impl UsbFunction {
             DeviceKind::Sensors => (UsbFunction::Sensors(SensorHub::new(identity)), Speed::Full),
             DeviceKind::Battery => (UsbFunction::Battery(BatteryDevice::new(identity)), Speed::Full),
             DeviceKind::Smartcard => (UsbFunction::Smartcard(CardReader::new(identity, &spec.card)?), Speed::Full),
+            // High speed: a full 1920x1080 XRGB8888 frame is 8 MB, which 480 Mbit/s moves in
+            // about a fifth of a second, and compositors send only what changed.
+            DeviceKind::Display => (UsbFunction::Display(GudDisplay::new(identity, spec.display)), Speed::High),
         })
     }
 
@@ -81,6 +85,7 @@ impl UsbFunction {
             UsbFunction::Sensors(s) => s.configured(),
             UsbFunction::Battery(b) => b.configured(),
             UsbFunction::Smartcard(c) => c.configured(),
+            UsbFunction::Display(d) => d.configured(),
         }
     }
 
@@ -97,6 +102,7 @@ impl UsbFunction {
             UsbFunction::Sensors(s) => s.identity(),
             UsbFunction::Battery(b) => b.identity(),
             UsbFunction::Smartcard(c) => c.identity(),
+            UsbFunction::Display(d) => d.identity(),
         }
     }
 
@@ -114,6 +120,7 @@ impl UsbFunction {
             UsbFunction::Sensors(s) => s.clone(),
             UsbFunction::Battery(b) => b.clone(),
             UsbFunction::Smartcard(c) => c.clone(),
+            UsbFunction::Display(d) => d.clone(),
         }
     }
 
@@ -161,6 +168,9 @@ impl UsbFunction {
         });
         if let UsbFunction::Uvc(u) = self {
             d["format"] = json!(u.format());
+        }
+        if let UsbFunction::Display(m) = self {
+            d["native"] = json!(m.native().name());
         }
         d
     }
@@ -241,6 +251,7 @@ impl UsbFunction {
             UsbFunction::Sensors(s) => s.view(),
             UsbFunction::Battery(b) => b.view(),
             UsbFunction::Smartcard(c) => c.view(),
+            UsbFunction::Display(d) => d.view(),
             UsbFunction::Speaker(s) => {
                 let v = s.view();
                 let mut o = json!({
@@ -262,28 +273,28 @@ impl UsbFunction {
     pub fn video(&self) -> Option<&dyn VideoSink> {
         match self {
             UsbFunction::Uvc(u) => Some(u.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) => None,
         }
     }
 
     pub fn audio(&self) -> Option<&dyn AudioSink> {
         match self {
             UsbFunction::Uac(a) => Some(a.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) => None,
         }
     }
 
     pub fn recorder(&self) -> Option<&dyn Recorder> {
         match self {
             UsbFunction::Speaker(s) => Some(s.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) => None,
         }
     }
 
     pub fn serial(&self) -> Option<&dyn SerialPort> {
         match self {
             UsbFunction::Serial(s) => Some(s.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) => None,
         }
     }
 
@@ -302,7 +313,14 @@ impl UsbFunction {
     pub fn security_key(&self) -> Option<&dyn SecurityKey> {
         match self {
             UsbFunction::Fido(k) => Some(k.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) => None,
+        }
+    }
+
+    pub fn monitor(&self) -> Option<&dyn Monitor> {
+        match self {
+            UsbFunction::Display(d) => Some(d.as_ref()),
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) => None,
         }
     }
 }

@@ -46,6 +46,9 @@ pub enum Request {
         /// Smart card: the certificate's P-256 private key (PEM or DER, absolute path).
         #[serde(default)]
         key: Option<String>,
+        /// Display: the native refresh rate, Hz.
+        #[serde(default)]
+        refresh: Option<u32>,
     },
     Unplug {
         device: Option<String>,
@@ -144,6 +147,15 @@ pub enum Request {
         pattern: String,
         #[serde(default)]
         regex: bool,
+        timeout_ms: u64,
+    },
+    /// Save what a display shows as a PNG (absolute path), once the OS has set a mode and,
+    /// with `settle_ms`, has sent no update for that long; waiting up to `timeout_ms`.
+    Screenshot {
+        device: String,
+        out: String,
+        #[serde(default)]
+        settle_ms: u64,
         timeout_ms: u64,
     },
     /// Touch a security key for the request waiting on it (`--presence manual`), or refuse it,
@@ -330,6 +342,7 @@ impl Request {
             Request::Expect { .. } => "expect",
             Request::Signal { .. } => "signal",
             Request::Approve { .. } => "approve",
+            Request::Screenshot { .. } => "screenshot",
             Request::Tap { .. } => "tap",
             Request::Swipe { .. } => "swipe",
             Request::Pinch { .. } => "pinch",

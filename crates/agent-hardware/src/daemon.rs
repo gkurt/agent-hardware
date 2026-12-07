@@ -5,7 +5,7 @@ use crate::gesture::{self, FRAME};
 use crate::{disk, feed, paths, serial, vm};
 use agent_hardware_core::{
     check_card_pin, parse_bytes, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, CardSpec, Device, DeviceKind, DiskSpec, Envelope,
-    Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -22,6 +22,9 @@ const MAX_REQUEST: usize = 1024 * 1024;
 /// pid.codes, the open-source USB vendor id. Its product ids 0x0001-0x000F are for testing;
 /// a released build should use a product id allocated to the project.
 const DEFAULT_VENDOR_ID: u16 = 0x1209;
+/// The id the Linux gud driver binds in every kernel since 5.13 (gud_drv.c's id table).
+const GUD_VENDOR_ID: u16 = 0x1d50;
+const GUD_PRODUCT_ID: u16 = 0x614d;
 
 pub fn run(session: &str) -> i32 {
     if let Err(e) = paths::validate_session(session) {
@@ -514,6 +517,10 @@ impl Hub {
                 };
                 Ok(json!({ "events": events, "device": describe(&slot) }))
             }
+            Request::Screenshot { device, out, settle_ms, timeout_ms } => {
+                let slot = self.slot(&device)?;
+                screenshot(&slot, out, settle_ms, timeout_ms).await
+            }
             Request::Approve { device, deny, timeout_ms } => {
                 let slot = self.slot(&device)?;
                 let key = slot.device.security_key().ok_or_else(|| wrong_kind(&slot, "approve takes a security key"))?;
@@ -836,7 +843,7 @@ impl Hub {
     }
 
     async fn plug(&self, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, refresh } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -846,9 +853,14 @@ impl Hub {
         let video = match kind {
             DeviceKind::Camera => VideoFormat::parse(size.as_deref(), fps)?,
             _ if fps.is_some() => return Err(Error::invalid("--fps is for cameras")),
-            DeviceKind::Storage => VideoFormat::parse(None, None)?,
-            _ if size.is_some() => return Err(Error::invalid("--size is for cameras and storage")),
+            DeviceKind::Storage | DeviceKind::Display => VideoFormat::parse(None, None)?,
+            _ if size.is_some() => return Err(Error::invalid("--size is for cameras, displays and storage")),
             _ => VideoFormat::parse(None, None)?,
+        };
+        let display = match kind {
+            DeviceKind::Display => DisplayMode::parse(size.as_deref(), refresh)?,
+            _ if refresh.is_some() => return Err(Error::invalid("--refresh is for displays")),
+            _ => DisplayMode::default(),
         };
         if kind != DeviceKind::Storage && (from.is_some() || image.is_some() || read_only) {
             return Err(Error::invalid("--from, --image and --read-only are for storage"));
@@ -936,13 +948,16 @@ impl Hub {
             DeviceKind::Sensors => "agent-hardware Sensors",
             DeviceKind::Battery => "agent-hardware Battery",
             DeviceKind::Smartcard => "agent-hardware Smart Card Reader",
+            DeviceKind::Display => "agent-hardware Display",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
             id: id.clone(),
             kind,
             name: name.unwrap_or_else(|| default_name.to_string()),
-            vendor_id: vendor_id.unwrap_or(DEFAULT_VENDOR_ID),
+            // The gud driver matches its devices by id (OpenMoko's 1d50:614d, the protocol's
+            // reference device), not by interface class alone.
+            vendor_id: vendor_id.unwrap_or(if kind == DeviceKind::Display { GUD_VENDOR_ID } else { DEFAULT_VENDOR_ID }),
             product_id: product_id.unwrap_or(match kind {
                 DeviceKind::Keyboard => 0x0001,
                 DeviceKind::Mouse => 0x0002,
@@ -959,11 +974,13 @@ impl Hub {
                 DeviceKind::Sensors => 0x000D,
                 DeviceKind::Battery => 0x000E,
                 DeviceKind::Smartcard => 0x000F,
+                DeviceKind::Display => GUD_PRODUCT_ID,
             }),
             video,
             disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
             key: key.clone(),
             card,
+            display,
         };
 
         // Backends block while the OS enumerates the device.
@@ -988,6 +1005,7 @@ impl Hub {
             state: Mutex::new(match kind {
                 DeviceKind::Storage => State::Storage { source: disk_source, read_only },
                 DeviceKind::SecurityKey => State::SecurityKey { presence: key.presence },
+                DeviceKind::Display => State::Display { native: display },
                 _ => State::new(kind),
             }),
             sequence: tokio::sync::Mutex::new(()),
@@ -1301,7 +1319,61 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Sensors => Err(Error::new(ErrorCode::WrongKind, "a sensor hub has nothing to press; use sensor")),
         DeviceKind::Battery => Err(Error::new(ErrorCode::WrongKind, "a battery has nothing to press; use battery")),
         DeviceKind::Smartcard => Err(Error::new(ErrorCode::WrongKind, "a smart card reader has nothing to press; use card")),
+        DeviceKind::Display => Err(Error::new(ErrorCode::WrongKind, "a display has nothing to press; use screenshot")),
     }
+}
+
+/// Wait for a display to show something settled, then save it as a PNG.
+async fn screenshot(slot: &Slot, out: String, settle_ms: u64, timeout_ms: u64) -> Result<Value> {
+    if slot.device.monitor().is_none() {
+        return Err(wrong_kind(slot, "screenshot takes a display (vm screenshot saves a guest's screen)"));
+    }
+    if timeout_ms > serial::MAX_WAIT_MS || settle_ms > serial::MAX_WAIT_MS {
+        return Err(Error::invalid(format!("--timeout-ms and --settle-ms are at most {}", serial::MAX_WAIT_MS)));
+    }
+    let settle = Duration::from_millis(settle_ms);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+    let picture = loop {
+        let picture = slot.device.monitor().and_then(|m| m.picture());
+        let waiting = match &picture {
+            None => Some("the OS has not taken the display into use (set a mode on it)".to_string()),
+            // Nothing sent yet counts as unsettled: the OS is still to draw the first frame.
+            // A blinking cursor or a clock keeps a screen changing for good; saying where the
+            // last change was lets the agent tell that from a window still drawing.
+            Some(p) if settle_ms > 0 && p.since_update.is_none_or(|d| d < settle) => Some(match p.last_rect {
+                Some([x, y, w, h]) => format!("the screen kept changing (last a {w}x{h} area at {x},{y})"),
+                None => "the OS drew nothing on the screen".to_string(),
+            }),
+            Some(_) => None,
+        };
+        match (waiting, picture) {
+            (None, Some(p)) => break p,
+            (Some(why), _) if tokio::time::Instant::now() >= deadline => {
+                return Err(Error::new(ErrorCode::Timeout, format!("{why} within {timeout_ms} ms; a shorter --settle-ms takes it as it is"))
+                    .with_details(json!({ "device": describe(slot) })));
+            }
+            _ => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    };
+    let (width, height, updates, on) = (picture.width, picture.height, picture.updates, picture.on);
+    let path = out.clone();
+    tokio::task::spawn_blocking(move || write_png(&path, &picture))
+        .await
+        .map_err(|e| Error::internal(format!("screenshot task failed: {e}")))??;
+    Ok(json!({ "path": out, "width": width, "height": height, "updates": updates, "on": on, "device": describe(slot) }))
+}
+
+fn write_png(path: &str, picture: &agent_hardware_core::Picture) -> Result<()> {
+    let file = std::fs::File::create(path).map_err(|e| Error::from_io(&format!("creating {path}"), &e))?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), picture.width, picture.height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    // Screens are flat colour and text: fast compression already shrinks them well.
+    encoder.set_compression(png::Compression::Fast);
+    let io = |e: png::EncodingError| Error::internal(format!("writing {path}: {e}"));
+    let mut writer = encoder.write_header().map_err(io)?;
+    writer.write_image_data(&picture.rgb).map_err(io)?;
+    writer.finish().map_err(io)
 }
 
 /// The device's state now.

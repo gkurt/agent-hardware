@@ -1,6 +1,6 @@
 use crate::{
-    BatteryState, CardSpec, DiskSpec, Error, ErrorCode, Frame, GamepadButton, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
-    Pattern, PenState, Point, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
+    BatteryState, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
+    Pattern, PenState, Monitor, Point, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -27,6 +27,7 @@ pub enum DeviceKind {
     Sensors,
     Battery,
     Smartcard,
+    Display,
 }
 
 impl DeviceKind {
@@ -46,6 +47,7 @@ impl DeviceKind {
         DeviceKind::Sensors,
         DeviceKind::Battery,
         DeviceKind::Smartcard,
+        DeviceKind::Display,
     ];
     /// Kinds driven by input events.
     pub const INPUT: &'static [DeviceKind] =
@@ -68,6 +70,7 @@ impl DeviceKind {
             DeviceKind::Sensors => "sensors",
             DeviceKind::Battery => "battery",
             DeviceKind::Smartcard => "smartcard",
+            DeviceKind::Display => "display",
         }
     }
 
@@ -89,6 +92,7 @@ impl DeviceKind {
             DeviceKind::Sensors => "sensors",
             DeviceKind::Battery => "bat",
             DeviceKind::Smartcard => "card",
+            DeviceKind::Display => "display",
         }
     }
 
@@ -109,6 +113,7 @@ impl DeviceKind {
             "sensors" | "sensor" | "sensor-hub" | "accelerometer" | "imu" | "motion" => Ok(DeviceKind::Sensors),
             "battery" | "ups" | "bat" => Ok(DeviceKind::Battery),
             "smartcard" | "smart-card" | "card" | "piv" | "ccid" | "card-reader" => Ok(DeviceKind::Smartcard),
+            "display" | "monitor" | "screen" | "gud" => Ok(DeviceKind::Display),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -169,6 +174,8 @@ pub struct PlugSpec {
     pub key: KeySpec,
     /// A smart card's PIN and identity. Ignored by other kinds.
     pub card: CardSpec,
+    /// A display's native mode. Ignored by other kinds.
+    pub display: DisplayMode,
 }
 
 /// Who touches a security key when a site asks for it.
@@ -286,6 +293,11 @@ pub trait Device: Send + Sync {
         None
     }
 
+    /// The device's screen, if it is a display.
+    fn monitor(&self) -> Option<&dyn Monitor> {
+        None
+    }
+
     /// Report `state` from now on: a GPS fix and route, sensor readings, a battery's charge,
     /// whether a card is in the reader. Kinds the daemon sets as a whole rather than by events.
     fn report(&self, state: &State) -> Result<()> {
@@ -365,6 +377,8 @@ pub enum State {
     Battery(BatteryState),
     /// Whether the card is in the reader; what the host did with it is in `observed`.
     Smartcard { inserted: bool },
+    /// The monitor's native mode; the mode the OS drives and what it shows are in `observed`.
+    Display { native: DisplayMode },
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -407,6 +421,7 @@ impl State {
             DeviceKind::Sensors => State::Sensors(Readings::default()),
             DeviceKind::Battery => State::Battery(BatteryState::default()),
             DeviceKind::Smartcard => State::Smartcard { inserted: true },
+            DeviceKind::Display => State::Display { native: DisplayMode::default() },
         }
     }
 
@@ -427,6 +442,7 @@ impl State {
             State::Sensors(_) => DeviceKind::Sensors,
             State::Battery(_) => DeviceKind::Battery,
             State::Smartcard { .. } => DeviceKind::Smartcard,
+            State::Display { .. } => DeviceKind::Display,
         }
     }
 
@@ -540,7 +556,8 @@ impl State {
             | State::Gps(_)
             | State::Sensors(_)
             | State::Battery(_)
-            | State::Smartcard { .. } => Vec::new(),
+            | State::Smartcard { .. }
+            | State::Display { .. } => Vec::new(),
         }
     }
 }

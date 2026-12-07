@@ -22,11 +22,13 @@ tokio.workspace = true
 libc.workspace = true
 fatfs.workspace = true
 regex.workspace = true
+png.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 agent-hardware-linux.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+png.workspace = true
 evdev.workspace = true
 fatfs.workspace = true
 ciborium.workspace = true

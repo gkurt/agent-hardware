@@ -2,7 +2,7 @@
 
 Virtual hardware for AI agents. Plug emulated keyboards, mice, gamepads, touchscreens, pens,
 webcams, microphones, speakers, USB sticks, serial ports, security keys, GPS receivers, motion
-and light sensors, batteries and smart card readers into a computer,
+and light sensors, batteries, smart card readers and monitors into a computer,
 or into a virtual machine, as devices the OS treats as real hardware, and drive them from the command
 line, one JSON envelope per command.
 
@@ -43,13 +43,15 @@ $ agent-hardware expect serial1 "AT\r"            # wait for the app's command..
 $ agent-hardware send serial1 "OK\r\n"            # ...and answer it, as a modem would
 $ agent-hardware vm start ./ubuntu.img            # a QEMU guest...
 $ agent-hardware plug gamepad --vm vm1            # ...with a gamepad in it
+$ agent-hardware plug display --vm vm1 --size 2560x1440   # ...and a second monitor
+$ agent-hardware screenshot display1 --out ./screen.png   # what the guest shows on it
 $ agent-hardware vm exec vm1 -- lsusb
 $ agent-hardware unplug pad1
 ```
 
 With `--via usb` (the default when available) the device is an emulated USB device: the
 kernel enumerates it on a virtual host controller and binds its own driver (`usbhid`,
-`hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc_acm`;
+`hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc_acm`, `gud`;
 pcscd for the smart card reader), so nothing above
 the controller can tell it from hardware.
 `--via uinput` is the lighter Linux input device. With `--vm <name>` the same USB device goes
@@ -58,7 +60,8 @@ bind it. Verified with Linux guests; Windows guests should work the same way but
 
 **Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, touchscreen, pen,
 webcam, microphone, speaker, USB storage, serial port, security key, GPS receiver, sensors,
-battery and smart card reader, on the host or in QEMU guests. Next: Windows and macOS.
+battery and smart card reader, on the host or in QEMU guests; displays where the kernel has
+`gud` (in QEMU guests from WSL, whose kernel lacks it). Next: Windows and macOS.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and
