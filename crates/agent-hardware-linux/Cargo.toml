@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 agent-hardware-core.workspace = true

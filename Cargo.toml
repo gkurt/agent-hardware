@@ -7,6 +7,8 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 publish = false
+license = "MIT"
+repository = "https://github.com/gkurt/agent-hardware"
 
 [workspace.dependencies]
 agent-hardware-core = { path = "crates/agent-hardware-core" }

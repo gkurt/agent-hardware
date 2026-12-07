@@ -6,15 +6,12 @@ the test ids for private testing: they "MUST NOT be used on any device that will
 redistributed". A release needs product ids allocated to agent-hardware. Until then the
 daemon's defaults stay on the test ids, and `--vendor-id`/`--product-id` override them.
 
-## What blocks the request
+## What the request needs
 
 pid.codes takes requests as pull requests to
 [pidcodes/pidcodes.github.com](https://github.com/pidcodes/pidcodes.github.com) and rejects
-any that lack:
-
-- a **public source repository** (this one has no remote yet), and
-- a **LICENSE file** with a recognised open source license (the workspace declares none:
-  neither a `LICENSE` file nor `license` in `Cargo.toml`).
+any that lack a public source repository and a LICENSE file with a recognised open source
+license. agent-hardware has both: <https://github.com/gkurt/agent-hardware>, MIT.
 
 agent-hardware is software only. pid.codes "may ask for further justification" for a PID
 on a software project, and for several PIDs. The justification is below.
@@ -60,9 +57,9 @@ site: <url>
 layout: pid
 title: agent-hardware Keyboard
 owner: <OrgName>
-license: <the LICENSE file's license, e.g. MIT OR Apache-2.0>
-site: <repository url>
-source: <repository url>
+license: MIT
+site: https://github.com/gkurt/agent-hardware
+source: https://github.com/gkurt/agent-hardware
 ---
 A virtual USB keyboard that agent-hardware emulates (USB/IP or QEMU usbredir), so software
 under test and AI agents see real hardware. Source: crates/agent-hardware-usb.

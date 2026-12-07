@@ -118,3 +118,7 @@ filesystem (much faster than building on the mounted drive):
 ```sh
 CARGO_TARGET_DIR=~/.cache/agent-hardware-target cargo build
 ```
+
+## License
+
+MIT; see [LICENSE](LICENSE).
