@@ -2,7 +2,7 @@
 //! [`Request`] per connection on a Unix socket only this user can open.
 
 use crate::gesture::{self, FRAME};
-use crate::{disk, feed, paths, serial, vm};
+use crate::{capture, disk, feed, paths, serial, vm};
 use agent_hardware_core::{
     check_card_pin, parse_bytes, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, CardSpec, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
@@ -58,6 +58,8 @@ struct Slot {
     sequence: tokio::sync::Mutex<()>,
     /// A camera's running video decoder.
     feeding: Mutex<Option<feed::Feeding>>,
+    /// A display's running recording.
+    filming: Mutex<Option<capture::Filming>>,
     /// A storage device's disk image (a temporary one goes when the slot does).
     image: Option<disk::Image>,
     /// The VM the device is plugged into, if not the host.
@@ -73,9 +75,11 @@ impl feed::AsVideo for Slot {
 }
 
 impl Slot {
-    /// Stop any feed, then remove the device from the OS.
+    /// Stop any feed or recording, then remove the device from the OS.
     fn unplug(&self) -> Result<()> {
         self.feeding.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // The recording thread holds the slot; ending it here lets the slot go.
+        self.filming.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.device.unplug()
     }
 }
@@ -373,8 +377,14 @@ impl Hub {
                 let _seq = slot.sequence.lock().await;
                 serial::expect(port, &pattern, regex, timeout_ms).await
             }
-            Request::Record { device, stop, out } => {
+            Request::Record { device, stop, out, fps } => {
                 let slot = self.slot(&device)?;
+                if slot.device.monitor().is_some() {
+                    return record_display(slot, stop, out, fps).await;
+                }
+                if fps.is_some() {
+                    return Err(Error::invalid("--fps is for recording a display"));
+                }
                 self.record(slot, stop, out).await
             }
             Request::Unplug { device, all } => {
@@ -1021,11 +1031,12 @@ impl Hub {
             state: Mutex::new(match kind {
                 DeviceKind::Storage => State::Storage { source: disk_source, read_only },
                 DeviceKind::SecurityKey => State::SecurityKey { presence: key.presence },
-                DeviceKind::Display => State::Display { native: display },
+                DeviceKind::Display => State::Display { native: display, recording: false },
                 _ => State::new(kind),
             }),
             sequence: tokio::sync::Mutex::new(()),
             feeding: Mutex::new(None),
+            filming: Mutex::new(None),
             image: disk_image,
             vm,
             warning,
@@ -1117,7 +1128,7 @@ impl Hub {
     /// Start recording what a speaker plays, or stop and report it (saving a WAV to `out`).
     async fn record(&self, slot: Arc<Slot>, stop: bool, out: Option<String>) -> Result<Value> {
         let Some(recorder) = slot.device.recorder() else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a speaker", slot.id, slot.kind.name())));
+            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a speaker or a display", slot.id, slot.kind.name())));
         };
         let _seq = slot.sequence.lock().await;
         let set_recording = |on: bool| *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Speaker { recording: on };
@@ -1335,8 +1346,68 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Sensors => Err(Error::new(ErrorCode::WrongKind, "a sensor hub has nothing to press; use sensor")),
         DeviceKind::Battery => Err(Error::new(ErrorCode::WrongKind, "a battery has nothing to press; use battery")),
         DeviceKind::Smartcard => Err(Error::new(ErrorCode::WrongKind, "a smart card reader has nothing to press; use card")),
-        DeviceKind::Display => Err(Error::new(ErrorCode::WrongKind, "a display has nothing to press; use screenshot")),
+        DeviceKind::Display => Err(Error::new(ErrorCode::WrongKind, "a display has nothing to press; use screenshot or record")),
     }
+}
+
+/// Start filming a display, or stop and report the recording, saving it as `out`.
+async fn record_display(slot: Arc<Slot>, stop: bool, out: Option<String>, fps: Option<u32>) -> Result<Value> {
+    let _seq = slot.sequence.lock().await;
+    let set_recording = |on: bool| {
+        if let State::Display { recording, .. } = &mut *slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+            *recording = on;
+        }
+    };
+    if !stop {
+        if out.is_some() {
+            return Err(Error::invalid(format!("--out goes with --stop: agent-hardware record {} --stop --out <file>", slot.id)));
+        }
+        let State::Display { native, .. } = current(&slot) else {
+            return Err(Error::internal(format!("{} has no display state", slot.id)));
+        };
+        // As a speaker's does, a new recording replaces a running one.
+        slot.filming.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let source = slot.clone();
+        let filming = tokio::task::spawn_blocking(move || {
+            capture::start(native, fps.unwrap_or(capture::DEFAULT_FPS), Box::new(move || source.device.monitor().and_then(|m| m.picture())))
+        })
+        .await
+        .map_err(|e| Error::internal(format!("recording task failed: {e}")))??;
+        *slot.filming.lock().unwrap_or_else(|e| e.into_inner()) = Some(filming);
+        set_recording(true);
+        return Ok(describe(&slot));
+    }
+    // Check where the file goes before ending the recording, so a typo doesn't lose it.
+    let path = out.map(std::path::PathBuf::from);
+    if let Some(path) = &path {
+        if !path.is_absolute() {
+            return Err(Error::invalid(format!("{} is not an absolute path", path.display())));
+        }
+        if !path.parent().is_some_and(|d| d.is_dir()) {
+            return Err(Error::invalid(format!("no directory to save {} in", path.display())));
+        }
+        capture::check_out(path)?;
+    }
+    let Some(filming) = slot.filming.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return Err(Error::invalid(format!("{0} is not recording; start with: agent-hardware record {0}", slot.id)));
+    };
+    set_recording(false);
+    let take = tokio::task::spawn_blocking(move || {
+        let take = filming.stop()?;
+        if let Some(path) = &path {
+            take.save(path)?;
+        }
+        Ok::<_, Error>((take.summary.clone(), path))
+    })
+    .await
+    .map_err(|e| Error::internal(format!("recording task failed: {e}")))??;
+    let (summary, saved) = take;
+    let mut v = json!({ "recording": summary });
+    if let Some(path) = saved {
+        v["saved"] = json!(path);
+    }
+    v["device"] = describe(&slot);
+    Ok(v)
 }
 
 /// Wait for a display to show something settled, then save it as a PNG.

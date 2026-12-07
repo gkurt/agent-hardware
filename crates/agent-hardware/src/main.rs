@@ -12,6 +12,8 @@ mod daemon;
 #[cfg(unix)]
 mod disk;
 #[cfg(unix)]
+mod capture;
+#[cfg(unix)]
 mod feed;
 #[cfg(unix)]
 mod gesture;

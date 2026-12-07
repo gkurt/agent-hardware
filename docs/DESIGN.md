@@ -121,7 +121,8 @@ the guest's tty), sensors (IIO accelerometer and light values through hid-sensor
 battery (the charge through hiddev, as UPower reads a UPS) and smart card reader (pcscd,
 libccid and OpenSC make a PKCS#11 signature that verifies against the card's certificate)
 and display (gud's framebuffer console, then pixels written to its fbdev and modetest's
-pattern at a mode it set, each read back exactly in a screenshot, then weston's desktop
+pattern at a mode it set, each read back exactly in a screenshot, and a recording through
+that mode change decoded back to both pictures at the native size, then weston's desktop
 with a terminal running what the USB keyboard typed, then a second display and mutter
 laying the two out, one turned and offset, which the USB mouse's pointer crossing between
 them shows in their screenshots), and every character of the six keyboard layouts `type`
@@ -305,6 +306,12 @@ choose no scaling. A failed request stalls, and GET_STATUS says why. Transfers a
 256 KiB (the descriptor's max_buffer_size): with whole frames (4 MB at 1280x800) QEMU 8.2's
 xHCI never delivered gud's scatter-gather transfers on four boots of four, and capped they
 went through every time. The device keeps the picture; `screenshot` encodes it as a PNG.
+`record` samples it on a frame clock, as a capture card on the monitor's input would, and
+pipes the frames to ffmpeg: H.264 (ultrafast, so a 4K screen keeps up on one core) into a
+temporary Matroska file that `--stop` copies into mp4, mkv or mov without encoding again,
+or encodes as webm or gif. Frames are the panel's native size, a smaller mode scaled to fit
+and letterboxed and a blank screen black, so a recording survives mode changes and its time
+is wall-clock time; the picture the OS last sent is held between updates, as a panel does.
 Windows has no GUD driver; there a display needs an IddCx driver, which must be signed.
 
 ## Platform plan
@@ -346,7 +353,7 @@ press <id> <combo> | hold <id> <combo> | release <id> [<combo>] | type <id> <tex
 move <id> <dx> <dy> | click <id> [button] | scroll <id> <dy> [--dx]
 stick <id> <left|right> <x> <y> | trigger <id> <left|right> <0..1>
 feed <id> <bars|color:<c>|silence|tone[:hz]|noise|file> [--loop]
-record <id> [--stop [--out <file.wav>]]
+record <id> [--fps] | record <id> --stop [--out <file.wav|.mp4|.mkv|.mov|.webm|.gif>]
 files <id> [--out <dir>]
 send <id> <text>|--hex <hex> | read <id> [--wait-ms] [--max] | expect <id> <pattern> [--regex] [--timeout-ms]
 position <id> [<lat,lon>...] [--alt] [--speed] [--heading] [--satellites] [--hdop] | position <id> --lost

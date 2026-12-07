@@ -188,16 +188,22 @@ pub enum Command {
         looped: bool,
     },
 
-    /// Record what a speaker plays: start a recording, then `--stop` it to get its length and
-    /// level, and with `--out` a WAV file (48 kHz stereo 16-bit).
+    /// Record what a speaker plays or a display shows: start a recording, then `--stop` it to
+    /// get its length and level (speaker) or how much the screen changed (display), and with
+    /// `--out` a file: a WAV (48 kHz stereo 16-bit) for a speaker; for a display, a video at
+    /// its native size in the format the extension names (mp4, mkv, mov, webm or gif).
+    /// Recording a display needs ffmpeg.
     Record {
         device: String,
         /// End the running recording and report it.
         #[arg(long)]
         stop: bool,
-        /// Save the stopped recording as a WAV file.
+        /// Save the stopped recording as this file.
         #[arg(long, requires = "stop")]
         out: Option<String>,
+        /// A display's frames a second, 1 to 60 (default 30).
+        #[arg(long, conflicts_with = "stop")]
+        fps: Option<u32>,
     },
 
     /// List the files on a storage device's disk, as the host left them; `--out` copies them.
@@ -696,10 +702,11 @@ impl Command {
             Command::Feed { device, source, looped } => {
                 Request::Feed { device: device.clone(), source: absolute_source(source), looped: *looped }
             }
-            Command::Record { device, stop, out } => Request::Record {
+            Command::Record { device, stop, out, fps } => Request::Record {
                 device: device.clone(),
                 stop: *stop,
                 out: out.as_deref().map(absolute),
+                fps: *fps,
             },
             Command::Unplug { device, all } => Request::Unplug { device: device.clone(), all: *all },
             Command::List => Request::List,

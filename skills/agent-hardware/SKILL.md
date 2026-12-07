@@ -20,7 +20,7 @@ them or stop the session.
    for a touchscreen, `tap`, `swipe`, `pinch` and `touch`; for a pen, `pen`, `tap` and
    `swipe`; for a serial port, `send`, `read`, `expect` and `signal`; for a security key,
    `approve`; for a GPS receiver, `position`; for sensors, `sensor`; for a battery,
-   `battery`; for a smart card reader, `card`; for a display, `screenshot`.
+   `battery`; for a smart card reader, `card`; for a display, `screenshot` and `record`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -122,6 +122,8 @@ agent-hardware card card1 remove             # take the card out; insert puts it
 agent-hardware plug display --vm vm1         # a monitor the OS extends its desktop onto; --size 2560x1440 --refresh 75 (default 1920x1080 at 60)
 agent-hardware screenshot display1 --out ./screen.png   # exactly the pixels the OS sent it
 agent-hardware screenshot display1 --out ./screen.png --settle-ms 500   # once nothing changed for 500 ms
+agent-hardware record display1               # start filming what it shows; --fps 10 (default 30, at most 60)
+agent-hardware record display1 --stop --out ./screen.mp4   # also .mkv, .mov, .webm or .gif
 
 agent-hardware vm start ./ubuntu.img         # boot a guest; --memory 4G --cpus 4 --persist --cdrom x.iso
 agent-hardware vm wait vm1                   # until its guest agent answers (first boot: minutes)
@@ -316,7 +318,14 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   ms for the Linux console's cursor) works. `get display1` shows `observed.mode` (what the
   OS drives, `null` before it takes the display into use or after it lets go), `on` (not
   blanked), `updates` and `bytes` received, `ms_since_update`, `last_update_rect`
-  (x, y, width, height) and `modesets`. A new display starts black. In a guest with no other
+  (x, y, width, height) and `modesets`. A new display starts black. `record display1`
+  films it until `record display1 --stop`, which reports `duration_ms`, `frames`, `updates`
+  (how often the OS changed the screen; `still: true` if never), `blank_ms` (no mode or
+  turned off) and with `--out` saves a video, in the format the extension names. The video
+  runs in real time and is always at the native size: a smaller mode is scaled to fit with
+  black bars, as a monitor shows it, so a mode change mid-recording stays in one file.
+  Recording needs `ffmpeg`; a wrong `--out` fails and leaves the recording running.
+  In a guest with no other
   screen, a compositor runs on it as on any monitor, e.g. weston: `apt-get install weston
   seatd`, then `seatd -g root` and `XDG_RUNTIME_DIR=/run/w LIBSEAT_BACKEND=seatd weston
   --backend=drm` (both detached, as `vm exec` needs); keyboards and mice plugged into the

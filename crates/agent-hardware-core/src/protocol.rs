@@ -115,14 +115,17 @@ pub enum Request {
         #[serde(default)]
         looped: bool,
     },
-    /// Start recording what a speaker plays (`stop: false`), or stop and report it, saving a
-    /// WAV file to `out` (absolute) if given.
+    /// Start recording what a speaker plays or a display shows (`stop: false`), or stop and
+    /// report it, saving a WAV file (speaker) or a video (display) to `out` (absolute) if given.
     Record {
         device: String,
         #[serde(default)]
         stop: bool,
         #[serde(default)]
         out: Option<String>,
+        /// A display's frames a second; `None` for the default.
+        #[serde(default)]
+        fps: Option<u32>,
     },
     /// The files on a storage device's disk, copied to `out` (absolute) if given.
     Files {

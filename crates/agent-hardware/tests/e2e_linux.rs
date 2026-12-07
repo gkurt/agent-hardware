@@ -1995,6 +1995,75 @@ fn usb_display() {
     let o = s.ok(&["get", "display1"])["observed"].clone();
     assert_eq!((o["mode"].as_str(), o["on"].as_bool(), o["bytes"].as_u64()), (Some("1280x720@60"), Some(true), Some(1280 * 720 * 4)), "{o:#}");
 
+    // Recording: the gradient, then the OS paints the screen red, then blanks it.
+    let video = std::env::temp_dir().join(format!("ah-e2e-display-{}.mp4", std::process::id()));
+    let video = video.to_str().unwrap();
+    assert_eq!(s.ok(&["record", "display1", "--fps", "20"])["state"]["recording"], true);
+    std::thread::sleep(Duration::from_millis(500));
+    for top in (0..720).step_by(40) {
+        let mut buffer = Vec::new();
+        for v in [0u32, top, 1280, 40, 1280 * 40 * 4] {
+            buffer.extend_from_slice(&v.to_le_bytes());
+        }
+        buffer.extend_from_slice(&[0, 0, 0, 0, 0]);
+        set(0x60, &buffer).unwrap();
+        let mut rows = [0u8, 0, 255, 0].repeat(1280 * 40); // XRGB8888 little-endian: red
+        let ccid = Ccid { dev: gud.try_clone().unwrap(), seq: 0 };
+        assert_eq!(ccid.bulk(0x01, &mut rows), rows.len());
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    set(0x64, &[0]).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    let done = s.ok(&["record", "display1", "--stop", "--out", video]);
+    let r = &done["recording"];
+    // The panel's native size, whatever mode the OS drove; the strips were all the updates.
+    assert_eq!((r["width"].as_u64(), r["height"].as_u64(), r["fps"].as_u64(), r["updates"].as_u64(), r["still"].as_bool()), (Some(1280), Some(800), Some(20), Some(18), Some(false)), "{done:#}");
+    let ms = r["duration_ms"].as_u64().unwrap();
+    assert!((1300..1900).contains(&ms) && (300..700).contains(&r["blank_ms"].as_u64().unwrap()), "{done:#}");
+    assert_eq!((done["saved"].as_str(), done["device"]["state"]["recording"].as_bool()), (Some(video), Some(false)));
+    // Decode it back: 1280x720 letterboxed into 1280x800 is 40 black rows above and below.
+    let frame_at = |secs: f64| {
+        let out = Command::new("ffmpeg")
+            .args(["-v", "error", "-i", video, "-ss", &secs.to_string(), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        assert_eq!(out.stdout.len(), 1280 * 800 * 3, "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    let near = |frame: &[u8], x: usize, y: usize, want: [u8; 3]| {
+        let got = &frame[(y * 1280 + x) * 3..][..3];
+        assert!(got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 24), "pixel {x},{y}: {got:?}, not about {want:?}");
+    };
+    let first = frame_at(0.2);
+    near(&first, 640, 20, [0, 0, 0]);
+    let [b, g, r_, _] = pixel(300, 17);
+    near(&first, 300, 17 + 40, [r_, g, b]);
+    let red = frame_at(0.8);
+    near(&red, 640, 400, [255, 0, 0]);
+    near(&red, 640, 790, [0, 0, 0]);
+    near(&frame_at(ms as f64 / 1000.0 - 0.1), 640, 400, [0, 0, 0]);
+    let _ = std::fs::remove_file(video);
+    // A screen that does not change records as still; a GIF is a GIF.
+    let gif = video.replace(".mp4", ".gif");
+    s.ok(&["record", "display1", "--fps", "5"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let still = s.ok(&["record", "display1", "--stop", "--out", &gif]);
+    assert_eq!((still["recording"]["still"].as_bool(), still["recording"]["updates"].as_u64()), (Some(true), Some(0)), "{still:#}");
+    assert!(std::fs::read(&gif).unwrap().starts_with(b"GIF89a"));
+    let _ = std::fs::remove_file(&gif);
+    for (args, code) in [
+        (vec!["record", "display1", "--stop"], "INVALID_ARGS"),
+        (vec!["record", "display1", "--fps", "0"], "INVALID_ARGS"),
+        (vec!["record", "display1", "--fps", "61"], "INVALID_ARGS"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+    // A wrong file name is caught before the recording ends, so it is not lost.
+    s.ok(&["record", "display1"]);
+    assert_eq!(s.run(&["record", "display1", "--stop", "--out", "/tmp/ah-e2e.wav"])["error"]["code"], "INVALID_ARGS");
+    assert!(s.ok(&["record", "display1", "--stop"])["recording"]["frames"].as_u64().unwrap() > 0);
+    set(0x64, &[1]).unwrap();
+
     // A strip off the screen stalls, and GET_STATUS says why: invalid parameter.
     let mut buffer = Vec::new();
     for v in [1270u32, 0, 20, 1, 80] {
@@ -2634,6 +2703,9 @@ open(\"/dev/{fb}\", \"wb\").write(band * 100 + row * (h - 100))
     assert_eq!((at(5, 5), at(1279, 99), at(10, 100), at(639, 799), at(640, 400)), (vec![0, 255, 0], vec![0, 255, 0], vec![255, 0, 0], vec![255, 0, 0], vec![0, 0, 255]));
     // A DRM client sets a smaller mode of the ones the monitor offers and draws its test
     // pattern; the screenshot follows the mode. modetest holds the mode while its input is open.
+    // A recording runs through the change, at the panel's native size throughout.
+    s.ok(&["record", "display1", "--fps", "10"]);
+    std::thread::sleep(Duration::from_millis(500));
     guest(&s, "c=$(modetest -M gud -c | awk '/\\tconnected\\t/ {print $1; exit}'); r=$(modetest -M gud -p | awk '/^CRTCs/ {getline; getline; print $1; exit}'); \
                (timeout 30 sh -c \"sleep 30 | modetest -M gud -s $c@$r:1024x768\" >/dev/null 2>&1 &)");
     let start = Instant::now();
@@ -2647,6 +2719,28 @@ open(\"/dev/{fb}\", \"wb\").write(band * 100 + row * (h - 100))
     // modetest's SMPTE bars: grey, yellow, cyan, ... across the top.
     let at = |x: usize, y: usize| rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].to_vec();
     assert_eq!((at(70, 200), at(220, 200)), (vec![192, 192, 192], vec![192, 192, 0]));
+    let video = dir.join("display.mkv");
+    let done = s.ok(&["record", "display1", "--stop", "--out", video.to_str().unwrap()]);
+    let r = &done["recording"];
+    assert_eq!((r["width"].as_u64(), r["height"].as_u64(), r["still"].as_bool()), (Some(1280), Some(800), Some(false)), "{done:#}");
+    let frame_at = |secs: f64| {
+        let out = Command::new("ffmpeg")
+            .args(["-v", "error", "-i", video.to_str().unwrap(), "-ss", &secs.to_string(), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        assert_eq!(out.stdout.len(), 1280 * 800 * 3, "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    let near = |frame: &[u8], x: usize, y: usize, want: [u8; 3]| {
+        let got = &frame[(y * 1280 + x) * 3..][..3];
+        assert!(got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 24), "pixel {x},{y}: {got:?}, not about {want:?}");
+    };
+    // First the framebuffer's bands; last the bars, 1024x768 scaled to 1066x800 and centred.
+    near(&frame_at(0.2), 640, 50, [0, 255, 0]);
+    let last = frame_at(r["duration_ms"].as_u64().unwrap() as f64 / 1000.0 - 0.15);
+    near(&last, 50, 400, [0, 0, 0]);
+    near(&last, 107 + 70 * 1066 / 1024, 200 * 800 / 768, [192, 192, 192]);
+    near(&last, 107 + 220 * 1066 / 1024, 200 * 800 / 768, [192, 192, 0]);
     let observed = s.ok(&["get", "display1"])["observed"].clone();
     assert_eq!((observed["rejected"].as_u64(), observed["native"].as_str()), (Some(0), Some("1280x800@60")), "{observed:#}");
 

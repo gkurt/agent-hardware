@@ -394,8 +394,13 @@ pub enum State {
     Battery(BatteryState),
     /// Whether the card is in the reader; what the host did with it is in `observed`.
     Smartcard { inserted: bool },
-    /// The monitor's native mode; the mode the OS drives and what it shows are in `observed`.
-    Display { native: DisplayMode },
+    /// The monitor's native mode, and whether `record` is filming it; the mode the OS drives
+    /// and what it shows are in `observed`.
+    Display {
+        native: DisplayMode,
+        #[serde(default)]
+        recording: bool,
+    },
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -438,7 +443,7 @@ impl State {
             DeviceKind::Sensors => State::Sensors(Readings::default()),
             DeviceKind::Battery => State::Battery(BatteryState::default()),
             DeviceKind::Smartcard => State::Smartcard { inserted: true },
-            DeviceKind::Display => State::Display { native: DisplayMode::default() },
+            DeviceKind::Display => State::Display { native: DisplayMode::default(), recording: false },
         }
     }
 

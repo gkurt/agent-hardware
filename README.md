@@ -45,6 +45,8 @@ $ agent-hardware vm start ./ubuntu.img            # a QEMU guest...
 $ agent-hardware plug gamepad --vm vm1            # ...with a gamepad in it
 $ agent-hardware plug display --vm vm1 --size 2560x1440   # ...and a second monitor
 $ agent-hardware screenshot display1 --out ./screen.png   # what the guest shows on it
+$ agent-hardware record display1                  # ...or film it...
+$ agent-hardware record display1 --stop --out ./screen.mp4
 $ agent-hardware vm exec vm1 -- lsusb
 $ agent-hardware unplug pad1
 ```
