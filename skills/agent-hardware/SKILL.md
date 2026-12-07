@@ -132,7 +132,21 @@ agent-hardware vm stop vm1                   # power off now; its devices are un
 agent-hardware list
 agent-hardware get kbd1
 agent-hardware unplug --all
+
+agent-hardware wait 500                      # milliseconds
+agent-hardware wait kbd1 --until observed.leds.caps_lock=true   # until get shows it; also path alone, path!=value; --timeout-ms 10000
+agent-hardware batch '[["press","kbd1","ctrl+l"],["type","kbd1","example.com"],["press","kbd1","enter"]]'   # in order, one call; --bail; or the JSON on stdin
+agent-hardware mcp                           # every command as an MCP tool over stdio (vm start is vm_start)
 ```
+
+`batch` returns each command's envelope in `data.results`; it is ok only if all were, and
+otherwise its error names the first that failed (`details.index`), the rest having run
+unless `--bail`. `wait --until` takes a path into what `get` returns (`observed.mode`,
+`os.event_nodes.0`); alone it waits for the value to be set (not null, false, 0 or empty),
+and a string compares as itself, anything else as JSON (`true`, `3`). It fails with
+`TIMEOUT`, `details.value` holding the last value seen. In `mcp`, a tool's arguments are
+the command's own, by name (`hold_ms`, not `--hold-ms`), and its result is the envelope,
+`isError` when not ok; `type` takes its text as `text` there.
 
 ## Backends
 
@@ -168,7 +182,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 | `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
 | `UNSUPPORTED` | nothing on this OS can do that yet |
 | `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
-| `TIMEOUT` | `expect` saw no match in time (nothing consumed; `details.unread` shows what came), `approve` found no request waiting, or `screenshot` found no mode set or no settled screen |
+| `TIMEOUT` | `expect` saw no match in time (nothing consumed; `details.unread` shows what came), `approve` found no request waiting, `screenshot` found no mode set or no settled screen, or `wait --until` never saw its value (`details.value`: the last) |
 
 ## Notes
 

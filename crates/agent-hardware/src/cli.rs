@@ -413,6 +413,37 @@ pub enum Command {
         eraser: Option<bool>,
     },
 
+    /// Wait: a number of milliseconds, or until a device's `get` shows something. --until
+    /// takes a path into what `get` returns, alone (until it is set: not null, false, 0 or
+    /// empty), with =value or with !=value: observed.mode=1280x800@60, observed.on,
+    /// observed.leds.caps_lock=true, observed.inserted!=true.
+    Wait {
+        /// Milliseconds, or a device id (with --until).
+        target: String,
+        #[arg(long)]
+        until: Option<String>,
+        #[arg(long, default_value_t = 10_000)]
+        timeout_ms: u64,
+        /// How often to look again.
+        #[arg(long, default_value_t = 100)]
+        interval_ms: u64,
+    },
+
+    /// Run several commands in one call, in order: a JSON array of commands, each an array of
+    /// its words as on the command line (["press", "kbd1", "enter"]), as an argument or on
+    /// stdin. Returns every envelope; ok only if all were.
+    Batch {
+        /// The JSON array; read from stdin when left out.
+        commands: Option<String>,
+        /// Stop at the first command that fails.
+        #[arg(long)]
+        bail: bool,
+    },
+
+    /// Serve every command as a tool over the Model Context Protocol, on stdin and stdout
+    /// (JSON-RPC, one message a line), for agents that take MCP servers.
+    Mcp,
+
     /// QEMU guests with agent-hardware devices plugged into them (`plug <kind> --vm <name>`).
     Vm {
         #[command(subcommand)]
@@ -683,12 +714,17 @@ impl Command {
                 Request::Trigger { device: device.clone(), trigger: trigger.clone(), value: *value }
             }
             Command::Stop => Request::Stop,
-            Command::Setup { .. } | Command::Skills { .. } | Command::Daemon => return None,
+            Command::Setup { .. } | Command::Skills { .. } | Command::Daemon | Command::Wait { .. } | Command::Batch { .. } | Command::Mcp => {
+                return None
+            }
         })
     }
 
     pub fn name(&self) -> &'static str {
         match self {
+            Command::Wait { .. } => "wait",
+            Command::Batch { .. } => "batch",
+            Command::Mcp => "mcp",
             Command::Setup { .. } => "setup",
             Command::Skills { .. } => "skills",
             Command::Daemon => "daemon",

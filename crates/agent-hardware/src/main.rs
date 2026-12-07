@@ -22,6 +22,9 @@ mod serial;
 #[cfg(unix)]
 mod vm;
 mod setup;
+mod mcp;
+#[cfg(unix)]
+mod script;
 
 use agent_hardware_core::{Envelope, Error};
 use clap::Parser;
@@ -38,15 +41,15 @@ fn main() {
             if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) {
                 e.exit();
             }
-            let message = e.to_string();
-            let first = message.lines().next().unwrap_or("invalid arguments").trim_start_matches("error: ").to_string();
-            let error = Error::invalid(first).with_details(serde_json::json!({ "usage": message }));
-            print(&Envelope::err("cli", error), std::io::stdout().is_terminal());
+            print(&Envelope::err("cli", usage_error(&e)), std::io::stdout().is_terminal());
             std::process::exit(2);
         }
     };
     let pretty = cli.pretty || std::io::stdout().is_terminal();
 
+    if matches!(cli.command, Command::Mcp) {
+        std::process::exit(mcp::serve(&cli.session));
+    }
     if matches!(cli.command, Command::Daemon) {
         #[cfg(unix)]
         std::process::exit(daemon::run(&cli.session));
@@ -60,41 +63,76 @@ fn main() {
 }
 
 fn run(cli: &Cli) -> Envelope {
-    let name = cli.command.name();
-    match &cli.command {
-        Command::Setup { print, pcsc } => return setup::run(*print, *pcsc),
-        Command::Skills { action: SkillsAction::Get } => {
-            return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE }));
-        }
-        _ => {}
-    }
-
     let stdin_text = match &cli.command {
-        Command::Type { stdin: true, .. } => {
+        Command::Type { stdin: true, .. } | Command::Batch { commands: None, .. } => {
             let mut text = String::new();
             if let Err(e) = std::io::stdin().read_to_string(&mut text) {
-                return Envelope::err(name, Error::from_io("reading stdin", &e));
+                return Envelope::err(cli.command.name(), Error::from_io("reading stdin", &e));
             }
             Some(text)
         }
         _ => None,
     };
-    let Some(request) = cli.command.request(stdin_text) else {
-        return Envelope::err(name, Error::internal("command has no request"));
-    };
+    execute(&cli.command, &cli.session, stdin_text)
+}
+
+/// A clap error as an INVALID_ARGS error: its first line, and the whole as `usage`.
+fn usage_error(e: &clap::Error) -> Error {
+    let message = e.to_string();
+    let first = message.lines().next().unwrap_or("invalid arguments").trim_start_matches("error: ").to_string();
+    Error::invalid(first).with_details(serde_json::json!({ "usage": message }))
+}
+
+/// One command from its words as on the command line, without the program name
+/// (`["press", "kbd1", "enter"]`), for `batch` and `mcp`.
+pub fn parse_words(words: &[String]) -> Result<Command, Error> {
+    let mut args: Vec<std::ffi::OsString> = vec!["agent-hardware".into()];
+    args.extend(words.iter().map(Into::into));
+    Cli::try_parse_from(cli::points_last(args)).map(|cli| cli.command).map_err(|e| usage_error(&e))
+}
+
+/// Carry out one command in `session` and return its envelope. `stdin_text` is the text of
+/// `type --stdin`, or the commands of a `batch` given none.
+pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> Envelope {
+    let name = command.name();
+    match command {
+        Command::Setup { print, pcsc } => return setup::run(*print, *pcsc),
+        Command::Skills { action: SkillsAction::Get } => {
+            return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE }));
+        }
+        Command::Mcp | Command::Daemon => {
+            return Envelope::err(name, Error::invalid(format!("`{name}` is a server of its own, not a step of another command")));
+        }
+        _ => {}
+    }
 
     #[cfg(unix)]
     {
-        let mut envelope = client::send(&cli.session, &request);
+        match command {
+            Command::Wait { target, until, timeout_ms, interval_ms } => {
+                return script::wait(session, target, until.as_deref(), *timeout_ms, *interval_ms);
+            }
+            Command::Batch { commands, bail } => {
+                return match commands.clone().or(stdin_text) {
+                    Some(json) => script::batch(session, &json, *bail),
+                    None => Envelope::err(name, Error::invalid("batch needs a JSON array of commands, as an argument or on stdin")),
+                };
+            }
+            _ => {}
+        }
+        let Some(request) = command.request(stdin_text) else {
+            return Envelope::err(name, Error::internal("command has no request"));
+        };
+        let mut envelope = client::send(session, &request);
         envelope.command = name.to_string();
         envelope
     }
     #[cfg(not(unix))]
     {
-        let _ = request;
+        let _ = (session, stdin_text);
         Envelope::err(
             name,
-            Error::new(agent_hardware_core::ErrorCode::Unsupported,"agent-hardware does not support this OS yet; Linux is first, then Windows and macOS")
+            Error::new(agent_hardware_core::ErrorCode::Unsupported, "agent-hardware does not support this OS yet; Linux is first, then Windows and macOS")
                 .with_fix("Run it inside WSL2 or a Linux VM for now"),
         )
     }

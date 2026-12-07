@@ -325,12 +325,16 @@ vm start <image> [--name] [--memory] [--cpus] [--persist] [--user-data|--no-seed
 vm stop <name>|--all | vm list | vm get <name> | vm wait <name> | vm exec <name> -- <argv...>
 vm screenshot <name> --out <file.png> | plug <kind> --vm <name>
 stop | setup [--print] | skills get
+wait <ms> | wait <id> --until <path>[=|!=value] [--timeout-ms] | batch [<json>] [--bail] | mcp
 ```
 
 Device ids are plain words (`kbd1`), not `@`-prefixed: they are long-lived and chosen by
 the daemon, and PowerShell treats a bare `@` as splatting.
 
-Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `wait`.
+`wait`, `batch` and `mcp` run in the CLI, not the daemon: `wait` polls `get`, `batch` runs
+each command as the CLI would, and `mcp` builds its tools from the CLI's own definitions (a
+tool per subcommand, a property per argument) and turns each call back into the command's
+words, so the two cannot drift apart.
 
 ## Open questions
 

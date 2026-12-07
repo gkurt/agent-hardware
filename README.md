@@ -96,7 +96,9 @@ agent-hardware stop                         # unplug everything
 ```
 
 Agents: run `agent-hardware skills get` for the full guide
-([skills/agent-hardware/SKILL.md](skills/agent-hardware/SKILL.md)).
+([skills/agent-hardware/SKILL.md](skills/agent-hardware/SKILL.md)). For an MCP client,
+`agent-hardware mcp` serves every command as a tool over stdio, e.g. in Claude Code:
+`claude mcp add agent-hardware -- agent-hardware mcp`.
 
 ## Develop
 

@@ -610,6 +610,73 @@ fn usb_keyboard_leds_round_trip() {
     s.ok(&["press", "kbd1", "capslock"]);
 }
 
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn batch_wait_and_mcp() {
+    use std::io::{BufRead, BufReader, Write};
+    use KeyCode as K;
+    let s = Session::new();
+
+    // A batch plugs, presses and reads in one call, each envelope in order.
+    let done = s.ok(&["batch", r#"[["plug", "keyboard", "--via", "usb"], ["press", "kbd1", "capslock"], ["get", "kbd1"]]"#]);
+    let results = done["results"].as_array().unwrap();
+    assert_eq!((done["ran"].as_u64(), results.len()), (Some(3), 3));
+    assert!(results.iter().all(|r| r["ok"] == true), "{done:#}");
+    assert_eq!((results[0]["command"].as_str(), results[2]["data"]["id"].as_str()), (Some("plug"), Some("kbd1")));
+    let mut dev = open(&results[0]["data"]);
+
+    // wait follows what the OS tells the device: the kernel sets the Caps Lock LED.
+    let waited = s.ok(&["wait", "kbd1", "--until", "observed.leds.caps_lock=true", "--timeout-ms", "3000"]);
+    assert_eq!(waited["value"], true);
+    let err = s.run(&["wait", "kbd1", "--until", "observed.leds.caps_lock=false", "--timeout-ms", "300"]);
+    assert_eq!((err["error"]["code"].as_str(), &err["error"]["details"]["value"]), (Some("TIMEOUT"), &Value::Bool(true)), "{err:#}");
+    assert!(s.ok(&["wait", "50"])["waited_ms"].as_u64().unwrap() >= 50);
+    assert_eq!(s.run(&["wait", "nope1", "--until", "observed.on"])["error"]["code"], "UNKNOWN_DEVICE");
+    assert_eq!(s.run(&["wait", "kbd1"])["error"]["code"], "INVALID_ARGS");
+
+    // A failing step: the rest still runs, and the batch fails naming it; --bail stops there.
+    let failed = s.run(&["batch", r#"[["press", "kbd1", "capslock"], ["press", "kbd1", "nokey"], ["press", "kbd1", "a"]]"#]);
+    assert_eq!((failed["ok"].as_bool(), failed["error"]["code"].as_str(), failed["error"]["details"]["index"].as_u64()), (Some(false), Some("INVALID_ARGS"), Some(1)), "{failed:#}");
+    assert_eq!(failed["data"]["ran"], 3);
+    expect(&mut dev, &[key(K::KEY_CAPSLOCK, 1), key(K::KEY_CAPSLOCK, 0), key(K::KEY_A, 1), key(K::KEY_A, 0)]);
+    let bailed = s.run(&["batch", "--bail", r#"[["press", "kbd1", "nokey"], ["press", "kbd1", "b"]]"#]);
+    assert_eq!((bailed["data"]["ran"].as_u64(), bailed["data"]["of"].as_u64()), (Some(1), Some(2)));
+    assert_eq!(s.run(&["batch", "[[\"batch\", \"[]\"]]"])["data"]["results"][0]["error"]["code"], "INVALID_ARGS");
+    assert_eq!(s.run(&["batch", "not json"])["error"]["code"], "INVALID_ARGS");
+
+    // MCP over stdio: the same session's devices, driven through tools.
+    let mut server = Command::new(env!("CARGO_BIN_EXE_agent-hardware"))
+        .args(["--session", &s.0, "mcp"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = server.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
+    let mut call = |message: Value| -> Value {
+        writeln!(stdin, "{message}").unwrap();
+        if message.get("id").is_none() {
+            return Value::Null; // a notification: no answer
+        }
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    let init = call(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "e2e", "version": "0" } } }));
+    assert_eq!(init["result"]["serverInfo"]["name"], "agent-hardware");
+    call(serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+    let tools = call(serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+    assert!(tools["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "vm_exec"));
+    let typed = call(serde_json::json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "type", "arguments": { "device": "kbd1", "text": "z" } } }));
+    assert_eq!(typed["result"]["isError"], false, "{typed:#}");
+    expect(&mut dev, &[key(K::KEY_Z, 1), key(K::KEY_Z, 0)]);
+    let got = call(serde_json::json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "get", "arguments": { "device": "kbd1" } } }));
+    assert_eq!(got["result"]["structuredContent"]["data"]["kind"], "keyboard");
+    drop(stdin);
+    assert!(server.wait().unwrap().success());
+    s.ok(&["press", "kbd1", "capslock"]);
+}
+
 /// A serial port opened as a program would: raw, at `baud` with even parity, non-blocking.
 fn open_tty(node: &str, baud: libc::speed_t) -> std::fs::File {
     use std::os::fd::AsRawFd;
