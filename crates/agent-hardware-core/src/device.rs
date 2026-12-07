@@ -176,6 +176,9 @@ pub struct PlugSpec {
     pub card: CardSpec,
     /// A display's native mode. Ignored by other kinds.
     pub display: DisplayMode,
+    /// A gamepad that is an Xbox 360 controller, what XInput reads, instead of a HID
+    /// gamepad. Ignored by other kinds.
+    pub xinput: bool,
 }
 
 /// Who touches a security key when a site asks for it.

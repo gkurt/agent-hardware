@@ -89,6 +89,10 @@ pub enum Command {
         /// Smart card: the certificate's P-256 private key (PEM or DER, PKCS #8 or SEC1).
         #[arg(long, requires = "cert")]
         key: Option<String>,
+        /// Gamepad: an Xbox 360 controller instead of a HID gamepad. Most Windows games read
+        /// gamepads through XInput, which takes only this kind; Linux drives it with xpad.
+        #[arg(long)]
+        xinput: bool,
     },
 
     /// Unplug a device, or every device in the session.
@@ -576,7 +580,7 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, refresh, from, image, read_only, vm, pin, presence, cert, key } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, refresh, from, image, read_only, vm, pin, presence, cert, key, xinput } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -594,6 +598,7 @@ impl Command {
                 cert: cert.as_deref().map(absolute),
                 key: key.as_deref().map(absolute),
                 refresh: *refresh,
+                xinput: *xinput,
             },
             Command::Position { device, points, alt, speed, heading, satellites, hdop, lost } => Request::Position {
                 device: device.clone(),

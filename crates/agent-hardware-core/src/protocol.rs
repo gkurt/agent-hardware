@@ -49,6 +49,9 @@ pub enum Request {
         /// Display: the native refresh rate, Hz.
         #[serde(default)]
         refresh: Option<u32>,
+        /// Gamepad: an Xbox 360 controller, for XInput.
+        #[serde(default)]
+        xinput: bool,
     },
     Unplug {
         device: Option<String>,

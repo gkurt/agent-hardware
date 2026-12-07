@@ -842,7 +842,7 @@ impl Hub {
     }
 
     async fn plug(&self, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, refresh } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, refresh, xinput } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -860,6 +860,15 @@ impl Hub {
             DeviceKind::Display => DisplayMode::parse(size.as_deref(), refresh)?,
             _ if refresh.is_some() => return Err(Error::invalid("--refresh is for displays")),
             _ => DisplayMode::default(),
+        };
+        if kind != DeviceKind::Gamepad && xinput {
+            return Err(Error::invalid("--xinput is for gamepads"));
+        }
+        // An Xbox 360 controller exists only as a USB device, so uinput can't be the one.
+        let via = match (xinput, via) {
+            (true, Some(Via::Uinput)) => return Err(Error::invalid("--xinput is a USB device: use --via usb or --vm")),
+            (true, None) if vm.is_none() => Some(Via::Usb),
+            (_, via) => via,
         };
         if kind != DeviceKind::Storage && (from.is_some() || image.is_some() || read_only) {
             return Err(Error::invalid("--from, --image and --read-only are for storage"));
@@ -949,6 +958,7 @@ impl Hub {
             DeviceKind::Smartcard => "agent-hardware Smart Card Reader",
             DeviceKind::Display => "agent-hardware Display",
         };
+        let default_name = if xinput { "agent-hardware Xbox 360 Controller" } else { default_name };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
             id: id.clone(),
@@ -960,6 +970,8 @@ impl Hub {
             product_id: product_id.unwrap_or(match kind {
                 DeviceKind::Keyboard => 0x0001,
                 DeviceKind::Mouse => 0x0002,
+                // The Xbox 360 controller as well: xpad and Windows bind it by its class
+                // and compatible id, not by this id.
                 DeviceKind::Gamepad => 0x0003,
                 DeviceKind::Camera => 0x0004,
                 DeviceKind::Microphone => 0x0005,
@@ -980,6 +992,7 @@ impl Hub {
             key: key.clone(),
             card,
             display,
+            xinput,
         };
 
         // Backends block while the OS enumerates the device.

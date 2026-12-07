@@ -45,6 +45,8 @@ agent-hardware press pad1 a                  # a b x y lb rb back start guide ls
 agent-hardware stick pad1 left 0 1           # -1..1, +y up; stays until moved
 agent-hardware trigger pad1 rt 0.5           # 0..1
 agent-hardware release pad1                  # all buttons up, sticks centered
+agent-hardware plug gamepad --xinput         # an Xbox 360 controller instead: what most Windows games read
+                                             # (XInput); same commands; get shows rumble and the player LED
 
 agent-hardware plug touchscreen              # ten fingers; points are x,y in 0..1, 0,0 top left
 agent-hardware tap touch1 0.5,0.5            # --count 2 for a double tap, --hold-ms 800 for a long press

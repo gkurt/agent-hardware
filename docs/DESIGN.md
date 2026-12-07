@@ -136,7 +136,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 |---|---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2) | DriverKit (entitled) | **done (Linux)** |
 | mouse | usb, uinput | usb | DriverKit | **done (Linux)** |
-| gamepad | usb (HID), uinput | usb HID; XInput needs xusb-class emulation | DriverKit | **done (Linux)** |
+| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | DriverKit | **done (Linux)** |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | — | **done (Linux)** |
 | pen | usb (HID digitizer), uinput | usb | — | **done (Linux)** |
 | camera | usb (UVC) | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | **done (Linux)** |
@@ -263,6 +263,18 @@ id, class driver included, so `setup` adds 1209:000f there, as libccid documents
 reader. pcsc-lite's polkit policy serves only active local sessions; `setup --pcsc` adds a
 rule for the group, opt-in because it opens every reader, not just this one.
 
+`--xinput` makes a gamepad an Xbox 360 controller, because most Windows games read
+gamepads only through XInput, which serves only devices that Microsoft's xusb22 driver
+binds. The controller is a vendor-specific interface (class FF, subclass 5D, protocol 01)
+with a 20-byte input report on an interrupt IN endpoint and rumble and LED commands on an
+interrupt OUT endpoint. Windows binds xusb22 by the compatible id XUSB10, which the device
+gives through Microsoft OS 1.0 descriptors (string 0xEE, then the extended compat ID
+request), so it needs no Microsoft vendor id. Linux's xpad takes the same interface by
+class for any vendor, 0x1209 included, and reports it as "Generic X-Box pad". In a Linux
+guest, xpad reads the buttons, sticks and triggers, lights the player LED and passes a
+game's force-feedback rumble back to the device, which `get` shows. Windows binding is
+untested.
+
 A display is a GUD device (include/drm/gud.h): vendor requests on endpoint 0 describe it
 (descriptor, formats, connectors, modes, EDID) and carry the host's state (mode check and
 commit, controller and display enable), and each update is a SET_BUFFER naming a rectangle,
@@ -340,7 +352,8 @@ words, so the two cannot drift apart.
 ## Open questions
 
 - **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x000F. A
-  release needs product ids allocated by pid.codes. A display uses 1d50:614d, the id gud
-  binds (OpenMoko's, for the protocol's reference device).
-- **XInput on Windows.** A HID gamepad is DirectInput-only on Windows; XInput games need an
-  Xbox 360 (vendor class 0xFF, xusb) emulation in the USB engine.
+  release needs product ids allocated by pid.codes; [release-ids.md](release-ids.md) has
+  the request and what it unblocks. A display uses 1d50:614d, the id gud binds (OpenMoko's,
+  for the protocol's reference device).
+- **XInput on a Windows guest.** The Xbox 360 controller is verified with Linux's xpad;
+  xusb22 binding it through XUSB10 needs a Windows guest to confirm.

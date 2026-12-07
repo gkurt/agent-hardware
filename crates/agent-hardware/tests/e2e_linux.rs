@@ -2063,6 +2063,8 @@ fn vm_guest_devices() {
     s.ok(&["plug", "sensors", "--vm", "vm1"]);
     s.ok(&["plug", "battery", "--vm", "vm1"]);
     s.ok(&["plug", "smartcard", "--vm", "vm1"]);
+    let xbox = s.ok(&["plug", "gamepad", "--xinput", "--vm", "vm1"]);
+    assert_eq!(xbox["os"]["protocol"], "xinput");
     let display = s.ok(&["plug", "display", "--vm", "vm1", "--size", "1280x800"]);
     assert_eq!(display["os"]["vendor_id"], "1d50");
 
@@ -2070,10 +2072,10 @@ fn vm_guest_devices() {
     let waited = s.run(&["vm", "wait", "vm1", "--timeout-ms", "900000"]);
     assert_eq!(waited["ok"], true, "the guest never came up: {waited:#}");
 
-    // The guest's own USB stack sees all fourteen, from the same ids as on the host.
+    // The guest's own USB stack sees all fifteen, from the same ids as on the host.
     let lsusb = guest(&s, "lsusb");
     for pid in [
-        "1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008", "1209:0009", "1209:000a", "1209:000b", "1209:000c",
+        "1209:0001", "1209:0003", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008", "1209:0009", "1209:000a", "1209:000b", "1209:000c",
         "1209:000d", "1209:000e", "1209:000f", "1d50:614d",
     ] {
         assert!(lsusb.contains(pid), "{pid} missing from the guest's lsusb:\n{lsusb}");
@@ -2120,13 +2122,14 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
     // Ubuntu's minimal images leave most USB class drivers (cdc_acm, uvcvideo, snd-usb-audio,
     // hid-multitouch, the HID sensor drivers) to linux-modules-extra; loading a driver binds it
     // to the device already plugged, hid-multitouch taking the touchscreen over from
-    // hid-generic, hid-sensor-hub the sensors, gud the display. The guest also needs programs
-    // that open a camera, a sound card, a smart card and a display: v4l-utils, alsa-utils,
+    // hid-generic, hid-sensor-hub the sensors, gud the display, xpad the Xbox 360
+    // controller. The guest also needs programs that open a camera, a sound card, a smart
+    // card and a display: v4l-utils, alsa-utils,
     // pcscd with libccid, OpenSC, polkitd, which pcscd asks whether a client may use it
     // (refusing all without it), libdrm's modetest, weston with seatd for a desktop, and
     // mutter (without GNOME's recommends) with gdbus for a desktop on several displays, and
     // xkbcommon's xkbcli with X11's Compose tables to read the keyboard through a layout.
-    let modules = "cdc_acm uvcvideo snd-usb-audio hid_multitouch hid_sensor_hub hid_sensor_accel_3d hid_sensor_gyro_3d hid_sensor_magn_3d hid_sensor_als gud";
+    let modules = "cdc_acm uvcvideo snd-usb-audio hid_multitouch hid_sensor_hub hid_sensor_accel_3d hid_sensor_gyro_3d hid_sensor_magn_3d hid_sensor_als gud xpad";
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c", &format!(
         "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool && command -v modetest && command -v weston && command -v mutter && command -v gdbus && command -v xkbcli; }} >/dev/null 2>&1 || \
          {{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils pcscd libccid opensc polkitd libdrm-tests weston seatd >/dev/null \
@@ -2163,6 +2166,45 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
         }
         guest(&s, "pkill xkbcli; true");
         assert_eq!(got, text, "the {layout} layout typed something else");
+    }
+
+    // Xbox 360 controller: xpad takes it by its vendor class (FF/5D/01), whatever its id, as
+    // Windows' xusb22 takes it by the XUSB10 compatible id. xpad lights the player LED as it
+    // binds, over the OUT endpoint.
+    let observed = wait_observed(&s, "pad1", "xpad's player LED", |o| o["led"].is_u64());
+    assert!((2..=5).contains(&observed["led"].as_u64().unwrap()), "xpad's LED command: {observed:#}");
+    guest_reader(&s, "Generic X-Box pad", "/tmp/xbox");
+    s.ok(&["press", "pad1", "a"]);
+    s.ok(&["stick", "pad1", "left", "1", "1"]);
+    s.ok(&["trigger", "pad1", "rt", "1"]);
+    // EV_KEY BTN_A, then EV_ABS: X and Y full (xpad turns the report's up-positive Y over,
+    // to evdev's down-positive), RZ the right trigger's 0 to 255.
+    guest_events(&s, "/tmp/xbox", &[(1, 304, 1), (1, 304, 0), (3, 0, 32767), (3, 1, -32768), (3, 5, 255)]);
+    s.ok(&["release", "pad1"]);
+    guest_events(&s, "/tmp/xbox", &[(3, 0, 0), (3, 1, -1), (3, 5, 0)]);
+    // Rumble: a game's FF_RUMBLE effect reaches the device as the controller's rumble command,
+    // each motor's 16-bit strength in its top byte. struct ff_effect is 48 bytes on x86-64,
+    // so EVIOCSFF is _IOW('E', 0x80, 48). The effect lasts while its file stays open: closing
+    // it erases the effect, and xpad stops the motors.
+    let node = poll_guest(&s, "the pad's event node", "grep -l '^Generic X-Box pad' /sys/class/input/event*/device/name | head -1 | cut -d/ -f5");
+    guest(&s, &format!(
+        "cat > /tmp/rumble.py <<'PY'
+import fcntl, os, struct, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR)
+effect = bytearray(struct.pack('HhHHHHH2xHH', 0x50, -1, 0, 0, 0, 1000, 0, 0x8000, 0x4000).ljust(48, b'\\0'))
+fcntl.ioctl(fd, 0x40304580, effect)
+effect_id = struct.unpack_from('h', effect, 2)[0]
+os.write(fd, struct.pack('llHHi', 0, 0, 0x15, effect_id, 1))
+time.sleep(3)
+PY
+python3 /tmp/rumble.py /dev/input/{node} > /tmp/rumble 2>&1 &"
+    ));
+    let observed = wait_observed(&s, "pad1", "the rumble", |o| o["rumble"]["left"].as_f64().is_some_and(|l| l > 0.0));
+    assert_eq!(observed["rumble"], serde_json::json!({ "left": 128.0 / 255.0, "right": 64.0 / 255.0 }), "{observed:#}");
+    let start = Instant::now();
+    while s.ok(&["get", "pad1"])["observed"]["rumble"]["left"] != 0.0 {
+        assert!(start.elapsed() < Duration::from_secs(10), "the rumble never stopped");
+        std::thread::sleep(Duration::from_millis(200));
     }
 
     // Serial: a conversation with a program in the guest. Its port and the GPS receiver's are

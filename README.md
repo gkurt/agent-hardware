@@ -58,10 +58,11 @@ the controller can tell it from hardware.
 into a QEMU guest (`vm start`) through QEMU's USB redirection, and the guest's own drivers
 bind it. Verified with Linux guests; Windows guests should work the same way but are untested.
 
-**Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, touchscreen, pen,
-webcam, microphone, speaker, USB storage, serial port, security key, GPS receiver, sensors,
-battery and smart card reader, on the host or in QEMU guests; displays where the kernel has
-`gud` (in QEMU guests from WSL, whose kernel lacks it). Next: Windows and macOS.
+**Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad (HID, or an Xbox 360
+controller for XInput games with `--xinput`), touchscreen, pen, webcam, microphone, speaker,
+USB storage, serial port, security key, GPS receiver, sensors, battery and smart card
+reader, on the host or in QEMU guests; displays where the kernel has `gud` (in QEMU guests
+from WSL, whose kernel lacks it). Next: Windows and macOS.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and
