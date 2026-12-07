@@ -280,7 +280,11 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   ms for the Linux console's cursor) works. `get display1` shows `observed.mode` (what the
   OS drives, `null` before it takes the display into use or after it lets go), `on` (not
   blanked), `updates` and `bytes` received, `ms_since_update`, `last_update_rect`
-  (x, y, width, height) and `modesets`. A new display starts black. Which screen a
+  (x, y, width, height) and `modesets`. A new display starts black. In a guest with no other
+  screen, a compositor runs on it as on any monitor, e.g. weston: `apt-get install weston
+  seatd`, then `seatd -g root` and `XDG_RUNTIME_DIR=/run/w LIBSEAT_BACKEND=seatd weston
+  --backend=drm` (both detached, as `vm exec` needs); keyboards and mice plugged into the
+  same guest drive its windows. Which screen a
   touchscreen maps to is the OS's choice. Windows has no GUD driver: there, displays need
   a different backend (later).
 - A VM is a QEMU guest the session owns: `vm start` boots a disk image (cloud images work
@@ -289,7 +293,9 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   default the guest also gets a cloud-init seed that creates an `agent` user and installs
   `qemu-guest-agent` and `usbutils` on first boot (needs the guest to reach the network);
   `--user-data` replaces it, `--no-seed` drops it. `vm exec` runs as root in the guest and
-  needs `qemu-guest-agent` there. A `warning` in `vm start` means no KVM: the guest is
+  needs `qemu-guest-agent` there. It returns when the program's output ends, so a program
+  left running in the background must let go of it, or `vm exec` waits until its timeout:
+  `setsid -f prog </dev/null >/tmp/prog.log 2>&1`. A `warning` in `vm start` means no KVM: the guest is
   emulated and much slower. Ubuntu's *minimal* images lack most USB class drivers
   (`cdc_acm`, `uvcvideo`, `snd-usb-audio`): `vm exec <vm> -- sh -c 'apt-get install -y
   linux-modules-extra-$(uname -r)'`, or use the standard image. A speaker in a VM records

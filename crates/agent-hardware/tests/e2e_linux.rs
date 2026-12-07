@@ -2056,11 +2056,11 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
     // hid-generic, hid-sensor-hub the sensors, gud the display. The guest also needs programs
     // that open a camera, a sound card, a smart card and a display: v4l-utils, alsa-utils,
     // pcscd with libccid, OpenSC, polkitd, which pcscd asks whether a client may use it
-    // (refusing all without it), and libdrm's modetest.
+    // (refusing all without it), libdrm's modetest, and weston with seatd for a desktop.
     let modules = "cdc_acm uvcvideo snd-usb-audio hid_multitouch hid_sensor_hub hid_sensor_accel_3d hid_sensor_gyro_3d hid_sensor_magn_3d hid_sensor_als gud";
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c", &format!(
-        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool && command -v modetest; }} >/dev/null 2>&1 || \
-         {{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils pcscd libccid opensc polkitd libdrm-tests >/dev/null \
+        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool && command -v modetest && command -v weston; }} >/dev/null 2>&1 || \
+         {{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils pcscd libccid opensc polkitd libdrm-tests weston seatd >/dev/null \
            && modprobe -a {modules}; }}")]);
     assert_eq!(r["exit_code"], 0, "no USB class drivers in the guest: {r:#}");
 
@@ -2286,6 +2286,31 @@ open(\"/dev/{fb}\", \"wb\").write(band * 100 + row * (h - 100))
     assert_eq!((at(70, 200), at(220, 200)), (vec![192, 192, 192], vec![192, 192, 0]));
     let observed = s.ok(&["get", "display1"])["observed"].clone();
     assert_eq!((observed["rejected"].as_u64(), observed["native"].as_str()), (Some(0), Some("1280x800@60")), "{observed:#}");
+
+    // A desktop: weston takes the display at its native mode, and a terminal on it takes
+    // the agent's typing from the USB keyboard. Background programs get their standard
+    // streams away from the guest agent's pipes, or `vm exec` waits for them to exit.
+    guest(&s, "pkill modetest; sleep 1; mkdir -p /run/w; chmod 700 /run/w; \
+               setsid -f seatd -g root </dev/null >/tmp/seatd.log 2>&1; sleep 1; \
+               XDG_RUNTIME_DIR=/run/w LIBSEAT_BACKEND=seatd setsid -f weston --backend=drm --drm-device=card0 </dev/null >/tmp/weston.log 2>&1");
+    let start = Instant::now();
+    while s.ok(&["get", "display1"])["observed"]["mode"] != "1280x800@60" || !guest(&s, "ls /run/w").contains("wayland-1") {
+        assert!(start.elapsed() < Duration::from_secs(20), "weston never took the display: {}", guest(&s, "tail -20 /tmp/weston.log"));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    guest(&s, "XDG_RUNTIME_DIR=/run/w WAYLAND_DISPLAY=wayland-1 setsid -f weston-terminal </dev/null >/tmp/term.log 2>&1");
+    std::thread::sleep(Duration::from_secs(2));
+    s.ok(&["type", "kbd1", "echo typed > /tmp/typed"]);
+    s.ok(&["press", "kbd1", "enter"]);
+    poll_guest(&s, "the terminal running what was typed", "cat /tmp/typed 2>/dev/null");
+    let taken = s.ok(&["screenshot", "display1", "--out", shot.to_str().unwrap(), "--settle-ms", "300"]);
+    assert_eq!((taken["width"].as_u64(), taken["height"].as_u64()), (Some(1280), Some(800)));
+    let (w, rgb) = read_png(&shot);
+    // weston's panel along the top, dark grey; the terminal's black page somewhere below it.
+    let at = |x: usize, y: usize| rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].to_vec();
+    assert!(at(640, 10).iter().all(|&c| c < 0x50), "no panel: {:?}", at(640, 10));
+    let black = rgb.chunks(3).filter(|p| p == &[0, 0, 0]).count();
+    assert!(black > 100_000, "no terminal window: {black} black pixels");
 
     // The screen, as a PNG.
     let png = dir.join("screen.png");

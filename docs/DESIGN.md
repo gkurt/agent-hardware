@@ -121,7 +121,8 @@ the guest's tty), sensors (IIO accelerometer and light values through hid-sensor
 battery (the charge through hiddev, as UPower reads a UPS) and smart card reader (pcscd,
 libccid and OpenSC make a PKCS#11 signature that verifies against the card's certificate)
 and display (gud's framebuffer console, then pixels written to its fbdev and modetest's
-pattern at a mode it set, each read back exactly in a screenshot). One difference from the host:
+pattern at a mode it set, each read back exactly in a screenshot, then weston's desktop
+with a terminal running what the USB keyboard typed). One difference from the host:
 a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-audio had
 queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
 emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows guest in CI.
