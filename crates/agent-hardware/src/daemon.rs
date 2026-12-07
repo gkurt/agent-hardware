@@ -2,7 +2,7 @@
 //! [`Request`] per connection on a Unix socket only this user can open.
 
 use crate::gesture::{self, FRAME};
-use crate::{capture, disk, feed, paths, serial, vm};
+use crate::{capture, disk, feed, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, parse_bytes, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, CardSpec, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
@@ -91,6 +91,18 @@ struct Hub {
     vms: Mutex<BTreeMap<String, Arc<vm::Vm>>>,
     last_activity: Mutex<Instant>,
     shutdown: Notify,
+    timeline: Mutex<timeline::Timeline>,
+}
+
+/// Sample every device's `observed` into the timeline until the daemon goes.
+fn sample_forever(hub: std::sync::Weak<Hub>) {
+    loop {
+        std::thread::sleep(timeline::PERIOD);
+        let Some(hub) = hub.upgrade() else { return };
+        let slots: Vec<Arc<Slot>> = hub.lock().values().cloned().collect();
+        let observed = slots.iter().map(|s| (s.id.clone(), s.device.observed())).collect();
+        hub.timeline().sample(observed);
+    }
 }
 
 async fn serve(session: String) -> std::io::Result<()> {
@@ -115,7 +127,10 @@ async fn serve(session: String) -> std::io::Result<()> {
         vms: Mutex::new(BTreeMap::new()),
         last_activity: Mutex::new(Instant::now()),
         shutdown: Notify::new(),
+        timeline: Mutex::new(timeline::Timeline::default()),
     });
+    let weak = Arc::downgrade(&hub);
+    std::thread::Builder::new().name("timeline".into()).spawn(move || sample_forever(weak))?;
 
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut idle = tokio::time::interval(Duration::from_secs(30));
@@ -159,6 +174,10 @@ fn backends() -> Vec<Arc<dyn Backend>> {
 impl Hub {
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Slot>>> {
         self.devices.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn timeline(&self) -> std::sync::MutexGuard<'_, timeline::Timeline> {
+        self.timeline.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn vms(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<vm::Vm>>> {
@@ -288,7 +307,17 @@ impl Hub {
             Ok(request) => {
                 let command = request.command();
                 let stop = matches!(request, Request::Stop);
-                (Envelope::from_result(command, self.handle(request).await), stop)
+                // Logged as it starts, so what the OS does in answer comes after it.
+                let logged = timeline::acts_on(&request).map(|device| self.timeline().agent(device, &request));
+                let plug = matches!(request, Request::Plug { .. }).then(|| request.clone());
+                let result = self.handle(request).await;
+                if let Some(seq) = logged {
+                    self.timeline().finished(seq, &result);
+                }
+                if let (Some(plug), Ok(described)) = (&plug, &result) {
+                    self.timeline().plugged(plug, described);
+                }
+                (Envelope::from_result(command, result), stop)
             }
             Err(e) => (Envelope::err("unknown", Error::invalid(format!("malformed request: {e}"))), false),
         };
@@ -305,6 +334,15 @@ impl Hub {
     async fn handle(self: &Arc<Self>, request: Request) -> Result<Value> {
         match request {
             Request::Status => Ok(self.status()),
+            Request::Timeline { device, since } => {
+                // A device unplugged since still has its history.
+                if let Some(id) = &device {
+                    if !self.timeline().knows(id) {
+                        self.slot(id)?;
+                    }
+                }
+                Ok(self.timeline().read(device.as_deref(), since.unwrap_or(0)))
+            }
             plug @ Request::Plug { .. } => self.plug(plug).await,
             Request::Feed { device, source, looped } => {
                 let slot = self.slot(&device)?;

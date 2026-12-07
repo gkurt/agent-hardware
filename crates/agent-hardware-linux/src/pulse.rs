@@ -93,6 +93,7 @@ impl Backend for PulseBackend {
             modules: Mutex::new(Vec::new()),
             children: Mutex::new(Vec::new()),
             shared: Arc::new(Shared::default()),
+            volume: Mutex::new(None),
         };
         let result = match spec.kind {
             DeviceKind::Microphone => device.start_microphone(&description),
@@ -183,7 +184,14 @@ struct PulseDevice {
     modules: Mutex<Vec<String>>,
     children: Mutex<Vec<Child>>,
     shared: Arc<Shared>,
+    /// The last volume and mute read, and when: `observed` is sampled 50 times a second for
+    /// the timeline, and each read is two `pactl` runs.
+    volume: Mutex<Option<(std::time::Instant, Volume)>>,
 }
+
+type Volume = (Option<f64>, Option<bool>);
+/// How long a volume read stands: a person turning a slider is not quicker.
+const VOLUME_FRESH: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl PulseDevice {
     fn load(&self, args: &[&str]) -> Result<()> {
@@ -345,7 +353,19 @@ impl PulseDevice {
     }
 
     /// The node's volume in dB and mute, as the server holds them.
-    fn volume(&self) -> (Option<f64>, Option<bool>) {
+    fn volume(&self) -> Volume {
+        let mut cached = self.volume.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, v)) = *cached {
+            if at.elapsed() < VOLUME_FRESH {
+                return v;
+            }
+        }
+        let v = self.read_volume();
+        *cached = Some((std::time::Instant::now(), v));
+        v
+    }
+
+    fn read_volume(&self) -> Volume {
         let what = if self.kind == DeviceKind::Speaker { "sink" } else { "source" };
         // `Volume: front-left: 65536 / 100% / 0.00 dB, ...`; `Mute: no`.
         let db = pactl(&[&format!("get-{what}-volume"), &self.name]).ok().and_then(|v| {

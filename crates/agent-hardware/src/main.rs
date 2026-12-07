@@ -22,6 +22,8 @@ mod paths;
 #[cfg(unix)]
 mod serial;
 #[cfg(unix)]
+mod timeline;
+#[cfg(unix)]
 mod vm;
 mod setup;
 mod mcp;

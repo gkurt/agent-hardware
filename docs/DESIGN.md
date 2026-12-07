@@ -365,7 +365,17 @@ vm stop <name>|--all | vm list | vm get <name> | vm wait <name> | vm exec <name>
 vm screenshot <name> --out <file.png> | plug <kind> --vm <name>
 stop | setup [--print] | skills get
 wait <ms> | wait <id> --until <path>[=|!=value] [--timeout-ms] | batch [<json>] [--bail] | mcp
+timeline [<id>] [--since <seq>]
 ```
+
+`timeline` is `get`'s `observed` over time. The daemon samples every device's `observed`
+every 20 ms and logs each leaf that changed, so it covers every device and backend with no
+code of their own, at the cost of missing a change shorter than a sample (hooking each
+host-side request would catch those, at a hook per device). Counters are left out by key, as
+progress rather than events. Agent commands are logged as they start, not as they end, so
+an LED the OS sets in answer to a press always comes after the press. A ring of 10,000
+entries keeps memory bounded however long the session runs. PulseAudio devices cache their
+volume for 250 ms, since each read is two `pactl` runs.
 
 Device ids are plain words (`kbd1`), not `@`-prefixed: they are long-lived and chosen by
 the daemon, and PowerShell treats a bare `@` as splatting.

@@ -23,7 +23,8 @@ them or stop the session.
    `battery`; for a smart card reader, `card`; for a display, `screenshot` and `record`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
-   app did with the input.
+   app did with the input. `timeline` shows the same over time: each change the OS made and
+   each command you gave, in order, with times.
 5. `agent-hardware unplug <id>` (or `stop`) when done.
 
 ## Commands
@@ -139,6 +140,8 @@ agent-hardware unplug --all
 
 agent-hardware wait 500                      # milliseconds
 agent-hardware wait kbd1 --until observed.leds.caps_lock=true   # until get shows it; also path alone, path!=value; --timeout-ms 10000
+agent-hardware timeline                      # what the OS and you did, in order: {seq, ms, device, by, ...}
+agent-hardware timeline kbd1 --since 42      # one device, only entries after seq 42 (an earlier reply's next)
 agent-hardware batch '[["press","kbd1","ctrl+l"],["type","kbd1","example.com"],["press","kbd1","enter"]]'   # in order, one call; --bail; or the JSON on stdin
 agent-hardware mcp                           # every command as an MCP tool over stdio (vm start is vm_start)
 ```
@@ -151,6 +154,17 @@ and a string compares as itself, anything else as JSON (`true`, `3`). It fails w
 `TIMEOUT`, `details.value` holding the last value seen. In `mcp`, a tool's arguments are
 the command's own, by name (`hold_ms`, not `--hold-ms`), and its result is the envelope,
 `isError` when not ok; `type` takes its text as `text` there.
+
+`timeline` is the session's history, kept from the daemon's start (the newest 10,000
+entries): `by: "os"` entries are a value of `observed` that changed (`path`, `from`, `to`:
+`leds.caps_lock` false to true, `rumble.left`, `open`, `line`, `mode`, `volume_db`,
+`waiting_for_touch`...), and `by: "agent"` entries are the commands that act on a device
+(`command`, `args`, and `error` if it failed), logged as they start so their effects come
+after them. `ms` counts from the daemon's start (`start_unix_ms`). It samples `observed`
+every 20 ms, so a change that comes and goes faster can be missed, and leaves out counters
+(bytes, frames, reports, the GPS fix); `get` has those. Pass the reply's `next` as `--since`
+to see only what came after; `dropped` says how many were lost to the limit. A device's
+history stays after it is unplugged.
 
 ## Backends
 

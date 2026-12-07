@@ -23,6 +23,7 @@ $ agent-hardware feed mic1 ./hello.wav     # and hear this through a microphone
 $ agent-hardware plug speaker
 $ agent-hardware record spk1               # ...an app plays a sound...
 $ agent-hardware record spk1 --stop --out ./played.wav
+$ agent-hardware timeline                  # what the OS did to each device, and when
 $ agent-hardware plug touchscreen
 $ agent-hardware pinch touch1 0.5,0.5 --from 0.1 --to 0.4   # two fingers, zooming in
 $ agent-hardware plug pen

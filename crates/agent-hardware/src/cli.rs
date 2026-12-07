@@ -270,6 +270,17 @@ pub enum Command {
         timeout_ms: u64,
     },
 
+    /// What happened, in order and timed: each change the OS made to a device (LEDs, rumble,
+    /// a port opened, a display's mode, a volume), sampled every 20 ms, and each command the
+    /// agent gave it. Counters such as bytes and frames are left out; `get` has them.
+    Timeline {
+        /// Only this device's entries.
+        device: Option<String>,
+        /// Only entries after this seq: the `next` of an earlier timeline.
+        #[arg(long)]
+        since: Option<u64>,
+    },
+
     /// Touch a security key (plugged with --presence manual) for the request waiting on it,
     /// waiting for one to come; --deny refuses it instead.
     Approve {
@@ -664,6 +675,7 @@ impl Command {
             },
             Command::Files { device, out } => Request::Files { device: device.clone(), out: out.as_deref().map(absolute) },
             Command::Signal { device, signals } => Request::Signal { device: device.clone(), signals: signals.clone() },
+            Command::Timeline { device, since } => Request::Timeline { device: device.clone(), since: *since },
             Command::Screenshot { device, out, settle_ms, timeout_ms } => Request::Screenshot {
                 device: device.clone(),
                 out: absolute(out),

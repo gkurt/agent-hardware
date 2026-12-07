@@ -625,6 +625,71 @@ fn usb_keyboard_leds_round_trip() {
 
 #[test]
 #[ignore = "needs `sudo agent-hardware setup`"]
+fn timeline_follows_the_os() {
+    let s = Session::new();
+    s.ok(&["plug", "keyboard", "--via", "usb"]);
+    let port = s.ok(&["plug", "serial", "--via", "pty"]);
+    let node = port["os"]["tty_nodes"][0].as_str().unwrap().to_string();
+    // Caps Lock is shared by every keyboard, so start from wherever the kernel says it is.
+    wait_observed(&s, "kbd1", "configured", |o| o["configured"] == true);
+    std::thread::sleep(Duration::from_millis(300));
+    let before = s.ok(&["get", "kbd1"])["observed"]["leds"]["caps_lock"].as_bool().unwrap();
+    let start = s.ok(&["timeline"])["next"].as_u64().unwrap();
+
+    s.ok(&["press", "kbd1", "capslock"]);
+    wait_observed(&s, "kbd1", "the LED toggled", |o| o["leds"]["caps_lock"] == !before);
+    s.ok(&["press", "kbd1", "capslock"]);
+    wait_observed(&s, "kbd1", "the LED back", |o| o["leds"]["caps_lock"] == before);
+    let tty = open_tty(&node, libc::B115200);
+    wait_observed(&s, "serial1", "the port open", |o| o["open"] == true);
+    std::thread::sleep(Duration::from_millis(100));
+    drop(tty);
+    wait_observed(&s, "serial1", "the port closed", |o| o["open"] == false);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(s.run(&["press", "kbd1", "nokey"])["error"]["code"], "INVALID_ARGS");
+
+    let t = s.ok(&["timeline", "--since", &start.to_string()]);
+    let entries = t["entries"].as_array().unwrap();
+    let line = |e: &Value| match e["by"].as_str() {
+        Some("agent") => format!("{} agent {}", e["device"].as_str().unwrap(), e["command"].as_str().unwrap()),
+        _ => format!("{} os {} {}->{}", e["device"].as_str().unwrap(), e["path"].as_str().unwrap(), e["from"], e["to"]),
+    };
+    let lines: Vec<String> = entries.iter().map(line).collect();
+    // Each press comes before the LED it caused; counters never show.
+    let caps: Vec<&String> = lines.iter().filter(|l| l.starts_with("kbd1")).collect();
+    let (a, b) = (!before, before);
+    assert_eq!(
+        caps,
+        [
+            "kbd1 agent press",
+            &format!("kbd1 os leds.caps_lock {b}->{a}"),
+            "kbd1 agent press",
+            &format!("kbd1 os leds.caps_lock {a}->{b}"),
+            "kbd1 agent press",
+        ],
+        "{t:#}"
+    );
+    assert_eq!(entries.last().unwrap()["error"], "INVALID_ARGS");
+    let port: Vec<&String> = lines.iter().filter(|l| l.starts_with("serial1 os open ")).collect();
+    assert_eq!(port, ["serial1 os open false->true", "serial1 os open true->false"], "{t:#}");
+    assert!(lines.iter().any(|l| l.starts_with("serial1 os line ") && l.ends_with("\"115200 8N1\"")), "{t:#}");
+    assert!(!lines.iter().any(|l| l.contains("reports_delivered") || l.contains("delivered")), "{t:#}");
+    let ms: Vec<u64> = entries.iter().map(|e| e["ms"].as_u64().unwrap()).collect();
+    assert!(ms.windows(2).all(|w| w[0] <= w[1]) && *ms.last().unwrap() <= t["now_ms"].as_u64().unwrap(), "{ms:?}");
+
+    // One device's entries; nothing new after `next`; history outlives the device.
+    let kbd = s.ok(&["timeline", "kbd1", "--since", &start.to_string()]);
+    assert!(kbd["entries"].as_array().unwrap().iter().all(|e| e["device"] == "kbd1"));
+    let next = t["next"].as_u64().unwrap().to_string();
+    assert!(s.ok(&["timeline", "--since", &next])["entries"].as_array().unwrap().is_empty());
+    s.ok(&["unplug", "kbd1"]);
+    let gone = s.ok(&["timeline", "kbd1", "--since", &next]);
+    assert_eq!(gone["entries"][0]["command"], "unplug", "{gone:#}");
+    assert_eq!(s.run(&["timeline", "nope1"])["error"]["code"], "UNKNOWN_DEVICE");
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
 fn batch_wait_and_mcp() {
     use std::io::{BufRead, BufReader, Write};
     use KeyCode as K;

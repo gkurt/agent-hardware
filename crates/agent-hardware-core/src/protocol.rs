@@ -324,6 +324,13 @@ pub enum Request {
     },
     /// Unplug everything and exit the daemon.
     Stop,
+    /// What the OS and the agent did, in order: entries after seq `since`, for one device or all.
+    Timeline {
+        #[serde(default)]
+        device: Option<String>,
+        #[serde(default)]
+        since: Option<u64>,
+    },
 }
 
 impl Request {
@@ -369,6 +376,7 @@ impl Request {
             Request::VmExec { .. } => "vm exec",
             Request::VmScreenshot { .. } => "vm screenshot",
             Request::Stop => "stop",
+            Request::Timeline { .. } => "timeline",
         }
     }
 }
