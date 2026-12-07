@@ -33,9 +33,11 @@ pub enum Command {
     Plug {
         /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard | display
         kind: String,
-        /// auto | usb | uinput | vm. `usb` is an emulated USB device the OS's own driver binds
-        /// to; `uinput` is a lighter, visibly virtual input device; `vm` (with --vm) is the usb
-        /// device in a guest. `auto` prefers usb, or vm with --vm.
+        /// auto | usb | uinput | pty | pulse | vm. `usb` is an emulated USB device the OS's own
+        /// driver binds to; `uinput` is a lighter, visibly virtual input device; `pty` is a serial
+        /// port as a pseudo-terminal; `pulse` is a microphone or speaker in the sound server
+        /// (PipeWire or PulseAudio); `vm` (with --vm) is the usb device in a guest. `auto`
+        /// prefers usb, or vm with --vm.
         #[arg(long, default_value = "auto")]
         via: String,
         /// Device id to use instead of a generated one (kbd1, mouse1, pad1, ...).

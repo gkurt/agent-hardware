@@ -132,6 +132,12 @@ pub enum Via {
     Usb,
     /// The same USB device, plugged into a QEMU guest's USB controller (usbredir).
     Vm,
+    /// A pseudo-terminal: a serial port with no USB device behind it, as socat makes.
+    Pty,
+    /// A virtual source or sink in the desktop's sound server (PipeWire's pulse server, or
+    /// PulseAudio), over the PulseAudio protocol both speak: a microphone or speaker with no
+    /// sound card behind it.
+    Pulse,
 }
 
 impl Via {
@@ -140,6 +146,8 @@ impl Via {
             Via::Uinput => "uinput",
             Via::Usb => "usb",
             Via::Vm => "vm",
+            Via::Pty => "pty",
+            Via::Pulse => "pulse",
         }
     }
 
@@ -150,7 +158,9 @@ impl Via {
             "uinput" => Ok(Some(Via::Uinput)),
             "usb" | "usbip" => Ok(Some(Via::Usb)),
             "vm" => Ok(Some(Via::Vm)),
-            other => Err(Error::invalid(format!("unknown backend '{other}' (expected auto, usb, uinput or vm)"))),
+            "pty" | "pts" => Ok(Some(Via::Pty)),
+            "pulse" | "pulseaudio" | "pipewire" => Ok(Some(Via::Pulse)),
+            other => Err(Error::invalid(format!("unknown backend '{other}' (expected auto, usb, uinput, pty, pulse or vm)"))),
         }
     }
 }
@@ -255,6 +265,10 @@ pub trait SerialPort: Send + Sync {
     fn inbox(&self) -> std::sync::MutexGuard<'_, Inbox>;
     /// Set the status lines, then report each event once, as the device's UART would.
     fn signal(&self, lines: ModemLines, events: &[LineEvent]);
+    /// Whether the port has status lines to set. A pseudo-terminal has none.
+    fn has_lines(&self) -> bool {
+        true
+    }
 }
 
 /// A plugged device, as a backend owns it. Methods are called with the daemon's per-device

@@ -892,6 +892,212 @@ fn usb_serial() {
     }
 }
 
+#[test]
+#[ignore = "needs a Linux host with devpts"]
+fn pty_serial() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "serial", "--via", "pty"]);
+    assert_eq!((data["via"].as_str(), data["observed"]["open"].as_bool()), (Some("pty"), Some(false)));
+    let node = data["os"]["tty_nodes"][0].as_str().unwrap_or_else(|| panic!("no tty node: {data:#}")).to_string();
+    assert!(node.starts_with("/dev/pts/"), "{node}");
+
+    // A program opens the port at 115200 with even parity. The pty keeps the rate and drops
+    // the parity: Linux's pty driver forces 8 data bits and no parity (drivers/tty/pty.c).
+    let mut tty = open_tty(&node, libc::B115200);
+    wait_observed(&s, "serial1", "the port open at 115200 8N1", |o| o["open"] == true && o["line"] == "115200 8N1");
+
+    // Raw both ways: no echo of what the agent sends, no \r turned into \n.
+    write_tty(&mut tty, b"boot\r\nAT+GMR\r\n");
+    let m = s.ok(&["expect", "serial1", r"AT\+(\w+)\r\n", "--regex", "--timeout-ms", "3000"]);
+    assert_eq!((m["groups"][0].as_str(), m["before"]["text"].as_str()), (Some("GMR"), Some("boot\r\n")));
+    s.ok(&["send", "serial1", r"v1.2.3\r\nOK\r\n"]);
+    assert_eq!(read_tty(&mut tty, 12), b"v1.2.3\r\nOK\r\n");
+    s.ok(&["send", "serial1", "00 ff 7f 80 0d", "--hex"]);
+    assert_eq!(read_tty(&mut tty, 5), [0x00, 0xff, 0x7f, 0x80, 0x0d]);
+    assert_eq!(s.ok(&["read", "serial1"])["bytes"], 0, "the port echoed the agent's bytes");
+
+    // Bulk both ways, byte for byte. The program writes from a thread: a pty buffers only a
+    // few KB, so its writes wait for the agent's reads.
+    let up: Vec<u8> = (0..200_000u32).map(|i| b'a' + (i * 7 % 26) as u8).collect();
+    let writer = {
+        let mut tty = tty.try_clone().unwrap();
+        let up = up.clone();
+        std::thread::spawn(move || write_tty(&mut tty, &up))
+    };
+    let mut got = Vec::new();
+    while got.len() < up.len() {
+        let r = s.ok(&["read", "serial1", "--wait-ms", "2000"]);
+        assert!(r["bytes"].as_u64().unwrap() > 0, "the program's data stopped at {} bytes", got.len());
+        got.extend_from_slice(r["text"].as_str().unwrap().as_bytes());
+    }
+    writer.join().unwrap();
+    assert!(got == up, "the program's 200 KB arrived changed");
+    let down: String = (0..65_536u32).map(|i| (b'A' + (i * 11 % 26) as u8) as char).collect();
+    s.ok(&["send", "serial1", &down]);
+    assert!(read_tty(&mut tty, down.len()) == down.as_bytes(), "the agent's 64 KB arrived changed");
+
+    // No modem lines on a pty: refused, not ignored.
+    let e = s.run(&["signal", "serial1", "dcd"]);
+    assert_eq!(e["error"]["code"], "UNSUPPORTED", "{e:#}");
+
+    // What the agent sends while no program has the port waits for the next one.
+    drop(tty);
+    let o = wait_observed(&s, "serial1", "the port closed", |o| o["open"] == false);
+    assert_eq!((o["received"].as_u64(), o["delivered"].as_u64()), (Some(14 + 200_000), Some(12 + 5 + 65_536)));
+    s.ok(&["send", "serial1", "later"]);
+    assert_eq!(s.ok(&["get", "serial1"])["observed"]["pending"], 5);
+    let mut tty = open_tty(&node, libc::B9600);
+    assert_eq!(read_tty(&mut tty, 5), b"later");
+
+    // Unplugged: the node goes, and the program holding it reads end of file.
+    s.ok(&["unplug", "serial1"]);
+    assert!(!std::path::Path::new(&node).exists(), "{node} outlived its port");
+    let mut buf = [0u8; 8];
+    let start = Instant::now();
+    loop {
+        match std::io::Read::read(&mut tty, &mut buf) {
+            Ok(0) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && start.elapsed() < Duration::from_secs(3) => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            // EIO: the other end hung up.
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => break,
+            other => panic!("the program still reads from an unplugged port: {other:?}"),
+        }
+    }
+}
+
+/// Record `samples` mono samples from sound-server source `source` with parec.
+fn pulse_record(source: &str, samples: usize) -> Vec<i16> {
+    use std::io::Read;
+    let mut child = Command::new("parec")
+        .args([&format!("--device={source}"), "--raw", "--format=s16le", "--rate=48000", "--channels=1", "--latency-msec=10"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run parec");
+    let mut bytes = vec![0u8; samples * 2];
+    let read = child.stdout.take().unwrap().read_exact(&mut bytes);
+    let _ = child.kill();
+    let _ = child.wait();
+    read.unwrap_or_else(|e| panic!("recording {source}: {e}"));
+    bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
+}
+
+/// The samples from the first sound on: the microphone stays silent until the server tells
+/// it someone records.
+fn from_first_sound(samples: &[i16]) -> &[i16] {
+    &samples[samples.iter().position(|&v| v != 0).unwrap_or_else(|| panic!("{} samples of silence", samples.len()))..]
+}
+
+#[test]
+#[ignore = "needs a sound server (PipeWire's pipewire-pulse or PulseAudio) and pulseaudio-utils"]
+fn pulse_microphone() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "microphone", "--via", "pulse"]);
+    let source = data["os"]["pulse_source"].as_str().unwrap_or_else(|| panic!("no source: {data:#}")).to_string();
+    let listed = Command::new("pactl").args(["list", "short", "sources"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&listed.stdout).contains(&source), "{source} is not among the server's sources");
+
+    // A tone, recorded from the source as an app would: right pitch and level.
+    s.ok(&["feed", "mic1", "tone:1000"]);
+    let samples = pulse_record(&source, 96_000);
+    let steady = &from_first_sound(&samples)[4800..];
+    let hz = rising_crossings(steady) as f64 / (steady.len() as f64 / 48_000.0);
+    assert!((995.0..=1005.0).contains(&hz), "expected 1 kHz, heard {hz:.1} Hz");
+    let peak = steady.iter().copied().max().unwrap();
+    assert!((8100..=8200).contains(&peak), "expected a -12 dBFS peak (8192), got {peak}");
+    let o = s.ok(&["get", "mic1"])["observed"].clone();
+    assert!(o["ms_sent"].as_u64().unwrap() >= 1000, "{o:#}");
+    assert_eq!((o["volume_db"].as_f64(), o["muted"].as_bool()), (Some(0.0), Some(false)), "{o:#}");
+
+    // A clip waits for a listener, plays once, then the microphone is silent.
+    let dir = std::env::temp_dir().join(format!("ah-e2e-pulse-mic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let clip = dir.join("half-second.wav");
+    let made = Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    wait_observed(&s, "mic1", "nobody recording", |o| o["streaming"] == false);
+    s.ok(&["feed", "mic1", clip.to_str().unwrap()]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(s.ok(&["get", "mic1"])["observed"]["clip"]["played_ms"], 0, "nothing was listening");
+    let samples = pulse_record(&source, 96_000);
+    let (sound, rest) = from_first_sound(&samples).split_at(24_000);
+    assert!(rising_crossings(sound) >= 215, "expected 0.5 s of 440 Hz first");
+    assert!(rest[2400..].iter().all(|&v| v == 0), "expected silence after the clip");
+    assert_eq!(s.ok(&["get", "mic1"])["observed"]["clip"]["done"], true);
+
+    assert_eq!(s.run(&["press", "mic1", "a"])["error"]["code"], "WRONG_KIND");
+    s.ok(&["unplug", "mic1"]);
+    let listed = Command::new("pactl").args(["list", "short", "modules"]).output().unwrap();
+    assert!(!String::from_utf8_lossy(&listed.stdout).contains(&source), "the microphone's modules outlived it");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+#[ignore = "needs a sound server (PipeWire's pipewire-pulse or PulseAudio) and pulseaudio-utils"]
+fn pulse_speaker() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "speaker", "--via", "pulse"]);
+    let sink = data["os"]["pulse_sink"].as_str().unwrap_or_else(|| panic!("no sink: {data:#}")).to_string();
+
+    // A second of 1 kHz, played to the sink by an app while recording: the same tone and
+    // level as through a USB speaker (stereo at -3 dB from a 1/8 full-scale mono sine).
+    let dir = std::env::temp_dir().join(format!("ah-e2e-pulse-spk-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tone = dir.join("tone.wav");
+    let made = Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=1000:duration=1"])
+        .args(["-ac", "2", "-ar", "48000", "-sample_fmt", "s16"])
+        .arg(&tone)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    assert_eq!(s.ok(&["record", "spk1"])["state"]["recording"], true);
+    let player = {
+        let (sink, tone) = (sink.clone(), tone.clone());
+        std::thread::spawn(move || Command::new("paplay").arg(format!("--device={sink}")).arg(&tone).status().unwrap())
+    };
+    let live = wait_observed(&s, "spk1", "the app playing", |o| o["streaming"] == true && o["level_dbfs"].is_number());
+    let level = live["level_dbfs"].as_f64().unwrap();
+    assert!((-22.0..=-20.0).contains(&level), "expected about -21 dBFS, got {level}");
+    assert!(player.join().unwrap().success(), "paplay failed");
+    wait_observed(&s, "spk1", "the app done", |o| o["streaming"] == false);
+
+    let wav = dir.join("played.wav");
+    let stopped = s.ok(&["record", "spk1", "--stop", "--out", wav.to_str().unwrap()]);
+    let r = &stopped["recording"];
+    let ms = r["duration_ms"].as_u64().unwrap();
+    // The recording follows the app's stream as the server reports it, a few milliseconds
+    // either side of its sound.
+    assert!((960..=1100).contains(&ms), "expected 1 s recorded, got {ms} ms: {r:#}");
+    let peak = r["peak_dbfs"].as_f64().unwrap();
+    assert!((-22.0..=-20.0).contains(&peak), "peak {peak}");
+    let bytes = std::fs::read(&wav).unwrap();
+    let samples: Vec<i16> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    assert!(samples.chunks(2).all(|f| f[0] == f[1]), "left and right differ");
+    let left: Vec<i16> = samples.iter().step_by(2).copied().collect();
+    let left = from_first_sound(&left);
+    let second = &left[..left.len().min(48_000)];
+    let hz = rising_crossings(second) as f64 / (second.len() as f64 / 48_000.0);
+    assert!((990.0..=1010.0).contains(&hz), "expected 1 kHz, recorded {hz:.1} Hz");
+
+    // Nothing plays: an empty recording.
+    s.ok(&["record", "spk1"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let quiet = s.ok(&["record", "spk1", "--stop"]);
+    assert_eq!((quiet["recording"]["duration_ms"].clone(), quiet["recording"]["silent"].clone()), (Value::from(0), Value::Bool(true)));
+
+    assert_eq!(s.run(&["feed", "spk1", "tone"])["error"]["code"], "WRONG_KIND");
+    s.ok(&["unplug", "spk1"]);
+    let listed = Command::new("pactl").args(["list", "short", "sinks"]).output().unwrap();
+    assert!(!String::from_utf8_lossy(&listed.stdout).contains(&sink), "{sink} outlived its speaker");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A point's axis value on the 0..32767 digitizer scale.
 fn c(v: f32) -> i32 {
     (v * 32767.0).round() as i32

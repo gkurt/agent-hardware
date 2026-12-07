@@ -54,7 +54,9 @@ kernel enumerates it on a virtual host controller and binds its own driver (`usb
 `hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc_acm`, `gud`;
 pcscd for the smart card reader), so nothing above
 the controller can tell it from hardware.
-`--via uinput` is the lighter Linux input device. With `--vm <name>` the same USB device goes
+`--via uinput` is the lighter Linux input device; `--via pty` makes a serial port a
+pseudo-terminal, and `--via pulse` a microphone or speaker a virtual device in PipeWire or
+PulseAudio, none of which needs setup. With `--vm <name>` the same USB device goes
 into a QEMU guest (`vm start`) through QEMU's USB redirection, and the guest's own drivers
 bind it. Verified with Linux guests; Windows guests should work the same way but are untested.
 

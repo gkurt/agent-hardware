@@ -505,6 +505,10 @@ impl Hub {
             Request::Signal { device, signals } => {
                 let slot = self.slot(&device)?;
                 let port = serial_port(&slot)?;
+                if !port.has_lines() {
+                    return Err(Error::new(ErrorCode::Unsupported, format!("{} is a pseudo-terminal, which has no modem lines or line events", slot.id))
+                        .with_fix("plug the port --via usb for dcd, dsr, ri and breaks"));
+                }
                 let _seq = slot.sequence.lock().await;
                 let events = {
                     let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());

@@ -68,12 +68,12 @@ agent-hardware feed cam1 color:#00ff80       # or a name: red, green, blue, whit
 agent-hardware feed cam1 ./face.jpg          # image, letterboxed to the camera size
 agent-hardware feed cam1 ./clip.mp4          # video, looped in real time (needs ffmpeg)
 
-agent-hardware plug microphone               # 48 kHz mono
+agent-hardware plug microphone               # 48 kHz mono; --via pulse: a source in PipeWire/PulseAudio, no USB
 agent-hardware feed mic1 ./hello.wav         # any audio file, played once, then silence
 agent-hardware feed mic1 ./noise.mp3 --loop  # played over and over
 agent-hardware feed mic1 tone:1000           # or tone (440 Hz), noise, silence (the default)
 
-agent-hardware plug speaker                  # 48 kHz stereo; apps can pick it as an output
+agent-hardware plug speaker                  # 48 kHz stereo; apps can pick it as an output (--via pulse too)
 agent-hardware record spk1                   # start recording what plays
 agent-hardware record spk1 --stop            # length, peak and RMS level, silent or not
 agent-hardware record spk1 --stop --out ./played.wav   # ...and keep it as a WAV
@@ -84,7 +84,7 @@ agent-hardware plug storage --image ./stick.img --read-only   # an existing disk
 agent-hardware files disk1                   # what is on the stick now
 agent-hardware files disk1 --out ./exported  # ...copied out
 
-agent-hardware plug serial                   # a USB serial port: /dev/ttyACM0, COM3, ...
+agent-hardware plug serial                   # a USB serial port: /dev/ttyACM0, COM3, ...; --via pty: /dev/pts/N
 agent-hardware expect serial1 "AT\r"         # wait for what the app writes (--timeout-ms, 10000)
 agent-hardware send serial1 "OK\r\n"         # answer; escapes \r \n \t \0 \e \\ \xHH
 agent-hardware expect serial1 'ver=(\d+)' --regex   # data.groups holds the captures
@@ -156,9 +156,22 @@ the command's own, by name (`hold_ms`, not `--hold-ms`), and its result is the e
   OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
 - `vm`: the same USB device, plugged into a QEMU guest's USB controller with `--vm <name>`.
   The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
+- `pty` (Linux): a serial port as a pseudo-terminal, `/dev/pts/N` in `os.tty_nodes`, as
+  socat makes. Needs no setup or kernel module, so it works in containers; but it has no
+  modem lines (`signal` fails with `UNSUPPORTED`), and the kernel forces 8 data bits and no
+  parity, so `observed.line` shows `8N1` whatever the app set. `open` and the baud rate are
+  reported as over USB.
+- `pulse` (Linux): a microphone or speaker in the desktop's sound server, PipeWire (with
+  pipewire-pulse) or PulseAudio, through `pactl`, `pacat` and `parec` (pulseaudio-utils). No
+  setup, no sound card: apps see "agent-hardware Microphone" among inputs (its null sink,
+  "... (feed)", also shows among outputs) or "agent-hardware Speaker" among outputs.
+  `os.pulse_source` / `os.pulse_sink` name it for `parec --device` or `paplay --device`.
+  `feed`, `record` and `observed` work as over USB. Works where `usb` can't (no vhci-hcd)
+  and under WSLg, whose sound server is PulseAudio.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
-  devices only: cameras, microphones, speakers, storage, serial ports, security keys, GPS
-  receivers, sensors, batteries, smart card readers and displays always come `--via usb`. A touchscreen comes `--via uinput` by default where the
+  devices only: cameras, storage, security keys, GPS receivers, sensors, batteries, smart
+  card readers and displays always come `--via usb` (microphones and speakers also `--via
+  pulse`, serial ports `--via pty`). A touchscreen comes `--via uinput` by default where the
   kernel has no `hid-multitouch` driver (WSL's kernel, for one): over USB it would be read as
   a single pointer, and `plug --via usb` says so in a `warning`. A kernel without
   `hid-sensor-hub` (WSL's) gives sensors only a raw HID node, and `plug sensors` warns the
@@ -166,7 +179,7 @@ the command's own, by name (`hold_ms`, not `--hold-ms`), and its result is the e
   the `gud` driver (Linux 5.13+, Ubuntu's `linux-modules-extra`); WSL's kernel has none, so
   there a display enumerates but nothing draws on it, and `plug` warns: plug it `--vm`.
 
-Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
+`usb` and `uinput` need a one-time `sudo agent-hardware setup`; `pty` and `pulse` need none. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
 
 ## Output and errors

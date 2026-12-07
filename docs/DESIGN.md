@@ -140,10 +140,10 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | — | **done (Linux)** |
 | pen | usb (HID digitizer), uinput | usb | — | **done (Linux)** |
 | camera | usb (UVC) | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | **done (Linux)** |
-| microphone | usb (UAC 1.0); later PipeWire virtual source | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
-| speaker | usb (UAC 1.0); later PipeWire virtual sink | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
+| microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
+| speaker | usb (UAC 1.0), pulse (a virtual sink) | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | — | **done (Linux)** |
-| serial | usb (CDC-ACM); later pty | usb, com0com | pty | **done (Linux)** |
+| serial | usb (CDC-ACM), pty | usb, com0com | pty | **done (Linux)** |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done (Linux)** |
 | GPS | usb (CDC-ACM, NMEA 0183) | usb (a COM port; the Windows location service wants a sensor driver) | usb | **done (Linux)** |
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver) | — | **done (Linux)** |
@@ -174,6 +174,18 @@ stream for is not in it. The UAC 1.0 speaker is 48 kHz stereo 16-bit at full spe
 consumes on its packet clock, so a player runs in real time. Its feature unit carries the
 OS's playback volume and mute, which it applies to the recording.
 
+`--via pulse` makes both in the desktop's sound server instead, with no sound card:
+PipeWire (through pipewire-pulse) or PulseAudio, over the PulseAudio protocol both speak,
+with `pactl`, `pacat` and `parec`. Audio crosses the server's socket, not a shared file,
+because the server may run elsewhere (WSLg's runs in its own distro). A microphone is a null
+sink the daemon plays into, whose monitor `module-remap-source` turns into a source apps
+record from; a speaker is a null sink whose monitor the daemon records. `pactl subscribe`
+tells when an app starts or stops recording from the microphone or playing to the speaker,
+so a clip still waits for a listener and a recording still holds only what apps played.
+Volume and mute are the server's, which it applies before the daemon hears the speaker and
+after it feeds the microphone. Modules are named after the daemon's pid, and a plug unloads
+any a dead daemon left. Verified on WSLg's PulseAudio and on PipeWire 1.0 with WirePlumber.
+
 Storage is a USB stick: mass storage class, Bulk-Only Transport carrying SCSI (SPC-2,
 SBC-2), which every OS's in-box driver takes. Its medium is an image file: a new sparse
 FAT image, blank or holding a copy of `--from <dir>`, deleted at unplug, or an `--image`
@@ -192,8 +204,15 @@ enforced. The other way, `signal` sets the modem status the device reports in SE
 notifications on its interrupt endpoint (PSTN 1.2 §6.5.4): carrier, DSR and ring as levels,
 and break, framing, parity and overrun errors as one-notification pulses, which the host's
 driver counts (Linux: TIOCGICOUNT; a break also reaches the reader as a 0 byte). Up to 64
-notifications wait for a host that is not polling. A pty backend would serve hosts
-without vhci, but a pty is visibly not a USB device, so it waits until it is needed.
+notifications wait for a host that is not polling.
+
+`--via pty` serves hosts without vhci-hcd (containers, kernels without USB/IP): the daemon
+holds a pseudo-terminal's master and programs open `/dev/pts/N`. It is set raw, as a serial
+port carries bytes, and opened and closed once at plug, so the master reports a hangup
+until a program opens it, which is how `open` is known. A pty has no modem lines or breaks,
+so `signal` on one is `UNSUPPORTED` rather than ignored, and Linux's pty driver forces 8
+data bits and no parity (`pty_set_termios`), which `line` reports as it is. What the agent
+sends while no program has the port open waits for the next one.
 
 Touchscreens and pens are HID digitizers (HID Usage Tables, Digitizers page 0x0D) in
 Microsoft's documented layouts, which Windows and Linux both read. The touchscreen reports
