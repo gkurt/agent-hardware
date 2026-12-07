@@ -157,6 +157,7 @@ mod tests {
         fn inbox(&self) -> MutexGuard<'_, Inbox> {
             self.inbox.lock().unwrap()
         }
+        fn signal(&self, _: agent_hardware_core::ModemLines, _: &[agent_hardware_core::LineEvent]) {}
     }
 
     #[tokio::test]

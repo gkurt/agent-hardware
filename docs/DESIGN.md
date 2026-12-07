@@ -108,11 +108,13 @@ stream.
 
 `vm exec` is the guest agent's `guest-exec`; `vm screenshot` is QMP `screendump` (PNG);
 `vm wait` polls `guest-sync-delimited` until the agent answers. Verified with an Ubuntu
-24.04 guest, all six devices at once: keyboard (key events in the guest's input layer), USB
+24.04 guest, all eight devices at once: keyboard (key events in the guest's input layer), USB
 stick (mounted and written by the guest), serial port (a conversation with a program in the
 guest), camera (`v4l2-ctl` captures 30 frames at 15 fps in the fed color), microphone
-(`arecord` hears the fed tone at its pitch and level, in real time) and speaker (`aplay`'s
-tone recorded sample-exact, the guest's mixer volume applied). One difference from the host:
+(`arecord` hears the fed tone at its pitch and level, in real time), touchscreen
+(hid-multitouch switches it to multi-touch and tracks each contact), pen (pressure and tool
+through hid-generic) and speaker (`aplay`'s tone recorded sample-exact, the guest's mixer
+volume applied). One difference from the host:
 a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-audio had
 queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
 emulated devices (`usb-ccid`, `u2f-emulated`, swtpm, multiple displays) as more `--vm`
@@ -125,6 +127,8 @@ kinds, and a Windows guest in CI.
 | keyboard | usb, uinput | usb (usbip-win2) | DriverKit (entitled) | **done (Linux)** |
 | mouse | usb, uinput | usb | DriverKit | **done (Linux)** |
 | gamepad | usb (HID), uinput | usb HID; XInput needs xusb-class emulation | DriverKit | **done (Linux)** |
+| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | — | **done (Linux)** |
+| pen | usb (HID digitizer), uinput | usb | — | **done (Linux)** |
 | camera | usb (UVC) | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | **done (Linux)** |
 | microphone | usb (UAC 1.0); later PipeWire virtual source | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
 | speaker | usb (UAC 1.0); later PipeWire virtual sink | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
@@ -172,9 +176,28 @@ queues bytes for the host, and what the host writes collects (up to 1 MiB) until
 or `expect <pattern> [--regex]` consumes it. A timed-out `expect` consumes nothing and
 fails with `TIMEOUT`, showing what did arrive. Bytes move at bus speed, as on any native
 USB serial device; the host's line settings, DTR/RTS and breaks are reported in `get`, not
-enforced. The device sends no modem-status notifications (carrier, DSR, ring); they are
-the obvious next step for testing apps that wait on them. A pty backend would serve hosts
+enforced. The other way, `signal` sets the modem status the device reports in SERIAL_STATE
+notifications on its interrupt endpoint (PSTN 1.2 §6.5.4): carrier, DSR and ring as levels,
+and break, framing, parity and overrun errors as one-notification pulses, which the host's
+driver counts (Linux: TIOCGICOUNT; a break also reaches the reader as a 0 byte). Up to 64
+notifications wait for a host that is not polling. A pty backend would serve hosts
 without vhci, but a pty is visibly not a USB device, so it waits until it is needed.
+
+Touchscreens and pens are HID digitizers (HID Usage Tables, Digitizers page 0x0D) in
+Microsoft's documented layouts, which Windows and Linux both read. The touchscreen reports
+ten contacts in parallel (tip, confidence, contact id, x, y each), a scan time and a contact
+count, and carries the Contact Count Maximum and Input Mode feature reports: Linux's
+hid-multitouch and Windows switch it into multi-touch mode, and `get` shows the mode they
+set. A lifted contact is reported once with its tip up, then dropped. The pen reports tip,
+barrel, invert, eraser and in range, x, y, pressure (0..4095) and tilt (±90°). Both have a
+physical size (a 15.6" 16:9 panel, 344 x 194 mm) so the OS treats them as direct (screen)
+devices, and coordinates 0..32767 the OS maps onto a display. uinput builds the same with
+multi-touch protocol B (one slot per finger, tracking ids) and `INPUT_PROP_DIRECT`. Without
+hid-multitouch (WSL's kernel) the USB touchscreen falls to hid-generic, which reads one
+pointer; a backend can name such a `caveat` for a kind, and `plug` without `--via` then
+prefers a backend that has none. Agents give points as fractions of the screen, never
+pixels, so the same command lands in the same place at any resolution. Gestures are paths
+the daemon plays at 125 Hz, a frame every 8 ms.
 
 ## Platform plan
 
@@ -229,7 +252,7 @@ Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `w
 
 ## Open questions
 
-- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0008. A
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x000A. A
   release needs product ids allocated by pid.codes.
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.

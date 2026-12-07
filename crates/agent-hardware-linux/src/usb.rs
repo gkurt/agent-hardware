@@ -65,6 +65,17 @@ impl Backend for UsbBackend {
         }
     }
 
+    fn caveat(&self, kind: DeviceKind) -> Option<String> {
+        // Without hid-multitouch, hid-generic binds a touchscreen and reads one finger's worth
+        // of its report: the device enumerates, but multi-touch is lost. Distribution kernels
+        // ship the driver; WSL's does not.
+        (kind == DeviceKind::Touchscreen && !sys::has_module("hid-multitouch")).then(|| {
+            "this kernel has no hid-multitouch driver, so a USB touchscreen would be read as a single \
+             pointer; --via uinput makes a full multi-touch device"
+                .to_string()
+        })
+    }
+
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let status = self.status();
         if !status.available {
@@ -174,7 +185,9 @@ impl UsbDevice {
                 DeviceKind::Microphone | DeviceKind::Speaker => !nodes.pcm.is_empty(),
                 DeviceKind::Storage => !nodes.block.is_empty(),
                 DeviceKind::Serial => !nodes.tty.is_empty(),
-                DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => !nodes.events.is_empty(),
+                DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
+                    !nodes.events.is_empty()
+                }
             };
             if !bound || !self.func.configured() {
                 return None;
@@ -229,7 +242,7 @@ impl Device for UsbDevice {
                 }
                 DeviceKind::Storage => d["block_nodes"] = json!(f.nodes.block),
                 DeviceKind::Serial => d["tty_nodes"] = json!(f.nodes.tty),
-                DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
+                DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                     d["event_nodes"] = json!(f.nodes.events);
                     d["hidraw_nodes"] = json!(f.nodes.hidraw);
                 }

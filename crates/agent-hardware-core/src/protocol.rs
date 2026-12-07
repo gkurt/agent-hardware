@@ -4,6 +4,7 @@
 //! Inputs whose meaning depends on the device kind (`press kbd1 ctrl+c` vs `press pad1 a`)
 //! travel as strings and are parsed by the daemon, which knows the kind.
 
+use crate::Point;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,6 +134,57 @@ pub enum Request {
         regex: bool,
         timeout_ms: u64,
     },
+    /// Raise or drop a serial port's status lines (`dcd`, `dsr=off`, ...) and report one-off
+    /// events (`break`, `framing`, `parity`, `overrun`).
+    Signal {
+        device: String,
+        signals: Vec<String>,
+    },
+    /// Touch a touchscreen (or a pen's tip) at a point, hold, lift; `count` times.
+    Tap {
+        device: String,
+        at: Point,
+        hold_ms: u64,
+        count: u32,
+    },
+    /// Drag along a path of points in `ms`: a touchscreen with `fingers` side by side,
+    /// `spacing` apart across the screen; a pen at `pressure`.
+    Swipe {
+        device: String,
+        points: Vec<Point>,
+        ms: u64,
+        fingers: u8,
+        spacing: f32,
+        pressure: f32,
+    },
+    /// Two fingers about `center`, `angle` degrees from horizontal, moving from `from` apart
+    /// to `to` apart (fractions of the screen's width) in `ms`: below 1 a pinch, above a spread.
+    Pinch {
+        device: String,
+        center: Point,
+        from: f32,
+        to: f32,
+        ms: u64,
+        angle: f32,
+    },
+    /// One finger of a touchscreen: `down` or `move` to a point, or `up`.
+    Touch {
+        device: String,
+        action: String,
+        at: Option<Point>,
+        finger: u8,
+    },
+    /// A pen: `hover` or `down` at a point, `move` it, lift it `up`, or take it `away`. Options
+    /// left out keep their current value.
+    Pen {
+        device: String,
+        action: String,
+        at: Option<Point>,
+        pressure: Option<f32>,
+        tilt: Option<[f32; 2]>,
+        barrel: Option<bool>,
+        eraser: Option<bool>,
+    },
     /// Boot a QEMU guest from a disk image (absolute path).
     VmStart {
         name: Option<String>,
@@ -210,6 +262,12 @@ impl Request {
             Request::Send { .. } => "send",
             Request::Read { .. } => "read",
             Request::Expect { .. } => "expect",
+            Request::Signal { .. } => "signal",
+            Request::Tap { .. } => "tap",
+            Request::Swipe { .. } => "swipe",
+            Request::Pinch { .. } => "pinch",
+            Request::Touch { .. } => "touch",
+            Request::Pen { .. } => "pen",
             Request::VmStart { .. } => "vm start",
             Request::VmStop { .. } => "vm stop",
             Request::VmList => "vm list",

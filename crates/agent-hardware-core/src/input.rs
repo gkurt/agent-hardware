@@ -196,8 +196,66 @@ named_enum!(Stick, "stick" { Left => "left" | "l", Right => "right" | "r" });
 
 named_enum!(Trigger, "trigger" { Left => "left" | "lt" | "l2", Right => "right" | "rt" | "r2" });
 
+/// The most fingers a touchscreen tracks at once, as on a common ten-point panel.
+pub const MAX_TOUCHES: usize = 10;
+
+/// A point on the screen: x to the right and y down, each 0..1 of the screen's width and
+/// height, so (0, 0) is the top-left corner whatever the resolution. A touchscreen or pen
+/// covers the whole screen, as the OS maps a built-in one.
+pub type Point = [f32; 2];
+
+/// Parse `x,y` (each 0..1) into a [`Point`].
+pub fn parse_point(input: &str) -> Result<Point> {
+    let bad = || Error::invalid(format!("'{input}' is not a point: x,y, each 0..1 of the screen (0,0 top left)"));
+    let (x, y) = input.split_once(',').ok_or_else(bad)?;
+    let p = [x.trim().parse::<f32>().map_err(|_| bad())?, y.trim().parse::<f32>().map_err(|_| bad())?];
+    if p.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
+        Ok(p)
+    } else {
+        Err(bad())
+    }
+}
+
+/// An `f32` as JSON shows it: to four places, so 0.3 reads 0.3 and not 0.30000001192092896.
+pub fn rounded(v: f32) -> f64 {
+    (v as f64 * 1e4).round() / 1e4
+}
+
+pub(crate) fn serialize_point<S: serde::Serializer>(p: &Point, s: S) -> std::result::Result<S::Ok, S::Error> {
+    [rounded(p[0]), rounded(p[1])].serialize(s)
+}
+
+fn serialize_at<S: serde::Serializer>(at: &Option<Point>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    at.map(|p| [rounded(p[0]), rounded(p[1])]).serialize(s)
+}
+
+pub(crate) fn serialize_f32<S: serde::Serializer>(v: &f32, s: S) -> std::result::Result<S::Ok, S::Error> {
+    rounded(*v).serialize(s)
+}
+
+/// Everything about a pen at one moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct PenState {
+    /// Where the pen is while the screen senses it (touching or hovering just above);
+    /// `None` when it is out of range.
+    #[serde(serialize_with = "serialize_at")]
+    pub at: Option<Point>,
+    pub touching: bool,
+    /// Tip pressure 0..1; 0 unless touching.
+    #[serde(serialize_with = "serialize_f32")]
+    pub pressure: f32,
+    /// Degrees from upright, -90..90: +x leans the pen's top right, +y toward the user.
+    #[serde(serialize_with = "serialize_point")]
+    pub tilt: [f32; 2],
+    /// The side (barrel) button.
+    pub barrel: bool,
+    /// The pen is turned to its eraser end.
+    pub eraser: bool,
+}
+
 /// One change to a device. Analog values are normalized: sticks -1..1 with +y = up,
-/// triggers 0..1. Mouse motion and wheel are relative and leave no state behind.
+/// triggers 0..1, screen points 0..1 with +y = down. Mouse motion and wheel are relative and
+/// leave no state behind; a touch or pen event is the device's whole new state.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InputEvent {
@@ -208,6 +266,10 @@ pub enum InputEvent {
     PadButton { button: GamepadButton, down: bool },
     Stick { stick: Stick, x: f32, y: f32 },
     Trigger { trigger: Trigger, value: f32 },
+    /// Where each finger is touching (`None`: lifted). Fingers that move together are one
+    /// event, so the OS sees them move in the same frame.
+    Touch { points: [Option<Point>; MAX_TOUCHES] },
+    Pen(PenState),
 }
 
 #[cfg(test)]

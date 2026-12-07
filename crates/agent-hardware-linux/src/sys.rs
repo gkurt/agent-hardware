@@ -19,6 +19,20 @@ pub fn platform() -> Value {
     json!({ "os": "linux", "kernel": release, "distro": distro, "wsl": wsl })
 }
 
+/// Whether the running kernel has a driver module, loaded, built in or loadable on demand.
+/// `name` as modprobe spells it (`hid-multitouch`).
+pub fn has_module(name: &str) -> bool {
+    if Path::new("/sys/module").join(name.replace('-', "_")).exists() {
+        return true;
+    }
+    let Ok(release) = std::fs::read_to_string("/proc/sys/kernel/osrelease") else { return false };
+    let dir = Path::new("/lib/modules").join(release.trim());
+    let file = format!("/{name}.ko");
+    ["modules.dep", "modules.builtin"].iter().any(|list| {
+        std::fs::read_to_string(dir.join(list)).is_ok_and(|s| s.lines().any(|l| l.split(':').next().is_some_and(|m| m.contains(&file))))
+    })
+}
+
 /// `access(2)` for writing, as the calling user.
 pub fn writable(path: &Path) -> bool {
     let Ok(c) = CString::new(path.as_os_str().as_encoded_bytes()) else { return false };

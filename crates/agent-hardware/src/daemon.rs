@@ -1,10 +1,12 @@
 //! The session daemon: owns the devices, applies every event to their state, and answers one
 //! [`Request`] per connection on a Unix socket only this user can open.
 
+use crate::gesture::{self, FRAME};
 use crate::{disk, feed, paths, serial, vm};
 use agent_hardware_core::{
-    parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, Pattern, Sound, VideoFormat, VideoSink,
-    parse_bytes, DiskSpec, PlugSpec, Request, Result, State, Stick, Trigger, Via, VERSION,
+    parse_bytes, parse_combo, parse_signals, point, Backend, Device, DeviceKind, DiskSpec, Envelope, Error, ErrorCode, GamepadButton, InputEvent,
+    Key, MouseButton, Pattern, PenState, PlugSpec, Point, Request, Result, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink,
+    MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -57,6 +59,8 @@ struct Slot {
     image: Option<disk::Image>,
     /// The VM the device is plugged into, if not the host.
     vm: Option<String>,
+    /// Why the device may not work as expected here (its backend's caveat).
+    warning: Option<String>,
 }
 
 impl feed::AsVideo for Slot {
@@ -496,6 +500,217 @@ impl Hub {
                 apply(&slot, InputEvent::Trigger { trigger, value })?;
                 Ok(describe(&slot))
             }
+            Request::Signal { device, signals } => {
+                let slot = self.slot(&device)?;
+                let port = serial_port(&slot)?;
+                let _seq = slot.sequence.lock().await;
+                let events = {
+                    let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let State::Serial(lines) = *state else { return Err(Error::internal("a serial port without serial state")) };
+                    let (lines, events) = parse_signals(lines, &signals)?;
+                    port.signal(lines, &events);
+                    *state = State::Serial(lines);
+                    events
+                };
+                Ok(json!({ "events": events, "device": describe(&slot) }))
+            }
+            Request::Tap { device, at, hold_ms, count } => {
+                let slot = self.slot(&device)?;
+                point(at)?;
+                if count == 0 || count > 1000 {
+                    return Err(Error::invalid("--count must be 1 to 1000"));
+                }
+                let hold = Duration::from_millis(hold_ms.min(60_000));
+                let _seq = slot.sequence.lock().await;
+                for i in 0..count {
+                    if i > 0 {
+                        tokio::time::sleep(hold).await;
+                    }
+                    match slot.kind {
+                        DeviceKind::Touchscreen => {
+                            let mut now = contacts(&slot)?;
+                            let finger = free_fingers(&now, 1)?[0];
+                            now[finger] = Some(at);
+                            apply(&slot, InputEvent::Touch { points: now })?;
+                            tokio::time::sleep(hold).await;
+                            let mut now = contacts(&slot)?;
+                            now[finger] = None;
+                            apply(&slot, InputEvent::Touch { points: now })?;
+                        }
+                        DeviceKind::Pen => {
+                            let pressure = match pen_state(&slot)?.pressure {
+                                p if p > 0.0 => p,
+                                _ => DEFAULT_PRESSURE,
+                            };
+                            pen_path(&slot, &[at], pressure, hold).await?;
+                        }
+                        _ => return Err(wrong_kind(&slot, "tap takes a touchscreen or a pen (click a mouse)")),
+                    }
+                }
+                Ok(describe(&slot))
+            }
+            Request::Swipe { device, points, ms, fingers, spacing, pressure } => {
+                let slot = self.slot(&device)?;
+                if points.len() < 2 {
+                    return Err(Error::invalid("a swipe needs at least two points: from and to"));
+                }
+                for p in &points {
+                    point(*p)?;
+                }
+                let path = gesture::along(&points, gesture::steps(ms));
+                match slot.kind {
+                    DeviceKind::Touchscreen => {
+                        let n = fingers as usize;
+                        if n == 0 || n > MAX_TOUCHES {
+                            return Err(Error::invalid(format!("--fingers must be 1 to {MAX_TOUCHES}")));
+                        }
+                        let frames = path.iter().map(|p| gesture::side_by_side(*p, n, spacing)).collect::<Result<Vec<_>>>()?;
+                        let _seq = slot.sequence.lock().await;
+                        let ids = free_fingers(&contacts(&slot)?, n)?;
+                        touch_path(&slot, &ids, &frames).await?;
+                    }
+                    DeviceKind::Pen => {
+                        if fingers != 1 {
+                            return Err(Error::invalid("--fingers is for touchscreens"));
+                        }
+                        if !(pressure > 0.0 && pressure <= 1.0) {
+                            return Err(Error::invalid("--pressure is above 0, up to 1"));
+                        }
+                        let _seq = slot.sequence.lock().await;
+                        pen_path(&slot, &path, pressure, Duration::ZERO).await?;
+                    }
+                    _ => return Err(wrong_kind(&slot, "swipe takes a touchscreen or a pen (move a mouse)")),
+                }
+                Ok(describe(&slot))
+            }
+            Request::Pinch { device, center, from, to, ms, angle } => {
+                let slot = self.slot(&device)?;
+                if slot.kind != DeviceKind::Touchscreen {
+                    return Err(wrong_kind(&slot, "pinch takes a touchscreen"));
+                }
+                point(center)?;
+                if ![from, to, angle].iter().all(|v| v.is_finite()) || from <= 0.0 || to <= 0.0 {
+                    return Err(Error::invalid("--from and --to are distances between the fingers, above 0"));
+                }
+                let steps = gesture::steps(ms);
+                let frames = (0..=steps)
+                    .map(|i| gesture::pair(center, from + (to - from) * i as f32 / steps as f32, angle).map(Vec::from))
+                    .collect::<Result<Vec<_>>>()?;
+                let _seq = slot.sequence.lock().await;
+                let ids = free_fingers(&contacts(&slot)?, 2)?;
+                touch_path(&slot, &ids, &frames).await?;
+                Ok(describe(&slot))
+            }
+            Request::Touch { device, action, at, finger } => {
+                let slot = self.slot(&device)?;
+                if slot.kind != DeviceKind::Touchscreen {
+                    return Err(wrong_kind(&slot, "touch takes a touchscreen (pen takes a pen)"));
+                }
+                let f = finger as usize;
+                if f >= MAX_TOUCHES {
+                    return Err(Error::invalid(format!("fingers are 0 to {}", MAX_TOUCHES - 1)));
+                }
+                let _seq = slot.sequence.lock().await;
+                let mut now = contacts(&slot)?;
+                let needs_point = || Error::invalid(format!("{action} needs a point: x,y"));
+                match action.as_str() {
+                    "down" => {
+                        let p = at.ok_or_else(needs_point)?;
+                        if now[f].is_some() {
+                            return Err(Error::invalid(format!("finger {f} is already down; move it, or put down another with --finger")));
+                        }
+                        now[f] = Some(p);
+                    }
+                    "move" => {
+                        let p = at.ok_or_else(needs_point)?;
+                        if now[f].is_none() {
+                            return Err(Error::invalid(format!("finger {f} is not down; put it down first")));
+                        }
+                        now[f] = Some(p);
+                    }
+                    "up" => {
+                        if at.is_some() {
+                            return Err(Error::invalid("up takes no point: a finger lifts where it is"));
+                        }
+                        if now[f].is_none() {
+                            return Err(Error::invalid(format!("finger {f} is not down")));
+                        }
+                        now[f] = None;
+                    }
+                    other => {
+                        return Err(Error::invalid(format!("unknown touch action '{other}'")).with_details(json!({ "valid": ["down", "move", "up"] })))
+                    }
+                }
+                apply(&slot, InputEvent::Touch { points: now })?;
+                Ok(describe(&slot))
+            }
+            Request::Pen { device, action, at, pressure, tilt, barrel, eraser } => {
+                let slot = self.slot(&device)?;
+                if slot.kind != DeviceKind::Pen {
+                    return Err(wrong_kind(&slot, "pen takes a pen (touch takes a touchscreen)"));
+                }
+                let _seq = slot.sequence.lock().await;
+                let now = pen_state(&slot)?;
+                let mut next = PenState {
+                    tilt: tilt.unwrap_or(now.tilt),
+                    barrel: barrel.unwrap_or(now.barrel),
+                    eraser: eraser.unwrap_or(now.eraser),
+                    ..now
+                };
+                let lifted = || Error::invalid("--pressure is for a pen on the screen: down or move it");
+                match action.as_str() {
+                    "hover" => {
+                        if pressure.is_some() {
+                            return Err(lifted());
+                        }
+                        next.at = Some(at.ok_or_else(|| Error::invalid("hover needs a point: x,y"))?);
+                        next.touching = false;
+                    }
+                    "down" => {
+                        next.at = Some(at.or(now.at).ok_or_else(|| Error::invalid("the pen is away; put it down at a point: x,y"))?);
+                        next.touching = true;
+                        next.pressure = pressure.unwrap_or(if now.touching { now.pressure } else { DEFAULT_PRESSURE });
+                    }
+                    "move" => {
+                        if now.at.is_none() {
+                            return Err(Error::invalid("the pen is away; hover or put it down first"));
+                        }
+                        next.at = Some(at.ok_or_else(|| Error::invalid("move needs a point: x,y"))?);
+                        if let Some(p) = pressure {
+                            if !now.touching {
+                                return Err(lifted());
+                            }
+                            next.pressure = p;
+                        }
+                    }
+                    "up" => {
+                        if !now.touching {
+                            return Err(Error::invalid("the pen is not touching the screen"));
+                        }
+                        if pressure.is_some() {
+                            return Err(lifted());
+                        }
+                        next.at = at.or(now.at);
+                        next.touching = false;
+                    }
+                    "away" => {
+                        if at.is_some() || pressure.is_some() {
+                            return Err(Error::invalid("away takes no point or pressure"));
+                        }
+                        next.at = None;
+                        next.touching = false;
+                    }
+                    other => {
+                        return Err(Error::invalid(format!("unknown pen action '{other}'"))
+                            .with_details(json!({ "valid": ["hover", "down", "move", "up", "away"] })))
+                    }
+                }
+                if !next.touching {
+                    next.pressure = 0.0;
+                }
+                apply(&slot, InputEvent::Pen(next))?;
+                Ok(describe(&slot))
+            }
             Request::Stop => Ok(json!({ "stopped": true, "unplugged": self.lock().keys().cloned().collect::<Vec<_>>() })),
         }
     }
@@ -543,9 +758,12 @@ impl Hub {
             (None, Some(Via::Vm)) => return Err(Error::invalid("name the guest: --vm <name> (see vm list)")),
             (None, _) => None,
         };
-        let backend = match target_vm {
-            Some(_) => None,
-            None => Some(self.choose_backend(kind, via)?),
+        let (backend, warning) = match target_vm {
+            Some(_) => (None, None),
+            None => {
+                let (b, caveat) = self.choose_backend(kind, via)?;
+                (Some(b), caveat)
+            }
         };
 
         let id = match id {
@@ -578,6 +796,8 @@ impl Hub {
             DeviceKind::Speaker => "agent-hardware Speaker",
             DeviceKind::Storage => "agent-hardware Storage",
             DeviceKind::Serial => "agent-hardware Serial",
+            DeviceKind::Touchscreen => "agent-hardware Touchscreen",
+            DeviceKind::Pen => "agent-hardware Pen",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
@@ -594,6 +814,8 @@ impl Hub {
                 DeviceKind::Speaker => 0x0006,
                 DeviceKind::Storage => 0x0007,
                 DeviceKind::Serial => 0x0008,
+                DeviceKind::Touchscreen => 0x0009,
+                DeviceKind::Pen => 0x000A,
             }),
             video,
             disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
@@ -626,6 +848,7 @@ impl Hub {
             feeding: Mutex::new(None),
             image: disk_image,
             vm,
+            warning,
         });
         let mut devices = self.lock();
         if devices.contains_key(&id) {
@@ -753,7 +976,9 @@ impl Hub {
         Ok(v)
     }
 
-    fn choose_backend(&self, kind: DeviceKind, via: Option<Via>) -> Result<Arc<dyn Backend>> {
+    /// The backend for `kind`: the one named, or the most faithful available one, passing over
+    /// one with a caveat when another can do it. Returns the caveat of the one chosen, if any.
+    fn choose_backend(&self, kind: DeviceKind, via: Option<Via>) -> Result<(Arc<dyn Backend>, Option<String>)> {
         let candidates: Vec<_> =
             self.backends.iter().filter(|b| b.kinds().contains(&kind) && via.is_none_or(|v| b.via() == v)).collect();
         if candidates.is_empty() {
@@ -762,8 +987,10 @@ impl Hub {
                 .with_details(json!({ "platform": platform() })));
         }
         let statuses: Vec<_> = candidates.iter().map(|b| b.status()).collect();
-        if let Some(i) = statuses.iter().position(|s| s.available) {
-            return Ok(Arc::clone(candidates[i]));
+        let caveats: Vec<_> = candidates.iter().map(|b| b.caveat(kind)).collect();
+        let usable = |i: &usize| statuses[*i].available;
+        if let Some(i) = (0..candidates.len()).filter(usable).find(|i| caveats[*i].is_none()).or_else(|| (0..candidates.len()).find(usable)) {
+            return Ok((Arc::clone(candidates[i]), caveats[i].clone()));
         }
         let fix = statuses.iter().find_map(|s| s.fix.clone());
         let reasons: Vec<_> = statuses.iter().filter_map(|s| s.reason.as_ref().map(|r| format!("{}: {r}", s.via.name()))).collect();
@@ -881,6 +1108,9 @@ fn describe(slot: &Slot) -> Value {
         "state": state,
         "os": slot.device.details(),
     });
+    if let Some(w) = &slot.warning {
+        v["warning"] = json!(w);
+    }
     let observed = slot.device.observed();
     if !observed.is_null() {
         v["observed"] = observed;
@@ -918,5 +1148,82 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Speaker => Err(Error::new(ErrorCode::WrongKind, "a speaker has nothing to press; use record")),
         DeviceKind::Storage => Err(Error::new(ErrorCode::WrongKind, "a storage device has nothing to press; use files")),
         DeviceKind::Serial => Err(Error::new(ErrorCode::WrongKind, "a serial port has nothing to press; use send, read or expect")),
+        DeviceKind::Touchscreen => Err(Error::new(ErrorCode::WrongKind, "a touchscreen has nothing to press; use tap, swipe, pinch or touch")),
+        DeviceKind::Pen => Err(Error::new(ErrorCode::WrongKind, "a pen has nothing to press; use tap, swipe or pen (--barrel for its button)")),
     }
+}
+
+/// Pressure for a pen that is put down without one: halfway, a natural writing pressure.
+const DEFAULT_PRESSURE: f32 = 0.5;
+
+fn wrong_kind(slot: &Slot, what: &str) -> Error {
+    Error::new(ErrorCode::WrongKind, format!("{} is a {}; {what}", slot.id, slot.kind.name()))
+}
+
+/// The fingers a touchscreen has down now.
+fn contacts(slot: &Slot) -> Result<[Option<Point>; MAX_TOUCHES]> {
+    match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+        State::Touchscreen { contacts } => Ok(*contacts),
+        _ => Err(wrong_kind(slot, "touch takes a touchscreen")),
+    }
+}
+
+fn pen_state(slot: &Slot) -> Result<PenState> {
+    match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+        State::Pen(pen) => Ok(*pen),
+        _ => Err(wrong_kind(slot, "pen takes a pen")),
+    }
+}
+
+/// `n` fingers not already down, lowest first: a gesture leaves held fingers where they are.
+fn free_fingers(now: &[Option<Point>; MAX_TOUCHES], n: usize) -> Result<Vec<usize>> {
+    let free: Vec<usize> = (0..MAX_TOUCHES).filter(|f| now[*f].is_none()).take(n).collect();
+    if free.len() < n {
+        return Err(Error::invalid(format!("{n} more fingers would make more than {MAX_TOUCHES} on the screen; lift some first")));
+    }
+    Ok(free)
+}
+
+/// Move `fingers` through `frames` (one position each per frame), one frame every FRAME, then
+/// lift them. The first frame puts them down.
+async fn touch_path(slot: &Slot, fingers: &[usize], frames: &[Vec<Point>]) -> Result<()> {
+    for (i, frame) in frames.iter().enumerate() {
+        if i > 0 {
+            tokio::time::sleep(FRAME).await;
+        }
+        let mut now = contacts(slot)?;
+        for (k, &f) in fingers.iter().enumerate() {
+            now[f] = Some(frame[k]);
+        }
+        apply(slot, InputEvent::Touch { points: now })?;
+    }
+    tokio::time::sleep(FRAME).await;
+    let mut now = contacts(slot)?;
+    for &f in fingers {
+        now[f] = None;
+    }
+    apply(slot, InputEvent::Touch { points: now })
+}
+
+/// Bring the pen over the first point, put it down at `pressure`, draw through the rest, lift,
+/// and take it away again if it was away before.
+async fn pen_path(slot: &Slot, path: &[Point], pressure: f32, hold: Duration) -> Result<()> {
+    let before = pen_state(slot)?;
+    let near = PenState { at: Some(path[0]), touching: false, pressure: 0.0, ..before };
+    apply(slot, InputEvent::Pen(near))?;
+    tokio::time::sleep(FRAME).await;
+    for (i, at) in path.iter().enumerate() {
+        if i > 0 {
+            tokio::time::sleep(FRAME).await;
+        }
+        apply(slot, InputEvent::Pen(PenState { at: Some(*at), touching: true, pressure, ..near }))?;
+    }
+    tokio::time::sleep(hold).await;
+    let last = PenState { at: path.last().copied(), touching: false, pressure: 0.0, ..near };
+    apply(slot, InputEvent::Pen(last))?;
+    if before.at.is_none() {
+        tokio::time::sleep(FRAME).await;
+        apply(slot, InputEvent::Pen(PenState { at: None, ..last }))?;
+    }
+    Ok(())
 }

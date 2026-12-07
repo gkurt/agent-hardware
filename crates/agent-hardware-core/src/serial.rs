@@ -13,6 +13,79 @@ pub const MAX_UNREAD: usize = 1 << 20;
 /// The most bytes one `send` takes.
 pub const MAX_SEND: usize = 1 << 20;
 
+/// The status lines a serial device drives toward the host (CDC PSTN 1.2 §6.5.4,
+/// SERIAL_STATE): what a program sees as carrier detect, data set ready and ring indicator
+/// (`TIOCM_CD`, `TIOCM_DSR`, `TIOCM_RI`; Windows' `MS_RLSD_ON`, `MS_DSR_ON`, `MS_RING_ON`).
+/// All low until the agent raises them, as on a device that never reports them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ModemLines {
+    pub dcd: bool,
+    pub dsr: bool,
+    pub ri: bool,
+}
+
+/// A condition a device reports once, about the data it received: a break, or a character
+/// with a framing or parity error, or data lost to an overrun.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineEvent {
+    Break,
+    Framing,
+    Parity,
+    Overrun,
+}
+
+impl LineEvent {
+    pub const ALL: &'static [LineEvent] = &[LineEvent::Break, LineEvent::Framing, LineEvent::Parity, LineEvent::Overrun];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            LineEvent::Break => "break",
+            LineEvent::Framing => "framing",
+            LineEvent::Parity => "parity",
+            LineEvent::Overrun => "overrun",
+        }
+    }
+}
+
+/// Parse `signal` arguments against the current lines: `dcd` or `dcd=on` raises a line,
+/// `dcd=off` drops it (also `1`/`0`, `true`/`false`, `high`/`low`); `break`, `framing`, `parity`
+/// and `overrun` are one-off events, reported in order after the lines change.
+pub fn parse_signals(mut lines: ModemLines, args: &[String]) -> Result<(ModemLines, Vec<LineEvent>)> {
+    let valid = || serde_json::json!({ "valid": ["dcd", "dsr", "ri", "break", "framing", "parity", "overrun"] });
+    if args.is_empty() {
+        return Err(Error::invalid("name a line (dcd, dsr, ri) or an event (break, framing, parity, overrun)").with_details(valid()));
+    }
+    let mut events = Vec::new();
+    for arg in args {
+        let (name, value) = match arg.split_once('=') {
+            Some((n, v)) => (n.trim().to_ascii_lowercase(), Some(v.trim().to_ascii_lowercase())),
+            None => (arg.trim().to_ascii_lowercase(), None),
+        };
+        let line = match name.as_str() {
+            "dcd" | "cd" | "carrier" | "rlsd" => Some(&mut lines.dcd),
+            "dsr" => Some(&mut lines.dsr),
+            "ri" | "ring" => Some(&mut lines.ri),
+            _ => None,
+        };
+        if let Some(line) = line {
+            *line = match value.as_deref() {
+                None | Some("on" | "1" | "true" | "high") => true,
+                Some("off" | "0" | "false" | "low") => false,
+                Some(other) => return Err(Error::invalid(format!("'{other}' is not on or off, in '{arg}'"))),
+            };
+            continue;
+        }
+        let event = LineEvent::ALL.iter().copied().find(|e| e.name() == name);
+        match (event, value) {
+            (Some(e), None) => events.push(e),
+            (Some(e), Some(_)) => return Err(Error::invalid(format!("{} is an event and takes no value", e.name()))),
+            (None, _) => return Err(Error::invalid(format!("unknown line or event '{name}'")).with_details(valid())),
+        }
+    }
+    Ok((lines, events))
+}
+
 /// What the host wrote that the agent has not read yet.
 #[derive(Debug, Default)]
 pub struct Inbox {
@@ -145,6 +218,20 @@ pub fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signals() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (lines, events) = parse_signals(ModemLines::default(), &args(&["dcd", "DSR=on", "break", "parity"])).unwrap();
+        assert_eq!(lines, ModemLines { dcd: true, dsr: true, ri: false });
+        assert_eq!(events, vec![LineEvent::Break, LineEvent::Parity]);
+        let (lines, events) = parse_signals(lines, &args(&["dcd=off", "ring=1"])).unwrap();
+        assert_eq!((lines, events.len()), (ModemLines { dcd: false, dsr: true, ri: true }, 0));
+        assert!(parse_signals(lines, &args(&["cts"])).is_err());
+        assert!(parse_signals(lines, &args(&["dcd=maybe"])).is_err());
+        assert!(parse_signals(lines, &args(&["break=on"])).is_err());
+        assert!(parse_signals(lines, &[]).is_err());
+    }
 
     #[test]
     fn escapes() {

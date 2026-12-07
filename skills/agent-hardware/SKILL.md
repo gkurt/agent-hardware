@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, webcams, microphones, speakers, USB sticks and serial ports into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, or talks to a device over a serial port; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, USB sticks and serial ports into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, takes touch or stylus input, or talks to a device over a serial port; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -13,10 +13,11 @@ them or stop the session.
 
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
 2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`,
-   `mic1`, `spk1`, `disk1`, `serial1`).
+   `mic1`, `spk1`, `disk1`, `serial1`, `touch1`, `pen1`).
 3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
    for a camera or microphone, `feed`; for a speaker, `record`; for storage, `files`;
-   for a serial port, `send`, `read` and `expect`.
+   for a touchscreen, `tap`, `swipe`, `pinch` and `touch`; for a pen, `pen`, `tap` and
+   `swipe`; for a serial port, `send`, `read`, `expect` and `signal`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -41,6 +42,20 @@ agent-hardware press pad1 a                  # a b x y lb rb back start guide ls
 agent-hardware stick pad1 left 0 1           # -1..1, +y up; stays until moved
 agent-hardware trigger pad1 rt 0.5           # 0..1
 agent-hardware release pad1                  # all buttons up, sticks centered
+
+agent-hardware plug touchscreen              # ten fingers; points are x,y in 0..1, 0,0 top left
+agent-hardware tap touch1 0.5,0.5            # --count 2 for a double tap, --hold-ms 800 for a long press
+agent-hardware swipe touch1 0.5,0.8 0.5,0.2  # through any number of points; --ms 300, --fingers 2
+agent-hardware pinch touch1 0.5,0.5 --from 0.1 --to 0.4   # finger spread, as a fraction of the screen: zoom in
+agent-hardware touch touch1 down 0.2,0.3     # move, up: one finger at a time (--finger 0..9) stays down
+agent-hardware release touch1                # every finger up
+
+agent-hardware plug pen                      # a stylus on the screen, with pressure and tilt
+agent-hardware pen pen1 hover 0.3,0.3        # in range, not touching
+agent-hardware pen pen1 down --pressure 0.8 --tilt -10,20   # at the hover point (or give one)
+agent-hardware pen pen1 move 0.6,0.4         # draws while down; also up, away
+agent-hardware pen pen1 hover 0.5,0.5 --eraser true          # the other end; --barrel true holds the side button
+agent-hardware swipe pen1 0.1,0.1 0.9,0.9 --pressure 0.4     # a whole stroke; tap works too
 
 agent-hardware plug camera                   # --size 1280x720 --fps 30 (default 640x480 at 30)
 agent-hardware feed cam1 bars                # moving color bars (the default)
@@ -70,6 +85,7 @@ agent-hardware send serial1 "OK\r\n"         # answer; escapes \r \n \t \0 \e \\
 agent-hardware expect serial1 'ver=(\d+)' --regex   # data.groups holds the captures
 agent-hardware send serial1 "02 10 ff" --hex # binary
 agent-hardware read serial1 --wait-ms 1000   # everything the app wrote since the last read
+agent-hardware signal serial1 dcd dsr=on ri=off   # modem status lines the app sees; also break, framing, parity, overrun
 
 agent-hardware vm start ./ubuntu.img         # boot a guest; --memory 4G --cpus 4 --persist --cdrom x.iso
 agent-hardware vm wait vm1                   # until its guest agent answers (first boot: minutes)
@@ -92,7 +108,9 @@ agent-hardware unplug --all
   The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
   devices only: cameras, microphones, speakers, storage and serial
-  ports always come `--via usb`.
+  ports always come `--via usb`. A touchscreen comes `--via uinput` by default where the
+  kernel has no `hid-multitouch` driver (WSL's kernel, for one): over USB it would be read as
+  a single pointer, and `plug --via usb` says so in a `warning`.
 
 Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
@@ -166,5 +184,21 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   linux-modules-extra-$(uname -r)'`, or use the standard image. A speaker in a VM records
   about 120 ms of silence after each sound ends (the guest's queued audio), so allow for it
   in `duration_ms`. VMs and their devices go when the session stops.
-- Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
-  like a real one.
+- A serial port's `signal` sets the modem status lines the device reports, as a modem
+  would: `dcd` (carrier), `dsr`, `ri` (ring), each `=on`/`off` (bare means on); lines not
+  named keep their level, and `state` shows them. `break`, `framing`, `parity` and `overrun`
+  report one line event each (the app's driver counts them; a break also reads as a 0 byte).
+  The app sees them only while it has the port open. Dropping `dcd` hangs up an app that
+  did not set CLOCAL, as a lost carrier does.
+- Touchscreens and pens are absolute: a point is `x,y` in 0..1 across the whole screen
+  (0,0 top left, 1,1 bottom right), so it lands at the same place whatever the resolution.
+  An OS maps them onto its main display; with several displays, which one is the OS's
+  choice. `state.contacts` shows the fingers down; `state` of a pen shows `at`, `touching`,
+  `pressure`, `tilt`. Gestures send a frame every 8 ms, end with their fingers up, and use
+  fingers not already down, so a finger held with `touch` stays put (a two-finger gesture
+  around a held finger, for one). Pressure is 0..1 (default 0.5) and only while touching;
+  tilt is degrees, -90..90, +x right and +y toward the user. Options left out of `pen`
+  keep their value. `get touch1` shows `observed.input_mode`: `multi-touch` once the OS's
+  driver has switched the screen into it.
+- The mouse moves relatively, like a real one; for "touch at x, y" use a touchscreen or a
+  pen, or agent-desktop to click a UI element.

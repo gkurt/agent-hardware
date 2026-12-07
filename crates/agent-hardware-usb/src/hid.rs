@@ -5,8 +5,97 @@
 //! *Gamepad* collection, which Linux's hid-input turns into `BTN_SOUTH`..., `ABS_X/Y/RX/RY`,
 //! `ABS_Z/RZ` triggers and an `ABS_HAT0` d-pad — the same layout `xpad` gives an Xbox pad.
 
+//!
+//! The touchscreen and pen are digitizers (HID Usage Tables 1.5 §16), laid out as Microsoft's
+//! touchscreen and pen requirements ask, which is also what Linux's hid-multitouch and
+//! hid-input expect: a *Touch Screen* collection of ten *Finger* contacts with a contact count
+//! and a Contact Count Maximum feature, and a *Pen* collection whose *Stylus* has tip, barrel,
+//! invert, eraser and in-range switches, pressure and tilt. Both cover the screen at 0..32767
+//! on each axis, with the physical size of a 15.6" 16:9 panel.
+
 use crate::descriptors::HidInterface;
-use agent_hardware_core::{DeviceKind, GamepadButton, Key, MouseButton, State};
+use agent_hardware_core::{DeviceKind, GamepadButton, Key, MouseButton, PenState, Point, State, MAX_TOUCHES};
+use std::sync::LazyLock;
+
+/// Logical maximum of a touch or pen coordinate: the screen's far edge.
+pub const COORD_MAX: f32 = 32767.0;
+/// Physical size of the touch surface, in 0.1 mm: 344 x 194 mm.
+const WIDTH: u16 = 3440;
+const HEIGHT: u16 = 1940;
+/// Tip pressure's logical maximum: 12 bits, as most pens report.
+pub const PRESSURE_MAX: f32 = 4095.0;
+
+pub const TOUCH_REPORT_ID: u8 = 1;
+pub const CONTACT_MAX_REPORT_ID: u8 = 2;
+pub const INPUT_MODE_REPORT_ID: u8 = 3;
+/// Report ID, ten six-byte contacts, scan time, contact count: one full-speed packet.
+pub const TOUCH_REPORT_LEN: usize = 1 + MAX_TOUCHES * 6 + 2 + 1;
+pub const PEN_REPORT_LEN: usize = 9;
+
+/// X and Y on the Generic Desktop page with the surface's physical size, inside Push/Pop so
+/// the unit and page do not leak into the items after them.
+fn xy(out: &mut Vec<u8>) {
+    let [w0, w1] = WIDTH.to_le_bytes();
+    let [h0, h1] = HEIGHT.to_le_bytes();
+    out.extend_from_slice(&[
+        0xA4, // Push
+        0x05, 0x01, 0x15, 0x00, 0x26, 0xFF, 0x7F, // Generic Desktop, logical 0..32767
+        0x55, 0x0E, 0x65, 0x11, // unit exponent -2, centimeters (SI linear length)
+        0x35, 0x00, 0x46, w0, w1, 0x75, 0x10, 0x95, 0x01, 0x09, 0x30, 0x81, 0x02, // X
+        0x46, h0, h1, 0x09, 0x31, 0x81, 0x02, // Y
+        0xB4, // Pop
+    ]);
+}
+
+/// Ten-finger touchscreen: report 1 carries every contact at once ("parallel mode").
+pub static TOUCHSCREEN_REPORT_DESCRIPTOR: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut d = vec![0x05, 0x0D, 0x09, 0x04, 0xA1, 0x01, 0x85, TOUCH_REPORT_ID]; // Digitizer, Touch Screen, Application
+    for _ in 0..MAX_TOUCHES {
+        d.extend_from_slice(&[
+            0x09, 0x22, 0xA1, 0x02, // Finger, Logical
+            0x09, 0x42, 0x09, 0x47, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81, 0x02, // Tip Switch, Confidence
+            0x95, 0x06, 0x81, 0x03, // padding
+            0x09, 0x51, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, // Contact Identifier
+        ]);
+        xy(&mut d);
+        d.push(0xC0);
+    }
+    d.extend_from_slice(&[
+        0xA4, 0x55, 0x0C, 0x66, 0x01, 0x10, // Push; unit exponent -4, seconds: 100 µs ticks
+        0x15, 0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00, 0x35, 0x00, 0x47, 0xFF, 0xFF, 0x00, 0x00,
+        0x75, 0x10, 0x95, 0x01, 0x09, 0x56, 0x81, 0x02, 0xB4, // Scan Time; Pop
+        0x09, 0x54, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, // Contact Count
+        0x85, CONTACT_MAX_REPORT_ID, 0x09, 0x55, 0x25, MAX_TOUCHES as u8, 0xB1, 0x02, // Contact Count Maximum
+        0xC0,
+        // Device Configuration: the Input Mode the host sets (Windows and hid-multitouch set 2,
+        // multi-input) and the Device Index.
+        0x05, 0x0D, 0x09, 0x0E, 0xA1, 0x01, 0x85, INPUT_MODE_REPORT_ID, 0x09, 0x23, 0xA1, 0x02,
+        0x09, 0x52, 0x09, 0x53, 0x15, 0x00, 0x25, 0x0A, 0x75, 0x08, 0x95, 0x02, 0xB1, 0x02,
+        0xC0, 0xC0,
+    ]);
+    d
+});
+
+/// A screen pen: tip, barrel, invert, eraser and in-range switches, X, Y, 12-bit pressure, and
+/// tilt in degrees. The *Pen* application (not *Digitizer*) makes it a direct input device,
+/// drawn where it touches, as hid-input marks it (`INPUT_PROP_DIRECT`).
+pub static PEN_REPORT_DESCRIPTOR: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut d = vec![
+        0x05, 0x0D, 0x09, 0x02, 0xA1, 0x01, // Digitizer, Pen, Application
+        0x09, 0x20, 0xA1, 0x00, // Stylus, Physical
+        0x09, 0x42, 0x09, 0x44, 0x09, 0x3C, 0x09, 0x45, 0x09, 0x32, // Tip, Barrel, Invert, Eraser, In Range
+        0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x05, 0x81, 0x02,
+        0x95, 0x03, 0x81, 0x03, // padding
+    ];
+    xy(&mut d);
+    d.extend_from_slice(&[
+        0x09, 0x30, 0x15, 0x00, 0x26, 0xFF, 0x0F, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02, // Tip Pressure 0..4095
+        0xA4, 0x15, 0xA6, 0x25, 0x5A, 0x35, 0xA6, 0x45, 0x5A, 0x65, 0x14, // Push; -90..90, degrees
+        0x75, 0x08, 0x95, 0x02, 0x09, 0x3D, 0x09, 0x3E, 0x81, 0x02, 0xB4, // X Tilt, Y Tilt; Pop
+        0xC0, 0xC0,
+    ]);
+    d
+});
 
 /// Boot keyboard (HID 1.11 appendix B.1): modifiers, reserved, six keys; five LED outputs.
 pub const KEYBOARD_REPORT_DESCRIPTOR: &[u8] = &[
@@ -54,8 +143,72 @@ pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
         DeviceKind::Keyboard => Some(KEYBOARD_REPORT_DESCRIPTOR),
         DeviceKind::Mouse => Some(MOUSE_REPORT_DESCRIPTOR),
         DeviceKind::Gamepad => Some(GAMEPAD_REPORT_DESCRIPTOR),
+        DeviceKind::Touchscreen => Some(&TOUCHSCREEN_REPORT_DESCRIPTOR),
+        DeviceKind::Pen => Some(&PEN_REPORT_DESCRIPTOR),
         DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial => None,
     }
+}
+
+/// A feature report the host reads (GET_REPORT), by report ID: the touchscreen's contact
+/// count maximum and its input mode. `None` for any other.
+pub fn feature_report(kind: DeviceKind, id: u8, input_mode: Option<u8>) -> Option<Vec<u8>> {
+    match (kind, id) {
+        (DeviceKind::Touchscreen, CONTACT_MAX_REPORT_ID) => Some(vec![CONTACT_MAX_REPORT_ID, MAX_TOUCHES as u8]),
+        (DeviceKind::Touchscreen, INPUT_MODE_REPORT_ID) => Some(vec![INPUT_MODE_REPORT_ID, input_mode.unwrap_or(0), 0]),
+        _ => None,
+    }
+}
+
+fn coord(v: f32) -> [u8; 2] {
+    ((v.clamp(0.0, 1.0) * COORD_MAX).round() as u16).to_le_bytes()
+}
+
+/// A touch report: every finger down now, and once more with its tip switch off, each finger
+/// that just lifted (at its last position), as a contact's end is reported. `scan_time` is the
+/// device's clock, in 100 µs ticks.
+pub fn touch_report(before: &[Option<Point>; MAX_TOUCHES], now: &[Option<Point>; MAX_TOUCHES], scan_time: u16) -> Vec<u8> {
+    let mut r = vec![0u8; TOUCH_REPORT_LEN];
+    r[0] = TOUCH_REPORT_ID;
+    let mut count = 0;
+    for finger in 0..MAX_TOUCHES {
+        let (tip, at) = match (now[finger], before[finger]) {
+            (Some(at), _) => (1, at),
+            (None, Some(at)) => (0, at),
+            (None, None) => continue,
+        };
+        let c = 1 + count * 6;
+        r[c] = tip | 0b10; // tip switch, confidence: a deliberate touch, not a palm
+        r[c + 1] = finger as u8;
+        r[c + 2..c + 4].copy_from_slice(&coord(at[0]));
+        r[c + 4..c + 6].copy_from_slice(&coord(at[1]));
+        count += 1;
+    }
+    r[TOUCH_REPORT_LEN - 3..TOUCH_REPORT_LEN - 1].copy_from_slice(&scan_time.to_le_bytes());
+    r[TOUCH_REPORT_LEN - 1] = count as u8;
+    r
+}
+
+/// A pen report. With the eraser end, Invert says it is near and Eraser that it touches, in
+/// place of the tip switch (Microsoft's pen requirements).
+pub fn pen_report(pen: &PenState) -> Vec<u8> {
+    let near = pen.at.is_some();
+    let mut bits = 0u8;
+    if near {
+        if pen.eraser {
+            bits |= 0b0100 | (pen.touching as u8) << 3; // invert, eraser
+        } else {
+            bits |= pen.touching as u8; // tip
+        }
+        bits |= (pen.barrel as u8) << 1 | 1 << 4; // barrel, in range
+    }
+    let at = pen.at.unwrap_or([0.0, 0.0]);
+    let mut r = vec![bits];
+    r.extend_from_slice(&coord(at[0]));
+    r.extend_from_slice(&coord(at[1]));
+    r.extend_from_slice(&((pen.pressure.clamp(0.0, 1.0) * PRESSURE_MAX).round() as u16).to_le_bytes());
+    r.push(pen.tilt[0].round() as i8 as u8);
+    r.push(pen.tilt[1].round() as i8 as u8);
+    r
 }
 
 pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
@@ -63,6 +216,10 @@ pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
         DeviceKind::Keyboard => (1, 1, 8, 1), // boot interface, keyboard
         DeviceKind::Mouse => (0, 0, 8, 1),    // report protocol only: the boot mouse format is 8-bit
         DeviceKind::Gamepad => (0, 0, 16, 4),
+        // A 64-byte touch report every 4 ms, a 9-byte pen report every 4 ms: 250 Hz, a
+        // little above a typical panel's scan rate.
+        DeviceKind::Touchscreen => (0, 0, TOUCH_REPORT_LEN as u16, 4),
+        DeviceKind::Pen => (0, 0, 16, 4),
         DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial => return None,
     };
     Some(HidInterface {
@@ -138,7 +295,9 @@ pub fn report(state: &State) -> Vec<u8> {
             }
             r
         }
-        State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial => Vec::new(),
+        State::Touchscreen { contacts } => touch_report(&[None; MAX_TOUCHES], contacts, 0),
+        State::Pen(pen) => pen_report(pen),
+        State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial(_) => Vec::new(),
     }
 }
 
@@ -253,22 +412,87 @@ mod tests {
         assert!(steps(0, 127).is_empty());
     }
 
-    #[test]
-    fn descriptor_lengths() {
-        assert_eq!(KEYBOARD_REPORT_DESCRIPTOR.len(), 63);
-        // Every descriptor closes as many collections as it opens.
-        for d in [KEYBOARD_REPORT_DESCRIPTOR, MOUSE_REPORT_DESCRIPTOR, GAMEPAD_REPORT_DESCRIPTOR] {
-            let mut depth = 0i32;
-            let mut i = 0;
-            while i < d.len() {
-                let prefix = d[i];
-                let size = match prefix & 0b11 { 3 => 4, n => n as usize };
-                if prefix & 0xFC == 0xA0 { depth += 1; }
-                if prefix == 0xC0 { depth -= 1; }
-                i += 1 + size;
+    /// Bits each report ID's input or feature items add up to, walking the descriptor as a
+    /// host's parser does (HID 1.11 §6.2.2): Report Size, Report Count and Report ID are global
+    /// and saved by Push, restored by Pop.
+    fn report_bits(d: &[u8]) -> std::collections::BTreeMap<(u8, u8), u32> {
+        let (mut size, mut count, mut id) = (0u32, 0u32, 0u8);
+        let mut stack = Vec::new();
+        let mut bits = std::collections::BTreeMap::new();
+        let (mut depth, mut i) = (0i32, 0);
+        while i < d.len() {
+            let prefix = d[i];
+            let len = match prefix & 0b11 { 3 => 4, n => n as usize };
+            let value = d[i + 1..i + 1 + len].iter().rev().fold(0u32, |v, b| v << 8 | *b as u32);
+            match prefix & 0xFC {
+                0x74 => size = value,
+                0x94 => count = value,
+                0x84 => id = value as u8,
+                0xA4 => stack.push((size, count, id)),
+                0xB4 => (size, count, id) = stack.pop().expect("Pop without Push"),
+                0x80 | 0xB0 => *bits.entry((prefix & 0xFC, id)).or_insert(0) += size * count,
+                0xA0 => depth += 1,
+                0xC0 => depth -= 1,
+                _ => {}
             }
-            assert_eq!(i, d.len(), "items end on the last byte");
-            assert_eq!(depth, 0);
+            i += 1 + len;
         }
+        assert_eq!(i, d.len(), "items end on the last byte");
+        assert_eq!((depth, stack.len()), (0, 0), "every collection and push is closed");
+        bits
+    }
+
+    #[test]
+    fn descriptors_match_reports() {
+        assert_eq!(KEYBOARD_REPORT_DESCRIPTOR.len(), 63);
+        for (d, input) in [
+            (KEYBOARD_REPORT_DESCRIPTOR, KEYBOARD_REPORT_LEN),
+            (MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN),
+            (GAMEPAD_REPORT_DESCRIPTOR, GAMEPAD_REPORT_LEN),
+            (&PEN_REPORT_DESCRIPTOR, PEN_REPORT_LEN),
+        ] {
+            assert_eq!(report_bits(d)[&(0x80, 0)], input as u32 * 8);
+        }
+        // The touchscreen numbers its reports; each is its ID byte plus what the items add up to.
+        let bits = report_bits(&TOUCHSCREEN_REPORT_DESCRIPTOR);
+        assert_eq!(bits[&(0x80, TOUCH_REPORT_ID)], (TOUCH_REPORT_LEN as u32 - 1) * 8);
+        assert_eq!(bits[&(0xB0, CONTACT_MAX_REPORT_ID)], 8);
+        assert_eq!(bits[&(0xB0, INPUT_MODE_REPORT_ID)], 16);
+        assert_eq!(TOUCH_REPORT_LEN, 64, "one full-speed packet");
+        for id in [CONTACT_MAX_REPORT_ID, INPUT_MODE_REPORT_ID] {
+            let len = feature_report(DeviceKind::Touchscreen, id, None).unwrap().len() as u32;
+            assert_eq!((len - 1) * 8, bits[&(0xB0, id)]);
+        }
+    }
+
+    #[test]
+    fn touch_reports_end_contacts() {
+        let mut before = [None; MAX_TOUCHES];
+        let mut now = [None; MAX_TOUCHES];
+        now[2] = Some([0.5, 1.0]);
+        let r = touch_report(&before, &now, 0x1234);
+        assert_eq!(&r[..7], &[TOUCH_REPORT_ID, 0b11, 2, 0x00, 0x40, 0xFF, 0x7F], "finger 2 down at the middle of the bottom edge");
+        assert_eq!((&r[61..63], r[63]), (&[0x34, 0x12][..], 1));
+        // Finger 2 lifts while finger 0 lands: both in the report, finger 2 with its tip off.
+        before = now;
+        now = [None; MAX_TOUCHES];
+        now[0] = Some([0.0, 0.0]);
+        let r = touch_report(&before, &now, 0);
+        assert_eq!(&r[1..3], &[0b11, 0]);
+        assert_eq!(&r[7..13], &[0b10, 2, 0x00, 0x40, 0xFF, 0x7F]);
+        assert_eq!(r[63], 2);
+        // Nothing before or now: an empty report.
+        assert_eq!(touch_report(&[None; MAX_TOUCHES], &[None; MAX_TOUCHES], 0)[63], 0);
+    }
+
+    #[test]
+    fn pen_reports() {
+        let pen = PenState { at: Some([1.0, 0.0]), touching: true, pressure: 1.0, tilt: [-90.0, 45.0], barrel: true, eraser: false };
+        assert_eq!(pen_report(&pen), vec![0b10011, 0xFF, 0x7F, 0, 0, 0xFF, 0x0F, 0xA6, 45]);
+        let erasing = PenState { eraser: true, barrel: false, ..pen };
+        assert_eq!(pen_report(&erasing)[0], 0b11100, "invert, eraser, in range; no tip");
+        let hovering = PenState { touching: false, pressure: 0.0, ..erasing };
+        assert_eq!(pen_report(&hovering)[0], 0b10100);
+        assert_eq!(pen_report(&PenState::default())[0], 0, "out of range");
     }
 }

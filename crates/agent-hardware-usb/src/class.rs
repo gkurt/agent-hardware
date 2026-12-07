@@ -32,7 +32,7 @@ impl UsbFunction {
             serial: spec.serial.clone(),
         };
         Ok(match spec.kind {
-            DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
+            DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                 let hid = HidDevice::new(spec.kind, identity).ok_or_else(|| Error::internal("not a HID kind"))?;
                 (UsbFunction::Hid(hid), Speed::Full)
             }
@@ -112,11 +112,13 @@ impl UsbFunction {
                     hid.push_report(hid::mouse_report(state, 0, 0, wheel, pan));
                 }
             }
+            InputEvent::Touch { points } => hid.push_touches(&points),
             InputEvent::Key { .. }
             | InputEvent::MouseButton { .. }
             | InputEvent::PadButton { .. }
             | InputEvent::Stick { .. }
-            | InputEvent::Trigger { .. } => hid.push_report(hid::report(state)),
+            | InputEvent::Trigger { .. }
+            | InputEvent::Pen(_) => hid.push_report(hid::report(state)),
         }
         Ok(())
     }
@@ -144,6 +146,17 @@ impl UsbFunction {
                 if hid.kind() == DeviceKind::Keyboard {
                     let leds = host.output_report.unwrap_or(0);
                     o["leds"] = json!({ "num_lock": leds & 1 != 0, "caps_lock": leds & 2 != 0, "scroll_lock": leds & 4 != 0 });
+                }
+                if hid.kind() == DeviceKind::Touchscreen {
+                    // Input Mode values from Microsoft's touch requirements. A host that never
+                    // sets it (hid-generic) leaves the panel reporting as it would anyway.
+                    o["input_mode"] = json!(match host.input_mode {
+                        None => "unset",
+                        Some(0) => "mouse",
+                        Some(1) => "single-touch",
+                        Some(2) => "multi-touch",
+                        Some(_) => "other",
+                    });
                 }
                 o
             }
@@ -192,6 +205,7 @@ impl UsbFunction {
                     "dropped": v.dropped,
                     "delivered": v.delivered,
                     "pending": v.pending,
+                    "notices_pending": v.notices_pending,
                 })
             }
             UsbFunction::Speaker(s) => {

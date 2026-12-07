@@ -1,11 +1,12 @@
-//! A HID class device (USB HID 1.11): keyboard, mouse or gamepad.
+//! A HID class device (USB HID 1.11): keyboard, mouse, gamepad, touchscreen or pen.
 
 use crate::descriptors::{self, Identity};
 use crate::hid;
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::DeviceKind;
+use agent_hardware_core::{DeviceKind, Point, MAX_TOUCHES};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tokio::sync::Notify;
 
 /// What the host has told the device, readable at any time.
@@ -14,6 +15,8 @@ pub struct HostView {
     pub configured: bool,
     /// Last output report (keyboard LEDs: bit 0 Num Lock, 1 Caps Lock, 2 Scroll Lock).
     pub output_report: Option<u8>,
+    /// A touchscreen's input mode, as the host set it: 0 mouse, 2 multi-touch.
+    pub input_mode: Option<u8>,
     /// Interrupt transfers delivered since attach.
     pub reports_delivered: u64,
 }
@@ -22,7 +25,13 @@ struct Inner {
     host: HostView,
     current: Vec<u8>,
     queue: VecDeque<Vec<u8>>,
+    /// The fingers the last touch report put down, so the next one can end those that lifted.
+    touches: [Option<Point>; MAX_TOUCHES],
 }
+
+// HID 1.11 §7.2.1: GET_REPORT and SET_REPORT name the report type in wValue's high byte.
+const REPORT_OUTPUT: u8 = 2;
+const REPORT_FEATURE: u8 = 3;
 
 /// The reports waiting for the host, and what the host said. Shared between the daemon,
 /// which pushes reports, and [`crate::serve`], which delivers them.
@@ -34,6 +43,8 @@ pub struct HidDevice {
     configuration: Vec<u8>,
     inner: Mutex<Inner>,
     ready: Notify,
+    /// The device's clock, for a touchscreen's scan time.
+    started: Instant,
 }
 
 /// Reports waiting beyond this are a host that stopped polling; drop the oldest.
@@ -50,8 +61,9 @@ impl HidDevice {
             configuration: descriptors::hid_configuration(&interface),
             identity,
             interface,
-            inner: Mutex::new(Inner { host: HostView::default(), current: idle, queue: VecDeque::new() }),
+            inner: Mutex::new(Inner { host: HostView::default(), current: idle, queue: VecDeque::new(), touches: [None; MAX_TOUCHES] }),
             ready: Notify::new(),
+            started: Instant::now(),
         }))
     }
 
@@ -71,13 +83,29 @@ impl HidDevice {
     /// release are both seen even when queued within one polling interval.
     pub fn push_report(&self, report: Vec<u8>) {
         let mut inner = self.lock();
+        Self::queue(&mut inner, report);
+        drop(inner);
+        self.ready.notify_one();
+    }
+
+    /// Queue a touch report for the fingers now down, ending any that lifted since the last.
+    pub fn push_touches(&self, now: &[Option<Point>; MAX_TOUCHES]) {
+        // Scan time counts 100 µs ticks and wraps, as a panel's free-running clock does.
+        let scan_time = (self.started.elapsed().as_micros() / 100) as u16;
+        let mut inner = self.lock();
+        let report = hid::touch_report(&inner.touches, now, scan_time);
+        inner.touches = *now;
+        Self::queue(&mut inner, report);
+        drop(inner);
+        self.ready.notify_one();
+    }
+
+    fn queue(inner: &mut Inner, report: Vec<u8>) {
         if inner.queue.len() >= MAX_QUEUED {
             inner.queue.pop_front();
         }
         inner.current = report.clone();
         inner.queue.push_back(report);
-        drop(inner);
-        self.ready.notify_one();
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -109,10 +137,31 @@ impl Function for HidDevice {
                 }
                 _ => ControlReply::Stall,
             },
-            (1, 1, HID_GET_REPORT) => ControlReply::Data(self.lock().current.clone()),
+            (1, 1, HID_GET_REPORT) => {
+                let [id, kind] = setup.value.to_le_bytes();
+                let inner = self.lock();
+                if kind == REPORT_FEATURE {
+                    hid::feature_report(self.kind, id, inner.host.input_mode).map_or(ControlReply::Stall, ControlReply::Data)
+                } else {
+                    ControlReply::Data(inner.current.clone())
+                }
+            }
             (1, 1, HID_SET_REPORT) => {
-                if let Some(&byte) = data.first() {
-                    self.lock().host.output_report = Some(byte);
+                let [id, kind] = setup.value.to_le_bytes();
+                let mut inner = self.lock();
+                match kind {
+                    REPORT_OUTPUT => {
+                        if let Some(&byte) = data.first() {
+                            inner.host.output_report = Some(byte);
+                        }
+                    }
+                    // A numbered feature report starts with its ID; the input mode follows.
+                    REPORT_FEATURE if self.kind == DeviceKind::Touchscreen && id == hid::INPUT_MODE_REPORT_ID => {
+                        if let Some(&mode) = data.get(1) {
+                            inner.host.input_mode = Some(mode);
+                        }
+                    }
+                    _ => {}
                 }
                 ControlReply::Ack
             }
@@ -185,7 +234,7 @@ mod tests {
         // SET_CONFIGURATION, then the host sets Caps Lock's LED.
         assert_eq!(control_out(&mut host, 5, [0, 9, 1, 0, 0, 0, 0, 0], &[]).await.status, 0);
         assert_eq!(control_out(&mut host, 6, [0x21, 0x09, 0, 2, 0, 0, 1, 0], &[0b10]).await.status, 0);
-        assert_eq!(device.host_view(), HostView { configured: true, output_report: Some(0b10), reports_delivered: 0 });
+        assert_eq!(device.host_view(), HostView { configured: true, output_report: Some(0b10), input_mode: None, reports_delivered: 0 });
 
         // An interrupt URB waits for a report; a queued press and release both arrive.
         host.write_all(&cmd_submit(7, true, 1, 8, [0; 8], &[])).await.unwrap();

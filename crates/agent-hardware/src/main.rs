@@ -14,6 +14,8 @@ mod disk;
 #[cfg(unix)]
 mod feed;
 #[cfg(unix)]
+mod gesture;
+#[cfg(unix)]
 mod paths;
 #[cfg(unix)]
 mod serial;

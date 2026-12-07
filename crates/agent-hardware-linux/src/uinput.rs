@@ -4,11 +4,11 @@
 use crate::sys::{self, FIX};
 use agent_hardware_core::{
     Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton,
-    PlugSpec, Result, State, Stick, Trigger, Via,
+    PenState, PlugSpec, Point, Result, State, Stick, Trigger, Via, MAX_TOUCHES,
 };
 use evdev::uinput::VirtualDevice;
 use evdev::{
-    AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, EventType, InputEvent as EvEvent, InputId, KeyCode,
+    AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, EventType, InputEvent as EvEvent, InputId, KeyCode, PropType,
     RelativeAxisCode, UinputAbsSetup,
 };
 use serde_json::{json, Value};
@@ -19,6 +19,15 @@ use std::time::Duration;
 const UINPUT: &str = "/dev/uinput";
 const AXIS_MAX: i32 = 32767;
 const TRIGGER_MAX: i32 = 1023;
+/// Touch and pen coordinates, as the USB digitizers report them.
+const COORD_MAX: i32 = 32767;
+const PRESSURE_MAX: i32 = 4095;
+/// Resolution in units per millimeter (Documentation/input/event-codes.rst), for the same
+/// 344 x 194 mm surface the USB digitizers describe: libinput uses it for sizes and speeds.
+const RES_X: i32 = COORD_MAX / 344;
+const RES_Y: i32 = COORD_MAX / 194;
+/// ABS_TILT_* resolution is in units per radian; ours are degrees.
+const RES_TILT: i32 = 57;
 
 pub struct UinputBackend;
 
@@ -95,6 +104,46 @@ impl Backend for UinputBackend {
                 }
                 b.build().map_err(io)?
             }
+            // A direct (on-screen) multi-touch device, protocol B (Documentation/input/
+            // multi-touch-protocol.rst): ten slots, plus ABS_X/Y and BTN_TOUCH for the first
+            // finger, as hid-multitouch makes for a touchscreen.
+            DeviceKind::Touchscreen => {
+                let keys: AttributeSet<KeyCode> = [KeyCode::BTN_TOUCH].into_iter().collect();
+                let direct: AttributeSet<PropType> = [PropType::DIRECT].into_iter().collect();
+                let mut b = builder.with_keys(&keys).map_err(io)?.with_properties(&direct).map_err(io)?;
+                let x = AbsInfo::new(0, 0, COORD_MAX, 0, 0, RES_X);
+                let y = AbsInfo::new(0, 0, COORD_MAX, 0, 0, RES_Y);
+                for (axis, info) in [
+                    (AbsoluteAxisCode::ABS_X, x),
+                    (AbsoluteAxisCode::ABS_Y, y),
+                    (AbsoluteAxisCode::ABS_MT_SLOT, AbsInfo::new(0, 0, MAX_TOUCHES as i32 - 1, 0, 0, 0)),
+                    (AbsoluteAxisCode::ABS_MT_TRACKING_ID, AbsInfo::new(0, 0, 65535, 0, 0, 0)),
+                    (AbsoluteAxisCode::ABS_MT_POSITION_X, x),
+                    (AbsoluteAxisCode::ABS_MT_POSITION_Y, y),
+                ] {
+                    b = b.with_absolute_axis(&UinputAbsSetup::new(axis, info)).map_err(io)?;
+                }
+                b.build().map_err(io)?
+            }
+            // A direct pen, as hid-input makes for a HID Pen: pen and eraser tools, tip and
+            // barrel, position, pressure and tilt.
+            DeviceKind::Pen => {
+                let keys: AttributeSet<KeyCode> =
+                    [KeyCode::BTN_TOOL_PEN, KeyCode::BTN_TOOL_RUBBER, KeyCode::BTN_TOUCH, KeyCode::BTN_STYLUS].into_iter().collect();
+                let direct: AttributeSet<PropType> = [PropType::DIRECT].into_iter().collect();
+                let mut b = builder.with_keys(&keys).map_err(io)?.with_properties(&direct).map_err(io)?;
+                let tilt = AbsInfo::new(0, -90, 90, 0, 0, RES_TILT);
+                for (axis, info) in [
+                    (AbsoluteAxisCode::ABS_X, AbsInfo::new(0, 0, COORD_MAX, 0, 0, RES_X)),
+                    (AbsoluteAxisCode::ABS_Y, AbsInfo::new(0, 0, COORD_MAX, 0, 0, RES_Y)),
+                    (AbsoluteAxisCode::ABS_PRESSURE, AbsInfo::new(0, 0, PRESSURE_MAX, 0, 0, 0)),
+                    (AbsoluteAxisCode::ABS_TILT_X, tilt),
+                    (AbsoluteAxisCode::ABS_TILT_Y, tilt),
+                ] {
+                    b = b.with_absolute_axis(&UinputAbsSetup::new(axis, info)).map_err(io)?;
+                }
+                b.build().map_err(io)?
+            }
             DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial => {
                 return Err(Error::new(
                     ErrorCode::Unsupported,
@@ -108,7 +157,7 @@ impl Backend for UinputBackend {
         })
         .unwrap_or_default();
         let sysfs = dev.get_syspath().ok();
-        Ok(Box::new(UinputDevice { dev: Mutex::new(Some(dev)), events, sysfs }))
+        Ok(Box::new(UinputDevice { dev: Mutex::new(Some(dev)), events, sysfs, slots: Mutex::new(Slots::default()) }))
     }
 }
 
@@ -116,6 +165,77 @@ struct UinputDevice {
     dev: Mutex<Option<VirtualDevice>>,
     events: Vec<PathBuf>,
     sysfs: Option<PathBuf>,
+    slots: Mutex<Slots>,
+}
+
+/// A touchscreen's multi-touch slots: the tracking ID of the contact in each, and the next ID.
+/// Each new touch gets a new ID, which is how a reader tells a new contact from a moved one.
+#[derive(Default)]
+struct Slots {
+    ids: [Option<i32>; MAX_TOUCHES],
+    next: i32,
+}
+
+fn coord(v: f32) -> i32 {
+    (v * COORD_MAX as f32).round() as i32
+}
+
+/// One frame of protocol B for the fingers now down.
+fn touch_frame(slots: &mut Slots, points: &[Option<Point>; MAX_TOUCHES]) -> Vec<EvEvent> {
+    let abs = |code: AbsoluteAxisCode, v: i32| ev(EventType::ABSOLUTE, code.0, v);
+    let mut out = Vec::new();
+    for (slot, at) in points.iter().enumerate() {
+        match (at, slots.ids[slot]) {
+            (Some(at), id) => {
+                out.push(abs(AbsoluteAxisCode::ABS_MT_SLOT, slot as i32));
+                if id.is_none() {
+                    let id = slots.next;
+                    slots.next = (slots.next + 1) % 65536;
+                    slots.ids[slot] = Some(id);
+                    out.push(abs(AbsoluteAxisCode::ABS_MT_TRACKING_ID, id));
+                }
+                out.push(abs(AbsoluteAxisCode::ABS_MT_POSITION_X, coord(at[0])));
+                out.push(abs(AbsoluteAxisCode::ABS_MT_POSITION_Y, coord(at[1])));
+            }
+            (None, Some(_)) => {
+                slots.ids[slot] = None;
+                out.push(abs(AbsoluteAxisCode::ABS_MT_SLOT, slot as i32));
+                out.push(abs(AbsoluteAxisCode::ABS_MT_TRACKING_ID, -1));
+            }
+            (None, None) => {}
+        }
+    }
+    // Single-touch emulation follows the first finger down, as input_mt_report_pointer_emulation does.
+    let first = points.iter().flatten().next();
+    out.push(ev(EventType::KEY, KeyCode::BTN_TOUCH.0, first.is_some() as i32));
+    if let Some(at) = first {
+        out.push(abs(AbsoluteAxisCode::ABS_X, coord(at[0])));
+        out.push(abs(AbsoluteAxisCode::ABS_Y, coord(at[1])));
+    }
+    out
+}
+
+/// A pen's whole state as one frame; the kernel passes on only what changed.
+fn pen_frame(pen: &PenState) -> Vec<EvEvent> {
+    let key = |code: KeyCode, on: bool| ev(EventType::KEY, code.0, on as i32);
+    let abs = |code: AbsoluteAxisCode, v: i32| ev(EventType::ABSOLUTE, code.0, v);
+    let near = pen.at.is_some();
+    let mut out = Vec::new();
+    if let Some(at) = pen.at {
+        out.push(abs(AbsoluteAxisCode::ABS_X, coord(at[0])));
+        out.push(abs(AbsoluteAxisCode::ABS_Y, coord(at[1])));
+    }
+    out.extend([
+        abs(AbsoluteAxisCode::ABS_PRESSURE, (pen.pressure * PRESSURE_MAX as f32).round() as i32),
+        abs(AbsoluteAxisCode::ABS_TILT_X, pen.tilt[0].round() as i32),
+        abs(AbsoluteAxisCode::ABS_TILT_Y, pen.tilt[1].round() as i32),
+        // Leaving one tool before entering the other, so a reader never sees both.
+        key(if pen.eraser { KeyCode::BTN_TOOL_PEN } else { KeyCode::BTN_TOOL_RUBBER }, false),
+        key(if pen.eraser { KeyCode::BTN_TOOL_RUBBER } else { KeyCode::BTN_TOOL_PEN }, near),
+        key(KeyCode::BTN_TOUCH, pen.touching),
+        key(KeyCode::BTN_STYLUS, near && pen.barrel),
+    ]);
+    out
 }
 
 fn ev(kind: EventType, code: u16, value: i32) -> EvEvent {
@@ -167,6 +287,8 @@ impl Device for UinputDevice {
                 };
                 vec![ev(EventType::ABSOLUTE, code.0, axis(value, TRIGGER_MAX))]
             }
+            InputEvent::Touch { points } => touch_frame(&mut self.slots.lock().unwrap_or_else(|e| e.into_inner()), &points),
+            InputEvent::Pen(pen) => pen_frame(&pen),
         };
         let mut guard = self.dev.lock().unwrap_or_else(|e| e.into_inner());
         let dev = guard.as_mut().ok_or_else(|| Error::new(ErrorCode::DeviceGone, "device was unplugged"))?;

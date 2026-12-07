@@ -668,6 +668,44 @@ fn write_tty(tty: &mut std::fs::File, data: &[u8]) {
     }
 }
 
+/// The kernel's line-event counts for a port (`struct serial_icounter_struct`,
+/// include/uapi/linux/serial.h).
+#[repr(C)]
+#[derive(Debug, Default)]
+struct ICount {
+    cts: i32,
+    dsr: i32,
+    rng: i32,
+    dcd: i32,
+    rx: i32,
+    tx: i32,
+    frame: i32,
+    overrun: i32,
+    parity: i32,
+    brk: i32,
+    buf_overrun: i32,
+    reserved: [i32; 9],
+}
+
+/// Poll the port's modem lines (TIOCMGET) and event counts (TIOCGICOUNT) until `check` passes.
+fn wait_tty(tty: &std::fs::File, what: &str, check: impl Fn(i32, &ICount) -> bool) -> ICount {
+    use std::os::fd::AsRawFd;
+    let start = Instant::now();
+    loop {
+        let (mut bits, mut count) = (0i32, ICount::default());
+        // SAFETY: a valid fd, and the int and struct these two ioctls fill in.
+        unsafe {
+            assert_eq!(libc::ioctl(tty.as_raw_fd(), libc::TIOCMGET, &mut bits), 0);
+            assert_eq!(libc::ioctl(tty.as_raw_fd(), libc::TIOCGICOUNT, &mut count), 0);
+        }
+        if check(bits, &count) {
+            return count;
+        }
+        assert!(start.elapsed() < Duration::from_secs(3), "never saw {what}: lines {bits:#x}, {count:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Poll `get` until `check` passes on the device's `observed`, or fail.
 fn wait_observed(s: &Session, id: &str, what: &str, check: impl Fn(&Value) -> bool) -> Value {
     let start = Instant::now();
@@ -731,6 +769,24 @@ fn usb_serial() {
     }
     wait_observed(&s, "serial1", "the break", |o| o["breaks"].as_u64() >= Some(1));
 
+    // Modem status from the device, over the notification endpoint (CDC PSTN 1.2 §6.5.4):
+    // a program reads the lines with TIOCMGET and counts line events with TIOCGICOUNT.
+    let signals = |sig: &[&str]| s.ok(&[&["signal", "serial1"], sig].concat());
+    signals(&["dcd", "dsr", "ri"]);
+    assert_eq!(s.ok(&["get", "serial1"])["state"], serde_json::json!({ "kind": "serial", "dcd": true, "dsr": true, "ri": true }));
+    wait_tty(&tty, "carrier, DSR and ring up", |bits, _| bits & (libc::TIOCM_CD | libc::TIOCM_DSR | libc::TIOCM_RI) == libc::TIOCM_CD | libc::TIOCM_DSR | libc::TIOCM_RI);
+    // Carrier drops; with CLOCAL set the port stays open. Each event is one pulse of its bit.
+    let r = signals(&["dcd=off", "ri=off", "break", "framing", "parity", "overrun"]);
+    assert_eq!(r["events"], serde_json::json!(["break", "framing", "parity", "overrun"]));
+    let count = wait_tty(&tty, "carrier and ring down, one of each line event", |bits, c| {
+        bits & (libc::TIOCM_CD | libc::TIOCM_DSR | libc::TIOCM_RI) == libc::TIOCM_DSR
+            && (c.brk, c.frame, c.parity, c.overrun) == (1, 1, 1, 1)
+    });
+    assert_eq!(count.dcd, 2, "carrier rose and fell: {count:?}");
+    // cdc_acm hands a reported break to the reader as a 0 byte (raw mode: no IGNBRK, no PARMRK).
+    assert_eq!(read_tty(&mut tty, 1), [0]);
+    assert_eq!(s.ok(&["get", "serial1"])["observed"]["open"], true);
+
     // A wait that runs out reports what did come, and consumes none of it.
     write_tty(&mut tty, b"partial");
     let e = s.run(&["expect", "serial1", "never", "--timeout-ms", "300"]);
@@ -749,6 +805,10 @@ fn usb_serial() {
         (vec!["send", "serial1", r"\q"], "INVALID_ARGS"),
         (vec!["send", "serial1", "zz", "--hex"], "INVALID_ARGS"),
         (vec!["expect", "serial1", "(", "--regex"], "INVALID_ARGS"),
+        (vec!["signal", "serial1", "cts"], "INVALID_ARGS"),
+        (vec!["signal", "serial1", "dcd=maybe"], "INVALID_ARGS"),
+        (vec!["signal", "serial1", "break=on"], "INVALID_ARGS"),
+        (vec!["tap", "serial1", "0.5,0.5"], "WRONG_KIND"),
         (vec!["press", "serial1", "a"], "WRONG_KIND"),
         (vec!["files", "serial1"], "WRONG_KIND"),
         (vec!["plug", "serial", "--via", "uinput"], "UNSUPPORTED"),
@@ -763,6 +823,296 @@ fn usb_serial() {
         assert!(gone.elapsed() < Duration::from_secs(3), "{node} outlived its port");
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+/// A point's axis value on the 0..32767 digitizer scale.
+fn c(v: f32) -> i32 {
+    (v * 32767.0).round() as i32
+}
+
+/// The contacts down after one report: (tracking id, x, y), sorted by position.
+type Frame = Vec<(i32, i32, i32)>;
+
+/// A reader's view of a multi-touch (protocol B) device, rebuilt from its events: the kernel
+/// sends a slot's values only when they change (Documentation/input/multi-touch-protocol.rst).
+struct Contacts {
+    slot: usize,
+    slots: [(i32, i32, i32); 16],
+}
+
+impl Contacts {
+    fn new() -> Self {
+        Contacts { slot: 0, slots: [(-1, 0, 0); 16] }
+    }
+
+    /// Take one event; at the end of a report, the contacts down.
+    fn apply(&mut self, e: &evdev::InputEvent) -> Option<Frame> {
+        let (kind, code, v) = (e.event_type(), e.code(), e.value());
+        if kind == EventType::SYNCHRONIZATION {
+            assert_ne!(code, 3, "SYN_DROPPED: the reader fell behind");
+            let mut frame: Frame = self.slots.iter().copied().filter(|s| s.0 >= 0).collect();
+            frame.sort_by_key(|&(_, x, y)| (x, y));
+            return (code == 0).then_some(frame);
+        }
+        if kind != EventType::ABSOLUTE {
+            return None;
+        }
+        match AbsoluteAxisCode(code) {
+            AbsoluteAxisCode::ABS_MT_SLOT => self.slot = v as usize,
+            AbsoluteAxisCode::ABS_MT_TRACKING_ID => self.slots[self.slot].0 = v,
+            AbsoluteAxisCode::ABS_MT_POSITION_X => self.slots[self.slot].1 = v,
+            AbsoluteAxisCode::ABS_MT_POSITION_Y => self.slots[self.slot].2 = v,
+            _ => {}
+        }
+        None
+    }
+}
+
+/// Run `command` while reading the touchscreen; every report it made, in order. The reading
+/// runs alongside, as a gesture's reports can outgrow the event node's buffer.
+fn frames_during(dev: &mut evdev::Device, contacts: &mut Contacts, command: impl FnOnce() + Send) -> Vec<Frame> {
+    let mut frames = Vec::new();
+    std::thread::scope(|scope| {
+        let job = scope.spawn(command);
+        let mut idle_since = None;
+        loop {
+            match dev.fetch_events() {
+                Ok(events) => {
+                    frames.extend(events.filter_map(|e| contacts.apply(&e)));
+                    idle_since = None;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if job.is_finished() {
+                        // The device's last reports may still be on their way from the bus.
+                        if idle_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(200) {
+                            break;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(e) => panic!("reading events: {e}"),
+            }
+        }
+        if let Err(panic) = job.join() {
+            std::panic::resume_unwind(panic);
+        }
+    });
+    frames
+}
+
+fn positions(frame: &Frame) -> Vec<(i32, i32)> {
+    frame.iter().map(|&(_, x, y)| (x, y)).collect()
+}
+
+/// Taps, held fingers and gestures on a plugged touchscreen, read back as a program would.
+fn touchscreen(s: &Session, data: &Value) {
+    let id = data["id"].as_str().unwrap();
+    let mut dev = open(data);
+    assert_eq!(dev.name(), Some("agent-hardware Touchscreen"));
+    assert!(dev.properties().contains(evdev::PropType::DIRECT), "a touchscreen, not a touchpad");
+    let info: std::collections::HashMap<_, _> = dev.get_absinfo().unwrap().collect();
+    assert_eq!(info[&AbsoluteAxisCode::ABS_MT_SLOT].maximum(), 9, "ten contacts");
+    assert_eq!(info[&AbsoluteAxisCode::ABS_MT_POSITION_X].maximum(), 32767);
+    let touch_down = |dev: &evdev::Device| dev.get_key_state().unwrap().contains(KeyCode::BTN_TOUCH);
+    let mut seen = Contacts::new();
+
+    // A tap: one finger down at the point, then up.
+    let frames = frames_during(&mut dev, &mut seen, || {
+        s.ok(&["tap", id, "0.25,0.75"]);
+    });
+    let down: Vec<_> = frames.iter().filter(|f| !f.is_empty()).collect();
+    assert!(!down.is_empty() && down.iter().all(|f| positions(f) == [(c(0.25), c(0.75))]), "{frames:?}");
+    assert_eq!(frames.last(), Some(&vec![]), "the finger stayed down: {frames:?}");
+
+    // Two fingers held, each with its own tracking id.
+    let frames = frames_during(&mut dev, &mut seen, || {
+        s.ok(&["touch", id, "down", "0.2,0.2"]);
+        s.ok(&["touch", id, "down", "0.6,0.4", "--finger", "1"]);
+    });
+    let held = frames.last().unwrap().clone();
+    assert_eq!(positions(&held), [(c(0.2), c(0.2)), (c(0.6), c(0.4))], "{frames:?}");
+    assert_ne!(held[0].0, held[1].0, "two fingers share a tracking id");
+    assert!(touch_down(&dev));
+    assert_eq!(s.ok(&["get", id])["state"]["contacts"], serde_json::json!({ "0": [0.2, 0.2], "1": [0.6, 0.4] }));
+
+    // A finger moves and keeps its id; lifting it leaves the other down.
+    let frames = frames_during(&mut dev, &mut seen, || {
+        s.ok(&["touch", id, "move", "0.3,0.3"]);
+    });
+    assert_eq!(frames.last().unwrap()[0], (held[0].0, c(0.3), c(0.3)), "{frames:?}");
+    let frames = frames_during(&mut dev, &mut seen, || {
+        s.ok(&["touch", id, "up"]);
+    });
+    assert_eq!(frames.last(), Some(&vec![held[1]]), "{frames:?}");
+    assert!(touch_down(&dev));
+    let frames = frames_during(&mut dev, &mut seen, || {
+        s.ok(&["release", id]);
+    });
+    assert_eq!(frames.last(), Some(&vec![]), "{frames:?}");
+    assert!(!touch_down(&dev));
+
+    // A two-finger swipe: side by side, 0.05 apart, left to right.
+    let frames = frames_during(&mut dev, &mut seen, || {
+        s.ok(&["swipe", id, "0.2,0.5", "0.8,0.5", "--fingers", "2", "--ms", "150"]);
+    });
+    let two: Vec<_> = frames.iter().filter(|f| f.len() == 2).map(positions).collect();
+    assert!(two.len() >= 10, "a 150 ms swipe in {} reports: {frames:?}", two.len());
+    assert_eq!(two[0], [(c(0.175), c(0.5)), (c(0.225), c(0.5))], "{frames:?}");
+    assert_eq!(two[two.len() - 1], [(c(0.775), c(0.5)), (c(0.825), c(0.5))], "{frames:?}");
+    assert!(two.windows(2).all(|w| w[0][0].0 <= w[1][0].0), "the swipe went back: {two:?}");
+    assert_eq!(frames.last(), Some(&vec![]));
+
+    // A pinch: two fingers about the center, 0.4 apart closing to 0.1.
+    let frames = frames_during(&mut dev, &mut seen, || {
+        s.ok(&["pinch", id, "0.5,0.5", "--from", "0.4", "--to", "0.1", "--ms", "150"]);
+    });
+    let two: Vec<_> = frames.iter().filter(|f| f.len() == 2).map(positions).collect();
+    assert_eq!(two[0], [(c(0.3), c(0.5)), (c(0.7), c(0.5))], "{frames:?}");
+    assert_eq!(two[two.len() - 1], [(c(0.45), c(0.5)), (c(0.55), c(0.5))], "{frames:?}");
+    assert_eq!(frames.last(), Some(&vec![]));
+
+    for (args, code) in [
+        (vec!["tap", id, "1.5,0.5"], "INVALID_ARGS"),
+        (vec!["tap", id, "0.5"], "INVALID_ARGS"),
+        (vec!["touch", id, "up", "--finger", "3"], "INVALID_ARGS"),
+        (vec!["touch", id, "down", "0.5,0.5", "--finger", "10"], "INVALID_ARGS"),
+        (vec!["touch", id, "move"], "INVALID_ARGS"),
+        (vec!["touch", id, "poke", "0.5,0.5"], "INVALID_ARGS"),
+        (vec!["swipe", id, "0.1,0.5", "0.2,0.5", "--fingers", "11"], "INVALID_ARGS"),
+        (vec!["swipe", id, "0.5,0.5", "0.6,0.5", "--fingers", "3", "--spacing", "0.6"], "INVALID_ARGS"),
+        (vec!["pinch", id, "0.5,0.5", "--from", "2"], "INVALID_ARGS"),
+        (vec!["pen", id, "hover", "0.5,0.5"], "WRONG_KIND"),
+        (vec!["press", id, "a"], "WRONG_KIND"),
+        (vec!["signal", id, "dcd"], "WRONG_KIND"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+}
+
+/// Poll the pen's key and axis state, as the kernel holds it, until it matches.
+fn wait_pen(dev: &evdev::Device, keys: &[(KeyCode, bool)], axes: &[(AbsoluteAxisCode, i32)]) {
+    let start = Instant::now();
+    loop {
+        let held = dev.get_key_state().unwrap();
+        let abs = dev.get_abs_state().unwrap();
+        let wrong_keys: Vec<_> = keys.iter().filter(|&&(k, on)| held.contains(k) != on).collect();
+        let wrong_axes: Vec<_> = axes.iter().filter(|&&(a, v)| abs[a.0 as usize].value != v).map(|&(a, v)| (a, v, abs[a.0 as usize].value)).collect();
+        if wrong_keys.is_empty() && wrong_axes.is_empty() {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(3), "pen keys wrong {wrong_keys:?}, axes (want, got) {wrong_axes:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Discard the events queued so far.
+fn drain(dev: &mut evdev::Device) {
+    while dev.fetch_events().map(|e| e.count() > 0).unwrap_or(false) {}
+}
+
+/// Hovering, drawing and erasing with a plugged pen, read back through the kernel.
+fn pen(s: &Session, data: &Value) {
+    use AbsoluteAxisCode as A;
+    use KeyCode as K;
+    let id = data["id"].as_str().unwrap();
+    let mut dev = open(data);
+    assert_eq!(dev.name(), Some("agent-hardware Pen"));
+    assert!(dev.properties().contains(evdev::PropType::DIRECT), "a screen pen, not a tablet");
+
+    s.ok(&["pen", id, "hover", "0.25,0.75"]);
+    wait_pen(&dev, &[(K::BTN_TOOL_PEN, true), (K::BTN_TOUCH, false), (K::BTN_TOOL_RUBBER, false)], &[
+        (A::ABS_X, c(0.25)), (A::ABS_Y, c(0.75)), (A::ABS_PRESSURE, 0),
+    ]);
+    // Down where it hovers, pressed and tilted.
+    s.ok(&["pen", id, "down", "--pressure", "0.8", "--tilt", "-10,20"]);
+    wait_pen(&dev, &[(K::BTN_TOOL_PEN, true), (K::BTN_TOUCH, true), (K::BTN_STYLUS, false)], &[
+        (A::ABS_X, c(0.25)), (A::ABS_PRESSURE, 3276), (A::ABS_TILT_X, -10), (A::ABS_TILT_Y, 20),
+    ]);
+    let state = s.ok(&["get", id])["state"].clone();
+    assert_eq!((state["at"].clone(), state["pressure"].clone(), state["touching"].clone()),
+        (serde_json::json!([0.25, 0.75]), serde_json::json!(0.8), serde_json::json!(true)));
+    s.ok(&["pen", id, "move", "0.5,0.5", "--barrel", "true"]);
+    wait_pen(&dev, &[(K::BTN_TOUCH, true), (K::BTN_STYLUS, true)], &[(A::ABS_X, c(0.5)), (A::ABS_Y, c(0.5)), (A::ABS_PRESSURE, 3276)]);
+    s.ok(&["pen", id, "up"]);
+    wait_pen(&dev, &[(K::BTN_TOOL_PEN, true), (K::BTN_TOUCH, false)], &[(A::ABS_PRESSURE, 0)]);
+
+    // The eraser end: the tool changes, and touching the screen erases.
+    s.ok(&["pen", id, "hover", "0.5,0.5", "--eraser", "true", "--barrel", "false"]);
+    wait_pen(&dev, &[(K::BTN_TOOL_PEN, false), (K::BTN_TOOL_RUBBER, true), (K::BTN_TOUCH, false)], &[]);
+    // Down with no --pressure: the default half pressure, 2048 of 4095.
+    s.ok(&["pen", id, "down"]);
+    wait_pen(&dev, &[(K::BTN_TOOL_RUBBER, true), (K::BTN_TOUCH, true)], &[(A::ABS_PRESSURE, 2048)]);
+    s.ok(&["pen", id, "away"]);
+    wait_pen(&dev, &[(K::BTN_TOOL_PEN, false), (K::BTN_TOOL_RUBBER, false), (K::BTN_TOUCH, false)], &[]);
+
+    // A stroke: the pen comes in, draws the line and goes away again.
+    s.ok(&["pen", id, "hover", "0.1,0.1", "--eraser", "false"]);
+    s.ok(&["pen", id, "away"]);
+    drain(&mut dev);
+    s.ok(&["swipe", id, "0.1,0.1", "0.9,0.9", "--ms", "100", "--pressure", "0.25"]);
+    expect(&mut dev, &[
+        key(K::BTN_TOOL_PEN, 1), key(K::BTN_TOUCH, 1), (EventType::ABSOLUTE, A::ABS_X.0, c(0.9)),
+        key(K::BTN_TOUCH, 0), key(K::BTN_TOOL_PEN, 0),
+    ]);
+    assert_eq!(s.ok(&["get", id])["state"]["at"], Value::Null);
+
+    for (args, code) in [
+        (vec!["pen", id, "down"], "INVALID_ARGS"),
+        (vec!["pen", id, "move", "0.5,0.5"], "INVALID_ARGS"),
+        (vec!["pen", id, "up"], "INVALID_ARGS"),
+        (vec!["pen", id, "hover", "0.5,0.5", "--pressure", "0.5"], "INVALID_ARGS"),
+        (vec!["pen", id, "down", "0.5,0.5", "--pressure", "1.5"], "INVALID_ARGS"),
+        (vec!["pen", id, "down", "0.5,0.5", "--tilt", "100,0"], "INVALID_ARGS"),
+        (vec!["pen", id, "jab", "0.5,0.5"], "INVALID_ARGS"),
+        (vec!["swipe", id, "0.1,0.1", "0.2,0.2", "--fingers", "2"], "INVALID_ARGS"),
+        (vec!["pinch", id, "0.5,0.5"], "WRONG_KIND"),
+        (vec!["touch", id, "down", "0.5,0.5"], "WRONG_KIND"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn uinput_touchscreen() {
+    let s = Session::new();
+    touchscreen(&s, &s.ok(&["plug", "touchscreen", "--via", "uinput"]));
+}
+
+/// A USB touchscreen needs hid-multitouch to be read as one; without it, `auto` picks uinput
+/// and an explicit `--via usb` says why it may not be what the agent wants.
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_touchscreen() {
+    let s = Session::new();
+    let auto = s.ok(&["plug", "touchscreen"]);
+    if auto["via"] == "usb" {
+        assert!(auto.get("warning").is_none(), "{auto:#}");
+        touchscreen(&s, &auto);
+        wait_observed(&s, "touch1", "hid-multitouch's input mode", |o| o["input_mode"] == "multi-touch");
+        return;
+    }
+    assert_eq!(auto["via"], "uinput");
+    let usb = s.ok(&["plug", "touchscreen", "--via", "usb", "--id", "utouch"]);
+    assert!(usb["warning"].as_str().is_some_and(|w| w.contains("hid-multitouch")), "{usb:#}");
+    assert!(usb["os"]["event_nodes"][0].as_str().is_some(), "the kernel made no input device: {usb:#}");
+    assert_eq!(usb["observed"]["input_mode"], "unset", "hid-generic never sets the input mode");
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn uinput_pen() {
+    let s = Session::new();
+    pen(&s, &s.ok(&["plug", "pen", "--via", "uinput"]));
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_pen() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "pen", "--via", "usb"]);
+    assert!(data.get("warning").is_none(), "{data:#}");
+    pen(&s, &data);
 }
 
 /// The guest image for the VM test: `AGENT_HARDWARE_TEST_IMAGE`, or the Ubuntu minimal cloud
@@ -796,6 +1146,45 @@ fn poll_guest(s: &Session, what: &str, script: &str) -> String {
     }
 }
 
+/// Start a reader in the guest printing each event (type, code, value; reports' SYN left
+/// out) of the input device whose name starts with `name`, to the file `out`.
+fn guest_reader(s: &Session, name: &str, out: &str) {
+    let node = poll_guest(s, name, &format!("grep -l '^{name}' /sys/class/input/event*/device/name | head -1 | cut -d/ -f5"));
+    // struct input_event is 24 bytes on x86-64.
+    guest(s, &format!(
+        "cat > /tmp/events.py <<'PY'
+import struct, sys
+f = open(sys.argv[1], 'rb')
+while True:
+    _, _, kind, code, value = struct.unpack('llHHi', f.read(24))
+    if kind != 0:
+        print(kind, code, value, flush=True)
+PY
+timeout 20 python3 /tmp/events.py /dev/input/{node} > {out} 2>&1 &"
+    ));
+    std::thread::sleep(Duration::from_millis(500));
+}
+
+/// The events a `guest_reader` wrote, once all of `wanted` are among them.
+fn guest_events(s: &Session, out: &str, wanted: &[(u16, u16, i32)]) -> Vec<(u16, u16, i32)> {
+    let start = Instant::now();
+    loop {
+        let text = guest(s, &format!("cat {out}"));
+        let events: Vec<(u16, u16, i32)> = text
+            .lines()
+            .map(|l| {
+                let v: Vec<&str> = l.split(' ').collect();
+                (v[0].parse().unwrap(), v[1].parse().unwrap(), v[2].parse().unwrap())
+            })
+            .collect();
+        if wanted.iter().all(|w| events.contains(w)) {
+            return events;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "the guest never saw all of {wanted:?}: {events:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// A guest script printing the number of the ALSA card with this USB vendor:product id.
 fn card(usbid: &str) -> String {
     format!("for c in /proc/asound/card[0-9]*; do [ \"$(cat $c/usbid 2>/dev/null)\" = {usbid} ] && echo ${{c#/proc/asound/card}}; done")
@@ -824,14 +1213,16 @@ fn vm_guest_devices() {
     s.ok(&["plug", "camera", "--vm", "vm1", "--size", "320x240", "--fps", "15"]);
     s.ok(&["plug", "microphone", "--vm", "vm1"]);
     s.ok(&["plug", "speaker", "--vm", "vm1"]);
+    s.ok(&["plug", "touchscreen", "--vm", "vm1"]);
+    s.ok(&["plug", "pen", "--vm", "vm1"]);
 
     // First boot installs the guest agent (cloud-init), which takes a few minutes.
     let waited = s.run(&["vm", "wait", "vm1", "--timeout-ms", "900000"]);
     assert_eq!(waited["ok"], true, "the guest never came up: {waited:#}");
 
-    // The guest's own USB stack sees all six, from the same ids as on the host.
+    // The guest's own USB stack sees all eight, from the same ids as on the host.
     let lsusb = guest(&s, "lsusb");
-    for pid in ["1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008"] {
+    for pid in ["1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008", "1209:0009", "1209:000a"] {
         assert!(lsusb.contains(pid), "{pid} missing from the guest's lsusb:\n{lsusb}");
     }
 
@@ -873,13 +1264,14 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
     let names: Vec<_> = listing["entries"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap().to_string()).collect();
     assert!(names.iter().any(|n| n == "reply.txt"), "the guest's file is not on the disk: {names:?}");
 
-    // Ubuntu's minimal images leave most USB class drivers (cdc_acm, uvcvideo, snd-usb-audio)
-    // to linux-modules-extra; loading a driver binds it to the device already plugged. The
-    // guest also needs programs that open a camera and a sound card: v4l-utils, alsa-utils.
+    // Ubuntu's minimal images leave most USB class drivers (cdc_acm, uvcvideo, snd-usb-audio,
+    // hid-multitouch) to linux-modules-extra; loading a driver binds it to the device already
+    // plugged, hid-multitouch taking the touchscreen over from hid-generic. The guest also
+    // needs programs that open a camera and a sound card: v4l-utils, alsa-utils.
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c",
-        "{ modprobe -a cdc_acm uvcvideo snd-usb-audio && command -v v4l2-ctl && command -v arecord; } >/dev/null 2>&1 || \
+        "{ modprobe -a cdc_acm uvcvideo snd-usb-audio hid_multitouch && command -v v4l2-ctl && command -v arecord; } >/dev/null 2>&1 || \
          { DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils >/dev/null \
-           && modprobe -a cdc_acm uvcvideo snd-usb-audio; }"]);
+           && modprobe -a cdc_acm uvcvideo snd-usb-audio hid_multitouch; }"]);
     assert_eq!(r["exit_code"], 0, "no USB class drivers in the guest: {r:#}");
 
     // Serial: a conversation with a program in the guest.
@@ -961,6 +1353,28 @@ aplay -q -D hw:CARD,0 -f S16_LE -r 48000 -c 2 -t raw /tmp/tone.raw"#.replace("CA
     let peak = r["peak_dbfs"].as_f64().unwrap();
     assert!((-18.5..=-17.5).contains(&peak), "expected a -18 dBFS peak: {r:#}");
     assert_eq!(r["silent"], false);
+
+    // Touchscreen: hid-multitouch takes it, switches it to multi-touch mode (the feature report
+    // in the device configuration collection) and reads every contact.
+    wait_observed(&s, "touch1", "hid-multitouch's input mode", |o| o["input_mode"] == "multi-touch");
+    guest_reader(&s, "agent-hardware Touchscreen", "/tmp/touch");
+    s.ok(&["tap", "touch1", "0.25,0.75"]);
+    s.ok(&["touch", "touch1", "down", "0.2,0.2"]);
+    s.ok(&["touch", "touch1", "down", "0.6,0.4", "--finger", "1"]);
+    s.ok(&["release", "touch1"]);
+    // ABS_MT_POSITION_X 53, _Y 54, ABS_MT_TRACKING_ID 57 (input-event-codes.h).
+    let events = guest_events(&s, "/tmp/touch", &[(3, 53, c(0.25)), (3, 54, c(0.75)), (3, 53, c(0.2)), (3, 53, c(0.6)), (3, 54, c(0.4))]);
+    let ids: std::collections::BTreeSet<_> = events.iter().filter(|e| e.0 == 3 && e.1 == 57 && e.2 >= 0).map(|e| e.2).collect();
+    assert!(ids.len() >= 3, "the tap and the two held fingers each need a tracking id: {events:?}");
+    let lifts = events.iter().filter(|&&e| e == (3, 57, -1)).count();
+    assert!(lifts >= 3, "every finger lifts: {events:?}");
+
+    // Pen: hid-generic reads it as a pen on the screen, pressure and all.
+    guest_reader(&s, "agent-hardware Pen", "/tmp/pen");
+    s.ok(&["pen", "pen1", "down", "0.25,0.75", "--pressure", "0.8"]);
+    s.ok(&["pen", "pen1", "away"]);
+    // BTN_TOOL_PEN 320, BTN_TOUCH 330, ABS_X 0, ABS_PRESSURE 24.
+    guest_events(&s, "/tmp/pen", &[(1, 320, 1), (1, 330, 1), (3, 0, c(0.25)), (3, 24, 3276), (1, 330, 0), (1, 320, 0)]);
 
     // The screen, as a PNG.
     let png = dir.join("screen.png");

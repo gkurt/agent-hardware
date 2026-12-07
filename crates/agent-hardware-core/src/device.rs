@@ -1,4 +1,7 @@
-use crate::{DiskSpec, Error, Inbox, ErrorCode, Frame, Recording, Sound, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
+use crate::{
+    DiskSpec, Error, ErrorCode, Frame, GamepadButton, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton, Pattern, PenState, Point,
+    Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -16,12 +19,26 @@ pub enum DeviceKind {
     Speaker,
     Storage,
     Serial,
+    Touchscreen,
+    Pen,
 }
 
 impl DeviceKind {
-    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera, DeviceKind::Microphone, DeviceKind::Speaker, DeviceKind::Storage, DeviceKind::Serial];
+    pub const ALL: &'static [DeviceKind] = &[
+        DeviceKind::Keyboard,
+        DeviceKind::Mouse,
+        DeviceKind::Gamepad,
+        DeviceKind::Camera,
+        DeviceKind::Microphone,
+        DeviceKind::Speaker,
+        DeviceKind::Storage,
+        DeviceKind::Serial,
+        DeviceKind::Touchscreen,
+        DeviceKind::Pen,
+    ];
     /// Kinds driven by input events.
-    pub const INPUT: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad];
+    pub const INPUT: &'static [DeviceKind] =
+        &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Touchscreen, DeviceKind::Pen];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -33,6 +50,8 @@ impl DeviceKind {
             DeviceKind::Speaker => "speaker",
             DeviceKind::Storage => "storage",
             DeviceKind::Serial => "serial",
+            DeviceKind::Touchscreen => "touchscreen",
+            DeviceKind::Pen => "pen",
         }
     }
 
@@ -47,6 +66,8 @@ impl DeviceKind {
             DeviceKind::Speaker => "spk",
             DeviceKind::Storage => "disk",
             DeviceKind::Serial => "serial",
+            DeviceKind::Touchscreen => "touch",
+            DeviceKind::Pen => "pen",
         }
     }
 
@@ -60,6 +81,8 @@ impl DeviceKind {
             "speaker" | "speakers" | "spk" | "headphones" => Ok(DeviceKind::Speaker),
             "storage" | "disk" | "drive" | "usb-stick" | "stick" | "flash" => Ok(DeviceKind::Storage),
             "serial" | "tty" | "uart" | "com" | "acm" => Ok(DeviceKind::Serial),
+            "touchscreen" | "touch" | "multitouch" | "touchpanel" => Ok(DeviceKind::Touchscreen),
+            "pen" | "stylus" => Ok(DeviceKind::Pen),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -151,6 +174,8 @@ pub trait SerialPort: Send + Sync {
     fn send(&self, data: &[u8]);
     /// What the host wrote and the agent has not read.
     fn inbox(&self) -> std::sync::MutexGuard<'_, Inbox>;
+    /// Set the status lines, then report each event once, as the device's UART would.
+    fn signal(&self, lines: ModemLines, events: &[LineEvent]);
 }
 
 /// A plugged device, as a backend owns it. Methods are called with the daemon's per-device
@@ -209,6 +234,12 @@ pub trait Backend: Send + Sync {
     fn kinds(&self) -> &'static [DeviceKind];
     fn status(&self) -> BackendStatus;
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>>;
+    /// Why this backend would serve `kind` poorly on this machine (the OS lacks the driver
+    /// that understands it), if it would. `auto` passes over such a backend when another can
+    /// plug the kind; chosen with `--via`, the device is plugged and the caveat is reported.
+    fn caveat(&self, _kind: DeviceKind) -> Option<String> {
+        None
+    }
 }
 
 /// The logical state of a device: what is held down and where the analog controls sit.
@@ -217,7 +248,17 @@ pub trait Backend: Send + Sync {
 pub enum State {
     Keyboard { held: BTreeSet<Key> },
     Mouse { held: BTreeSet<MouseButton> },
-    Gamepad { held: BTreeSet<GamepadButton>, left_stick: [f32; 2], right_stick: [f32; 2], left_trigger: f32, right_trigger: f32 },
+    Gamepad {
+        held: BTreeSet<GamepadButton>,
+        #[serde(serialize_with = "crate::input::serialize_point")]
+        left_stick: [f32; 2],
+        #[serde(serialize_with = "crate::input::serialize_point")]
+        right_stick: [f32; 2],
+        #[serde(serialize_with = "crate::input::serialize_f32")]
+        left_trigger: f32,
+        #[serde(serialize_with = "crate::input::serialize_f32")]
+        right_trigger: f32,
+    },
     /// `source` is what the camera shows: a pattern name or the fed file.
     Camera { source: String },
     /// `source` is what the microphone hears: a sound name or the fed file.
@@ -227,8 +268,26 @@ pub enum State {
     /// `source` is what the disk started with: `blank`, the `--from` directory or the
     /// `--image` file.
     Storage { source: String, read_only: bool },
-    /// Everything about a serial port is what the host did: see `observed`.
-    Serial,
+    /// The status lines the port drives (`signal`); what the host did is in `observed`.
+    Serial(ModemLines),
+    /// The fingers on the screen, by finger number.
+    Touchscreen {
+        #[serde(serialize_with = "touching")]
+        contacts: [Option<Point>; MAX_TOUCHES],
+    },
+    Pen(PenState),
+}
+
+/// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
+fn touching<S: serde::Serializer>(contacts: &[Option<Point>; MAX_TOUCHES], s: S) -> std::result::Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = s.serialize_map(None)?;
+    for (finger, at) in contacts.iter().enumerate() {
+        if let Some(at) = at {
+            map.serialize_entry(&finger.to_string(), &[crate::rounded(at[0]), crate::rounded(at[1])])?;
+        }
+    }
+    map.end()
 }
 
 /// A USB HID boot keyboard reports at most six non-modifier keys at once.
@@ -250,7 +309,9 @@ impl State {
             DeviceKind::Microphone => State::Microphone { source: Sound::Silence.name() },
             DeviceKind::Speaker => State::Speaker { recording: false },
             DeviceKind::Storage => State::Storage { source: "blank".into(), read_only: false },
-            DeviceKind::Serial => State::Serial,
+            DeviceKind::Serial => State::Serial(ModemLines::default()),
+            DeviceKind::Touchscreen => State::Touchscreen { contacts: [None; MAX_TOUCHES] },
+            DeviceKind::Pen => State::Pen(PenState::default()),
         }
     }
 
@@ -263,7 +324,9 @@ impl State {
             State::Microphone { .. } => DeviceKind::Microphone,
             State::Speaker { .. } => DeviceKind::Speaker,
             State::Storage { .. } => DeviceKind::Storage,
-            State::Serial => DeviceKind::Serial,
+            State::Serial(_) => DeviceKind::Serial,
+            State::Touchscreen { .. } => DeviceKind::Touchscreen,
+            State::Pen(_) => DeviceKind::Pen,
         }
     }
 
@@ -307,6 +370,20 @@ impl State {
                 *slot = value;
                 Ok(changed)
             }
+            (State::Touchscreen { contacts }, InputEvent::Touch { points }) => {
+                for p in points.iter().flatten() {
+                    point(*p)?;
+                }
+                let changed = contacts != points;
+                *contacts = *points;
+                Ok(changed)
+            }
+            (State::Pen(pen), InputEvent::Pen(next)) => {
+                let next = valid_pen(*next)?;
+                let changed = *pen != next;
+                *pen = next;
+                Ok(changed)
+            }
             _ => Err(wrong()),
         }
     }
@@ -336,9 +413,57 @@ impl State {
                 }
                 events
             }
-            State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial => Vec::new(),
+            State::Touchscreen { contacts } => {
+                if contacts.iter().any(Option::is_some) {
+                    vec![InputEvent::Touch { points: [None; MAX_TOUCHES] }]
+                } else {
+                    Vec::new()
+                }
+            }
+            // Lift, then take the pen away, as a hand does.
+            State::Pen(pen) => {
+                let mut events = Vec::new();
+                if pen.touching {
+                    events.push(InputEvent::Pen(PenState { touching: false, pressure: 0.0, ..*pen }));
+                }
+                if *pen != PenState::default() {
+                    events.push(InputEvent::Pen(PenState::default()));
+                }
+                events
+            }
+            State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial(_) => Vec::new(),
         }
     }
+}
+
+/// A screen point, checked to be on the screen.
+pub fn point(p: Point) -> Result<Point> {
+    if p.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
+        Ok(p)
+    } else {
+        Err(Error::invalid(format!("{},{} is off the screen: x and y are 0..1 of its width and height", p[0], p[1])))
+    }
+}
+
+/// A pen state, checked: on the screen, pressure 0..1 and only while touching, tilt within ±90°.
+fn valid_pen(pen: PenState) -> Result<PenState> {
+    match pen.at {
+        Some(at) => {
+            point(at)?;
+        }
+        None if pen.touching => return Err(Error::invalid("a pen touching the screen must be somewhere on it")),
+        None => {}
+    }
+    unit(pen.pressure, 0.0)?;
+    // Rejected rather than zeroed: backends report the event as given, so it must already be
+    // the state the device is in.
+    if !pen.touching && pen.pressure != 0.0 {
+        return Err(Error::invalid("a pen off the screen has no pressure"));
+    }
+    if pen.tilt.iter().any(|t| !t.is_finite() || t.abs() > 90.0) {
+        return Err(Error::invalid(format!("tilt {},{} is outside -90..90 degrees", pen.tilt[0], pen.tilt[1])));
+    }
+    Ok(pen)
 }
 
 fn toggle<T: Ord>(set: &mut BTreeSet<T>, item: T, down: bool) -> bool {
@@ -365,6 +490,8 @@ fn event_name(event: &InputEvent) -> &'static str {
         InputEvent::PadButton { .. } => "gamepad button",
         InputEvent::Stick { .. } => "stick",
         InputEvent::Trigger { .. } => "trigger",
+        InputEvent::Touch { .. } => "touch",
+        InputEvent::Pen(_) => "pen",
     }
 }
 
@@ -387,6 +514,38 @@ mod tests {
         let mut s = State::new(DeviceKind::Mouse);
         let err = s.apply(&InputEvent::Key { key: Key::A, down: true }).unwrap_err();
         assert_eq!(err.code, ErrorCode::WrongKind);
+    }
+
+    #[test]
+    fn touches_and_pens() {
+        let mut s = State::new(DeviceKind::Touchscreen);
+        let mut points = [None; MAX_TOUCHES];
+        points[0] = Some([0.25, 0.5]);
+        points[3] = Some([1.0, 0.0]);
+        assert!(s.apply(&InputEvent::Touch { points }).unwrap());
+        assert!(!s.apply(&InputEvent::Touch { points }).unwrap(), "the same frame changes nothing");
+        assert_eq!(serde_json::to_value(&s).unwrap(), json!({ "kind": "touchscreen", "contacts": { "0": [0.25, 0.5], "3": [1.0, 0.0] } }));
+        points[1] = Some([1.5, 0.0]);
+        assert!(s.apply(&InputEvent::Touch { points }).is_err(), "off the screen");
+        for e in s.release_all() {
+            s.apply(&e).unwrap();
+        }
+        assert_eq!(s, State::new(DeviceKind::Touchscreen));
+
+        let mut p = State::new(DeviceKind::Pen);
+        let down = PenState { at: Some([0.5, 0.5]), touching: true, pressure: 0.7, tilt: [10.0, -5.0], barrel: true, eraser: false };
+        assert!(p.apply(&InputEvent::Pen(down)).unwrap());
+        assert!(p.apply(&InputEvent::Pen(PenState { at: None, ..down })).is_err(), "touching nowhere");
+        assert!(p.apply(&InputEvent::Pen(PenState { tilt: [91.0, 0.0], ..down })).is_err());
+        assert!(p.apply(&InputEvent::Pen(PenState { pressure: 1.5, ..down })).is_err());
+        assert!(p.apply(&InputEvent::Pen(PenState { touching: false, ..down })).is_err(), "pressure off the screen");
+        p.apply(&InputEvent::Pen(down)).unwrap();
+        let events = p.release_all();
+        assert_eq!(events.len(), 2, "lift, then away: {events:?}");
+        for e in events {
+            p.apply(&e).unwrap();
+        }
+        assert_eq!(p, State::new(DeviceKind::Pen));
     }
 
     #[test]

@@ -10,7 +10,7 @@
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{Inbox, LineCoding, SerialPort, MAX_SEND};
+use agent_hardware_core::{Inbox, LineCoding, LineEvent, ModemLines, SerialPort, MAX_SEND};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
@@ -33,6 +33,44 @@ const SET_LINE_CODING: u8 = 0x20;
 const GET_LINE_CODING: u8 = 0x21;
 const SET_CONTROL_LINE_STATE: u8 = 0x22;
 const SEND_BREAK: u8 = 0x23;
+
+/// Notifications not yet taken by the host past this are dropped, oldest first: a port nobody
+/// opens must not grow the daemon.
+const MAX_NOTICES: usize = 64;
+
+/// The UART state bitmap of a SERIAL_STATE notification (PSTN 1.2 table 31). The first four
+/// are levels; the rest are one-shot ("reset after being sent"), as is break.
+const STATE_DCD: u16 = 1 << 0;
+const STATE_DSR: u16 = 1 << 1;
+const STATE_BREAK: u16 = 1 << 2;
+const STATE_RING: u16 = 1 << 3;
+const STATE_FRAMING: u16 = 1 << 4;
+const STATE_PARITY: u16 = 1 << 5;
+const STATE_OVERRUN: u16 = 1 << 6;
+
+fn line_bits(lines: ModemLines) -> u16 {
+    (lines.dcd as u16 * STATE_DCD) | (lines.dsr as u16 * STATE_DSR) | (lines.ri as u16 * STATE_RING)
+}
+
+fn event_bit(event: LineEvent) -> u16 {
+    match event {
+        LineEvent::Break => STATE_BREAK,
+        LineEvent::Framing => STATE_FRAMING,
+        LineEvent::Parity => STATE_PARITY,
+        LineEvent::Overrun => STATE_OVERRUN,
+    }
+}
+
+/// A SERIAL_STATE notification (PSTN 1.2 §6.5.4): class request to the interface, device to
+/// host (0xA1), notification 0x20, wValue 0, wIndex the communication interface, two bytes of
+/// UART state.
+fn serial_state(bits: u16) -> Vec<u8> {
+    let mut n = vec![0xA1, 0x20, 0, 0];
+    n.extend_from_slice(&COMM_INTERFACE.to_le_bytes());
+    n.extend_from_slice(&2u16.to_le_bytes());
+    n.extend_from_slice(&bits.to_le_bytes());
+    n
+}
 
 /// The device and configuration descriptors (CDC 1.2 §5; PSTN 1.2 §5.3).
 pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
@@ -110,6 +148,9 @@ pub struct SerialView {
     pub delivered: u64,
     /// Bytes sent by the agent that the host has not read yet.
     pub pending: usize,
+    /// Line-state notifications the host has not taken yet. The host's driver listens only
+    /// while a program has the port open, so these wait for the next open.
+    pub notices_pending: usize,
 }
 
 struct Port {
@@ -120,6 +161,17 @@ struct Port {
     breaks: u64,
     outbox: VecDeque<u8>,
     delivered: u64,
+    lines: ModemLines,
+    notices: VecDeque<Vec<u8>>,
+}
+
+impl Port {
+    fn notify(&mut self, bits: u16) {
+        if self.notices.len() >= MAX_NOTICES {
+            self.notices.pop_front();
+        }
+        self.notices.push_back(serial_state(bits));
+    }
 }
 
 pub struct CdcAcm {
@@ -142,7 +194,17 @@ impl CdcAcm {
             identity,
             device_descriptor,
             configuration,
-            port: Mutex::new(Port { configured: false, line, dtr: false, rts: false, breaks: 0, outbox: VecDeque::new(), delivered: 0 }),
+            port: Mutex::new(Port {
+                configured: false,
+                line,
+                dtr: false,
+                rts: false,
+                breaks: 0,
+                outbox: VecDeque::new(),
+                delivered: 0,
+                lines: ModemLines::default(),
+                notices: VecDeque::new(),
+            }),
             inbox: Mutex::new(Inbox::default()),
             ready: Notify::new(),
         })
@@ -173,6 +235,7 @@ impl CdcAcm {
             dropped,
             delivered: p.delivered,
             pending: p.outbox.len(),
+            notices_pending: p.notices.len(),
         }
     }
 }
@@ -190,6 +253,24 @@ impl SerialPort for CdcAcm {
 
     fn inbox(&self) -> MutexGuard<'_, Inbox> {
         self.inbox.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn signal(&self, lines: ModemLines, events: &[LineEvent]) {
+        {
+            let mut p = self.lock();
+            let level = line_bits(lines);
+            if lines != p.lines {
+                p.notify(level);
+            }
+            // Each event is a notification with its bit set, then one without: a host counts
+            // an event for every notification that carries its bit.
+            for &event in events {
+                p.notify(level | event_bit(event));
+                p.notify(level);
+            }
+            p.lines = lines;
+        }
+        self.ready.notify_one();
     }
 }
 
@@ -229,12 +310,17 @@ impl Function for CdcAcm {
     }
 
     fn poll_in(&self, ep: u32, max_len: usize) -> Option<Vec<u8>> {
-        // The notification endpoint never has anything: the device reports no line state
-        // changes (carrier, ring), so the host's transfer stays queued, as on hardware.
+        let mut p = self.lock();
+        // The notification endpoint answers only when a line changes; until then the host's
+        // transfer stays queued, as on hardware.
+        if ep == NOTIFY_EP as u32 {
+            let mut notice = p.notices.pop_front()?;
+            notice.truncate(max_len);
+            return Some(notice);
+        }
         if ep != DATA_IN_EP as u32 {
             return None;
         }
-        let mut p = self.lock();
         if p.outbox.is_empty() {
             return None;
         }
@@ -329,5 +415,32 @@ mod tests {
         assert_eq!(reply_dir(&mut host, true).await.data.len(), 36);
         let v = dev.view();
         assert_eq!((v.received, v.unread, v.delivered, v.pending), (4, 4, 100, 0));
+    }
+
+    #[tokio::test]
+    async fn line_state_notifications() {
+        let dev = CdcAcm::new(identity());
+        let (mut host, ours) = tokio::io::duplex(1 << 16);
+        tokio::spawn(serve(ours, dev.clone()));
+
+        // Carrier and DSR up, then a break: three notifications, the break's bit set once.
+        dev.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[LineEvent::Break]);
+        assert_eq!(dev.view().notices_pending, 3);
+        let mut states = Vec::new();
+        for seq in 1..=3 {
+            host.write_all(&cmd_submit(seq, true, NOTIFY_EP as u32, 16, [0; 8], &[])).await.unwrap();
+            let r = reply_dir(&mut host, true).await;
+            assert_eq!(&r.data[..8], &[0xA1, 0x20, 0, 0, 0, 0, 2, 0], "SERIAL_STATE to interface 0");
+            states.push(u16::from_le_bytes([r.data[8], r.data[9]]));
+        }
+        assert_eq!(states, vec![0b011, 0b111, 0b011]);
+
+        // Setting the same lines again says nothing; dropping carrier does.
+        dev.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[]);
+        assert_eq!(dev.view().notices_pending, 0);
+        dev.signal(ModemLines { dcd: false, dsr: true, ri: true }, &[]);
+        host.write_all(&cmd_submit(4, true, NOTIFY_EP as u32, 16, [0; 8], &[])).await.unwrap();
+        let r = reply_dir(&mut host, true).await;
+        assert_eq!(u16::from_le_bytes([r.data[8], r.data[9]]), STATE_DSR | STATE_RING);
     }
 }

@@ -1,11 +1,11 @@
-use agent_hardware_core::Request;
+use agent_hardware_core::{Point, Request};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones, speakers, USB sticks and serial ports into this computer or a QEMU guest and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks and serial ports into this computer or a QEMU guest and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -27,10 +27,10 @@ pub enum Command {
     /// Platform, available backends (and how to enable the rest), and the session's devices.
     Status,
 
-    /// Plug in a new virtual device: keyboard, mouse, gamepad, camera, microphone, speaker,
-    /// storage (a USB stick) or serial (a USB serial port).
+    /// Plug in a new virtual device: keyboard, mouse, gamepad, touchscreen, pen, camera,
+    /// microphone, speaker, storage (a USB stick) or serial (a USB serial port).
     Plug {
-        /// keyboard | mouse | gamepad | camera | microphone | speaker | storage | serial
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial
         kind: String,
         /// auto | usb | uinput | vm. `usb` is an emulated USB device the OS's own driver binds
         /// to; `uinput` is a lighter, visibly virtual input device; `vm` (with --vm) is the usb
@@ -209,6 +209,99 @@ pub enum Command {
         timeout_ms: u64,
     },
 
+    /// Raise or drop a serial port's status lines and report line events, as the device end
+    /// of the cable: dcd (carrier), dsr, ri (ring), each `name` or `name=off`; and break,
+    /// framing, parity, overrun, reported once.
+    Signal {
+        device: String,
+        #[arg(required = true)]
+        signals: Vec<String>,
+    },
+
+    /// Tap a touchscreen or a pen at a point: x,y from 0,0 (top left) to 1,1 (bottom right).
+    Tap {
+        device: String,
+        #[arg(value_parser = parse_point)]
+        at: Point,
+        /// How long the finger or pen stays down.
+        #[arg(long, default_value_t = 50)]
+        hold_ms: u64,
+        /// Repeat the tap this many times (2 for a double tap).
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+    },
+
+    /// Drag a finger (or several) or the pen along a path: two or more points x,y.
+    Swipe {
+        device: String,
+        #[arg(value_parser = parse_point, num_args = 2.., required = true)]
+        points: Vec<Point>,
+        /// How long the whole path takes.
+        #[arg(long, default_value_t = 300)]
+        ms: u64,
+        /// Touchscreen: fingers side by side, moving together.
+        #[arg(long, default_value_t = 1)]
+        fingers: u8,
+        /// Touchscreen: distance between those fingers, in screen widths.
+        #[arg(long, default_value_t = 0.05)]
+        spacing: f32,
+        /// Pen: tip pressure while drawing, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        pressure: f32,
+    },
+
+    /// Two fingers on a touchscreen move apart or together about a point: --to below --from
+    /// pinches (zoom out), above spreads (zoom in).
+    Pinch {
+        device: String,
+        #[arg(value_parser = parse_point)]
+        center: Point,
+        /// Distance between the fingers at the start, in screen widths.
+        #[arg(long, default_value_t = 0.3)]
+        from: f32,
+        /// Distance between the fingers at the end.
+        #[arg(long, default_value_t = 0.1)]
+        to: f32,
+        #[arg(long, default_value_t = 300)]
+        ms: u64,
+        /// The line through the fingers, in degrees from horizontal.
+        #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+        angle: f32,
+    },
+
+    /// One touchscreen finger: down at x,y, move to x,y, or up. It stays down between commands.
+    Touch {
+        device: String,
+        /// down | move | up
+        action: String,
+        #[arg(value_parser = parse_point)]
+        at: Option<Point>,
+        /// Which finger, 0 to 9: several can be down at once.
+        #[arg(long, default_value_t = 0)]
+        finger: u8,
+    },
+
+    /// The pen: hover over x,y; down at x,y (or where it hovers); move to x,y; up; away.
+    Pen {
+        device: String,
+        /// hover | down | move | up | away
+        action: String,
+        #[arg(value_parser = parse_point)]
+        at: Option<Point>,
+        /// Tip pressure, 0 to 1 (down: default 0.5).
+        #[arg(long)]
+        pressure: Option<f32>,
+        /// Tilt in degrees from upright, x,y each -90 to 90 (+x leans right, +y toward you).
+        #[arg(long, value_parser = parse_tilt, allow_hyphen_values = true)]
+        tilt: Option<[f32; 2]>,
+        /// Hold (true) or let go (false) of the barrel button.
+        #[arg(long)]
+        barrel: Option<bool>,
+        /// Turn the pen to its eraser end (true) or back to its tip (false).
+        #[arg(long)]
+        eraser: Option<bool>,
+    },
+
     /// QEMU guests with agent-hardware devices plugged into them (`plug <kind> --vm <name>`).
     Vm {
         #[command(subcommand)]
@@ -308,6 +401,17 @@ pub enum SkillsAction {
     Get,
 }
 
+fn parse_point(s: &str) -> Result<Point, String> {
+    agent_hardware_core::parse_point(s).map_err(|e| e.message)
+}
+
+fn parse_tilt(s: &str) -> Result<[f32; 2], String> {
+    let bad = || format!("'{s}' is not a tilt: x,y in degrees, each -90 to 90");
+    let (x, y) = s.split_once(',').ok_or_else(bad)?;
+    let t = [x.trim().parse::<f32>().map_err(|_| bad())?, y.trim().parse::<f32>().map_err(|_| bad())?];
+    t.iter().all(|v| v.is_finite() && v.abs() <= 90.0).then_some(t).ok_or_else(bad)
+}
+
 fn parse_hex16(s: &str) -> Result<u16, String> {
     let digits = s.trim_start_matches("0x").trim_start_matches("0X");
     u16::from_str_radix(digits, 16).map_err(|_| format!("'{s}' is not a 16-bit hex number"))
@@ -363,6 +467,33 @@ impl Command {
                 timeout_ms: *timeout_ms,
             },
             Command::Files { device, out } => Request::Files { device: device.clone(), out: out.as_deref().map(absolute) },
+            Command::Signal { device, signals } => Request::Signal { device: device.clone(), signals: signals.clone() },
+            Command::Tap { device, at, hold_ms, count } => {
+                Request::Tap { device: device.clone(), at: *at, hold_ms: *hold_ms, count: *count }
+            }
+            Command::Swipe { device, points, ms, fingers, spacing, pressure } => Request::Swipe {
+                device: device.clone(),
+                points: points.clone(),
+                ms: *ms,
+                fingers: *fingers,
+                spacing: *spacing,
+                pressure: *pressure,
+            },
+            Command::Pinch { device, center, from, to, ms, angle } => {
+                Request::Pinch { device: device.clone(), center: *center, from: *from, to: *to, ms: *ms, angle: *angle }
+            }
+            Command::Touch { device, action, at, finger } => {
+                Request::Touch { device: device.clone(), action: action.clone(), at: *at, finger: *finger }
+            }
+            Command::Pen { device, action, at, pressure, tilt, barrel, eraser } => Request::Pen {
+                device: device.clone(),
+                action: action.clone(),
+                at: *at,
+                pressure: *pressure,
+                tilt: *tilt,
+                barrel: *barrel,
+                eraser: *eraser,
+            },
             Command::Feed { device, source, looped } => {
                 Request::Feed { device: device.clone(), source: absolute_source(source), looped: *looped }
             }
