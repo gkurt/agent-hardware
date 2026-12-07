@@ -11,9 +11,11 @@
 //! - [`uac`] and [`UacDevice`]: the audio class, microphone.
 //! - [`speaker`] and [`UacSpeaker`]: the audio class, speaker.
 //! - [`msc`] and [`MscDevice`]: mass storage (a USB stick).
+//! - [`cdc`] and [`CdcAcm`]: a serial port (CDC-ACM).
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached.
 //! - [`serve`]: drives any [`Function`] over a byte stream.
 
+pub mod cdc;
 pub mod descriptors;
 pub mod hid;
 pub mod msc;
@@ -27,6 +29,7 @@ mod server;
 
 pub use hid_device::{HidDevice, HostView};
 pub use server::{serve, standard, ControlReply, Function, Setup};
+pub use cdc::{CdcAcm, SerialView};
 pub use msc::{BlockStore, FileStore, MemStore, MscDevice, MscView};
 pub use speaker::{SpeakerView, UacSpeaker};
 pub use uac::{MicrophoneView, UacDevice};

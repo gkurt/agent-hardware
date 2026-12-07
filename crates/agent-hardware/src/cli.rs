@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones, speakers and USB sticks into this computer and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones, speakers, USB sticks and serial ports into this computer and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -27,10 +27,10 @@ pub enum Command {
     /// Platform, available backends (and how to enable the rest), and the session's devices.
     Status,
 
-    /// Plug in a new virtual device: keyboard, mouse, gamepad, camera, microphone, speaker or
-    /// storage (a USB stick).
+    /// Plug in a new virtual device: keyboard, mouse, gamepad, camera, microphone, speaker,
+    /// storage (a USB stick) or serial (a USB serial port).
     Plug {
-        /// keyboard | mouse | gamepad | camera | microphone | speaker | storage
+        /// keyboard | mouse | gamepad | camera | microphone | speaker | storage | serial
         kind: String,
         /// auto | usb | uinput. `usb` is an emulated USB device the OS's own driver binds to;
         /// `uinput` is a lighter, visibly virtual input device. `auto` prefers usb.
@@ -172,6 +172,39 @@ pub enum Command {
         out: Option<String>,
     },
 
+    /// Send bytes to a serial port, for the host to read. Text takes C escapes: \r \n \t \0
+    /// \e \\ \xHH.
+    Send {
+        device: String,
+        data: String,
+        /// The data is hex digits ("41 54 0d") instead of text.
+        #[arg(long)]
+        hex: bool,
+    },
+
+    /// What the host wrote to a serial port since the last read or expect.
+    Read {
+        device: String,
+        /// Wait up to this long for the first byte if there is none yet.
+        #[arg(long, default_value_t = 0)]
+        wait_ms: u64,
+        /// Take at most this many bytes, leaving the rest.
+        #[arg(long)]
+        max: Option<usize>,
+    },
+
+    /// Wait until the host writes something matching a pattern; consume up to its end.
+    /// Fails with TIMEOUT, consuming nothing, if it doesn't come in time.
+    Expect {
+        device: String,
+        /// Text (with the same escapes as send) or, with --regex, a regular expression.
+        pattern: String,
+        #[arg(long)]
+        regex: bool,
+        #[arg(long, default_value_t = 10_000)]
+        timeout_ms: u64,
+    },
+
     /// Unplug everything and stop the session's daemon.
     Stop,
 
@@ -221,6 +254,14 @@ impl Command {
                 from: from.as_deref().map(absolute),
                 image: image.as_deref().map(absolute),
                 read_only: *read_only,
+            },
+            Command::Send { device, data, hex } => Request::Send { device: device.clone(), data: data.clone(), hex: *hex },
+            Command::Read { device, wait_ms, max } => Request::Read { device: device.clone(), wait_ms: *wait_ms, max: *max },
+            Command::Expect { device, pattern, regex, timeout_ms } => Request::Expect {
+                device: device.clone(),
+                pattern: pattern.clone(),
+                regex: *regex,
+                timeout_ms: *timeout_ms,
             },
             Command::Files { device, out } => Request::Files { device: device.clone(), out: out.as_deref().map(absolute) },
             Command::Feed { device, source, looped } => {

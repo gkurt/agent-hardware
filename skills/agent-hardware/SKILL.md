@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, webcams, microphones, speakers and USB sticks into the computer and drive them, to test or operate software that reads real input devices, plays sound, or imports and exports files on removable drives. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, webcams, microphones, speakers, USB sticks and serial ports into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, or talks to a device over a serial port. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -13,9 +13,10 @@ them or stop the session.
 
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
 2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`,
-   `mic1`, `spk1`, `disk1`).
+   `mic1`, `spk1`, `disk1`, `serial1`).
 3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
-   for a camera or microphone, `feed`; for a speaker, `record`; for storage, `files`.
+   for a camera or microphone, `feed`; for a speaker, `record`; for storage, `files`;
+   for a serial port, `send`, `read` and `expect`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -63,6 +64,13 @@ agent-hardware plug storage --image ./stick.img --read-only   # an existing disk
 agent-hardware files disk1                   # what is on the stick now
 agent-hardware files disk1 --out ./exported  # ...copied out
 
+agent-hardware plug serial                   # a USB serial port: /dev/ttyACM0, COM3, ...
+agent-hardware expect serial1 "AT\r"         # wait for what the app writes (--timeout-ms, 10000)
+agent-hardware send serial1 "OK\r\n"         # answer; escapes \r \n \t \0 \e \\ \xHH
+agent-hardware expect serial1 'ver=(\d+)' --regex   # data.groups holds the captures
+agent-hardware send serial1 "02 10 ff" --hex # binary
+agent-hardware read serial1 --wait-ms 1000   # everything the app wrote since the last read
+
 agent-hardware list
 agent-hardware get kbd1
 agent-hardware unplug --all
@@ -73,7 +81,8 @@ agent-hardware unplug --all
 - `usb` (default when available): an emulated USB device on a virtual host controller. The
   OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
-  devices only: cameras, microphones, speakers and storage always come `--via usb`.
+  devices only: cameras, microphones, speakers, storage and serial
+  ports always come `--via usb`.
 
 Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
@@ -92,6 +101,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 | `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
 | `UNSUPPORTED` | nothing on this OS can do that yet |
 | `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
+| `TIMEOUT` | `expect` saw no match in time; nothing consumed; `details.unread` shows what came |
 
 ## Notes
 
@@ -125,5 +135,13 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   new disk is a temporary file, gone when unplugged, so copy what you need with
   `files --out` first. Unplugging is pulling the stick out, unsafe for a host that is
   still writing, as with hardware.
+- A serial port is the device end of the cable: you play the device, the app under test is
+  the host. What the app writes waits until `read` or `expect` takes it, each byte once
+  (`expect` takes through its match; `data.before` is what came first). What you `send`
+  waits in the device until the app reads the port. Script a conversation as expect,
+  send, expect, ... `observed.open` is true while a program has the port open (it raised
+  DTR), and `observed.line` is the baud rate and framing it set (`115200 8N1`), worth
+  checking since bytes flow whatever they are. Text in `read` and `expect` results is
+  JSON-escaped (`\r\n`); data that is not UTF-8 also comes as `hex`.
 - Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
   like a real one.

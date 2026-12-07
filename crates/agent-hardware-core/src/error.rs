@@ -23,6 +23,8 @@ pub enum ErrorCode {
     DaemonUnavailable,
     /// The device went away underneath us (the OS detached it).
     DeviceGone,
+    /// A wait ran out (`expect` saw no match in time). Nothing was consumed.
+    Timeout,
     /// A bug or an unexpected OS answer.
     Internal,
 }

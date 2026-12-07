@@ -68,8 +68,7 @@ isochronous endpoints. It speaks the USB/IP protocol, so any USB/IP *client* can
 - **Linux**: `vhci-hcd`. No `usbip` tool and no network. The daemon makes a socket pair,
   hands one end to the kernel by writing `"<port> <fd> <devid> <speed>"` to
   `/sys/devices/platform/vhci_hcd.0/attach`, and serves the other. The kernel enumerates the
-  device and binds `usbhid`, `uvcvideo` or `snd-usb-audio` (later `usb-storage`,
-  `cdc-acm`).
+  device and binds `usbhid`, `uvcvideo`, `snd-usb-audio`, `usb-storage` or `cdc_acm`.
 - **Windows**: usbip-win2's client, or a VM's USB redirection. Same engine, so the same
   devices.
 - **macOS**: no USB/IP client. Tier 1 there is DriverKit and Camera/Audio extensions.
@@ -103,7 +102,7 @@ devices in a VM as on the host; `--vm <name>` selects the target.
 | microphone | usb (UAC 1.0); later PipeWire virtual source | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
 | speaker | usb (UAC 1.0); later PipeWire virtual sink | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | — | **done (Linux)** |
-| serial | usb (CDC-ACM), pty | com0com, usb | pty | next |
+| serial | usb (CDC-ACM); later pty | usb, com0com | pty | **done (Linux)** |
 | security key | usb (FIDO HID) | usb | — | later |
 | smartcard | usb (CCID), vsmartcard | usb, TPM virtual smartcard | — | later |
 | display | VKMS, headless outputs | IddCx (signed driver) | CGVirtualDisplay | later |
@@ -138,7 +137,17 @@ FAT image, blank or holding a copy of `--from <dir>`, deleted at unplug, or an `
 served in place. `files <id> [--out <dir>]` reads the image's filesystem as the host left
 it. The disk is removable, so the host's eject leaves the device present with no medium, as
 a card reader would, and `get` reports it. There is no agent-side eject: unplugging is
-pulling the stick, which is what agents test against. Serial adds `send`/`read`/`expect`.
+pulling the stick, which is what agents test against.
+
+A serial port is CDC-ACM (CDC 1.2, PSTN subclass) behind an interface association, so
+Linux, Windows 10+ and macOS bind their in-box drivers. The agent plays the device: `send`
+queues bytes for the host, and what the host writes collects (up to 1 MiB) until `read`
+or `expect <pattern> [--regex]` consumes it. A timed-out `expect` consumes nothing and
+fails with `TIMEOUT`, showing what did arrive. Bytes move at bus speed, as on any native
+USB serial device; the host's line settings, DTR/RTS and breaks are reported in `get`, not
+enforced. The device sends no modem-status notifications (carrier, DSR, ring); they are
+the obvious next step for testing apps that wait on them. A pty backend would serve hosts
+without vhci, but a pty is visibly not a USB device, so it waits until it is needed.
 
 ## Platform plan
 
@@ -148,7 +157,7 @@ pulling the stick, which is what agents test against. Serial adds `send`/`read`/
 2. **VM tier** on Linux/WSL2 with KVM.
 3. **Windows**: named-pipe daemon; usbip-win2 for tier 2; Win11's virtual camera API and
    a DirectShow filter for cameras; a virtual audio driver (the UAC microphone and
-   speaker, and storage, should need only usbip-win2 there; untested).
+   speaker, storage and serial should need only usbip-win2 there; untested).
 4. **macOS**: CMIO camera extension and Audio Server Plugin; HID needs Apple's DriverKit HID
    entitlement, so it is last.
 
@@ -158,8 +167,8 @@ pulling the stick, which is what agents test against. Serial adds `send`/`read`/
 crates/
   agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
                          envelope, error codes, daemon protocol. No OS code, no async.
-  agent-hardware-usb     USB descriptors, HID, UVC, UAC (microphone, speaker) and mass
-                         storage class functions, USB/IP codec and server.
+  agent-hardware-usb     USB descriptors, HID, UVC, UAC (microphone, speaker), mass
+                         storage and CDC-ACM class functions, USB/IP codec and server.
                          OS-independent, unit-tested on every OS.
   agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command).
@@ -178,6 +187,7 @@ stick <id> <left|right> <x> <y> | trigger <id> <left|right> <0..1>
 feed <id> <bars|color:<c>|silence|tone[:hz]|noise|file> [--loop]
 record <id> [--stop [--out <file.wav>]]
 files <id> [--out <dir>]
+send <id> <text>|--hex <hex> | read <id> [--wait-ms] [--max] | expect <id> <pattern> [--regex] [--timeout-ms]
 stop | setup [--print] | skills get
 ```
 
@@ -188,7 +198,7 @@ Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `w
 
 ## Open questions
 
-- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0007. A
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0008. A
   release needs product ids allocated by pid.codes.
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.

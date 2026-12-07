@@ -1,7 +1,7 @@
 //! The session daemon: owns the devices, applies every event to their state, and answers one
 //! [`Request`] per connection on a Unix socket only this user can open.
 
-use crate::{disk, feed, paths};
+use crate::{disk, feed, paths, serial};
 use agent_hardware_core::{
     parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, Pattern, Sound, VideoFormat, VideoSink,
     parse_bytes, DiskSpec, PlugSpec, Request, Result, State, Stick, Trigger, Via, VERSION,
@@ -186,6 +186,24 @@ impl Hub {
             Request::Files { device, out } => {
                 let slot = self.slot(&device)?;
                 files(&slot, out).await
+            }
+            Request::Send { device, data, hex } => {
+                let slot = self.slot(&device)?;
+                let sent = serial::send(serial_port(&slot)?, &data, hex)?;
+                Ok(json!({ "sent": sent, "device": describe(&slot) }))
+            }
+            Request::Read { device, wait_ms, max } => {
+                let slot = self.slot(&device)?;
+                let port = serial_port(&slot)?;
+                // Readers take turns, so each byte is reported once.
+                let _seq = slot.sequence.lock().await;
+                serial::read(port, wait_ms, max).await
+            }
+            Request::Expect { device, pattern, regex, timeout_ms } => {
+                let slot = self.slot(&device)?;
+                let port = serial_port(&slot)?;
+                let _seq = slot.sequence.lock().await;
+                serial::expect(port, &pattern, regex, timeout_ms).await
             }
             Request::Record { device, stop, out } => {
                 let slot = self.slot(&device)?;
@@ -388,6 +406,7 @@ impl Hub {
             DeviceKind::Microphone => "agent-hardware Microphone",
             DeviceKind::Speaker => "agent-hardware Speaker",
             DeviceKind::Storage => "agent-hardware Storage",
+            DeviceKind::Serial => "agent-hardware Serial",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
@@ -403,6 +422,7 @@ impl Hub {
                 DeviceKind::Microphone => 0x0005,
                 DeviceKind::Speaker => 0x0006,
                 DeviceKind::Storage => 0x0007,
+                DeviceKind::Serial => 0x0008,
             }),
             video,
             disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
@@ -667,6 +687,12 @@ async fn files(slot: &Slot, out: Option<String>) -> Result<Value> {
     Ok(v)
 }
 
+fn serial_port(slot: &Slot) -> Result<&dyn agent_hardware_core::SerialPort> {
+    slot.device
+        .serial()
+        .ok_or_else(|| Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a serial port", slot.id, slot.kind.name())))
+}
+
 fn describe(slot: &Slot) -> Value {
     let state = slot.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut v = json!({
@@ -713,5 +739,6 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         }
         DeviceKind::Speaker => Err(Error::new(ErrorCode::WrongKind, "a speaker has nothing to press; use record")),
         DeviceKind::Storage => Err(Error::new(ErrorCode::WrongKind, "a storage device has nothing to press; use files")),
+        DeviceKind::Serial => Err(Error::new(ErrorCode::WrongKind, "a serial port has nothing to press; use send, read or expect")),
     }
 }

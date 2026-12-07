@@ -105,6 +105,31 @@ pub enum Request {
         #[serde(default)]
         out: Option<String>,
     },
+    /// Bytes for the host to read from a serial port: text with C escapes, or hex.
+    Send {
+        device: String,
+        data: String,
+        #[serde(default)]
+        hex: bool,
+    },
+    /// What the host wrote to a serial port since the last read, waiting up to `wait_ms` for
+    /// the first byte; at most `max` bytes.
+    Read {
+        device: String,
+        #[serde(default)]
+        wait_ms: u64,
+        #[serde(default)]
+        max: Option<usize>,
+    },
+    /// Wait until what the host wrote contains `pattern` (text with C escapes, or a regex),
+    /// and consume up to the end of the match.
+    Expect {
+        device: String,
+        pattern: String,
+        #[serde(default)]
+        regex: bool,
+        timeout_ms: u64,
+    },
     /// Unplug everything and exit the daemon.
     Stop,
 }
@@ -129,6 +154,9 @@ impl Request {
             Request::Feed { .. } => "feed",
             Request::Record { .. } => "record",
             Request::Files { .. } => "files",
+            Request::Send { .. } => "send",
+            Request::Read { .. } => "read",
+            Request::Expect { .. } => "expect",
             Request::Stop => "stop",
         }
     }

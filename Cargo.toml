@@ -18,6 +18,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "ne
 clap = { version = "4.5", features = ["derive", "env"] }
 libc = "0.2"
 evdev = "0.13"
+# Serial `expect --regex`.
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 # FAT images for storage devices; no chrono, so new files carry FAT's epoch date.
 fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
 

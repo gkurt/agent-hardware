@@ -1,6 +1,6 @@
 [package]
 name = "agent-hardware"
-description = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones, speakers and USB sticks into a computer and drive them from the command line."
+description = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones, speakers, USB sticks and serial ports into a computer and drive them from the command line."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,7 @@ clap.workspace = true
 tokio.workspace = true
 libc.workspace = true
 fatfs.workspace = true
+regex.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 agent-hardware-linux.workspace = true

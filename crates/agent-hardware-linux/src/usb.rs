@@ -4,16 +4,16 @@
 //! is handed to the kernel by writing `"<port> <fd> <devid> <speed>"` to vhci's `attach` file,
 //! and [`agent_hardware_usb::serve`] speaks USB/IP on the other end. The kernel then enumerates
 //! the device like any USB hardware and binds its own class driver (`usbhid`, `uvcvideo`,
-//! `snd-usb-audio`, `usb-storage`). If the daemon dies, the socket closes and the kernel detaches the device
-//! itself, so devices never outlive their owner.
+//! `snd-usb-audio`, `usb-storage`, `cdc_acm`). If the daemon dies, the socket closes and the
+//! kernel detaches the device itself, so devices never outlive their owner.
 
 use crate::sys::{self, Nodes, FIX};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, State, Via,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SerialPort, State, Via,
     VideoSink,
 };
 use agent_hardware_usb::descriptors::Identity;
-use agent_hardware_usb::{hid, serve, FileStore, Function, HidDevice, MscDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
+use agent_hardware_usb::{hid, serve, CdcAcm, FileStore, Function, HidDevice, MscDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -48,6 +48,7 @@ enum Func {
     Uac(Arc<UacDevice>),
     Speaker(Arc<UacSpeaker>),
     Msc(Arc<MscDevice>),
+    Serial(Arc<CdcAcm>),
 }
 
 impl Func {
@@ -58,6 +59,7 @@ impl Func {
             Func::Uac(a) => a.view().configured,
             Func::Speaker(s) => s.view().configured,
             Func::Msc(m) => m.view().configured,
+            Func::Serial(s) => s.view().configured,
         }
     }
 
@@ -68,6 +70,7 @@ impl Func {
             Func::Uac(a) => a.identity(),
             Func::Speaker(s) => s.identity(),
             Func::Msc(m) => m.identity(),
+            Func::Serial(s) => s.identity(),
         }
     }
 
@@ -78,6 +81,7 @@ impl Func {
             Func::Uac(a) => a.clone(),
             Func::Speaker(s) => s.clone(),
             Func::Msc(m) => m.clone(),
+            Func::Serial(s) => s.clone(),
         }
     }
 }
@@ -140,6 +144,8 @@ impl Backend for UsbBackend {
                     .map_err(|e| Error::from_io(&format!("opening {}", disk.path.display()), &e))?;
                 (Func::Msc(MscDevice::new(identity, Box::new(store), disk.read_only)), Speed::High)
             }
+            // Full speed: 64-byte packets carry about 1 MB/s, far past any baud rate.
+            DeviceKind::Serial => (Func::Serial(CdcAcm::new(identity)), Speed::Full),
         };
 
         let (ours, theirs) = UnixStream::pair().map_err(|e| Error::from_io("socketpair", &e))?;
@@ -243,6 +249,7 @@ impl UsbDevice {
                 DeviceKind::Camera => !nodes.video.is_empty(),
                 DeviceKind::Microphone | DeviceKind::Speaker => !nodes.pcm.is_empty(),
                 DeviceKind::Storage => !nodes.block.is_empty(),
+                DeviceKind::Serial => !nodes.tty.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => !nodes.events.is_empty(),
             };
             if !bound || !self.func.configured() {
@@ -328,6 +335,7 @@ impl Device for UsbDevice {
                     d["pcm_nodes"] = json!(f.nodes.pcm);
                 }
                 DeviceKind::Storage => d["block_nodes"] = json!(f.nodes.block),
+                DeviceKind::Serial => d["tty_nodes"] = json!(f.nodes.tty),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
                     d["event_nodes"] = json!(f.nodes.events);
                     d["hidraw_nodes"] = json!(f.nodes.hidraw);
@@ -378,6 +386,23 @@ impl Device for UsbDevice {
                     "bytes_written": v.bytes_written,
                 })
             }
+            Func::Serial(s) => {
+                let v = s.view();
+                json!({
+                    "configured": v.configured,
+                    "open": v.dtr,
+                    "line": v.line.summary(),
+                    "line_coding": v.line,
+                    "dtr": v.dtr,
+                    "rts": v.rts,
+                    "breaks": v.breaks,
+                    "received": v.received,
+                    "unread": v.unread,
+                    "dropped": v.dropped,
+                    "delivered": v.delivered,
+                    "pending": v.pending,
+                })
+            }
             Func::Speaker(s) => {
                 let v = s.view();
                 let mut o = json!({
@@ -399,21 +424,28 @@ impl Device for UsbDevice {
     fn video(&self) -> Option<&dyn VideoSink> {
         match &self.func {
             Func::Uvc(u) => Some(u.as_ref()),
-            Func::Hid(_) | Func::Uac(_) | Func::Speaker(_) | Func::Msc(_) => None,
+            Func::Hid(_) | Func::Uac(_) | Func::Speaker(_) | Func::Msc(_) | Func::Serial(_) => None,
         }
     }
 
     fn audio(&self) -> Option<&dyn AudioSink> {
         match &self.func {
             Func::Uac(a) => Some(a.as_ref()),
-            Func::Hid(_) | Func::Uvc(_) | Func::Speaker(_) | Func::Msc(_) => None,
+            Func::Hid(_) | Func::Uvc(_) | Func::Speaker(_) | Func::Msc(_) | Func::Serial(_) => None,
         }
     }
 
     fn recorder(&self) -> Option<&dyn Recorder> {
         match &self.func {
             Func::Speaker(s) => Some(s.as_ref()),
-            Func::Hid(_) | Func::Uvc(_) | Func::Uac(_) | Func::Msc(_) => None,
+            Func::Hid(_) | Func::Uvc(_) | Func::Uac(_) | Func::Msc(_) | Func::Serial(_) => None,
+        }
+    }
+
+    fn serial(&self) -> Option<&dyn SerialPort> {
+        match &self.func {
+            Func::Serial(s) => Some(s.as_ref()),
+            Func::Hid(_) | Func::Uvc(_) | Func::Uac(_) | Func::Speaker(_) | Func::Msc(_) => None,
         }
     }
 

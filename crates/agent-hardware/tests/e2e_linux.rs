@@ -609,3 +609,158 @@ fn usb_keyboard_leds_round_trip() {
     }
     s.ok(&["press", "kbd1", "capslock"]);
 }
+
+/// A serial port opened as a program would: raw, at `baud` with even parity, non-blocking.
+fn open_tty(node: &str, baud: libc::speed_t) -> std::fs::File {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let start = Instant::now();
+    let file = loop {
+        match std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(node) {
+            Ok(f) => break f,
+            Err(e) if start.elapsed() > Duration::from_secs(3) => {
+                panic!("opening {node}: {e} (rerun `sudo agent-hardware setup` for the serial port rule)")
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    // SAFETY: a valid fd and a termios the calls fill in.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        assert_eq!(libc::tcgetattr(file.as_raw_fd(), &mut t), 0);
+        libc::cfmakeraw(&mut t);
+        t.c_cflag |= libc::PARENB | libc::CLOCAL | libc::CREAD;
+        libc::cfsetispeed(&mut t, baud);
+        libc::cfsetospeed(&mut t, baud);
+        assert_eq!(libc::tcsetattr(file.as_raw_fd(), libc::TCSANOW, &t), 0);
+    }
+    file
+}
+
+/// Read from the port until `len` bytes have come, or fail.
+fn read_tty(tty: &mut std::fs::File, len: usize) -> Vec<u8> {
+    use std::io::Read;
+    let mut got = Vec::new();
+    let start = Instant::now();
+    let mut buf = [0u8; 4096];
+    while got.len() < len {
+        assert!(start.elapsed() < Duration::from_secs(5), "only {} of {len} bytes arrived: {:?}", got.len(), String::from_utf8_lossy(&got));
+        match tty.read(&mut buf) {
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+            Err(e) => panic!("reading the port: {e}"),
+        }
+    }
+    got
+}
+
+fn write_tty(tty: &mut std::fs::File, data: &[u8]) {
+    use std::io::Write;
+    let mut at = 0;
+    let start = Instant::now();
+    while at < data.len() {
+        assert!(start.elapsed() < Duration::from_secs(5), "the port took only {at} of {} bytes", data.len());
+        match tty.write(&data[at..]) {
+            Ok(n) => at += n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+            Err(e) => panic!("writing the port: {e}"),
+        }
+    }
+}
+
+/// Poll `get` until `check` passes on the device's `observed`, or fail.
+fn wait_observed(s: &Session, id: &str, what: &str, check: impl Fn(&Value) -> bool) -> Value {
+    let start = Instant::now();
+    loop {
+        let observed = s.ok(&["get", id])["observed"].clone();
+        if check(&observed) {
+            return observed;
+        }
+        assert!(start.elapsed() < Duration::from_secs(3), "never saw {what}: {observed:#}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_serial() {
+    let s = Session::new();
+    let data = s.ok(&["plug", "serial"]);
+    assert_eq!(data["kind"], "serial");
+    assert_eq!(data["observed"]["open"], false);
+    let node = data["os"]["tty_nodes"][0].as_str().unwrap_or_else(|| panic!("no tty node: {data:#}")).to_string();
+    assert!(node.starts_with("/dev/ttyACM"), "{node}");
+
+    // A program opens the port: cdc_acm sends its line settings and raises DTR and RTS.
+    let mut tty = open_tty(&node, libc::B115200);
+    let o = wait_observed(&s, "serial1", "the port open at 115200 8E1", |o| o["open"] == true && o["line"] == "115200 8E1");
+    assert_eq!(o["rts"], true);
+
+    // Host to agent, matched by a regex with a group.
+    write_tty(&mut tty, b"boot\r\nAT+GMR\r\n");
+    let m = s.ok(&["expect", "serial1", r"AT\+(\w+)\r\n", "--regex", "--timeout-ms", "3000"]);
+    assert_eq!(m["groups"][0], "GMR");
+    assert_eq!(m["before"]["text"], "boot\r\n");
+    assert_eq!(m["remaining"], 0);
+
+    // Agent to host: text with escapes, then binary as hex.
+    assert_eq!(s.ok(&["send", "serial1", r"v1.2.3\r\nOK\r\n"])["sent"], 12);
+    assert_eq!(read_tty(&mut tty, 12), b"v1.2.3\r\nOK\r\n");
+    s.ok(&["send", "serial1", "00 ff 7f 80 0d", "--hex"]);
+    assert_eq!(read_tty(&mut tty, 5), [0x00, 0xff, 0x7f, 0x80, 0x0d]);
+
+    // Bulk both ways, byte for byte: 200 KB from the host, 64 KB from the agent.
+    let up: Vec<u8> = (0..200_000u32).map(|i| b'a' + (i * 7 % 26) as u8).collect();
+    write_tty(&mut tty, &up);
+    let mut got = Vec::new();
+    while got.len() < up.len() {
+        let r = s.ok(&["read", "serial1", "--wait-ms", "2000"]);
+        assert!(r["bytes"].as_u64().unwrap() > 0, "the host's data stopped at {} bytes", got.len());
+        got.extend_from_slice(r["text"].as_str().unwrap().as_bytes());
+    }
+    assert!(got == up, "the host's 200 KB arrived changed");
+    let down: String = (0..65_536u32).map(|i| (b'A' + (i * 11 % 26) as u8) as char).collect();
+    s.ok(&["send", "serial1", &down]);
+    assert!(read_tty(&mut tty, down.len()) == down.as_bytes(), "the agent's 64 KB arrived changed");
+
+    // A break from the host.
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: a valid fd.
+        assert_eq!(unsafe { libc::tcsendbreak(tty.as_raw_fd(), 0) }, 0);
+    }
+    wait_observed(&s, "serial1", "the break", |o| o["breaks"].as_u64() >= Some(1));
+
+    // A wait that runs out reports what did come, and consumes none of it.
+    write_tty(&mut tty, b"partial");
+    let e = s.run(&["expect", "serial1", "never", "--timeout-ms", "300"]);
+    assert_eq!(e["error"]["code"], "TIMEOUT", "{e:#}");
+    assert_eq!(e["error"]["details"]["unread"]["text"], "partial");
+    assert_eq!(s.ok(&["read", "serial1"])["text"], "partial");
+    assert_eq!(s.ok(&["read", "serial1"])["bytes"], 0);
+
+    // The program closes the port: DTR drops.
+    drop(tty);
+    let o = wait_observed(&s, "serial1", "the port closed", |o| o["open"] == false);
+    assert_eq!(o["received"].as_u64(), Some(14 + 200_000 + 7));
+    assert_eq!(o["delivered"].as_u64(), Some(12 + 5 + 65_536));
+
+    for (args, code) in [
+        (vec!["send", "serial1", r"\q"], "INVALID_ARGS"),
+        (vec!["send", "serial1", "zz", "--hex"], "INVALID_ARGS"),
+        (vec!["expect", "serial1", "(", "--regex"], "INVALID_ARGS"),
+        (vec!["press", "serial1", "a"], "WRONG_KIND"),
+        (vec!["files", "serial1"], "WRONG_KIND"),
+        (vec!["plug", "serial", "--via", "uinput"], "UNSUPPORTED"),
+        (vec!["send", "serial9", "x"], "UNKNOWN_DEVICE"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+
+    s.ok(&["unplug", "serial1"]);
+    let gone = Instant::now();
+    while std::path::Path::new(&node).exists() {
+        assert!(gone.elapsed() < Duration::from_secs(3), "{node} outlived its port");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}

@@ -54,6 +54,8 @@ pub struct Nodes {
     pub pcm: Vec<PathBuf>,
     /// Whole-disk block devices (`/dev/sdX`), from `.../block/<name>` in sysfs.
     pub block: Vec<PathBuf>,
+    /// TTY nodes (`/dev/ttyACM0`), from `.../tty/<name>` in sysfs.
+    pub tty: Vec<PathBuf>,
 }
 
 /// `name` is `prefix` followed by a number.
@@ -61,7 +63,7 @@ fn numbered(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Find the input, hidraw, V4L2, ALSA and block nodes under a sysfs device directory.
+/// Find the input, hidraw, V4L2, ALSA, block and tty nodes under a sysfs device directory.
 pub fn device_nodes(sysfs: &Path) -> Nodes {
     let mut nodes = Nodes::default();
     let mut video: Vec<(u32, PathBuf)> = Vec::new();
@@ -77,6 +79,8 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.pcm.push(PathBuf::from("/dev/snd").join(name));
         } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "block") {
             nodes.block.push(PathBuf::from("/dev").join(name));
+        } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "tty") {
+            nodes.tty.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "video") {
             let index = std::fs::read_to_string(path.join("index")).ok().and_then(|s| s.trim().parse().ok());
             video.push((index.unwrap_or(u32::MAX), PathBuf::from("/dev").join(name)));
@@ -84,7 +88,7 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
     });
     nodes.cards.sort();
     nodes.cards.dedup();
-    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block] {
+    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block, &mut nodes.tty] {
         list.sort();
         list.dedup();
     }
@@ -122,7 +126,9 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
 ///   `AH…`, or a uinput name starting "agent-hardware"), so tests and agents can confirm what
 ///   the kernel received. Those nodes carry nothing but what agent-hardware itself sent;
 /// - read and write access to the block devices of agent-hardware's own USB sticks (serial
-///   `AH…`): their disks are image files this user already owns.
+///   `AH…`): their disks are image files this user already owns;
+/// - read and write access to the tty nodes of agent-hardware's own serial ports, which
+///   ModemManager is told to leave alone (it would otherwise probe them with AT commands).
 ///
 /// and loads both modules now and at every boot.
 pub fn setup_script(user: Option<&str>) -> String {
@@ -145,6 +151,7 @@ SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", M
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{name}}=="agent-hardware*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="hidraw", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="block", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
+SUBSYSTEM=="tty", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660", ENV{{ID_MM_DEVICE_IGNORE}}="1"
 EOF
 modprobe uinput
 modprobe vhci-hcd

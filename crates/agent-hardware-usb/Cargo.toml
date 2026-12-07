@@ -1,6 +1,6 @@
 [package]
 name = "agent-hardware-usb"
-description = "Standard USB device emulation (descriptors, HID class) served over the USB/IP protocol."
+description = "Standard USB device emulation (HID, video, audio, mass storage and serial classes) served over the USB/IP protocol."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

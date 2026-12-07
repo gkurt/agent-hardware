@@ -1,4 +1,4 @@
-use crate::{DiskSpec, Error, ErrorCode, Frame, Recording, Sound, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
+use crate::{DiskSpec, Error, Inbox, ErrorCode, Frame, Recording, Sound, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -15,10 +15,11 @@ pub enum DeviceKind {
     Microphone,
     Speaker,
     Storage,
+    Serial,
 }
 
 impl DeviceKind {
-    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera, DeviceKind::Microphone, DeviceKind::Speaker, DeviceKind::Storage];
+    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera, DeviceKind::Microphone, DeviceKind::Speaker, DeviceKind::Storage, DeviceKind::Serial];
     /// Kinds driven by input events.
     pub const INPUT: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad];
 
@@ -31,6 +32,7 @@ impl DeviceKind {
             DeviceKind::Microphone => "microphone",
             DeviceKind::Speaker => "speaker",
             DeviceKind::Storage => "storage",
+            DeviceKind::Serial => "serial",
         }
     }
 
@@ -44,6 +46,7 @@ impl DeviceKind {
             DeviceKind::Microphone => "mic",
             DeviceKind::Speaker => "spk",
             DeviceKind::Storage => "disk",
+            DeviceKind::Serial => "serial",
         }
     }
 
@@ -56,6 +59,7 @@ impl DeviceKind {
             "microphone" | "mic" => Ok(DeviceKind::Microphone),
             "speaker" | "speakers" | "spk" | "headphones" => Ok(DeviceKind::Speaker),
             "storage" | "disk" | "drive" | "usb-stick" | "stick" | "flash" => Ok(DeviceKind::Storage),
+            "serial" | "tty" | "uart" | "com" | "acm" => Ok(DeviceKind::Serial),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -136,6 +140,15 @@ pub trait Recorder: Send + Sync {
     fn stop(&self) -> Option<Recording>;
 }
 
+/// A serial port: the agent's end of it.
+pub trait SerialPort: Send + Sync {
+    /// Queue bytes for the host to read. They wait in the device until the host's driver
+    /// reads them, as a device's transmit buffer does.
+    fn send(&self, data: &[u8]);
+    /// What the host wrote and the agent has not read.
+    fn inbox(&self) -> std::sync::MutexGuard<'_, Inbox>;
+}
+
 /// A plugged device, as a backend owns it. Methods are called with the daemon's per-device
 /// lock held, so implementations need not serialize their own calls.
 pub trait Device: Send + Sync {
@@ -162,6 +175,11 @@ pub trait Device: Send + Sync {
 
     /// The device's recorder, if it is a speaker.
     fn recorder(&self) -> Option<&dyn Recorder> {
+        None
+    }
+
+    /// The device's port, if it is a serial port.
+    fn serial(&self) -> Option<&dyn SerialPort> {
         None
     }
 
@@ -205,6 +223,8 @@ pub enum State {
     /// `source` is what the disk started with: `blank`, the `--from` directory or the
     /// `--image` file.
     Storage { source: String, read_only: bool },
+    /// Everything about a serial port is what the host did: see `observed`.
+    Serial,
 }
 
 /// A USB HID boot keyboard reports at most six non-modifier keys at once.
@@ -226,6 +246,7 @@ impl State {
             DeviceKind::Microphone => State::Microphone { source: Sound::Silence.name() },
             DeviceKind::Speaker => State::Speaker { recording: false },
             DeviceKind::Storage => State::Storage { source: "blank".into(), read_only: false },
+            DeviceKind::Serial => State::Serial,
         }
     }
 
@@ -238,6 +259,7 @@ impl State {
             State::Microphone { .. } => DeviceKind::Microphone,
             State::Speaker { .. } => DeviceKind::Speaker,
             State::Storage { .. } => DeviceKind::Storage,
+            State::Serial => DeviceKind::Serial,
         }
     }
 
@@ -310,7 +332,7 @@ impl State {
                 }
                 events
             }
-            State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } => Vec::new(),
+            State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial => Vec::new(),
         }
     }
 }

@@ -1,0 +1,333 @@
+//! A USB serial port: the communications device class, abstract control model (USB CDC 1.2 and
+//! its PSTN subclass, "CDC-ACM"), which every OS drives with an in-box driver (`cdc_acm` as
+//! `/dev/ttyACM*`, `usbser.sys` as a COM port, macOS's `AppleUSBCDCACM` as `/dev/cu.usbmodem*`).
+//!
+//! Two interfaces, tied by an interface association (IAD ECN) so composite-aware hosts keep
+//! them together: a communication interface (class 0x02, subclass 0x02 ACM) carrying line
+//! settings on endpoint 0 and a notification endpoint, and a data interface (class 0x0A) with
+//! a bulk endpoint each way. Bytes move at bus speed whatever baud rate the host sets, as on
+//! any native USB serial device; the settings are recorded for the agent to check.
+
+use crate::descriptors::{self, Identity};
+use crate::server::{standard, ControlReply, Function, Setup};
+use agent_hardware_core::{Inbox, LineCoding, SerialPort, MAX_SEND};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::Notify;
+
+const DATA_IN_EP: u8 = 1;
+const DATA_OUT_EP: u8 = 2;
+const NOTIFY_EP: u8 = 3;
+/// Bulk endpoints at full speed have at most 64-byte packets (USB 2.0 §5.8.3).
+const MAX_PACKET: u16 = 64;
+const COMM_INTERFACE: u16 = 0;
+/// Bytes the device holds for the host before the oldest go: a host that never opens the port
+/// must not grow the daemon without bound.
+const MAX_PENDING: usize = 4 * MAX_SEND;
+
+const CS_INTERFACE: u8 = 0x24;
+const DT_INTERFACE_ASSOCIATION: u8 = 0x0B;
+
+// Class requests, CDC PSTN 1.2 table 13.
+const SET_LINE_CODING: u8 = 0x20;
+const GET_LINE_CODING: u8 = 0x21;
+const SET_CONTROL_LINE_STATE: u8 = 0x22;
+const SEND_BREAK: u8 = 0x23;
+
+/// The device and configuration descriptors (CDC 1.2 §5; PSTN 1.2 §5.3).
+pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
+    // Class 0xEF/0x02/0x01: the interfaces are grouped by an IAD (IAD ECN, table 1).
+    let device = descriptors::device(identity, 64, 0xEF, 0x02, 0x01);
+    let mut body = Vec::new();
+    // IAD: interfaces 0 and 1 are one function, CDC ACM, no class protocol.
+    body.extend_from_slice(&[8, DT_INTERFACE_ASSOCIATION, 0, 2, 0x02, 0x02, 0x00, 0]);
+    // Communication interface: one endpoint, class CDC, subclass ACM. Protocol 0 ("no specific
+    // protocol"), not 1 (AT commands): this is not a modem, and modem managers leave it alone.
+    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 0, 0, 1, 0x02, 0x02, 0x00, 0]);
+    // Header: CDC 1.20.
+    body.extend_from_slice(&[5, CS_INTERFACE, 0x00, 0x20, 0x01]);
+    // Call management: the device handles none; data interface 1.
+    body.extend_from_slice(&[5, CS_INTERFACE, 0x01, 0x00, 1]);
+    // ACM: line coding and control line state (bit 1), send break (bit 2).
+    body.extend_from_slice(&[4, CS_INTERFACE, 0x02, 0x06]);
+    // Union: interface 0 controls interface 1.
+    body.extend_from_slice(&[5, CS_INTERFACE, 0x06, 0, 1]);
+    // Notification endpoint: interrupt IN, 16 bytes, every 16 ms.
+    body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, 0x80 | NOTIFY_EP, 0x03, 16, 0, 16]);
+    // Data interface: two bulk endpoints.
+    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 1, 0, 2, 0x0A, 0x00, 0x00, 0]);
+    for address in [0x80 | DATA_IN_EP, DATA_OUT_EP] {
+        body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, address, 0x02]);
+        body.extend_from_slice(&MAX_PACKET.to_le_bytes());
+        body.push(0);
+    }
+    let total = (9 + body.len()) as u16;
+    let mut configuration = vec![9, descriptors::DT_CONFIGURATION];
+    configuration.extend_from_slice(&total.to_le_bytes());
+    configuration.extend_from_slice(&[2, 1, 0, 0x80, 50]);
+    configuration.extend_from_slice(&body);
+    (device, configuration)
+}
+
+/// Decode the 7-byte line coding structure (PSTN 1.2 table 17).
+fn line_coding(b: &[u8; 7]) -> LineCoding {
+    LineCoding {
+        baud: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        stop_bits: match b[4] {
+            1 => "1.5",
+            2 => "2",
+            _ => "1",
+        },
+        parity: match b[5] {
+            1 => "odd",
+            2 => "even",
+            3 => "mark",
+            4 => "space",
+            _ => "none",
+        },
+        data_bits: b[6],
+    }
+}
+
+/// What the host has done to the port.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SerialView {
+    pub configured: bool,
+    pub line: LineCoding,
+    /// Data terminal ready: Linux, Windows and macOS raise it while a program has the port
+    /// open (unless it turns it off), so it is the best sign that something is listening.
+    pub dtr: bool,
+    pub rts: bool,
+    /// Breaks the host sent.
+    pub breaks: u64,
+    /// Bytes the host wrote, in all.
+    pub received: u64,
+    /// Bytes the host wrote that the agent has not read.
+    pub unread: usize,
+    /// Bytes lost because the agent did not read them in time.
+    pub dropped: u64,
+    /// Bytes the host has read from the device, in all.
+    pub delivered: u64,
+    /// Bytes sent by the agent that the host has not read yet.
+    pub pending: usize,
+}
+
+struct Port {
+    configured: bool,
+    line: [u8; 7],
+    dtr: bool,
+    rts: bool,
+    breaks: u64,
+    outbox: VecDeque<u8>,
+    delivered: u64,
+}
+
+pub struct CdcAcm {
+    identity: Identity,
+    device_descriptor: Vec<u8>,
+    configuration: Vec<u8>,
+    port: Mutex<Port>,
+    inbox: Mutex<Inbox>,
+    ready: Notify,
+}
+
+impl CdcAcm {
+    pub fn new(identity: Identity) -> Arc<Self> {
+        let (device_descriptor, configuration) = descriptors(&identity);
+        // 9600 8N1 until the host says otherwise: what most devices power up with.
+        let mut line = [0u8; 7];
+        line[..4].copy_from_slice(&9600u32.to_le_bytes());
+        line[6] = 8;
+        Arc::new(CdcAcm {
+            identity,
+            device_descriptor,
+            configuration,
+            port: Mutex::new(Port { configured: false, line, dtr: false, rts: false, breaks: 0, outbox: VecDeque::new(), delivered: 0 }),
+            inbox: Mutex::new(Inbox::default()),
+            ready: Notify::new(),
+        })
+    }
+
+    pub fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Port> {
+        self.port.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn view(&self) -> SerialView {
+        let (received, unread, dropped) = {
+            let inbox = self.inbox();
+            (inbox.received(), inbox.len(), inbox.dropped())
+        };
+        let p = self.lock();
+        SerialView {
+            configured: p.configured,
+            line: line_coding(&p.line),
+            dtr: p.dtr,
+            rts: p.rts,
+            breaks: p.breaks,
+            received,
+            unread,
+            dropped,
+            delivered: p.delivered,
+            pending: p.outbox.len(),
+        }
+    }
+}
+
+impl SerialPort for CdcAcm {
+    fn send(&self, data: &[u8]) {
+        {
+            let mut p = self.lock();
+            p.outbox.extend(data);
+            let over = p.outbox.len().saturating_sub(MAX_PENDING);
+            p.outbox.drain(..over);
+        }
+        self.ready.notify_one();
+    }
+
+    fn inbox(&self) -> MutexGuard<'_, Inbox> {
+        self.inbox.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Function for CdcAcm {
+    fn control(&self, setup: Setup, data: &[u8]) -> ControlReply {
+        const SET_CONFIGURATION: u8 = 0x09;
+        let class_to_comm = setup.kind() == 1 && setup.recipient() == 1 && setup.index == COMM_INTERFACE;
+        match setup.request {
+            SET_CONFIGURATION if setup.kind() == 0 && setup.recipient() == 0 => {
+                self.lock().configured = setup.value == 1;
+                ControlReply::Ack
+            }
+            SET_LINE_CODING if class_to_comm => match <[u8; 7]>::try_from(data) {
+                Ok(line) => {
+                    self.lock().line = line;
+                    ControlReply::Ack
+                }
+                Err(_) => ControlReply::Stall,
+            },
+            GET_LINE_CODING if class_to_comm => ControlReply::Data(self.lock().line.to_vec()),
+            // wValue bit 0 is DTR, bit 1 RTS (PSTN 1.2 table 18).
+            SET_CONTROL_LINE_STATE if class_to_comm => {
+                let mut p = self.lock();
+                p.dtr = setup.value & 1 != 0;
+                p.rts = setup.value & 2 != 0;
+                ControlReply::Ack
+            }
+            // wValue is the break's length in ms; 0 ends one (PSTN 1.2 §6.3.13).
+            SEND_BREAK if class_to_comm => {
+                if setup.value != 0 {
+                    self.lock().breaks += 1;
+                }
+                ControlReply::Ack
+            }
+            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+        }
+    }
+
+    fn poll_in(&self, ep: u32, max_len: usize) -> Option<Vec<u8>> {
+        // The notification endpoint never has anything: the device reports no line state
+        // changes (carrier, ring), so the host's transfer stays queued, as on hardware.
+        if ep != DATA_IN_EP as u32 {
+            return None;
+        }
+        let mut p = self.lock();
+        if p.outbox.is_empty() {
+            return None;
+        }
+        let n = p.outbox.len().min(max_len);
+        p.delivered += n as u64;
+        Some(p.outbox.drain(..n).collect())
+    }
+
+    fn has_in(&self, ep: u32) -> bool {
+        ep == DATA_IN_EP as u32 || ep == NOTIFY_EP as u32
+    }
+
+    fn ready(&self) -> &Notify {
+        &self.ready
+    }
+
+    fn has_out(&self, ep: u32) -> bool {
+        ep == DATA_OUT_EP as u32
+    }
+
+    fn bulk_out(&self, _ep: u32, data: &[u8]) -> bool {
+        self.inbox().push(data);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::{serve, testing::*};
+    use crate::usbip::cmd_submit;
+    use tokio::io::AsyncWriteExt;
+
+    fn identity() -> Identity {
+        Identity {
+            vendor_id: 0x1209,
+            product_id: 0x0008,
+            bcd_device: 0x0100,
+            manufacturer: "agent-hardware".into(),
+            product: "Serial".into(),
+            serial: "AH-serial1".into(),
+        }
+    }
+
+    #[test]
+    fn descriptor_layout() {
+        let (device, config) = descriptors(&identity());
+        assert_eq!(&device[4..7], &[0xEF, 0x02, 0x01]);
+        assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, config.len());
+        assert_eq!(config[4], 2, "two interfaces");
+        // Walk the descriptors: each length byte must land on the next one exactly.
+        let mut at = 0;
+        let mut kinds = Vec::new();
+        while at < config.len() {
+            kinds.push(config[at + 1]);
+            at += config[at] as usize;
+        }
+        assert_eq!(at, config.len());
+        assert_eq!(kinds, vec![0x02, 0x0B, 0x04, 0x24, 0x24, 0x24, 0x24, 0x05, 0x04, 0x05, 0x05]);
+    }
+
+    #[tokio::test]
+    async fn bytes_both_ways_and_line_settings() {
+        let dev = CdcAcm::new(identity());
+        let (mut host, ours) = tokio::io::duplex(1 << 16);
+        tokio::spawn(serve(ours, dev.clone()));
+
+        // 115200 8E2, as a host program would set before opening the port.
+        let mut line = 115_200u32.to_le_bytes().to_vec();
+        line.extend_from_slice(&[2, 2, 8]);
+        let r = control_out(&mut host, 1, [0x21, SET_LINE_CODING, 0, 0, 0, 0, 7, 0], &line).await;
+        assert_eq!(r.status, 0);
+        let r = control_in(&mut host, 2, [0xA1, GET_LINE_CODING, 0, 0, 0, 0, 7, 0]).await;
+        assert_eq!(r.data, line);
+        let r = control_out(&mut host, 3, [0x21, SET_CONTROL_LINE_STATE, 3, 0, 0, 0, 0, 0], &[]).await;
+        assert_eq!(r.status, 0);
+        let v = dev.view();
+        assert_eq!(v.line.summary(), "115200 8E2");
+        assert!(v.dtr && v.rts);
+
+        // Host to device.
+        host.write_all(&cmd_submit(4, false, DATA_OUT_EP as u32, 4, [0; 8], b"AT\r\n")).await.unwrap();
+        assert_eq!(reply_dir(&mut host, false).await.status, 0);
+        assert_eq!(dev.inbox().unread(), b"AT\r\n");
+
+        // Device to host: a read waits until the agent sends, then gets at most its length.
+        host.write_all(&cmd_submit(5, true, DATA_IN_EP as u32, 64, [0; 8], &[])).await.unwrap();
+        dev.send(&[b'x'; 100]);
+        let r = reply_dir(&mut host, true).await;
+        assert_eq!((r.seqnum, r.data.len()), (5, 64));
+        host.write_all(&cmd_submit(6, true, DATA_IN_EP as u32, 64, [0; 8], &[])).await.unwrap();
+        assert_eq!(reply_dir(&mut host, true).await.data.len(), 36);
+        let v = dev.view();
+        assert_eq!((v.received, v.unread, v.delivered, v.pending), (4, 4, 100, 0));
+    }
+}
