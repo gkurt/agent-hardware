@@ -128,7 +128,10 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
 /// - read and write access to the block devices of agent-hardware's own USB sticks (serial
 ///   `AH…`): their disks are image files this user already owns;
 /// - read and write access to the tty nodes of agent-hardware's own serial ports, which
-///   ModemManager is told to leave alone (it would otherwise probe them with AT commands).
+///   ModemManager is told to leave alone (it would otherwise probe them with AT commands);
+/// - read and write access to `/dev/kvm`, by an ACL entry beside the distribution's own `kvm`
+///   group, so `vm start` runs guests with hardware virtualization. An ACL rather than
+///   membership of `kvm` because group membership only applies to new logins.
 ///
 /// and loads both modules now and at every boot.
 pub fn setup_script(user: Option<&str>) -> String {
@@ -152,11 +155,13 @@ SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{name}}=="agent-hardware*", GROUP="{
 SUBSYSTEM=="hidraw", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="block", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="tty", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660", ENV{{ID_MM_DEVICE_IGNORE}}="1"
+KERNEL=="kvm", SUBSYSTEM=="misc", RUN+="/bin/sh -c 'command -v setfacl >/dev/null && setfacl -m g:{GROUP}:rw /dev/kvm || true'"
 EOF
 modprobe uinput
 modprobe vhci-hcd
 udevadm control --reload
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
+udevadm trigger --action=add --subsystem-match=misc --sysname-match=kvm
 udevadm trigger --action=add --subsystem-match=platform --sysname-match='vhci_hcd.*'
 udevadm settle
 "#

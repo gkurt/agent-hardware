@@ -17,6 +17,8 @@ mod feed;
 mod paths;
 #[cfg(unix)]
 mod serial;
+#[cfg(unix)]
+mod vm;
 mod setup;
 
 use agent_hardware_core::{Envelope, Error};

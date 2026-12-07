@@ -57,7 +57,7 @@ hardware and work for more OSes, but need more setup.
 |---|---|---|---|
 | 1. native virtual device | `uinput` (Linux), later `vcam`/`vmic` | a kernel or OS-API virtual device | the OS itself |
 | 2. **standard USB device** | `usb` | a USB device on a (virtual) host controller, bound to the OS's own class driver | any OS with a USB/IP client |
-| 3. VM | `vm` (planned) | a device the hypervisor emulates for the guest | QEMU guests: Linux, Windows |
+| 3. VM | `vm` (`--vm <name>`) | our USB device on the guest's xHCI controller, through QEMU's USB redirection | QEMU guests: Linux, Windows |
 
 ### Tier 2: standard USB over USB/IP
 
@@ -82,14 +82,34 @@ which keeps an audio stream at exactly its nominal rate.
 Standard classes need no driver on any OS: HID, UVC (camera),
 UAC (audio), CDC-ACM (serial), MSC (storage), CCID (smartcards), plus FIDO (HID).
 
-### Tier 3: VMs (planned)
+### Tier 3: VMs
 
-`agent-hardware vm start` boots a QEMU guest (KVM on Linux and WSL2, where `/dev/kvm` is
-available) with devices attached: QEMU's own emulated devices (`usb-ccid`,
-`u2f-emulated`, swtpm, `usb-storage` hotplug, multiple displays) plus our USB devices
-through QEMU's USB/IP or chardev redirection. A Windows guest then gets real-looking
-hardware with its in-box drivers, with no driver signing on our side. The same CLI drives
-devices in a VM as on the host; `--vm <name>` selects the target.
+`agent-hardware vm start <image>` boots a QEMU guest: q35, KVM when `/dev/kvm` is usable
+(TCG otherwise, with a warning), an xHCI controller, a virtio-serial channel for the guest
+agent, a QMP control socket, and the console logged to a file. The daemon is QEMU's parent,
+and on Linux QEMU gets `PR_SET_PDEATHSIG`, so a guest never outlives its session. The image
+stays unchanged unless `--persist` (QEMU's `snapshot=on` overlay). By default a small FAT
+volume labelled `CIDATA` is attached: cloud-init's NoCloud seed, which makes a stock cloud
+image create an `agent` user and install `qemu-guest-agent` on first boot.
+
+`plug <kind> --vm <name>` builds the same class function as `--via usb` (`UsbFunction`) and
+serves it with usbredir, the protocol of QEMU's `usb-redir` device (spice's
+`usbredirproto.h`): the daemon listens on a socket, adds a QMP `chardev-add` that connects
+to it and a `device_add usb-redir` on the guest's xHCI bus. The guest enumerates the device
+on its own USB stack and binds its in-box driver, so a Windows guest gets real-looking
+hardware with no driver signing on our side. Unlike USB/IP, usbredir carries configuration
+and alternate-setting changes as their own packets, and interrupt and isochronous IN data
+is pushed by the device once the guest starts an endpoint; the server paces isochronous IN
+packets by the device's packet time, as the USB/IP server does. QEMU's xHCI support needs
+64-bit packet ids, 32-bit bulk lengths and endpoint max-packet info, all offered.
+
+`vm exec` is the guest agent's `guest-exec`; `vm screenshot` is QMP `screendump` (PNG);
+`vm wait` polls `guest-sync-delimited` until the agent answers. Verified with an Ubuntu
+24.04 guest: keyboard (key events in the guest's input layer), USB stick (mounted and
+written by the guest) and serial port (a conversation with a program in the guest).
+Cameras and audio take the same path but are not yet verified in a guest. Next: QEMU's own
+emulated devices (`usb-ccid`, `u2f-emulated`, swtpm, multiple displays) as more `--vm`
+kinds, and a Windows guest in CI.
 
 ## Devices
 
@@ -154,7 +174,7 @@ without vhci, but a pty is visibly not a USB device, so it waits until it is nee
 1. **Linux** (now). Developed and tested in WSL2, whose kernel ships `vhci-hcd`, `uinput`,
    `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc-acm` and `/dev/kvm`. Gaps: no `uhid`,
    no `dummy_hcd`/gadget, no VKMS, so those paths need a full Linux VM or CI runner.
-2. **VM tier** on Linux/WSL2 with KVM.
+2. **VM tier** on Linux/WSL2 (done; KVM when available).
 3. **Windows**: named-pipe daemon; usbip-win2 for tier 2; Win11's virtual camera API and
    a DirectShow filter for cameras; a virtual audio driver (the UAC microphone and
    speaker, storage and serial should need only usbip-win2 there; untested).
@@ -168,10 +188,11 @@ crates/
   agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
                          envelope, error codes, daemon protocol. No OS code, no async.
   agent-hardware-usb     USB descriptors, HID, UVC, UAC (microphone, speaker), mass
-                         storage and CDC-ACM class functions, USB/IP codec and server.
+                         storage and CDC-ACM class functions, USB/IP and usbredir servers.
                          OS-independent, unit-tested on every OS.
   agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
-  agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command).
+  agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command);
+                         QEMU guests (vm.rs).
 skills/agent-hardware/SKILL.md   the agent guide, served by `skills get`.
 ```
 
@@ -188,13 +209,16 @@ feed <id> <bars|color:<c>|silence|tone[:hz]|noise|file> [--loop]
 record <id> [--stop [--out <file.wav>]]
 files <id> [--out <dir>]
 send <id> <text>|--hex <hex> | read <id> [--wait-ms] [--max] | expect <id> <pattern> [--regex] [--timeout-ms]
+vm start <image> [--name] [--memory] [--cpus] [--persist] [--user-data|--no-seed] [--cdrom] [--accel]
+vm stop <name>|--all | vm list | vm get <name> | vm wait <name> | vm exec <name> -- <argv...>
+vm screenshot <name> --out <file.png> | plug <kind> --vm <name>
 stop | setup [--print] | skills get
 ```
 
 Device ids are plain words (`kbd1`), not `@`-prefixed: they are long-lived and chosen by
 the daemon, and PowerShell treats a bare `@` as splatting.
 
-Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `wait`, `vm`.
+Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `wait`.
 
 ## Open questions
 

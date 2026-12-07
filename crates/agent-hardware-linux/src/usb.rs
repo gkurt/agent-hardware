@@ -12,14 +12,13 @@ use agent_hardware_core::{
     AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SerialPort, State, Via,
     VideoSink,
 };
-use agent_hardware_usb::descriptors::Identity;
-use agent_hardware_usb::{hid, serve, CdcAcm, FileStore, Function, HidDevice, MscDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
+use agent_hardware_usb::{serve, Speed, UsbFunction};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 const VHCI: &str = "/sys/devices/platform/vhci_hcd.0";
@@ -38,52 +37,6 @@ impl UsbBackend {
 
 fn vhci(file: &str) -> PathBuf {
     Path::new(VHCI).join(file)
-}
-
-/// The USB class function behind a device.
-#[derive(Clone)]
-enum Func {
-    Hid(Arc<HidDevice>),
-    Uvc(Arc<UvcDevice>),
-    Uac(Arc<UacDevice>),
-    Speaker(Arc<UacSpeaker>),
-    Msc(Arc<MscDevice>),
-    Serial(Arc<CdcAcm>),
-}
-
-impl Func {
-    fn configured(&self) -> bool {
-        match self {
-            Func::Hid(h) => h.host_view().configured,
-            Func::Uvc(u) => u.view().configured,
-            Func::Uac(a) => a.view().configured,
-            Func::Speaker(s) => s.view().configured,
-            Func::Msc(m) => m.view().configured,
-            Func::Serial(s) => s.view().configured,
-        }
-    }
-
-    fn identity(&self) -> &Identity {
-        match self {
-            Func::Hid(h) => h.identity(),
-            Func::Uvc(u) => u.identity(),
-            Func::Uac(a) => a.identity(),
-            Func::Speaker(s) => s.identity(),
-            Func::Msc(m) => m.identity(),
-            Func::Serial(s) => s.identity(),
-        }
-    }
-
-    fn function(&self) -> Arc<dyn Function> {
-        match self {
-            Func::Hid(h) => h.clone(),
-            Func::Uvc(u) => u.clone(),
-            Func::Uac(a) => a.clone(),
-            Func::Speaker(s) => s.clone(),
-            Func::Msc(m) => m.clone(),
-            Func::Serial(s) => s.clone(),
-        }
-    }
 }
 
 impl Backend for UsbBackend {
@@ -117,36 +70,7 @@ impl Backend for UsbBackend {
         if !status.available {
             return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(FIX));
         }
-        let identity = Identity {
-            vendor_id: spec.vendor_id,
-            product_id: spec.product_id,
-            bcd_device: 0x0100,
-            manufacturer: "agent-hardware".into(),
-            // Linux names a HID device "<manufacturer> <product>"; don't say it twice.
-            product: spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string(),
-            serial: spec.serial.clone(),
-        };
-        let (func, speed) = match spec.kind {
-            DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
-                let hid = HidDevice::new(spec.kind, identity).ok_or_else(|| Error::internal("not a HID kind"))?;
-                (Func::Hid(hid), Speed::Full)
-            }
-            // Uncompressed video needs USB 2.0 high speed: 640x480 YUY2 at 30 fps is 18 MB/s.
-            DeviceKind::Camera => (Func::Uvc(UvcDevice::new(identity, spec.video)), Speed::High),
-            // 48 kHz mono 16-bit is 96 bytes a millisecond: full speed, one packet a frame.
-            DeviceKind::Microphone => (Func::Uac(UacDevice::new(identity)), Speed::Full),
-            // 48 kHz stereo 16-bit is 192 bytes a millisecond: full speed too.
-            DeviceKind::Speaker => (Func::Speaker(UacSpeaker::new(identity)), Speed::Full),
-            // High speed: 512-byte bulk packets, and a stick's usual 30+ MB/s.
-            DeviceKind::Storage => {
-                let disk = spec.disk.as_ref().ok_or_else(|| Error::internal("a storage device needs a disk image"))?;
-                let store = FileStore::open(&disk.path, disk.read_only)
-                    .map_err(|e| Error::from_io(&format!("opening {}", disk.path.display()), &e))?;
-                (Func::Msc(MscDevice::new(identity, Box::new(store), disk.read_only)), Speed::High)
-            }
-            // Full speed: 64-byte packets carry about 1 MB/s, far past any baud rate.
-            DeviceKind::Serial => (Func::Serial(CdcAcm::new(identity)), Speed::Full),
-        };
+        let (func, speed) = UsbFunction::new(spec)?;
 
         let (ours, theirs) = UnixStream::pair().map_err(|e| Error::from_io("socketpair", &e))?;
         let port = attach(&theirs, speed)?;
@@ -231,7 +155,7 @@ struct Found {
 struct UsbDevice {
     port: u32,
     kind: DeviceKind,
-    func: Func,
+    func: UsbFunction,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     found: Mutex<Option<Found>>,
     /// A storage device's disk image file.
@@ -281,44 +205,13 @@ fn find_by_serial(serial: &str) -> Option<PathBuf> {
 impl Device for UsbDevice {
     fn send(&self, event: &InputEvent, state: &State) -> Result<()> {
         self.alive()?;
-        let Func::Hid(hid) = &self.func else {
-            return Err(Error::new(ErrorCode::WrongKind, "this device takes no input events"));
-        };
-        match *event {
-            InputEvent::MouseMove { dx, dy } => {
-                let (xs, ys) = (hid::steps(dx, i16::MAX as i32), hid::steps(dy, i16::MAX as i32));
-                for i in 0..xs.len().max(ys.len()) {
-                    let x = xs.get(i).copied().unwrap_or(0) as i16;
-                    let y = ys.get(i).copied().unwrap_or(0) as i16;
-                    hid.push_report(hid::mouse_report(state, x, y, 0, 0));
-                }
-            }
-            InputEvent::MouseWheel { dx, dy } => {
-                // HID wheel +1 is away from the user (scroll up); agents say +dy = down.
-                let (xs, ys) = (hid::steps(dx, i8::MAX as i32), hid::steps(-dy, i8::MAX as i32));
-                for i in 0..xs.len().max(ys.len()) {
-                    let pan = xs.get(i).copied().unwrap_or(0) as i8;
-                    let wheel = ys.get(i).copied().unwrap_or(0) as i8;
-                    hid.push_report(hid::mouse_report(state, 0, 0, wheel, pan));
-                }
-            }
-            _ => hid.push_report(hid::report(state)),
-        }
-        Ok(())
+        self.func.send(event, state)
     }
 
     fn details(&self) -> Value {
         let found = self.found.lock().unwrap_or_else(|e| e.into_inner());
-        let id = self.func.identity();
-        let mut d = json!({
-            "vhci_port": self.port,
-            "vendor_id": format!("{:04x}", id.vendor_id),
-            "product_id": format!("{:04x}", id.product_id),
-            "serial": id.serial,
-        });
-        if let Func::Uvc(u) = &self.func {
-            d["format"] = json!(u.format());
-        }
+        let mut d = self.func.details();
+        d["vhci_port"] = json!(self.port);
         if let Some(image) = &self.image {
             d["image"] = json!(image);
         }
@@ -346,107 +239,23 @@ impl Device for UsbDevice {
     }
 
     fn observed(&self) -> Value {
-        match &self.func {
-            Func::Hid(hid) => {
-                let host = hid.host_view();
-                let mut o = json!({ "configured": host.configured, "reports_delivered": host.reports_delivered });
-                if hid.kind() == DeviceKind::Keyboard {
-                    let leds = host.output_report.unwrap_or(0);
-                    o["leds"] = json!({ "num_lock": leds & 1 != 0, "caps_lock": leds & 2 != 0, "scroll_lock": leds & 4 != 0 });
-                }
-                o
-            }
-            Func::Uvc(u) => {
-                let v = u.view();
-                json!({ "configured": v.configured, "streaming": v.streaming, "frames_sent": v.frames_sent })
-            }
-            Func::Uac(a) => {
-                let v = a.view();
-                let mut o = json!({
-                    "configured": v.configured,
-                    "streaming": v.streaming,
-                    "muted": v.muted,
-                    "volume_db": v.volume_db,
-                    "ms_sent": v.ms_sent,
-                });
-                if let Some(clip) = v.clip {
-                    o["clip"] = json!(clip);
-                }
-                o
-            }
-            Func::Msc(m) => {
-                let v = m.view();
-                json!({
-                    "configured": v.configured,
-                    "capacity": v.capacity,
-                    "read_only": v.read_only,
-                    "locked": v.locked,
-                    "ejected": v.ejected,
-                    "bytes_read": v.bytes_read,
-                    "bytes_written": v.bytes_written,
-                })
-            }
-            Func::Serial(s) => {
-                let v = s.view();
-                json!({
-                    "configured": v.configured,
-                    "open": v.dtr,
-                    "line": v.line.summary(),
-                    "line_coding": v.line,
-                    "dtr": v.dtr,
-                    "rts": v.rts,
-                    "breaks": v.breaks,
-                    "received": v.received,
-                    "unread": v.unread,
-                    "dropped": v.dropped,
-                    "delivered": v.delivered,
-                    "pending": v.pending,
-                })
-            }
-            Func::Speaker(s) => {
-                let v = s.view();
-                let mut o = json!({
-                    "configured": v.configured,
-                    "streaming": v.streaming,
-                    "muted": v.muted,
-                    "volume_db": v.volume_db,
-                    "ms_received": v.ms_received,
-                    "level_dbfs": v.level_dbfs,
-                });
-                if let Some(ms) = v.recording_ms {
-                    o["recording"] = json!({ "ms": ms, "truncated": v.recording_truncated });
-                }
-                o
-            }
-        }
+        self.func.observed()
     }
 
     fn video(&self) -> Option<&dyn VideoSink> {
-        match &self.func {
-            Func::Uvc(u) => Some(u.as_ref()),
-            Func::Hid(_) | Func::Uac(_) | Func::Speaker(_) | Func::Msc(_) | Func::Serial(_) => None,
-        }
+        self.func.video()
     }
 
     fn audio(&self) -> Option<&dyn AudioSink> {
-        match &self.func {
-            Func::Uac(a) => Some(a.as_ref()),
-            Func::Hid(_) | Func::Uvc(_) | Func::Speaker(_) | Func::Msc(_) | Func::Serial(_) => None,
-        }
+        self.func.audio()
     }
 
     fn recorder(&self) -> Option<&dyn Recorder> {
-        match &self.func {
-            Func::Speaker(s) => Some(s.as_ref()),
-            Func::Hid(_) | Func::Uvc(_) | Func::Uac(_) | Func::Msc(_) | Func::Serial(_) => None,
-        }
+        self.func.recorder()
     }
 
     fn serial(&self) -> Option<&dyn SerialPort> {
-        match &self.func {
-            Func::Serial(s) => Some(s.as_ref()),
-            Func::Hid(_) | Func::Uvc(_) | Func::Uac(_) | Func::Speaker(_) | Func::Msc(_) => None,
-        }
+        self.func.serial()
     }
 
     fn unplug(&self) -> Result<()> {

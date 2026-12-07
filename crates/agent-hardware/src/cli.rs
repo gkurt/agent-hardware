@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones, speakers, USB sticks and serial ports into this computer and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones, speakers, USB sticks and serial ports into this computer or a QEMU guest and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -32,8 +32,9 @@ pub enum Command {
     Plug {
         /// keyboard | mouse | gamepad | camera | microphone | speaker | storage | serial
         kind: String,
-        /// auto | usb | uinput. `usb` is an emulated USB device the OS's own driver binds to;
-        /// `uinput` is a lighter, visibly virtual input device. `auto` prefers usb.
+        /// auto | usb | uinput | vm. `usb` is an emulated USB device the OS's own driver binds
+        /// to; `uinput` is a lighter, visibly virtual input device; `vm` (with --vm) is the usb
+        /// device in a guest. `auto` prefers usb, or vm with --vm.
         #[arg(long, default_value = "auto")]
         via: String,
         /// Device id to use instead of a generated one (kbd1, mouse1, pad1, ...).
@@ -64,6 +65,9 @@ pub enum Command {
         /// Storage: write-protect the disk.
         #[arg(long)]
         read_only: bool,
+        /// Plug into this VM's guest (see `vm start`) instead of this computer.
+        #[arg(long)]
+        vm: Option<String>,
     },
 
     /// Unplug a device, or every device in the session.
@@ -205,6 +209,12 @@ pub enum Command {
         timeout_ms: u64,
     },
 
+    /// QEMU guests with agent-hardware devices plugged into them (`plug <kind> --vm <name>`).
+    Vm {
+        #[command(subcommand)]
+        action: VmAction,
+    },
+
     /// Unplug everything and stop the session's daemon.
     Stop,
 
@@ -226,6 +236,73 @@ pub enum Command {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum VmAction {
+    /// Boot a guest from a disk image (qcow2, raw, vmdk, vhdx, vdi). Returns once QEMU runs;
+    /// `vm wait` waits for the guest.
+    Start {
+        /// A disk image. Unchanged unless --persist: writes go to a throwaway overlay.
+        image: String,
+        /// VM name (default vm1, vm2, ...).
+        #[arg(long)]
+        name: Option<String>,
+        /// Guest memory (default 2G).
+        #[arg(long)]
+        memory: Option<String>,
+        /// Guest CPUs (default 2).
+        #[arg(long)]
+        cpus: Option<u32>,
+        /// Keep the guest's writes in the image.
+        #[arg(long)]
+        persist: bool,
+        /// cloud-init user-data for the seed disk, instead of the default (an `agent` user,
+        /// qemu-guest-agent and usbutils installed on first boot).
+        #[arg(long, conflicts_with = "no_seed")]
+        user_data: Option<String>,
+        /// Attach no cloud-init seed disk.
+        #[arg(long)]
+        no_seed: bool,
+        /// An ISO to put in the guest's CD drive (an OS installer).
+        #[arg(long)]
+        cdrom: Option<String>,
+        /// auto | kvm | tcg. auto uses KVM when /dev/kvm is usable.
+        #[arg(long, default_value = "auto")]
+        accel: String,
+    },
+    /// Power a VM off at once, unplugging its devices.
+    Stop {
+        name: Option<String>,
+        #[arg(long, conflicts_with = "name")]
+        all: bool,
+    },
+    /// The session's VMs.
+    List,
+    /// One VM: its console's last lines and whether its guest agent answers.
+    Get { name: String },
+    /// Wait until the guest's agent answers (the guest has booted far enough for `vm exec`).
+    Wait {
+        name: String,
+        #[arg(long, default_value_t = 300_000)]
+        timeout_ms: u64,
+    },
+    /// Run a program in the guest and return its exit code and output. Needs qemu-guest-agent
+    /// in the guest.
+    Exec {
+        name: String,
+        #[arg(long, default_value_t = 60_000)]
+        timeout_ms: u64,
+        /// The program and its arguments, after `--`.
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Save the guest's screen as a PNG.
+    Screenshot {
+        name: String,
+        #[arg(long)]
+        out: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum SkillsAction {
     /// Print the agent guide.
     Get,
@@ -242,7 +319,7 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -254,6 +331,28 @@ impl Command {
                 from: from.as_deref().map(absolute),
                 image: image.as_deref().map(absolute),
                 read_only: *read_only,
+                vm: vm.clone(),
+            },
+            Command::Vm { action } => match action {
+                VmAction::Start { image, name, memory, cpus, persist, user_data, no_seed, cdrom, accel } => Request::VmStart {
+                    name: name.clone(),
+                    image: absolute(image),
+                    memory: memory.clone(),
+                    cpus: *cpus,
+                    persist: *persist,
+                    user_data: user_data.as_deref().map(absolute),
+                    no_seed: *no_seed,
+                    cdrom: cdrom.as_deref().map(absolute),
+                    accel: accel.clone(),
+                },
+                VmAction::Stop { name, all } => Request::VmStop { name: name.clone(), all: *all },
+                VmAction::List => Request::VmList,
+                VmAction::Get { name } => Request::VmGet { name: name.clone() },
+                VmAction::Wait { name, timeout_ms } => Request::VmWait { name: name.clone(), timeout_ms: *timeout_ms },
+                VmAction::Exec { name, timeout_ms, command } => {
+                    Request::VmExec { name: name.clone(), argv: command.clone(), timeout_ms: *timeout_ms }
+                }
+                VmAction::Screenshot { name, out } => Request::VmScreenshot { name: name.clone(), out: absolute(out) },
             },
             Command::Send { device, data, hex } => Request::Send { device: device.clone(), data: data.clone(), hex: *hex },
             Command::Read { device, wait_ms, max } => Request::Read { device: device.clone(), wait_ms: *wait_ms, max: *max },

@@ -10,6 +10,8 @@ pub enum ErrorCode {
     InvalidArgs,
     /// No plugged device has that id.
     UnknownDevice,
+    /// No running VM has that name.
+    UnknownVm,
     /// The device exists but this action means nothing for its kind (`stick` on a keyboard).
     WrongKind,
     /// No backend on this machine can provide what was asked, at least not yet.

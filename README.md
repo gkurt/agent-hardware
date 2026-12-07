@@ -1,8 +1,8 @@
 # agent-hardware
 
 Virtual hardware for AI agents. Plug emulated keyboards, mice, gamepads, webcams,
-microphones, speakers, USB sticks and serial ports into a computer, devices the OS treats
-as real hardware, and drive them from the command line, one JSON envelope per command.
+microphones, speakers, USB sticks and serial ports into a computer, or into a virtual
+machine, as devices the OS treats as real hardware, and drive them from the command line, one JSON envelope per command.
 
 It complements [agent-desktop](https://github.com/vercel-labs/agent-desktop) (native UI
 through accessibility trees) and [agent-browser](https://github.com/vercel-labs/agent-browser)
@@ -26,6 +26,9 @@ $ agent-hardware files disk1 --out ./exported     # what the app left on it
 $ agent-hardware plug serial                      # /dev/ttyACM0 to the app
 $ agent-hardware expect serial1 "AT\r"            # wait for the app's command...
 $ agent-hardware send serial1 "OK\r\n"            # ...and answer it, as a modem would
+$ agent-hardware vm start ./ubuntu.img            # a QEMU guest...
+$ agent-hardware plug gamepad --vm vm1            # ...with a gamepad in it
+$ agent-hardware vm exec vm1 -- lsusb
 $ agent-hardware unplug pad1
 ```
 
@@ -33,10 +36,12 @@ With `--via usb` (the default when available) the device is an emulated USB devi
 kernel enumerates it on a virtual host controller and binds its own driver (`usbhid`,
 `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc_acm`), so nothing above the controller
 can tell it from hardware.
-`--via uinput` is the lighter Linux input device.
+`--via uinput` is the lighter Linux input device. With `--vm <name>` the same USB device goes
+into a QEMU guest (`vm start`) through QEMU's USB redirection, and the guest's own drivers
+bind it, so it works for Windows guests too.
 
 **Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, webcam, microphone,
-speaker, USB storage and serial port. Next: a VM tier, then Windows and macOS.
+speaker, USB storage and serial port, on the host or in QEMU guests. Next: Windows and macOS.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and

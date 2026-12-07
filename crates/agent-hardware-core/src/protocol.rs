@@ -30,6 +30,9 @@ pub enum Request {
         /// Storage: refuse the host's writes.
         #[serde(default)]
         read_only: bool,
+        /// Plug into this VM's guest instead of the host.
+        #[serde(default)]
+        vm: Option<String>,
     },
     Unplug {
         device: Option<String>,
@@ -130,6 +133,56 @@ pub enum Request {
         regex: bool,
         timeout_ms: u64,
     },
+    /// Boot a QEMU guest from a disk image (absolute path).
+    VmStart {
+        name: Option<String>,
+        image: String,
+        /// `2G`, `4096M`.
+        memory: Option<String>,
+        cpus: Option<u32>,
+        /// Write to the image; by default writes go to a throwaway overlay.
+        #[serde(default)]
+        persist: bool,
+        /// cloud-init user-data file (absolute) for the seed disk.
+        #[serde(default)]
+        user_data: Option<String>,
+        /// Attach no cloud-init seed disk.
+        #[serde(default)]
+        no_seed: bool,
+        /// An ISO for the guest's CD drive (absolute).
+        #[serde(default)]
+        cdrom: Option<String>,
+        /// `auto`, `kvm` or `tcg`.
+        accel: String,
+    },
+    /// Power a VM off (and unplug its devices), or all of them.
+    VmStop {
+        name: Option<String>,
+        #[serde(default)]
+        all: bool,
+    },
+    VmList,
+    /// A VM, its console's last lines, and whether its guest agent answers.
+    VmGet {
+        name: String,
+    },
+    /// Wait until the VM's guest agent answers.
+    VmWait {
+        name: String,
+        timeout_ms: u64,
+    },
+    /// Run a program in the guest through its guest agent.
+    VmExec {
+        name: String,
+        /// The program, then its arguments.
+        argv: Vec<String>,
+        timeout_ms: u64,
+    },
+    /// Save the guest's screen as a PNG (absolute path).
+    VmScreenshot {
+        name: String,
+        out: String,
+    },
     /// Unplug everything and exit the daemon.
     Stop,
 }
@@ -157,6 +210,13 @@ impl Request {
             Request::Send { .. } => "send",
             Request::Read { .. } => "read",
             Request::Expect { .. } => "expect",
+            Request::VmStart { .. } => "vm start",
+            Request::VmStop { .. } => "vm stop",
+            Request::VmList => "vm list",
+            Request::VmGet { .. } => "vm get",
+            Request::VmWait { .. } => "vm wait",
+            Request::VmExec { .. } => "vm exec",
+            Request::VmScreenshot { .. } => "vm screenshot",
             Request::Stop => "stop",
         }
     }

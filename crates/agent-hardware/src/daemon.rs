@@ -1,7 +1,7 @@
 //! The session daemon: owns the devices, applies every event to their state, and answers one
 //! [`Request`] per connection on a Unix socket only this user can open.
 
-use crate::{disk, feed, paths, serial};
+use crate::{disk, feed, paths, serial, vm};
 use agent_hardware_core::{
     parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, Pattern, Sound, VideoFormat, VideoSink,
     parse_bytes, DiskSpec, PlugSpec, Request, Result, State, Stick, Trigger, Via, VERSION,
@@ -55,6 +55,8 @@ struct Slot {
     feeding: Mutex<Option<feed::Feeding>>,
     /// A storage device's disk image (a temporary one goes when the slot does).
     image: Option<disk::Image>,
+    /// The VM the device is plugged into, if not the host.
+    vm: Option<String>,
 }
 
 impl feed::AsVideo for Slot {
@@ -75,6 +77,7 @@ struct Hub {
     session: String,
     backends: Vec<Arc<dyn Backend>>,
     devices: Mutex<BTreeMap<String, Arc<Slot>>>,
+    vms: Mutex<BTreeMap<String, Arc<vm::Vm>>>,
     last_activity: Mutex<Instant>,
     shutdown: Notify,
 }
@@ -98,6 +101,7 @@ async fn serve(session: String) -> std::io::Result<()> {
         session,
         backends: backends(),
         devices: Mutex::new(BTreeMap::new()),
+        vms: Mutex::new(BTreeMap::new()),
         last_activity: Mutex::new(Instant::now()),
         shutdown: Notify::new(),
     });
@@ -116,15 +120,16 @@ async fn serve(session: String) -> std::io::Result<()> {
             _ = tokio::signal::ctrl_c() => break,
             _ = idle.tick() => {
                 let quiet = hub.last_activity.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= IDLE_EXIT;
-                if quiet && hub.lock().is_empty() {
-                    eprintln!("idle with no devices; exiting");
+                if quiet && hub.lock().is_empty() && hub.vms().is_empty() {
+                    eprintln!("idle with no devices or VMs; exiting");
                     break;
                 }
             }
         }
     }
     let unplugged = hub.unplug_all();
-    eprintln!("stopped; unplugged {unplugged:?}");
+    let vms = hub.stop_vms(None);
+    eprintln!("stopped; unplugged {unplugged:?}; powered off {vms:?}");
     let _ = std::fs::remove_file(&socket);
     Ok(())
 }
@@ -143,6 +148,121 @@ fn backends() -> Vec<Arc<dyn Backend>> {
 impl Hub {
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Slot>>> {
         self.devices.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn vms(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<vm::Vm>>> {
+        self.vms.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn vm(&self, name: &str) -> Result<Arc<vm::Vm>> {
+        let vms = self.vms();
+        vms.get(name).cloned().ok_or_else(|| {
+            Error::new(ErrorCode::UnknownVm, format!("no VM '{name}' in session '{}'", self.session))
+                .with_details(json!({ "vms": vms.keys().collect::<Vec<_>>() }))
+        })
+    }
+
+    /// Ids of the devices plugged into a VM.
+    fn devices_in(&self, name: &str) -> Vec<String> {
+        self.lock().values().filter(|s| s.vm.as_deref() == Some(name)).map(|s| s.id.clone()).collect()
+    }
+
+    /// Unplug the devices of the named VM (or all VMs), then power them off. Returns the names.
+    fn stop_vms(&self, name: Option<&str>) -> Vec<String> {
+        let vms: Vec<Arc<vm::Vm>> = {
+            let mut all = self.vms();
+            match name {
+                Some(n) => all.remove(n).into_iter().collect(),
+                None => std::mem::take(&mut *all).into_values().collect(),
+            }
+        };
+        for v in &vms {
+            let slots: Vec<Arc<Slot>> = {
+                let mut devices = self.lock();
+                let ids: Vec<String> = devices.values().filter(|s| s.vm.as_deref() == Some(v.name.as_str())).map(|s| s.id.clone()).collect();
+                ids.iter().filter_map(|id| devices.remove(id)).collect()
+            };
+            for slot in slots {
+                let _ = slot.unplug();
+            }
+            v.stop();
+        }
+        vms.iter().map(|v| v.name.clone()).collect()
+    }
+
+    async fn vm_start(&self, request: Request) -> Result<Value> {
+        let Request::VmStart { name, image, memory, cpus, persist, user_data, no_seed, cdrom, accel } = request else {
+            return Err(Error::internal("vm_start called with another request"));
+        };
+        let name = match name {
+            Some(n) => {
+                if n.is_empty() || n.len() > 32 || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    return Err(Error::invalid("VM names are 1-32 letters, digits, '-' or '_'"));
+                }
+                n
+            }
+            None => {
+                let vms = self.vms();
+                (1..).map(|n| format!("vm{n}")).find(|c| !vms.contains_key(c)).expect("unbounded")
+            }
+        };
+        if self.vms().contains_key(&name) {
+            return Err(Error::invalid(format!("a VM '{name}' is already running")));
+        }
+        let absolute = |p: &str| {
+            let path = std::path::PathBuf::from(p);
+            if path.is_absolute() { Ok(path) } else { Err(Error::invalid(format!("{p} is not an absolute path"))) }
+        };
+        let memory_mb = match memory {
+            Some(m) => {
+                let mb = parse_bytes(&m)? >> 20;
+                if !(128..=1 << 20).contains(&mb) {
+                    return Err(Error::invalid("--memory is 128M to 1T"));
+                }
+                mb
+            }
+            None => 2048,
+        };
+        let cpus = cpus.unwrap_or(2);
+        if cpus == 0 || cpus > 256 {
+            return Err(Error::invalid("--cpus is 1 to 256"));
+        }
+        if no_seed && user_data.is_some() {
+            return Err(Error::invalid("--user-data goes on the seed disk, which --no-seed leaves out"));
+        }
+        let user_data = match user_data {
+            Some(p) => {
+                let path = absolute(&p)?;
+                Some(std::fs::read_to_string(&path).map_err(|e| Error::from_io(&format!("reading {}", path.display()), &e))?)
+            }
+            None => None,
+        };
+        let spec = vm::StartSpec {
+            name: name.clone(),
+            image: absolute(&image)?,
+            memory_mb,
+            cpus,
+            persist,
+            user_data,
+            seed: !no_seed,
+            cdrom: cdrom.as_deref().map(absolute).transpose()?,
+            accel,
+        };
+        let session = self.session.clone();
+        let rt = tokio::runtime::Handle::current();
+        let started = tokio::task::spawn_blocking(move || vm::Vm::start(&session, spec, rt))
+            .await
+            .map_err(|e| Error::internal(format!("start task failed: {e}")))??;
+        let started = Arc::new(started);
+        let mut vms = self.vms();
+        if vms.contains_key(&name) {
+            drop(vms);
+            started.stop();
+            return Err(Error::invalid(format!("a VM '{name}' was started concurrently")));
+        }
+        vms.insert(name, started.clone());
+        drop(vms);
+        Ok(started.describe(Vec::new()))
     }
 
     async fn connection(self: Arc<Self>, stream: UnixStream) {
@@ -186,6 +306,47 @@ impl Hub {
             Request::Files { device, out } => {
                 let slot = self.slot(&device)?;
                 files(&slot, out).await
+            }
+            start @ Request::VmStart { .. } => self.vm_start(start).await,
+            Request::VmStop { name, all } => {
+                let stopped = if all {
+                    let hub = self.clone();
+                    tokio::task::spawn_blocking(move || hub.stop_vms(None)).await.map_err(|e| Error::internal(e.to_string()))?
+                } else {
+                    let name = name.ok_or_else(|| Error::invalid("name a VM to stop, or pass --all"))?;
+                    self.vm(&name)?;
+                    let hub = self.clone();
+                    tokio::task::spawn_blocking(move || hub.stop_vms(Some(&name))).await.map_err(|e| Error::internal(e.to_string()))?
+                };
+                Ok(json!({ "stopped": stopped }))
+            }
+            Request::VmList => {
+                let vms: Vec<_> = self.vms().values().cloned().collect();
+                let list: Vec<Value> = vms.iter().map(|v| v.describe(self.devices_in(&v.name))).collect();
+                Ok(json!({ "vms": list }))
+            }
+            Request::VmGet { name } => {
+                let v = self.vm(&name)?;
+                let devices = self.devices_in(&name);
+                tokio::task::spawn_blocking(move || v.details(devices)).await.map_err(|e| Error::internal(e.to_string()))
+            }
+            Request::VmWait { name, timeout_ms } => {
+                let v = self.vm(&name)?;
+                let timeout = Duration::from_millis(timeout_ms.min(vm::MAX_WAIT_MS));
+                tokio::task::spawn_blocking(move || v.wait(timeout)).await.map_err(|e| Error::internal(e.to_string()))?
+            }
+            Request::VmExec { name, argv, timeout_ms } => {
+                let v = self.vm(&name)?;
+                let timeout = Duration::from_millis(timeout_ms.min(vm::MAX_WAIT_MS));
+                tokio::task::spawn_blocking(move || v.exec(&argv, timeout)).await.map_err(|e| Error::internal(e.to_string()))?
+            }
+            Request::VmScreenshot { name, out } => {
+                let v = self.vm(&name)?;
+                let path = std::path::PathBuf::from(&out);
+                if !path.is_absolute() || !path.parent().is_some_and(|d| d.is_dir()) {
+                    return Err(Error::invalid(format!("{out} is not an absolute path in an existing directory")));
+                }
+                tokio::task::spawn_blocking(move || v.screenshot(&path)).await.map_err(|e| Error::internal(e.to_string()))?
             }
             Request::Send { device, data, hex } => {
                 let slot = self.slot(&device)?;
@@ -359,7 +520,7 @@ impl Hub {
     }
 
     async fn plug(&self, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only } = request else {
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm } = request else {
             return Err(Error::internal("plug called with another request"));
         };
         let kind = DeviceKind::parse(&kind)?;
@@ -375,7 +536,17 @@ impl Hub {
         if kind != DeviceKind::Storage && (from.is_some() || image.is_some() || read_only) {
             return Err(Error::invalid("--from, --image and --read-only are for storage"));
         }
-        let backend = self.choose_backend(kind, via)?;
+        // A VM target replaces backend choice: the device goes into that guest over usbredir.
+        let target_vm = match (&vm, via) {
+            (Some(name), None | Some(Via::Vm)) => Some(self.vm(name)?),
+            (Some(_), Some(other)) => return Err(Error::invalid(format!("--vm plugs into a guest; --via {} is for the host", other.name()))),
+            (None, Some(Via::Vm)) => return Err(Error::invalid("name the guest: --vm <name> (see vm list)")),
+            (None, _) => None,
+        };
+        let backend = match target_vm {
+            Some(_) => None,
+            None => Some(self.choose_backend(kind, via)?),
+        };
 
         let id = match id {
             Some(id) => {
@@ -430,16 +601,21 @@ impl Hub {
 
         // Backends block while the OS enumerates the device.
         let plugged = {
-            let backend = backend.clone();
             let spec = spec.clone();
-            tokio::task::spawn_blocking(move || backend.plug(&spec))
-                .await
-                .map_err(|e| Error::internal(format!("plug task failed: {e}")))??
+            let backend = backend.clone();
+            let target_vm = target_vm.clone();
+            tokio::task::spawn_blocking(move || match (target_vm, backend) {
+                (Some(v), _) => v.plug(&spec),
+                (None, Some(b)) => b.plug(&spec),
+                (None, None) => Err(Error::internal("no backend chosen")),
+            })
+            .await
+            .map_err(|e| Error::internal(format!("plug task failed: {e}")))??
         };
         let slot = Arc::new(Slot {
             id: id.clone(),
             kind,
-            via: backend.via(),
+            via: backend.as_ref().map_or(Via::Vm, |b| b.via()),
             name: spec.name,
             device: plugged,
             state: Mutex::new(match kind {
@@ -449,6 +625,7 @@ impl Hub {
             sequence: tokio::sync::Mutex::new(()),
             feeding: Mutex::new(None),
             image: disk_image,
+            vm,
         });
         let mut devices = self.lock();
         if devices.contains_key(&id) {
@@ -700,6 +877,7 @@ fn describe(slot: &Slot) -> Value {
         "kind": slot.kind,
         "via": slot.via,
         "name": slot.name,
+        "vm": slot.vm,
         "state": state,
         "os": slot.device.details(),
     });

@@ -17,6 +17,7 @@ serde_json.workspace = true
 clap.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+agent-hardware-usb.workspace = true
 tokio.workspace = true
 libc.workspace = true
 fatfs.workspace = true

@@ -1,0 +1,242 @@
+//! One USB class function per device kind, whatever carries it to a host: the kernel's USB/IP
+//! client (vhci-hcd) or a VM's USB redirection. Both transports serve the same
+//! [`UsbFunction`], so a device behaves the same on the host and in a guest.
+
+use crate::descriptors::Identity;
+use crate::{hid, CdcAcm, FileStore, Function, HidDevice, MscDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
+use agent_hardware_core::{AudioSink, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SerialPort, State, VideoSink};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+/// The class function behind a device.
+#[derive(Clone)]
+pub enum UsbFunction {
+    Hid(Arc<HidDevice>),
+    Uvc(Arc<UvcDevice>),
+    Uac(Arc<UacDevice>),
+    Speaker(Arc<UacSpeaker>),
+    Msc(Arc<MscDevice>),
+    Serial(Arc<CdcAcm>),
+}
+
+impl UsbFunction {
+    /// The function for `spec`, and the bus speed it needs.
+    pub fn new(spec: &PlugSpec) -> Result<(UsbFunction, Speed)> {
+        let identity = Identity {
+            vendor_id: spec.vendor_id,
+            product_id: spec.product_id,
+            bcd_device: 0x0100,
+            manufacturer: "agent-hardware".into(),
+            // Linux names a HID device "<manufacturer> <product>"; don't say it twice.
+            product: spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string(),
+            serial: spec.serial.clone(),
+        };
+        Ok(match spec.kind {
+            DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
+                let hid = HidDevice::new(spec.kind, identity).ok_or_else(|| Error::internal("not a HID kind"))?;
+                (UsbFunction::Hid(hid), Speed::Full)
+            }
+            // Uncompressed video needs USB 2.0 high speed: 640x480 YUY2 at 30 fps is 18 MB/s.
+            DeviceKind::Camera => (UsbFunction::Uvc(UvcDevice::new(identity, spec.video)), Speed::High),
+            // 48 kHz mono 16-bit is 96 bytes a millisecond: full speed, one packet a frame.
+            DeviceKind::Microphone => (UsbFunction::Uac(UacDevice::new(identity)), Speed::Full),
+            // 48 kHz stereo 16-bit is 192 bytes a millisecond: full speed too.
+            DeviceKind::Speaker => (UsbFunction::Speaker(UacSpeaker::new(identity)), Speed::Full),
+            // High speed: 512-byte bulk packets, and a stick's usual 30+ MB/s.
+            DeviceKind::Storage => {
+                let disk = spec.disk.as_ref().ok_or_else(|| Error::internal("a storage device needs a disk image"))?;
+                let store = FileStore::open(&disk.path, disk.read_only)
+                    .map_err(|e| Error::from_io(&format!("opening {}", disk.path.display()), &e))?;
+                (UsbFunction::Msc(MscDevice::new(identity, Box::new(store), disk.read_only)), Speed::High)
+            }
+            // Full speed: 64-byte packets carry about 1 MB/s, far past any baud rate.
+            DeviceKind::Serial => (UsbFunction::Serial(CdcAcm::new(identity)), Speed::Full),
+        })
+    }
+
+    /// Whether the host has selected the device's configuration.
+    pub fn configured(&self) -> bool {
+        match self {
+            UsbFunction::Hid(h) => h.host_view().configured,
+            UsbFunction::Uvc(u) => u.view().configured,
+            UsbFunction::Uac(a) => a.view().configured,
+            UsbFunction::Speaker(s) => s.view().configured,
+            UsbFunction::Msc(m) => m.view().configured,
+            UsbFunction::Serial(s) => s.view().configured,
+        }
+    }
+
+    pub fn identity(&self) -> &Identity {
+        match self {
+            UsbFunction::Hid(h) => h.identity(),
+            UsbFunction::Uvc(u) => u.identity(),
+            UsbFunction::Uac(a) => a.identity(),
+            UsbFunction::Speaker(s) => s.identity(),
+            UsbFunction::Msc(m) => m.identity(),
+            UsbFunction::Serial(s) => s.identity(),
+        }
+    }
+
+    /// The function as a transport serves it.
+    pub fn function(&self) -> Arc<dyn Function> {
+        match self {
+            UsbFunction::Hid(h) => h.clone(),
+            UsbFunction::Uvc(u) => u.clone(),
+            UsbFunction::Uac(a) => a.clone(),
+            UsbFunction::Speaker(s) => s.clone(),
+            UsbFunction::Msc(m) => m.clone(),
+            UsbFunction::Serial(s) => s.clone(),
+        }
+    }
+
+    /// Render one input event as HID reports. `state` already includes it.
+    pub fn send(&self, event: &InputEvent, state: &State) -> Result<()> {
+        let UsbFunction::Hid(hid) = self else {
+            return Err(Error::new(ErrorCode::WrongKind, "this device takes no input events"));
+        };
+        match *event {
+            InputEvent::MouseMove { dx, dy } => {
+                let (xs, ys) = (hid::steps(dx, i16::MAX as i32), hid::steps(dy, i16::MAX as i32));
+                for i in 0..xs.len().max(ys.len()) {
+                    let x = xs.get(i).copied().unwrap_or(0) as i16;
+                    let y = ys.get(i).copied().unwrap_or(0) as i16;
+                    hid.push_report(hid::mouse_report(state, x, y, 0, 0));
+                }
+            }
+            InputEvent::MouseWheel { dx, dy } => {
+                // HID wheel +1 is away from the user (scroll up); agents say +dy = down.
+                let (xs, ys) = (hid::steps(dx, i8::MAX as i32), hid::steps(-dy, i8::MAX as i32));
+                for i in 0..xs.len().max(ys.len()) {
+                    let pan = xs.get(i).copied().unwrap_or(0) as i8;
+                    let wheel = ys.get(i).copied().unwrap_or(0) as i8;
+                    hid.push_report(hid::mouse_report(state, 0, 0, wheel, pan));
+                }
+            }
+            InputEvent::Key { .. }
+            | InputEvent::MouseButton { .. }
+            | InputEvent::PadButton { .. }
+            | InputEvent::Stick { .. }
+            | InputEvent::Trigger { .. } => hid.push_report(hid::report(state)),
+        }
+        Ok(())
+    }
+
+    /// The ids, and anything else fixed at plug time, for `get`.
+    pub fn details(&self) -> Value {
+        let id = self.identity();
+        let mut d = json!({
+            "vendor_id": format!("{:04x}", id.vendor_id),
+            "product_id": format!("{:04x}", id.product_id),
+            "serial": id.serial,
+        });
+        if let UsbFunction::Uvc(u) = self {
+            d["format"] = json!(u.format());
+        }
+        d
+    }
+
+    /// What the host has told the device since it was plugged.
+    pub fn observed(&self) -> Value {
+        match self {
+            UsbFunction::Hid(hid) => {
+                let host = hid.host_view();
+                let mut o = json!({ "configured": host.configured, "reports_delivered": host.reports_delivered });
+                if hid.kind() == DeviceKind::Keyboard {
+                    let leds = host.output_report.unwrap_or(0);
+                    o["leds"] = json!({ "num_lock": leds & 1 != 0, "caps_lock": leds & 2 != 0, "scroll_lock": leds & 4 != 0 });
+                }
+                o
+            }
+            UsbFunction::Uvc(u) => {
+                let v = u.view();
+                json!({ "configured": v.configured, "streaming": v.streaming, "frames_sent": v.frames_sent })
+            }
+            UsbFunction::Uac(a) => {
+                let v = a.view();
+                let mut o = json!({
+                    "configured": v.configured,
+                    "streaming": v.streaming,
+                    "muted": v.muted,
+                    "volume_db": v.volume_db,
+                    "ms_sent": v.ms_sent,
+                });
+                if let Some(clip) = v.clip {
+                    o["clip"] = json!(clip);
+                }
+                o
+            }
+            UsbFunction::Msc(m) => {
+                let v = m.view();
+                json!({
+                    "configured": v.configured,
+                    "capacity": v.capacity,
+                    "read_only": v.read_only,
+                    "locked": v.locked,
+                    "ejected": v.ejected,
+                    "bytes_read": v.bytes_read,
+                    "bytes_written": v.bytes_written,
+                })
+            }
+            UsbFunction::Serial(s) => {
+                let v = s.view();
+                json!({
+                    "configured": v.configured,
+                    "open": v.dtr,
+                    "line": v.line.summary(),
+                    "line_coding": v.line,
+                    "dtr": v.dtr,
+                    "rts": v.rts,
+                    "breaks": v.breaks,
+                    "received": v.received,
+                    "unread": v.unread,
+                    "dropped": v.dropped,
+                    "delivered": v.delivered,
+                    "pending": v.pending,
+                })
+            }
+            UsbFunction::Speaker(s) => {
+                let v = s.view();
+                let mut o = json!({
+                    "configured": v.configured,
+                    "streaming": v.streaming,
+                    "muted": v.muted,
+                    "volume_db": v.volume_db,
+                    "ms_received": v.ms_received,
+                    "level_dbfs": v.level_dbfs,
+                });
+                if let Some(ms) = v.recording_ms {
+                    o["recording"] = json!({ "ms": ms, "truncated": v.recording_truncated });
+                }
+                o
+            }
+        }
+    }
+
+    pub fn video(&self) -> Option<&dyn VideoSink> {
+        match self {
+            UsbFunction::Uvc(u) => Some(u.as_ref()),
+            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) => None,
+        }
+    }
+
+    pub fn audio(&self) -> Option<&dyn AudioSink> {
+        match self {
+            UsbFunction::Uac(a) => Some(a.as_ref()),
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) => None,
+        }
+    }
+
+    pub fn recorder(&self) -> Option<&dyn Recorder> {
+        match self {
+            UsbFunction::Speaker(s) => Some(s.as_ref()),
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) => None,
+        }
+    }
+
+    pub fn serial(&self) -> Option<&dyn SerialPort> {
+        match self {
+            UsbFunction::Serial(s) => Some(s.as_ref()),
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) => None,
+        }
+    }
+}

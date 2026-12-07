@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, webcams, microphones, speakers, USB sticks and serial ports into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, or talks to a device over a serial port. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, webcams, microphones, speakers, USB sticks and serial ports into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, or talks to a device over a serial port; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -71,6 +71,14 @@ agent-hardware expect serial1 'ver=(\d+)' --regex   # data.groups holds the capt
 agent-hardware send serial1 "02 10 ff" --hex # binary
 agent-hardware read serial1 --wait-ms 1000   # everything the app wrote since the last read
 
+agent-hardware vm start ./ubuntu.img         # boot a guest; --memory 4G --cpus 4 --persist --cdrom x.iso
+agent-hardware vm wait vm1                   # until its guest agent answers (first boot: minutes)
+agent-hardware plug keyboard --vm vm1        # any device kind, into the guest instead of this computer
+agent-hardware vm exec vm1 -- lsusb          # run a program in the guest: exit_code, stdout, stderr
+agent-hardware vm screenshot vm1 --out ./screen.png
+agent-hardware vm get vm1                    # console's last lines, guest agent up or not
+agent-hardware vm stop vm1                   # power off now; its devices are unplugged
+
 agent-hardware list
 agent-hardware get kbd1
 agent-hardware unplug --all
@@ -80,6 +88,8 @@ agent-hardware unplug --all
 
 - `usb` (default when available): an emulated USB device on a virtual host controller. The
   OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
+- `vm`: the same USB device, plugged into a QEMU guest's USB controller with `--vm <name>`.
+  The guest's own drivers bind it, Windows guests included.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
   devices only: cameras, microphones, speakers, storage and serial
   ports always come `--via usb`.
@@ -97,6 +107,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 |---|---|
 | `INVALID_ARGS` | bad key/button name or number; `details.valid` lists the names |
 | `UNKNOWN_DEVICE` | no such id in this session; `details.devices` lists them |
+| `UNKNOWN_VM` | no such VM in this session; `details.vms` lists them |
 | `WRONG_KIND` | the action doesn't apply to that device (e.g. `stick` on a keyboard) |
 | `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
 | `UNSUPPORTED` | nothing on this OS can do that yet |
@@ -143,5 +154,16 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   DTR), and `observed.line` is the baud rate and framing it set (`115200 8N1`), worth
   checking since bytes flow whatever they are. Text in `read` and `expect` results is
   JSON-escaped (`\r\n`); data that is not UTF-8 also comes as `hex`.
+- A VM is a QEMU guest the session owns: `vm start` boots a disk image (cloud images work
+  as they are) and returns at once; `vm wait` blocks until the guest agent answers. The
+  image is not changed unless `--persist`: the guest writes to a throwaway overlay. By
+  default the guest also gets a cloud-init seed that creates an `agent` user and installs
+  `qemu-guest-agent` and `usbutils` on first boot (needs the guest to reach the network);
+  `--user-data` replaces it, `--no-seed` drops it. `vm exec` runs as root in the guest and
+  needs `qemu-guest-agent` there. A `warning` in `vm start` means no KVM: the guest is
+  emulated and much slower. Ubuntu's *minimal* images lack most USB class drivers
+  (`cdc_acm`, `uvcvideo`, `snd-usb-audio`): `vm exec <vm> -- sh -c 'apt-get install -y
+  linux-modules-extra-$(uname -r)'`, or use the standard image. VMs and their devices go
+  when the session stops.
 - Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
   like a real one.

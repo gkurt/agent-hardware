@@ -764,3 +764,133 @@ fn usb_serial() {
         std::thread::sleep(Duration::from_millis(25));
     }
 }
+
+/// The guest image for the VM test: `AGENT_HARDWARE_TEST_IMAGE`, or the Ubuntu minimal cloud
+/// image in agent-hardware's cache.
+fn test_image() -> Option<String> {
+    let path = std::env::var("AGENT_HARDWARE_TEST_IMAGE").ok().unwrap_or_else(|| {
+        format!("{}/.cache/agent-hardware/images/noble-minimal.img", std::env::var("HOME").unwrap_or_default())
+    });
+    std::path::Path::new(&path).is_file().then_some(path)
+}
+
+/// Run a shell command in the guest (as root: the guest agent runs as root); returns stdout,
+/// failing on a non-zero exit.
+fn guest(s: &Session, script: &str) -> String {
+    let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "60000", "--", "sh", "-c", script]);
+    assert_eq!(r["exit_code"], 0, "guest `{script}` failed: {r:#}");
+    r["stdout"].as_str().unwrap().to_string()
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`, QEMU and a cloud image (see test_image)"]
+fn vm_guest_devices() {
+    let Some(image) = test_image() else {
+        panic!("no guest image: download the Ubuntu minimal cloud image to ~/.cache/agent-hardware/images/noble-minimal.img or set AGENT_HARDWARE_TEST_IMAGE")
+    };
+    let s = Session::new();
+    let vm = s.ok(&["vm", "start", &image, "--name", "vm1", "--cpus", "4"]);
+    assert_eq!(vm["running"], true);
+    assert_eq!(vm["persist"], false);
+
+    // Devices plugged while the guest boots are enumerated when its USB stack comes up.
+    let dir = std::env::temp_dir().join(format!("ah-e2e-vm-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src").join("hello.txt"), b"from the host\n").unwrap();
+    let kbd = s.ok(&["plug", "keyboard", "--vm", "vm1"]);
+    assert_eq!((kbd["via"].as_str(), kbd["vm"].as_str()), (Some("vm"), Some("vm1")));
+    s.ok(&["plug", "storage", "--vm", "vm1", "--from", dir.join("src").to_str().unwrap()]);
+    s.ok(&["plug", "serial", "--vm", "vm1"]);
+
+    // First boot installs the guest agent (cloud-init), which takes a few minutes.
+    let waited = s.run(&["vm", "wait", "vm1", "--timeout-ms", "900000"]);
+    assert_eq!(waited["ok"], true, "the guest never came up: {waited:#}");
+
+    // The guest's own USB stack sees all three, from the same ids as on the host.
+    let lsusb = guest(&s, "lsusb");
+    for pid in ["1209:0001", "1209:0007", "1209:0008"] {
+        assert!(lsusb.contains(pid), "{pid} missing from the guest's lsusb:\n{lsusb}");
+    }
+
+    // Keyboard: the guest kernel's input layer gets the keys.
+    let node = guest(&s, "grep -l 'agent-hardware Keyboard' /sys/class/input/event*/device/name | head -1 | cut -d/ -f5");
+    let node = node.trim().to_string();
+    assert!(node.starts_with("event"), "no keyboard event node in the guest: {node:?}");
+    // A reader in the guest prints each key event (struct input_event, 24 bytes on x86-64).
+    guest(&s, &format!(
+        "cat > /tmp/keys.py <<'PY'
+import struct
+f = open('/dev/input/{node}', 'rb')
+while True:
+    _, _, kind, code, value = struct.unpack('llHHi', f.read(24))
+    if kind == 1:
+        print(code, value, flush=True)
+PY
+timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
+    ));
+    std::thread::sleep(Duration::from_millis(500));
+    s.ok(&["press", "kbd1", "shift+a"]);
+    let start = Instant::now();
+    loop {
+        let keys = guest(&s, "cat /tmp/keys");
+        if keys.contains("30 0") {
+            // KEY_LEFTSHIFT is 42 and KEY_A 30 (input-event-codes.h): press, press, release, release.
+            assert_eq!(keys.lines().collect::<Vec<_>>(), vec!["42 1", "30 1", "30 0", "42 0"], "{keys}");
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "the guest got no keys: {keys:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    // Storage: the guest mounts the stick, reads the host's file and leaves one of its own.
+    let out = guest(&s, "set -e; d=$(ls /dev/disk/by-id/usb-agent-hw_Storage_* | head -1); mkdir -p /mnt/stick; \
+        mount $d /mnt/stick; cat /mnt/stick/hello.txt; echo 'from the guest' > /mnt/stick/reply.txt; umount /mnt/stick");
+    assert_eq!(out, "from the host\n");
+    let listing = s.ok(&["files", "disk1"]);
+    let names: Vec<_> = listing["entries"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap().to_string()).collect();
+    assert!(names.iter().any(|n| n == "reply.txt"), "the guest's file is not on the disk: {names:?}");
+
+    // Serial: a conversation with a program in the guest. Ubuntu's minimal images leave most
+    // USB class drivers (cdc_acm, uvcvideo, snd-usb-audio) to linux-modules-extra; loading
+    // the driver binds it to the port that is already plugged.
+    let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c",
+        "modprobe cdc_acm 2>/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && modprobe cdc_acm; }"]);
+    assert_eq!(r["exit_code"], 0, "no cdc_acm driver in the guest: {r:#}");
+    guest(&s, "for i in $(seq 50); do [ -c /dev/ttyACM0 ] && exit 0; sleep 0.1; done; exit 1");
+    guest(&s,"stty -F /dev/ttyACM0 115200 raw -echo; printf 'AT\r\n' > /dev/ttyACM0");
+    s.ok(&["expect", "serial1", r"AT\r\n", "--timeout-ms", "5000"]);
+    s.ok(&["send", "serial1", r"OK\r\n"]);
+    assert_eq!(guest(&s, "timeout 5 head -c 4 /dev/ttyACM0"), "OK\r\n");
+    assert_eq!(s.ok(&["get", "serial1"])["observed"]["line"], "115200 8N1");
+
+    // The screen, as a PNG.
+    let png = dir.join("screen.png");
+    s.ok(&["vm", "screenshot", "vm1", "--out", png.to_str().unwrap()]);
+    assert_eq!(&std::fs::read(&png).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+
+    // Unplugging takes the device out of the guest.
+    s.ok(&["unplug", "kbd1"]);
+    let start = Instant::now();
+    while guest(&s, "lsusb").contains("1209:0001") {
+        assert!(start.elapsed() < Duration::from_secs(5), "the keyboard stayed in the guest");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    for (args, code) in [
+        (vec!["plug", "mouse", "--vm", "nope"], "UNKNOWN_VM"),
+        (vec!["vm", "exec", "nope", "--", "true"], "UNKNOWN_VM"),
+        (vec!["plug", "mouse", "--via", "vm"], "INVALID_ARGS"),
+        (vec!["plug", "mouse", "--vm", "vm1", "--via", "uinput"], "INVALID_ARGS"),
+        (vec!["vm", "start", "/nonexistent-ah.img"], "INVALID_ARGS"),
+        (vec!["vm", "start", &image, "--name", "vm1"], "INVALID_ARGS"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+
+    // Stopping the VM unplugs what was in it.
+    let pid = vm["pid"].as_u64().unwrap();
+    assert_eq!(s.ok(&["vm", "stop", "vm1"])["stopped"], serde_json::json!(["vm1"]));
+    assert_eq!(s.ok(&["list"])["devices"], serde_json::json!([]));
+    assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "QEMU outlived vm stop");
+    let _ = std::fs::remove_dir_all(dir);
+}

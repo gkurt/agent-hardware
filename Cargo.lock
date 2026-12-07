@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "agent-hardware-core",
  "agent-hardware-linux",
+ "agent-hardware-usb",
  "clap",
  "evdev",
  "fatfs",
@@ -43,6 +44,7 @@ name = "agent-hardware-usb"
 version = "0.1.0"
 dependencies = [
  "agent-hardware-core",
+ "serde_json",
  "tokio",
 ]
 

@@ -76,6 +76,8 @@ pub enum Via {
     Uinput,
     /// An emulated standard USB device attached to a virtual host controller (USB/IP).
     Usb,
+    /// The same USB device, plugged into a QEMU guest's USB controller (usbredir).
+    Vm,
 }
 
 impl Via {
@@ -83,6 +85,7 @@ impl Via {
         match self {
             Via::Uinput => "uinput",
             Via::Usb => "usb",
+            Via::Vm => "vm",
         }
     }
 
@@ -92,7 +95,8 @@ impl Via {
             "auto" => Ok(None),
             "uinput" => Ok(Some(Via::Uinput)),
             "usb" | "usbip" => Ok(Some(Via::Usb)),
-            other => Err(Error::invalid(format!("unknown backend '{other}' (expected auto, usb or uinput)"))),
+            "vm" => Ok(Some(Via::Vm)),
+            other => Err(Error::invalid(format!("unknown backend '{other}' (expected auto, usb, uinput or vm)"))),
         }
     }
 }
