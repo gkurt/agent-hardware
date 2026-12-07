@@ -1115,6 +1115,252 @@ fn usb_pen() {
     pen(&s, &data);
 }
 
+use ciborium::value::Value as Cbor;
+
+/// A FIDO host on a security key's hidraw node, speaking CTAPHID (CTAP 2.0 §8.1) as libfido2
+/// and browsers do: 64-byte reports, a channel from INIT, CTAP2 requests in CBOR messages.
+struct Ctaphid {
+    dev: std::fs::File,
+    cid: u32,
+}
+
+impl Ctaphid {
+    fn open(node: &str) -> Self {
+        use std::os::unix::fs::OpenOptionsExt;
+        let start = Instant::now();
+        let dev = loop {
+            match std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(node) {
+                Ok(f) => break f,
+                Err(e) if start.elapsed() > Duration::from_secs(3) => panic!("open {node}: {e}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(25)),
+            }
+        };
+        let mut key = Ctaphid { dev, cid: 0xFFFF_FFFF };
+        let nonce = [1, 2, 3, 4, 5, 6, 7, 8];
+        key.write(0x06, &nonce);
+        let (cmd, reply) = key.read();
+        assert_eq!((cmd, &reply[..8]), (0x06, &nonce[..]), "INIT echoes the nonce");
+        key.cid = u32::from_be_bytes([reply[8], reply[9], reply[10], reply[11]]);
+        key
+    }
+
+    fn write(&mut self, cmd: u8, payload: &[u8]) {
+        use std::io::Write;
+        let mut chunks = vec![payload[..payload.len().min(57)].to_vec()];
+        chunks.extend(payload[chunks[0].len()..].chunks(59).map(<[u8]>::to_vec));
+        for (i, chunk) in chunks.iter().enumerate() {
+            // hidraw takes the report number first: 0, as the key's reports have none.
+            let mut report = vec![0];
+            report.extend_from_slice(&self.cid.to_be_bytes());
+            if i == 0 {
+                report.push(0x80 | cmd);
+                report.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+            } else {
+                report.push(i as u8 - 1);
+            }
+            report.extend_from_slice(chunk);
+            report.resize(65, 0);
+            self.dev.write_all(&report).expect("writing the key's hidraw node");
+        }
+    }
+
+    fn packet(&mut self) -> [u8; 64] {
+        use std::io::Read;
+        let start = Instant::now();
+        let mut p = [0u8; 64];
+        loop {
+            match self.dev.read(&mut p) {
+                Ok(64) if u32::from_be_bytes([p[0], p[1], p[2], p[3]]) == self.cid => return p,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(2)),
+                Err(e) => panic!("reading the key: {e}"),
+            }
+            assert!(start.elapsed() < Duration::from_secs(40), "the key never answered");
+        }
+    }
+
+    /// The next message on this channel, past any keepalives.
+    fn read(&mut self) -> (u8, Vec<u8>) {
+        loop {
+            let p = self.packet();
+            let total = u16::from_be_bytes([p[5], p[6]]) as usize;
+            let mut data = p[7..7 + total.min(57)].to_vec();
+            while data.len() < total {
+                let c = self.packet();
+                let take = (total - data.len()).min(59);
+                data.extend_from_slice(&c[5..5 + take]);
+            }
+            if p[4] & 0x7F != 0x3B {
+                return (p[4] & 0x7F, data);
+            }
+        }
+    }
+
+    /// A CTAP2 command: the status, and the CBOR reply (null when there is none).
+    fn cbor(&mut self, command: u8, params: Option<Cbor>) -> (u8, Cbor) {
+        let mut message = vec![command];
+        if let Some(p) = params {
+            ciborium::into_writer(&p, &mut message).unwrap();
+        }
+        self.write(0x10, &message);
+        let (cmd, reply) = self.read();
+        assert_eq!(cmd, 0x10, "a CBOR reply, not CTAPHID error {reply:?}");
+        let body = if reply.len() > 1 { ciborium::from_reader(&reply[1..]).unwrap() } else { Cbor::Null };
+        (reply[0], body)
+    }
+}
+
+fn cint(v: i64) -> Cbor {
+    Cbor::Integer(v.into())
+}
+
+fn ctext(s: &str) -> Cbor {
+    Cbor::Text(s.into())
+}
+
+fn cmap(entries: Vec<(Cbor, Cbor)>) -> Cbor {
+    Cbor::Map(entries)
+}
+
+/// A value in a CBOR map, by integer or text key.
+fn cget<'a>(map: &'a Cbor, key: &Cbor) -> &'a Cbor {
+    map.as_map().and_then(|m| m.iter().find(|(k, _)| k == key)).map(|(_, v)| v).unwrap_or_else(|| panic!("no {key:?} in {map:?}"))
+}
+
+/// authenticatorMakeCredential's parameters, as a browser sends them for ES256.
+fn make_credential(rp: &str, user: &str, discoverable: bool, client_data_hash: [u8; 32]) -> Cbor {
+    cmap(vec![
+        (cint(1), Cbor::Bytes(client_data_hash.to_vec())),
+        (cint(2), cmap(vec![(ctext("id"), ctext(rp)), (ctext("name"), ctext(rp))])),
+        (cint(3), cmap(vec![(ctext("id"), Cbor::Bytes(user.as_bytes().to_vec())), (ctext("name"), ctext(user))])),
+        (cint(4), Cbor::Array(vec![cmap(vec![(ctext("alg"), cint(-7)), (ctext("type"), ctext("public-key"))])])),
+        (cint(7), cmap(vec![(ctext("rk"), Cbor::Bool(discoverable))])),
+    ])
+}
+
+/// The credential id and public key in makeCredential's authenticator data (WebAuthn §6.5.1).
+fn attested(auth_data: &[u8]) -> (Vec<u8>, p256::ecdsa::VerifyingKey) {
+    assert_eq!(auth_data[32] & 0x41, 0x41, "user present, credential attached");
+    let len = u16::from_be_bytes([auth_data[53], auth_data[54]]) as usize;
+    let id = auth_data[55..55 + len].to_vec();
+    let cose: Cbor = ciborium::from_reader(&auth_data[55 + len..]).unwrap();
+    let mut sec1 = vec![4];
+    sec1.extend_from_slice(cget(&cose, &cint(-2)).as_bytes().unwrap());
+    sec1.extend_from_slice(cget(&cose, &cint(-3)).as_bytes().unwrap());
+    (id, p256::ecdsa::VerifyingKey::from_sec1_bytes(&sec1).unwrap())
+}
+
+/// An ES256 signature over authData || clientDataHash, checked as a relying party does.
+fn verify_signature(key: &p256::ecdsa::VerifyingKey, auth_data: &[u8], client_data_hash: &[u8], signature: &[u8]) {
+    use p256::ecdsa::signature::Verifier;
+    let mut signed = auth_data.to_vec();
+    signed.extend_from_slice(client_data_hash);
+    key.verify(&signed, &p256::ecdsa::Signature::from_der(signature).unwrap()).expect("the signature verifies");
+}
+
+fn hidraw_node(data: &Value) -> String {
+    data["os"]["hidraw_nodes"][0].as_str().unwrap_or_else(|| panic!("no hidraw node: {data:#}")).to_string()
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_security_key() {
+    use sha2::{Digest, Sha256};
+    let s = Session::new();
+    let data = s.ok(&["plug", "security-key"]);
+    assert_eq!((data["kind"].as_str(), data["via"].as_str(), data["id"].as_str()), (Some("security-key"), Some("usb"), Some("key1")));
+    assert_eq!(data["state"]["presence"], "auto");
+    // The kernel sees a HID device in the FIDO Alliance usage page, which is how libfido2
+    // and browsers find security keys among hidraw nodes.
+    let node = hidraw_node(&data);
+    let descriptor = std::fs::read(format!("/sys/class/hidraw/{}/device/report_descriptor", node.trim_start_matches("/dev/"))).unwrap();
+    assert_eq!(&descriptor[..3], &[0x06, 0xD0, 0xF1], "usage page 0xF1D0");
+
+    let mut key = Ctaphid::open(&node);
+    let (status, info) = key.cbor(0x04, None);
+    assert_eq!(status, 0);
+    assert!(cget(&info, &cint(1)).as_array().unwrap().contains(&ctext("FIDO_2_0")), "{info:?}");
+
+    // Register a passkey, then sign in with it, as a browser would; a relying party's checks
+    // pass: the rp id hash, the attestation signature, the assertion signature, the counter.
+    let (status, made) = key.cbor(0x01, Some(make_credential("example.com", "alice", true, [7; 32])));
+    assert_eq!(status, 0, "makeCredential failed");
+    assert_eq!(cget(&made, &cint(1)), &ctext("packed"));
+    let auth_data = cget(&made, &cint(2)).as_bytes().unwrap();
+    assert_eq!(&auth_data[..32], Sha256::digest(b"example.com").as_slice());
+    let (id, public) = attested(auth_data);
+    verify_signature(&public, auth_data, &[7; 32], cget(cget(&made, &cint(3)), &ctext("sig")).as_bytes().unwrap());
+
+    let (status, got) = key.cbor(0x02, Some(cmap(vec![(cint(1), ctext("example.com")), (cint(2), Cbor::Bytes(vec![9; 32]))])));
+    assert_eq!(status, 0, "getAssertion failed");
+    let auth_data = cget(&got, &cint(2)).as_bytes().unwrap();
+    assert_eq!((auth_data[32] & 1, &auth_data[33..37]), (1, &[0, 0, 0, 1][..]), "user present, first use");
+    verify_signature(&public, auth_data, &[9; 32], cget(&got, &cint(3)).as_bytes().unwrap());
+    assert_eq!(cget(cget(&got, &cint(1)), &ctext("id")).as_bytes().unwrap(), &id);
+    assert_eq!(cget(cget(&got, &cint(4)), &ctext("id")).as_bytes().unwrap(), b"alice");
+    let (status, _) = key.cbor(0x02, Some(cmap(vec![(cint(1), ctext("example.net")), (cint(2), Cbor::Bytes(vec![9; 32]))])));
+    assert_eq!(status, 0x2E, "no credentials for another site");
+
+    // The agent sees what the key holds and what was asked of it.
+    let o = s.ok(&["get", "key1"])["observed"].clone();
+    let c = &o["credentials"][0];
+    assert_eq!((c["rp"].as_str(), c["user"].as_str(), c["discoverable"].as_bool(), c["sign_count"].as_u64()),
+        (Some("example.com"), Some("alice"), Some(true), Some(1)), "{o:#}");
+    let recent: Vec<_> = o["recent"].as_array().unwrap().iter().map(|r| (r["command"].as_str().unwrap(), r["status"].as_str().unwrap())).collect();
+    assert_eq!(recent, [("get_info", "ok"), ("make_credential", "ok"), ("get_assertion", "ok"), ("get_assertion", "no_credentials")]);
+
+    // With --presence manual each request waits for the agent's touch; a refusal or a request
+    // nobody makes is reported as such.
+    let manual = s.ok(&["plug", "security-key", "--presence", "manual", "--id", "mkey"]);
+    assert_eq!(manual["state"]["presence"], "manual");
+    let mut mkey = Ctaphid::open(&hidraw_node(&manual));
+    for (deny, want) in [(false, 0x00), (true, 0x27)] {
+        let status = std::thread::scope(|scope| {
+            let job = scope.spawn(|| mkey.cbor(0x01, Some(make_credential("example.org", "bob", false, [1; 32]))).0);
+            let mut args = vec!["approve", "mkey", "--timeout-ms", "5000"];
+            if deny {
+                args.push("--deny");
+            }
+            let r = s.ok(&args);
+            assert_eq!((r["approved"].as_bool(), r["request"]["rp"].as_str()), (Some(!deny), Some("example.org")), "{r:#}");
+            job.join().unwrap()
+        });
+        assert_eq!(status, want, "approve --deny={deny}");
+    }
+    assert_eq!(s.run(&["approve", "mkey", "--timeout-ms", "200"])["error"]["code"], "TIMEOUT");
+
+    // A key with a PIN makes credentials only for a host that proves it.
+    let pinned = s.ok(&["plug", "security-key", "--pin", "1234", "--id", "pkey"]);
+    let mut pkey = Ctaphid::open(&hidraw_node(&pinned));
+    assert_eq!(cget(cget(&pkey.cbor(0x04, None).1, &cint(4)), &ctext("clientPin")), &Cbor::Bool(true));
+    assert_eq!(pkey.cbor(0x01, Some(make_credential("example.com", "carol", true, [2; 32]))).0, 0x36, "PIN required");
+    assert_eq!(s.ok(&["get", "pkey"])["observed"]["pin_set"], true);
+
+    for (args, code) in [
+        (vec!["approve", "key1"], "INVALID_ARGS"),
+        (vec!["press", "key1", "a"], "WRONG_KIND"),
+        (vec!["approve", "pkey", "--timeout-ms", "700000"], "INVALID_ARGS"),
+        (vec!["plug", "security-key", "--pin", "12"], "INVALID_ARGS"),
+        (vec!["plug", "security-key", "--presence", "sometimes"], "INVALID_ARGS"),
+        (vec!["plug", "keyboard", "--pin", "1234"], "INVALID_ARGS"),
+        (vec!["plug", "security-key", "--via", "uinput"], "UNSUPPORTED"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+    let mut kbd_args = vec!["approve"];
+    let kbd = s.ok(&["plug", "keyboard", "--via", "uinput"]);
+    kbd_args.push(kbd["id"].as_str().unwrap());
+    assert_eq!(s.run(&kbd_args)["error"]["code"], "WRONG_KIND");
+
+    drop(key);
+    s.ok(&["unplug", "key1"]);
+    let gone = Instant::now();
+    while std::path::Path::new(&node).exists() {
+        assert!(gone.elapsed() < Duration::from_secs(3), "{node} outlived its key");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// The guest image for the VM test: `AGENT_HARDWARE_TEST_IMAGE`, or the Ubuntu minimal cloud
 /// image in agent-hardware's cache.
 fn test_image() -> Option<String> {
@@ -1215,14 +1461,15 @@ fn vm_guest_devices() {
     s.ok(&["plug", "speaker", "--vm", "vm1"]);
     s.ok(&["plug", "touchscreen", "--vm", "vm1"]);
     s.ok(&["plug", "pen", "--vm", "vm1"]);
+    s.ok(&["plug", "security-key", "--vm", "vm1"]);
 
     // First boot installs the guest agent (cloud-init), which takes a few minutes.
     let waited = s.run(&["vm", "wait", "vm1", "--timeout-ms", "900000"]);
     assert_eq!(waited["ok"], true, "the guest never came up: {waited:#}");
 
-    // The guest's own USB stack sees all eight, from the same ids as on the host.
+    // The guest's own USB stack sees all nine, from the same ids as on the host.
     let lsusb = guest(&s, "lsusb");
-    for pid in ["1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008", "1209:0009", "1209:000a"] {
+    for pid in ["1209:0001", "1209:0004", "1209:0005", "1209:0006", "1209:0007", "1209:0008", "1209:0009", "1209:000a", "1209:000b"] {
         assert!(lsusb.contains(pid), "{pid} missing from the guest's lsusb:\n{lsusb}");
     }
 
@@ -1375,6 +1622,30 @@ aplay -q -D hw:CARD,0 -f S16_LE -r 48000 -c 2 -t raw /tmp/tone.raw"#.replace("CA
     s.ok(&["pen", "pen1", "away"]);
     // BTN_TOOL_PEN 320, BTN_TOUCH 330, ABS_X 0, ABS_PRESSURE 24.
     guest_events(&s, "/tmp/pen", &[(1, 320, 1), (1, 330, 1), (3, 0, c(0.25)), (3, 24, 3276), (1, 330, 0), (1, 320, 0)]);
+
+    // Security key: found as a FIDO hidraw node and answering CTAP2 getInfo over CTAPHID,
+    // as libfido2 in the guest would ask it.
+    let fido = guest(&s, r#"python3 - <<'PY'
+import glob, os
+node = next('/dev/' + os.path.basename(d) for d in glob.glob('/sys/class/hidraw/hidraw*')
+            if open(d + '/device/report_descriptor', 'rb').read()[:3] == b'\x06\xd0\xf1')
+f = os.open(node, os.O_RDWR)
+def send(cid, cmd, data):
+    os.write(f, b'\0' + cid + bytes([0x80 | cmd]) + len(data).to_bytes(2, 'big') + data.ljust(57, b'\0'))
+def recv():
+    p = os.read(f, 64)
+    n = int.from_bytes(p[5:7], 'big')
+    d = p[7:7 + n]
+    while len(d) < n:
+        d += os.read(f, 64)[5:]
+    return p[4] & 0x7f, d[:n]
+send(b'\xff' * 4, 6, b'12345678')
+cid = recv()[1][8:12]
+send(cid, 0x10, b'\x04')
+cmd, r = recv()
+print(cmd, r[0], b'FIDO_2_0' in r)
+PY"#);
+    assert_eq!(fido.trim(), "16 0 True", "getInfo from the guest: CBOR reply, status OK, FIDO_2_0");
 
     // The screen, as a PNG.
     let png = dir.join("screen.png");

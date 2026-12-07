@@ -146,6 +146,8 @@ pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
         DeviceKind::Touchscreen => Some(&TOUCHSCREEN_REPORT_DESCRIPTOR),
         DeviceKind::Pen => Some(&PEN_REPORT_DESCRIPTOR),
         DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial => None,
+        // A security key is HID too, but its reports are CTAPHID messages: see `fido`.
+        DeviceKind::SecurityKey => None,
     }
 }
 
@@ -220,7 +222,7 @@ pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
         // little above a typical panel's scan rate.
         DeviceKind::Touchscreen => (0, 0, TOUCH_REPORT_LEN as u16, 4),
         DeviceKind::Pen => (0, 0, 16, 4),
-        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial => return None,
+        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial | DeviceKind::SecurityKey => return None,
     };
     Some(HidInterface {
         subclass,
@@ -297,7 +299,7 @@ pub fn report(state: &State) -> Vec<u8> {
         }
         State::Touchscreen { contacts } => touch_report(&[None; MAX_TOUCHES], contacts, 0),
         State::Pen(pen) => pen_report(pen),
-        State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial(_) => Vec::new(),
+        State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial(_) | State::SecurityKey { .. } => Vec::new(),
     }
 }
 

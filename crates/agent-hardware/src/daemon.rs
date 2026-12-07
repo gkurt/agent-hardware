@@ -5,7 +5,7 @@ use crate::gesture::{self, FRAME};
 use crate::{disk, feed, paths, serial, vm};
 use agent_hardware_core::{
     parse_bytes, parse_combo, parse_signals, point, Backend, Device, DeviceKind, DiskSpec, Envelope, Error, ErrorCode, GamepadButton, InputEvent,
-    Key, MouseButton, Pattern, PenState, PlugSpec, Point, Request, Result, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink,
+    Key, KeySpec, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request, Result, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink,
     MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -514,6 +514,30 @@ impl Hub {
                 };
                 Ok(json!({ "events": events, "device": describe(&slot) }))
             }
+            Request::Approve { device, deny, timeout_ms } => {
+                let slot = self.slot(&device)?;
+                let key = slot.device.security_key().ok_or_else(|| wrong_kind(&slot, "approve takes a security key"))?;
+                if key.presence() == PresenceMode::Auto {
+                    return Err(Error::invalid(format!(
+                        "{} touches every request itself (--presence auto); plug it with --presence manual to approve each",
+                        slot.id
+                    )));
+                }
+                if timeout_ms > serial::MAX_WAIT_MS {
+                    return Err(Error::invalid(format!("--timeout-ms is at most {}", serial::MAX_WAIT_MS)));
+                }
+                let _seq = slot.sequence.lock().await;
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+                loop {
+                    if let Some(request) = key.answer(!deny) {
+                        return Ok(json!({ "approved": !deny, "request": request, "device": describe(&slot) }));
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(Error::new(ErrorCode::Timeout, format!("no request waited for a touch on {} within {timeout_ms} ms", slot.id)));
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
             Request::Tap { device, at, hold_ms, count } => {
                 let slot = self.slot(&device)?;
                 point(at)?;
@@ -735,7 +759,7 @@ impl Hub {
     }
 
     async fn plug(&self, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm } = request else {
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence } = request else {
             return Err(Error::internal("plug called with another request"));
         };
         let kind = DeviceKind::parse(&kind)?;
@@ -751,6 +775,19 @@ impl Hub {
         if kind != DeviceKind::Storage && (from.is_some() || image.is_some() || read_only) {
             return Err(Error::invalid("--from, --image and --read-only are for storage"));
         }
+        if kind != DeviceKind::SecurityKey && (pin.is_some() || presence.is_some()) {
+            return Err(Error::invalid("--pin and --presence are for security keys"));
+        }
+        let key = KeySpec {
+            presence: presence.as_deref().map(PresenceMode::parse).transpose()?.unwrap_or_default(),
+            // CTAP 2.0 §5.5.5: at least 4 characters, at most 63 bytes.
+            pin: match pin {
+                Some(p) if p.chars().count() < 4 || p.len() > 63 => {
+                    return Err(Error::invalid("a PIN is 4 to 63 bytes, at least 4 characters"))
+                }
+                p => p,
+            },
+        };
         // A VM target replaces backend choice: the device goes into that guest over usbredir.
         let target_vm = match (&vm, via) {
             (Some(name), None | Some(Via::Vm)) => Some(self.vm(name)?),
@@ -798,6 +835,7 @@ impl Hub {
             DeviceKind::Serial => "agent-hardware Serial",
             DeviceKind::Touchscreen => "agent-hardware Touchscreen",
             DeviceKind::Pen => "agent-hardware Pen",
+            DeviceKind::SecurityKey => "agent-hardware Security Key",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
@@ -816,9 +854,11 @@ impl Hub {
                 DeviceKind::Serial => 0x0008,
                 DeviceKind::Touchscreen => 0x0009,
                 DeviceKind::Pen => 0x000A,
+                DeviceKind::SecurityKey => 0x000B,
             }),
             video,
             disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
+            key: key.clone(),
         };
 
         // Backends block while the OS enumerates the device.
@@ -842,6 +882,7 @@ impl Hub {
             device: plugged,
             state: Mutex::new(match kind {
                 DeviceKind::Storage => State::Storage { source: disk_source, read_only },
+                DeviceKind::SecurityKey => State::SecurityKey { presence: key.presence },
                 _ => State::new(kind),
             }),
             sequence: tokio::sync::Mutex::new(()),
@@ -1150,6 +1191,7 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Serial => Err(Error::new(ErrorCode::WrongKind, "a serial port has nothing to press; use send, read or expect")),
         DeviceKind::Touchscreen => Err(Error::new(ErrorCode::WrongKind, "a touchscreen has nothing to press; use tap, swipe, pinch or touch")),
         DeviceKind::Pen => Err(Error::new(ErrorCode::WrongKind, "a pen has nothing to press; use tap, swipe or pen (--barrel for its button)")),
+        DeviceKind::SecurityKey => Err(Error::new(ErrorCode::WrongKind, "a security key is touched with approve (when plugged with --presence manual)")),
     }
 }
 

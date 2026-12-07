@@ -34,6 +34,12 @@ pub enum Request {
         /// Plug into this VM's guest instead of the host.
         #[serde(default)]
         vm: Option<String>,
+        /// Security key: a PIN already set.
+        #[serde(default)]
+        pin: Option<String>,
+        /// Security key: `auto` touches every request, `manual` waits for `approve`.
+        #[serde(default)]
+        presence: Option<String>,
     },
     Unplug {
         device: Option<String>,
@@ -132,6 +138,14 @@ pub enum Request {
         pattern: String,
         #[serde(default)]
         regex: bool,
+        timeout_ms: u64,
+    },
+    /// Touch a security key for the request waiting on it (`--presence manual`), or refuse it,
+    /// waiting up to `timeout_ms` for one to come.
+    Approve {
+        device: String,
+        #[serde(default)]
+        deny: bool,
         timeout_ms: u64,
     },
     /// Raise or drop a serial port's status lines (`dcd`, `dsr=off`, ...) and report one-off
@@ -263,6 +277,7 @@ impl Request {
             Request::Read { .. } => "read",
             Request::Expect { .. } => "expect",
             Request::Signal { .. } => "signal",
+            Request::Approve { .. } => "approve",
             Request::Tap { .. } => "tap",
             Request::Swipe { .. } => "swipe",
             Request::Pinch { .. } => "pinch",

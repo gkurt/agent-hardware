@@ -21,6 +21,8 @@ pub enum DeviceKind {
     Serial,
     Touchscreen,
     Pen,
+    #[serde(rename = "security-key")]
+    SecurityKey,
 }
 
 impl DeviceKind {
@@ -35,6 +37,7 @@ impl DeviceKind {
         DeviceKind::Serial,
         DeviceKind::Touchscreen,
         DeviceKind::Pen,
+        DeviceKind::SecurityKey,
     ];
     /// Kinds driven by input events.
     pub const INPUT: &'static [DeviceKind] =
@@ -52,6 +55,7 @@ impl DeviceKind {
             DeviceKind::Serial => "serial",
             DeviceKind::Touchscreen => "touchscreen",
             DeviceKind::Pen => "pen",
+            DeviceKind::SecurityKey => "security-key",
         }
     }
 
@@ -68,6 +72,7 @@ impl DeviceKind {
             DeviceKind::Serial => "serial",
             DeviceKind::Touchscreen => "touch",
             DeviceKind::Pen => "pen",
+            DeviceKind::SecurityKey => "key",
         }
     }
 
@@ -83,6 +88,7 @@ impl DeviceKind {
             "serial" | "tty" | "uart" | "com" | "acm" => Ok(DeviceKind::Serial),
             "touchscreen" | "touch" | "multitouch" | "touchpanel" => Ok(DeviceKind::Touchscreen),
             "pen" | "stylus" => Ok(DeviceKind::Pen),
+            "security-key" | "securitykey" | "key" | "fido" | "fido2" | "u2f" | "webauthn" | "passkey" => Ok(DeviceKind::SecurityKey),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -139,6 +145,47 @@ pub struct PlugSpec {
     pub video: VideoFormat,
     /// A storage device's medium. Required for storage, ignored by other kinds.
     pub disk: Option<DiskSpec>,
+    /// How a security key is touched, and its PIN. Ignored by other kinds.
+    pub key: KeySpec,
+}
+
+/// Who touches a security key when a site asks for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PresenceMode {
+    /// Every request is touched at once, as if a finger rested on the key.
+    #[default]
+    Auto,
+    /// Each request waits for the agent's `approve` (or `approve --deny`).
+    Manual,
+}
+
+impl PresenceMode {
+    pub fn parse(input: &str) -> Result<Self> {
+        match input.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(PresenceMode::Auto),
+            "manual" => Ok(PresenceMode::Manual),
+            other => Err(Error::invalid(format!("unknown presence '{other}' (expected auto or manual)"))),
+        }
+    }
+}
+
+/// A security key's settings at plug time.
+#[derive(Debug, Clone, Default)]
+pub struct KeySpec {
+    pub presence: PresenceMode,
+    /// A PIN already set, as on a key someone has used before.
+    pub pin: Option<String>,
+}
+
+/// A security key: the agent's finger on it.
+pub trait SecurityKey: Send + Sync {
+    fn presence(&self) -> PresenceMode;
+    /// The request waiting for a touch, if one is (`--presence manual`).
+    fn waiting(&self) -> Option<Value>;
+    /// Touch the key for the waiting request, or refuse it; returns the request, or `None`
+    /// if none was waiting.
+    fn answer(&self, approve: bool) -> Option<Value>;
 }
 
 /// A device that streams video to the OS: a camera. The daemon decides what to show; the
@@ -212,6 +259,11 @@ pub trait Device: Send + Sync {
         None
     }
 
+    /// The device's authenticator, if it is a security key.
+    fn security_key(&self) -> Option<&dyn SecurityKey> {
+        None
+    }
+
     /// Remove the device from the OS. Called once.
     fn unplug(&self) -> Result<()>;
 }
@@ -276,6 +328,9 @@ pub enum State {
         contacts: [Option<Point>; MAX_TOUCHES],
     },
     Pen(PenState),
+    /// Who touches the key; its credentials and requests are in `observed`.
+    #[serde(rename = "security-key")]
+    SecurityKey { presence: PresenceMode },
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -312,6 +367,7 @@ impl State {
             DeviceKind::Serial => State::Serial(ModemLines::default()),
             DeviceKind::Touchscreen => State::Touchscreen { contacts: [None; MAX_TOUCHES] },
             DeviceKind::Pen => State::Pen(PenState::default()),
+            DeviceKind::SecurityKey => State::SecurityKey { presence: PresenceMode::Auto },
         }
     }
 
@@ -327,6 +383,7 @@ impl State {
             State::Serial(_) => DeviceKind::Serial,
             State::Touchscreen { .. } => DeviceKind::Touchscreen,
             State::Pen(_) => DeviceKind::Pen,
+            State::SecurityKey { .. } => DeviceKind::SecurityKey,
         }
     }
 
@@ -431,7 +488,12 @@ impl State {
                 }
                 events
             }
-            State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial(_) => Vec::new(),
+            State::Camera { .. }
+            | State::Microphone { .. }
+            | State::Speaker { .. }
+            | State::Storage { .. }
+            | State::Serial(_)
+            | State::SecurityKey { .. } => Vec::new(),
         }
     }
 }

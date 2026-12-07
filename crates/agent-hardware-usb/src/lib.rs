@@ -12,6 +12,7 @@
 //! - [`speaker`] and [`UacSpeaker`]: the audio class, speaker.
 //! - [`msc`] and [`MscDevice`]: mass storage (a USB stick).
 //! - [`cdc`] and [`CdcAcm`]: a serial port (CDC-ACM).
+//! - [`fido`] and [`FidoKey`]: a FIDO2 security key (CTAPHID), with [`ctap`] its authenticator.
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached.
 //! - [`usbredir`]: QEMU's USB redirection protocol, to plug a device into a VM.
 //! - [`UsbFunction`]: the class function for a device kind, whichever transport serves it.
@@ -19,6 +20,8 @@
 
 pub mod cdc;
 mod class;
+pub mod ctap;
+pub mod fido;
 pub mod descriptors;
 pub mod hid;
 pub mod msc;
@@ -35,6 +38,7 @@ pub use hid_device::{HidDevice, HostView};
 pub use server::{serve, standard, ControlReply, Function, Setup};
 pub use usbredir::serve_redir;
 pub use cdc::{CdcAcm, SerialView};
+pub use fido::FidoKey;
 pub use class::UsbFunction;
 pub use msc::{BlockStore, FileStore, MemStore, MscDevice, MscView};
 pub use speaker::{SpeakerView, UacSpeaker};

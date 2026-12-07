@@ -108,16 +108,16 @@ stream.
 
 `vm exec` is the guest agent's `guest-exec`; `vm screenshot` is QMP `screendump` (PNG);
 `vm wait` polls `guest-sync-delimited` until the agent answers. Verified with an Ubuntu
-24.04 guest, all eight devices at once: keyboard (key events in the guest's input layer), USB
+24.04 guest, all nine devices at once: keyboard (key events in the guest's input layer), USB
 stick (mounted and written by the guest), serial port (a conversation with a program in the
 guest), camera (`v4l2-ctl` captures 30 frames at 15 fps in the fed color), microphone
 (`arecord` hears the fed tone at its pitch and level, in real time), touchscreen
 (hid-multitouch switches it to multi-touch and tracks each contact), pen (pressure and tool
-through hid-generic) and speaker (`aplay`'s tone recorded sample-exact, the guest's mixer
-volume applied). One difference from the host:
+through hid-generic), security key (getInfo over the guest's hidraw) and speaker (`aplay`'s
+tone recorded sample-exact, the guest's mixer volume applied). One difference from the host:
 a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-audio had
 queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
-emulated devices (`usb-ccid`, `u2f-emulated`, swtpm, multiple displays) as more `--vm`
+emulated devices (`usb-ccid`, swtpm, multiple displays) as more `--vm`
 kinds, and a Windows guest in CI.
 
 ## Devices
@@ -134,7 +134,7 @@ kinds, and a Windows guest in CI.
 | speaker | usb (UAC 1.0); later PipeWire virtual sink | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | — | **done (Linux)** |
 | serial | usb (CDC-ACM); later pty | usb, com0com | pty | **done (Linux)** |
-| security key | usb (FIDO HID) | usb | — | later |
+| security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done (Linux)** |
 | smartcard | usb (CCID), vsmartcard | usb, TPM virtual smartcard | — | later |
 | display | VKMS, headless outputs | IddCx (signed driver) | CGVirtualDisplay | later |
 | sensors, battery, GPS | iio-dummy, test_power, gpsd fake | — | — | later |
@@ -199,6 +199,19 @@ prefers a backend that has none. Agents give points as fractions of the screen, 
 pixels, so the same command lands in the same place at any resolution. Gestures are paths
 the daemon plays at 125 Hz, a frame every 8 ms.
 
+A security key is a FIDO2 authenticator (CTAP 2.0) behind CTAPHID, the HID framing every OS
+and browser uses for USB keys: a HID interface in the FIDO usage page (0xF1D0) with 64-byte
+interrupt IN and OUT endpoints. It makes and uses ES256 credentials, discoverable or not,
+with "packed" self-attestation (the credential key signs; no certificate claims a vendor),
+implements PIN protocol 1 (set, change, token, retries, the three-strikes lockout) and
+reset, and offers no U2F (INIT says NMSG). A fixed AAGUID names it as agent-hardware's. The
+touch is the agent's: `auto` grants user presence at once; `manual` parks the request,
+sending keepalives (UPNEEDED) every 100 ms, until `approve`, `approve --deny`, the host's
+CANCEL or 30 s. A request is answered on its own thread, so the USB transport keeps serving
+keepalives meanwhile. Credentials and the PIN live in the daemon's memory: a key is new
+each time it is plugged. Keeping one across sessions (`--state <file>`) is the obvious
+next step, and needs the private keys on disk.
+
 ## Platform plan
 
 1. **Linux** (now). Developed and tested in WSL2, whose kernel ships `vhci-hcd`, `uinput`,
@@ -252,7 +265,7 @@ Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `w
 
 ## Open questions
 
-- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x000A. A
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x000B. A
   release needs product ids allocated by pid.codes.
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.

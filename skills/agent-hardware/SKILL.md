@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, USB sticks and serial ports into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, takes touch or stylus input, or talks to a device over a serial port; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, USB sticks, serial ports and FIDO2 security keys into the computer and drive them, to test or operate software that reads real input devices, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey or security key, or talks to a device over a serial port; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -13,11 +13,12 @@ them or stop the session.
 
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
 2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`,
-   `mic1`, `spk1`, `disk1`, `serial1`, `touch1`, `pen1`).
+   `mic1`, `spk1`, `disk1`, `serial1`, `touch1`, `pen1`, `key1`).
 3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
    for a camera or microphone, `feed`; for a speaker, `record`; for storage, `files`;
    for a touchscreen, `tap`, `swipe`, `pinch` and `touch`; for a pen, `pen`, `tap` and
-   `swipe`; for a serial port, `send`, `read`, `expect` and `signal`.
+   `swipe`; for a serial port, `send`, `read`, `expect` and `signal`; for a security key,
+   `approve`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -87,6 +88,12 @@ agent-hardware send serial1 "02 10 ff" --hex # binary
 agent-hardware read serial1 --wait-ms 1000   # everything the app wrote since the last read
 agent-hardware signal serial1 dcd dsr=on ri=off   # modem status lines the app sees; also break, framing, parity, overrun
 
+agent-hardware plug security-key             # a FIDO2 key: passkeys and 2FA in browsers and apps
+agent-hardware plug security-key --pin 1234  # one that already has a PIN
+agent-hardware plug security-key --presence manual   # each request waits for approve
+agent-hardware approve key1                  # touch it for the waiting request (waits --timeout-ms 10000 for one)
+agent-hardware approve key1 --deny           # or refuse it, as a user who says no
+
 agent-hardware vm start ./ubuntu.img         # boot a guest; --memory 4G --cpus 4 --persist --cdrom x.iso
 agent-hardware vm wait vm1                   # until its guest agent answers (first boot: minutes)
 agent-hardware plug keyboard --vm vm1        # any device kind, into the guest instead of this computer
@@ -107,8 +114,8 @@ agent-hardware unplug --all
 - `vm`: the same USB device, plugged into a QEMU guest's USB controller with `--vm <name>`.
   The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
-  devices only: cameras, microphones, speakers, storage and serial
-  ports always come `--via usb`. A touchscreen comes `--via uinput` by default where the
+  devices only: cameras, microphones, speakers, storage, serial ports and security keys
+  always come `--via usb`. A touchscreen comes `--via uinput` by default where the
   kernel has no `hid-multitouch` driver (WSL's kernel, for one): over USB it would be read as
   a single pointer, and `plug --via usb` says so in a `warning`.
 
@@ -130,7 +137,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 | `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
 | `UNSUPPORTED` | nothing on this OS can do that yet |
 | `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
-| `TIMEOUT` | `expect` saw no match in time; nothing consumed; `details.unread` shows what came |
+| `TIMEOUT` | `expect` saw no match in time (nothing consumed; `details.unread` shows what came), or `approve` found no request waiting |
 
 ## Notes
 
@@ -172,6 +179,21 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   DTR), and `observed.line` is the baud rate and framing it set (`115200 8N1`), worth
   checking since bytes flow whatever they are. Text in `read` and `expect` results is
   JSON-escaped (`\r\n`); data that is not UTF-8 also comes as `hex`.
+- A security key is a FIDO2 (CTAP 2.0) USB key: browsers and apps use it for passkeys
+  (discoverable credentials) and second-factor logins with no setup, as with a key in a
+  drawer. It signs with ES256 (P-256), attests itself ("packed" self-attestation, which
+  sites accept unless they demand a certified key), and with `--pin` it already has a PIN,
+  so a site that asks for user verification gets it once the app or browser asks for that
+  PIN. `--presence auto` (the default) touches the key for every request; with `manual`, a
+  request waits up to 30 s for `approve` (or `--deny`), so you can check what a site asks
+  for, or test what an app does when the user refuses or never touches. `get key1` shows
+  `observed.waiting_for_touch` (the site and account a request is for), `credentials`
+  (site, user, discoverable, `sign_count`), `pin_set` and `pin_retries`, and `recent`
+  requests with their outcome (`ok`, `no_credentials`, `pin_required`,
+  `operation_denied`, ...). Credentials live only as long as the key: unplugging it, or
+  stopping the session, forgets them, so a test that registers and then signs in must keep
+  the key plugged in between. It speaks CTAP2 only, not the older U2F (CTAP1); current
+  browsers and libfido2 use CTAP2 with any key that offers it.
 - A VM is a QEMU guest the session owns: `vm start` boots a disk image (cloud images work
   as they are) and returns at once; `vm wait` blocks until the guest agent answers. The
   image is not changed unless `--persist`: the guest writes to a throwaway overlay. By

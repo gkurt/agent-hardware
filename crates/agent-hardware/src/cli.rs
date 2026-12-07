@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks and serial ports into this computer or a QEMU guest and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks, serial ports and security keys into this computer or a QEMU guest and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -30,7 +30,7 @@ pub enum Command {
     /// Plug in a new virtual device: keyboard, mouse, gamepad, touchscreen, pen, camera,
     /// microphone, speaker, storage (a USB stick) or serial (a USB serial port).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key
         kind: String,
         /// auto | usb | uinput | vm. `usb` is an emulated USB device the OS's own driver binds
         /// to; `uinput` is a lighter, visibly virtual input device; `vm` (with --vm) is the usb
@@ -68,6 +68,14 @@ pub enum Command {
         /// Plug into this VM's guest (see `vm start`) instead of this computer.
         #[arg(long)]
         vm: Option<String>,
+        /// Security key: a PIN it already has, as a key someone set up (a test PIN: it is
+        /// visible to other programs on this computer while plug runs).
+        #[arg(long)]
+        pin: Option<String>,
+        /// Security key: `auto` touches the key for every request; `manual` holds each
+        /// request until `approve`.
+        #[arg(long)]
+        presence: Option<String>,
     },
 
     /// Unplug a device, or every device in the session.
@@ -216,6 +224,16 @@ pub enum Command {
         device: String,
         #[arg(required = true)]
         signals: Vec<String>,
+    },
+
+    /// Touch a security key (plugged with --presence manual) for the request waiting on it,
+    /// waiting for one to come; --deny refuses it instead.
+    Approve {
+        device: String,
+        #[arg(long)]
+        deny: bool,
+        #[arg(long, default_value_t = 10_000)]
+        timeout_ms: u64,
     },
 
     /// Tap a touchscreen or a pen at a point: x,y from 0,0 (top left) to 1,1 (bottom right).
@@ -423,7 +441,7 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -436,6 +454,8 @@ impl Command {
                 image: image.as_deref().map(absolute),
                 read_only: *read_only,
                 vm: vm.clone(),
+                pin: pin.clone(),
+                presence: presence.clone(),
             },
             Command::Vm { action } => match action {
                 VmAction::Start { image, name, memory, cpus, persist, user_data, no_seed, cdrom, accel } => Request::VmStart {
@@ -468,6 +488,9 @@ impl Command {
             },
             Command::Files { device, out } => Request::Files { device: device.clone(), out: out.as_deref().map(absolute) },
             Command::Signal { device, signals } => Request::Signal { device: device.clone(), signals: signals.clone() },
+            Command::Approve { device, deny, timeout_ms } => {
+                Request::Approve { device: device.clone(), deny: *deny, timeout_ms: *timeout_ms }
+            }
             Command::Tap { device, at, hold_ms, count } => {
                 Request::Tap { device: device.clone(), at: *at, hold_ms: *hold_ms, count: *count }
             }

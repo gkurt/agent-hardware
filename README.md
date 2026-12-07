@@ -1,8 +1,8 @@
 # agent-hardware
 
 Virtual hardware for AI agents. Plug emulated keyboards, mice, gamepads, touchscreens, pens,
-webcams, microphones, speakers, USB sticks and serial ports into a computer, or into a
-virtual machine, as devices the OS treats as real hardware, and drive them from the command
+webcams, microphones, speakers, USB sticks, serial ports and security keys into a computer,
+or into a virtual machine, as devices the OS treats as real hardware, and drive them from the command
 line, one JSON envelope per command.
 
 It complements [agent-desktop](https://github.com/vercel-labs/agent-desktop) (native UI
@@ -26,6 +26,8 @@ $ agent-hardware plug touchscreen
 $ agent-hardware pinch touch1 0.5,0.5 --from 0.1 --to 0.4   # two fingers, zooming in
 $ agent-hardware plug pen
 $ agent-hardware swipe pen1 0.2,0.2 0.8,0.6 --pressure 0.7  # one stroke of a stylus
+$ agent-hardware plug security-key --presence manual   # a FIDO2 key for passkeys
+$ agent-hardware approve key1                     # ...touched when the site asks
 $ agent-hardware plug storage --from ./fixtures   # a USB stick with these files on it
 $ agent-hardware files disk1 --out ./exported     # what the app left on it
 $ agent-hardware plug serial                      # /dev/ttyACM0 to the app
@@ -46,7 +48,8 @@ into a QEMU guest (`vm start`) through QEMU's USB redirection, and the guest's o
 bind it. Verified with Linux guests; Windows guests should work the same way but are untested.
 
 **Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, touchscreen, pen,
-webcam, microphone, speaker, USB storage and serial port, on the host or in QEMU guests. Next: Windows and macOS.
+webcam, microphone, speaker, USB storage, serial port and security key, on the host or in
+QEMU guests. Next: Windows and macOS.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and

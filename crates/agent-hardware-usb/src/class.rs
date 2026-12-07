@@ -3,8 +3,8 @@
 //! [`UsbFunction`], so a device behaves the same on the host and in a guest.
 
 use crate::descriptors::Identity;
-use crate::{hid, CdcAcm, FileStore, Function, HidDevice, MscDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
-use agent_hardware_core::{AudioSink, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SerialPort, State, VideoSink};
+use crate::{hid, CdcAcm, FidoKey, FileStore, Function, HidDevice, MscDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
+use agent_hardware_core::{AudioSink, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, VideoSink};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ pub enum UsbFunction {
     Speaker(Arc<UacSpeaker>),
     Msc(Arc<MscDevice>),
     Serial(Arc<CdcAcm>),
+    Fido(Arc<FidoKey>),
 }
 
 impl UsbFunction {
@@ -51,6 +52,8 @@ impl UsbFunction {
             }
             // Full speed: 64-byte packets carry about 1 MB/s, far past any baud rate.
             DeviceKind::Serial => (UsbFunction::Serial(CdcAcm::new(identity)), Speed::Full),
+            // Security keys are full speed: 64-byte reports, a few a second.
+            DeviceKind::SecurityKey => (UsbFunction::Fido(FidoKey::new(identity, spec.key.presence, spec.key.pin.as_deref())), Speed::Full),
         })
     }
 
@@ -63,6 +66,7 @@ impl UsbFunction {
             UsbFunction::Speaker(s) => s.view().configured,
             UsbFunction::Msc(m) => m.view().configured,
             UsbFunction::Serial(s) => s.view().configured,
+            UsbFunction::Fido(k) => k.configured(),
         }
     }
 
@@ -74,6 +78,7 @@ impl UsbFunction {
             UsbFunction::Speaker(s) => s.identity(),
             UsbFunction::Msc(m) => m.identity(),
             UsbFunction::Serial(s) => s.identity(),
+            UsbFunction::Fido(k) => k.identity(),
         }
     }
 
@@ -86,6 +91,7 @@ impl UsbFunction {
             UsbFunction::Speaker(s) => s.clone(),
             UsbFunction::Msc(m) => m.clone(),
             UsbFunction::Serial(s) => s.clone(),
+            UsbFunction::Fido(k) => k.clone(),
         }
     }
 
@@ -208,6 +214,7 @@ impl UsbFunction {
                     "notices_pending": v.notices_pending,
                 })
             }
+            UsbFunction::Fido(k) => k.view(),
             UsbFunction::Speaker(s) => {
                 let v = s.view();
                 let mut o = json!({
@@ -229,28 +236,35 @@ impl UsbFunction {
     pub fn video(&self) -> Option<&dyn VideoSink> {
         match self {
             UsbFunction::Uvc(u) => Some(u.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) => None,
         }
     }
 
     pub fn audio(&self) -> Option<&dyn AudioSink> {
         match self {
             UsbFunction::Uac(a) => Some(a.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) => None,
         }
     }
 
     pub fn recorder(&self) -> Option<&dyn Recorder> {
         match self {
             UsbFunction::Speaker(s) => Some(s.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) => None,
         }
     }
 
     pub fn serial(&self) -> Option<&dyn SerialPort> {
         match self {
             UsbFunction::Serial(s) => Some(s.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) => None,
+        }
+    }
+
+    pub fn security_key(&self) -> Option<&dyn SecurityKey> {
+        match self {
+            UsbFunction::Fido(k) => Some(k.as_ref()),
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) => None,
         }
     }
 }

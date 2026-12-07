@@ -571,6 +571,10 @@ impl Device for VmDevice {
         self.func.serial()
     }
 
+    fn security_key(&self) -> Option<&dyn agent_hardware_core::SecurityKey> {
+        self.func.security_key()
+    }
+
     fn unplug(&self) -> Result<()> {
         let task = self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
         if self.vm.running() {
