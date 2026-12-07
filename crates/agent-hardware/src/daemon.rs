@@ -1,10 +1,10 @@
 //! The session daemon: owns the devices, applies every event to their state, and answers one
 //! [`Request`] per connection on a Unix socket only this user can open.
 
-use crate::{feed, paths};
+use crate::{disk, feed, paths};
 use agent_hardware_core::{
     parse_combo, Backend, Device, DeviceKind, Envelope, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, Pattern, Sound, VideoFormat, VideoSink,
-    PlugSpec, Request, Result, State, Stick, Trigger, Via, VERSION,
+    parse_bytes, DiskSpec, PlugSpec, Request, Result, State, Stick, Trigger, Via, VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -53,6 +53,8 @@ struct Slot {
     sequence: tokio::sync::Mutex<()>,
     /// A camera's running video decoder.
     feeding: Mutex<Option<feed::Feeding>>,
+    /// A storage device's disk image (a temporary one goes when the slot does).
+    image: Option<disk::Image>,
 }
 
 impl feed::AsVideo for Slot {
@@ -180,6 +182,10 @@ impl Hub {
                 } else {
                     self.feed(slot, source).await
                 }
+            }
+            Request::Files { device, out } => {
+                let slot = self.slot(&device)?;
+                files(&slot, out).await
             }
             Request::Record { device, stop, out } => {
                 let slot = self.slot(&device)?;
@@ -335,12 +341,22 @@ impl Hub {
     }
 
     async fn plug(&self, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps } = request else {
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only } = request else {
             return Err(Error::internal("plug called with another request"));
         };
         let kind = DeviceKind::parse(&kind)?;
         let via = Via::parse_choice(&via)?;
-        let video = VideoFormat::parse(size.as_deref(), fps)?;
+        // Options that belong to one kind are refused on the others, not ignored.
+        let video = match kind {
+            DeviceKind::Camera => VideoFormat::parse(size.as_deref(), fps)?,
+            _ if fps.is_some() => return Err(Error::invalid("--fps is for cameras")),
+            DeviceKind::Storage => VideoFormat::parse(None, None)?,
+            _ if size.is_some() => return Err(Error::invalid("--size is for cameras and storage")),
+            _ => VideoFormat::parse(None, None)?,
+        };
+        if kind != DeviceKind::Storage && (from.is_some() || image.is_some() || read_only) {
+            return Err(Error::invalid("--from, --image and --read-only are for storage"));
+        }
         let backend = self.choose_backend(kind, via)?;
 
         let id = match id {
@@ -358,6 +374,12 @@ impl Hub {
                 (1..).map(|n| format!("{}{n}", kind.id_prefix())).find(|c| !devices.contains_key(c)).expect("unbounded")
             }
         };
+        let (disk_image, disk_source) = if kind == DeviceKind::Storage {
+            let (image, source) = storage_image(&format!("{}-{id}", self.session), size, from, image).await?;
+            (Some(image), source)
+        } else {
+            (None, String::new())
+        };
         let default_name = match kind {
             DeviceKind::Keyboard => "agent-hardware Keyboard",
             DeviceKind::Mouse => "agent-hardware Mouse",
@@ -365,6 +387,7 @@ impl Hub {
             DeviceKind::Camera => "agent-hardware Camera",
             DeviceKind::Microphone => "agent-hardware Microphone",
             DeviceKind::Speaker => "agent-hardware Speaker",
+            DeviceKind::Storage => "agent-hardware Storage",
         };
         let spec = PlugSpec {
             serial: format!("AH{}-{id}", std::process::id()),
@@ -379,8 +402,10 @@ impl Hub {
                 DeviceKind::Camera => 0x0004,
                 DeviceKind::Microphone => 0x0005,
                 DeviceKind::Speaker => 0x0006,
+                DeviceKind::Storage => 0x0007,
             }),
             video,
+            disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
         };
 
         // Backends block while the OS enumerates the device.
@@ -397,9 +422,13 @@ impl Hub {
             via: backend.via(),
             name: spec.name,
             device: plugged,
-            state: Mutex::new(State::new(kind)),
+            state: Mutex::new(match kind {
+                DeviceKind::Storage => State::Storage { source: disk_source, read_only },
+                _ => State::new(kind),
+            }),
             sequence: tokio::sync::Mutex::new(()),
             feeding: Mutex::new(None),
+            image: disk_image,
         });
         let mut devices = self.lock();
         if devices.contains_key(&id) {
@@ -584,6 +613,60 @@ fn apply(slot: &Slot, event: InputEvent) -> Result<()> {
     Ok(())
 }
 
+/// The disk a new storage device serves: an existing image, or a new FAT image, blank or
+/// holding a directory's files. Returns it and what `state.source` says.
+async fn storage_image(name: &str, size: Option<String>, from: Option<String>, image: Option<String>) -> Result<(disk::Image, String)> {
+    let absolute = |p: &str| {
+        let path = std::path::PathBuf::from(p);
+        if path.is_absolute() {
+            Ok(path)
+        } else {
+            Err(Error::invalid(format!("{p} is not an absolute path")))
+        }
+    };
+    match (from, image) {
+        (Some(_), Some(_)) => Err(Error::invalid("give --from or --image, not both")),
+        (None, Some(image)) => {
+            if size.is_some() {
+                return Err(Error::invalid("--size does not apply to --image: the image's size is the disk's"));
+            }
+            Ok((disk::Image::existing(absolute(&image)?)?, image))
+        }
+        (from, None) => {
+            let size = size.as_deref().map(parse_bytes).transpose()?;
+            let dir = from.as_deref().map(absolute).transpose()?;
+            let name = name.to_string();
+            let image = tokio::task::spawn_blocking(move || disk::Image::create(&name, size, dir.as_deref()))
+                .await
+                .map_err(|e| Error::internal(format!("image task failed: {e}")))??;
+            Ok((image, from.unwrap_or_else(|| "blank".into())))
+        }
+    }
+}
+
+/// The files on a storage device's disk; with `out`, a copy of them there.
+async fn files(slot: &Slot, out: Option<String>) -> Result<Value> {
+    let Some(image) = &slot.image else {
+        return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a storage device", slot.id, slot.kind.name())));
+    };
+    let out = out.map(std::path::PathBuf::from);
+    if let Some(o) = &out {
+        if !o.is_absolute() {
+            return Err(Error::invalid(format!("{} is not an absolute path", o.display())));
+        }
+    }
+    let path = image.path.clone();
+    let dest = out.clone();
+    let listing = tokio::task::spawn_blocking(move || disk::files(&path, dest.as_deref()))
+        .await
+        .map_err(|e| Error::internal(format!("listing task failed: {e}")))??;
+    let mut v = json!(listing);
+    if let Some(o) = out {
+        v["copied_to"] = json!(o);
+    }
+    Ok(v)
+}
+
 fn describe(slot: &Slot) -> Value {
     let state = slot.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut v = json!({
@@ -629,5 +712,6 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
             Err(Error::new(ErrorCode::WrongKind, format!("a {} has nothing to press; use feed", kind.name())))
         }
         DeviceKind::Speaker => Err(Error::new(ErrorCode::WrongKind, "a speaker has nothing to press; use record")),
+        DeviceKind::Storage => Err(Error::new(ErrorCode::WrongKind, "a storage device has nothing to press; use files")),
     }
 }

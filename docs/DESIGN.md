@@ -102,7 +102,7 @@ devices in a VM as on the host; `--vm <name>` selects the target.
 | camera | usb (UVC) | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | **done (Linux)** |
 | microphone | usb (UAC 1.0); later PipeWire virtual source | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
 | speaker | usb (UAC 1.0); later PipeWire virtual sink | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
-| storage | usb (MSC) | usb | — | next |
+| storage | usb (MSC, Bulk-Only + SCSI) | usb | — | **done (Linux)** |
 | serial | usb (CDC-ACM), pty | com0com, usb | pty | next |
 | security key | usb (FIDO HID) | usb | — | later |
 | smartcard | usb (CCID), vsmartcard | usb, TPM virtual smartcard | — | later |
@@ -130,8 +130,15 @@ recording holds only what the host sent, so silence between sounds the host stop
 stream for is not in it. The UAC 1.0 speaker is 48 kHz stereo 16-bit at full speed, one
 192-byte packet a millisecond on an adaptive isochronous OUT endpoint, which the server
 consumes on its packet clock, so a player runs in real time. Its feature unit carries the
-OS's playback volume and mute, which it applies to the recording. Storage adds
-`plug storage --from <dir>` and `eject`; serial adds `send`/`read`/`expect`.
+OS's playback volume and mute, which it applies to the recording.
+
+Storage is a USB stick: mass storage class, Bulk-Only Transport carrying SCSI (SPC-2,
+SBC-2), which every OS's in-box driver takes. Its medium is an image file: a new sparse
+FAT image, blank or holding a copy of `--from <dir>`, deleted at unplug, or an `--image`
+served in place. `files <id> [--out <dir>]` reads the image's filesystem as the host left
+it. The disk is removable, so the host's eject leaves the device present with no medium, as
+a card reader would, and `get` reports it. There is no agent-side eject: unplugging is
+pulling the stick, which is what agents test against. Serial adds `send`/`read`/`expect`.
 
 ## Platform plan
 
@@ -141,7 +148,7 @@ OS's playback volume and mute, which it applies to the recording. Storage adds
 2. **VM tier** on Linux/WSL2 with KVM.
 3. **Windows**: named-pipe daemon; usbip-win2 for tier 2; Win11's virtual camera API and
    a DirectShow filter for cameras; a virtual audio driver (the UAC microphone and
-   speaker should need only usbip-win2 there; untested).
+   speaker, and storage, should need only usbip-win2 there; untested).
 4. **macOS**: CMIO camera extension and Audio Server Plugin; HID needs Apple's DriverKit HID
    entitlement, so it is last.
 
@@ -151,8 +158,8 @@ OS's playback volume and mute, which it applies to the recording. Storage adds
 crates/
   agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
                          envelope, error codes, daemon protocol. No OS code, no async.
-  agent-hardware-usb     USB descriptors, HID, UVC and UAC (microphone, speaker) class
-                         functions, USB/IP codec and server.
+  agent-hardware-usb     USB descriptors, HID, UVC, UAC (microphone, speaker) and mass
+                         storage class functions, USB/IP codec and server.
                          OS-independent, unit-tested on every OS.
   agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command).
@@ -170,6 +177,7 @@ move <id> <dx> <dy> | click <id> [button] | scroll <id> <dy> [--dx]
 stick <id> <left|right> <x> <y> | trigger <id> <left|right> <0..1>
 feed <id> <bars|color:<c>|silence|tone[:hz]|noise|file> [--loop]
 record <id> [--stop [--out <file.wav>]]
+files <id> [--out <dir>]
 stop | setup [--print] | skills get
 ```
 
@@ -180,7 +188,7 @@ Planned: `mcp` (each command as an MCP tool, as agent-desktop does), `batch`, `w
 
 ## Open questions
 
-- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0006. A
+- **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x0007. A
   release needs product ids allocated by pid.codes.
 - **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
   target's layout is needed for non-US machines.

@@ -1,4 +1,4 @@
-use crate::{Error, ErrorCode, Frame, Recording, Sound, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
+use crate::{DiskSpec, Error, ErrorCode, Frame, Recording, Sound, GamepadButton, InputEvent, Key, MouseButton, Pattern, Result, Stick, Trigger, VideoFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -14,10 +14,11 @@ pub enum DeviceKind {
     Camera,
     Microphone,
     Speaker,
+    Storage,
 }
 
 impl DeviceKind {
-    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera, DeviceKind::Microphone, DeviceKind::Speaker];
+    pub const ALL: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Camera, DeviceKind::Microphone, DeviceKind::Speaker, DeviceKind::Storage];
     /// Kinds driven by input events.
     pub const INPUT: &'static [DeviceKind] = &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad];
 
@@ -29,6 +30,7 @@ impl DeviceKind {
             DeviceKind::Camera => "camera",
             DeviceKind::Microphone => "microphone",
             DeviceKind::Speaker => "speaker",
+            DeviceKind::Storage => "storage",
         }
     }
 
@@ -41,6 +43,7 @@ impl DeviceKind {
             DeviceKind::Camera => "cam",
             DeviceKind::Microphone => "mic",
             DeviceKind::Speaker => "spk",
+            DeviceKind::Storage => "disk",
         }
     }
 
@@ -52,6 +55,7 @@ impl DeviceKind {
             "camera" | "cam" | "webcam" => Ok(DeviceKind::Camera),
             "microphone" | "mic" => Ok(DeviceKind::Microphone),
             "speaker" | "speakers" | "spk" | "headphones" => Ok(DeviceKind::Speaker),
+            "storage" | "disk" | "drive" | "usb-stick" | "stick" | "flash" => Ok(DeviceKind::Storage),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -102,6 +106,8 @@ pub struct PlugSpec {
     pub serial: String,
     /// What a camera streams. Ignored by other kinds.
     pub video: VideoFormat,
+    /// A storage device's medium. Required for storage, ignored by other kinds.
+    pub disk: Option<DiskSpec>,
 }
 
 /// A device that streams video to the OS: a camera. The daemon decides what to show; the
@@ -196,6 +202,9 @@ pub enum State {
     Microphone { source: String },
     /// Whether a `record` is running.
     Speaker { recording: bool },
+    /// `source` is what the disk started with: `blank`, the `--from` directory or the
+    /// `--image` file.
+    Storage { source: String, read_only: bool },
 }
 
 /// A USB HID boot keyboard reports at most six non-modifier keys at once.
@@ -216,6 +225,7 @@ impl State {
             DeviceKind::Camera => State::Camera { source: Pattern::Bars.name() },
             DeviceKind::Microphone => State::Microphone { source: Sound::Silence.name() },
             DeviceKind::Speaker => State::Speaker { recording: false },
+            DeviceKind::Storage => State::Storage { source: "blank".into(), read_only: false },
         }
     }
 
@@ -227,6 +237,7 @@ impl State {
             State::Camera { .. } => DeviceKind::Camera,
             State::Microphone { .. } => DeviceKind::Microphone,
             State::Speaker { .. } => DeviceKind::Speaker,
+            State::Storage { .. } => DeviceKind::Storage,
         }
     }
 
@@ -299,7 +310,7 @@ impl State {
                 }
                 events
             }
-            State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } => Vec::new(),
+            State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } => Vec::new(),
         }
     }
 }

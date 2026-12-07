@@ -1,8 +1,8 @@
 # agent-hardware
 
 Virtual hardware for AI agents. Plug emulated keyboards, mice, gamepads, webcams,
-microphones and speakers into a computer, devices the OS treats as real hardware, and drive
-them from the command line, one JSON envelope per command.
+microphones, speakers and USB sticks into a computer, devices the OS treats as real
+hardware, and drive them from the command line, one JSON envelope per command.
 
 It complements [agent-desktop](https://github.com/vercel-labs/agent-desktop) (native UI
 through accessibility trees) and [agent-browser](https://github.com/vercel-labs/agent-browser)
@@ -21,16 +21,19 @@ $ agent-hardware feed mic1 ./hello.wav     # and hear this through a microphone
 $ agent-hardware plug speaker
 $ agent-hardware record spk1               # ...an app plays a sound...
 $ agent-hardware record spk1 --stop --out ./played.wav
+$ agent-hardware plug storage --from ./fixtures   # a USB stick with these files on it
+$ agent-hardware files disk1 --out ./exported     # what the app left on it
 $ agent-hardware unplug pad1
 ```
 
 With `--via usb` (the default when available) the device is an emulated USB device: the
 kernel enumerates it on a virtual host controller and binds its own driver (`usbhid`,
-`uvcvideo`, `snd-usb-audio`), so nothing above the controller can tell it from hardware.
+`uvcvideo`, `snd-usb-audio`, `usb-storage`), so nothing above the controller can tell it
+from hardware.
 `--via uinput` is the lighter Linux input device.
 
-**Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, webcam, microphone
-and speaker. Storage and serial ports are next; then a VM tier, Windows and macOS.
+**Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad, webcam, microphone,
+speaker and USB storage. Serial ports are next; then a VM tier, Windows and macOS.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and
@@ -45,8 +48,9 @@ sudo ~/.local/bin/agent-hardware setup     # once; review first with: agent-hard
 ```
 
 `setup` creates an `agent-hardware` group with access to `/dev/uinput` and the USB/IP
-virtual host controller, adds you to it, and loads the `uinput` and `vhci-hcd` modules now
-and at boot. Open a new shell afterwards (on WSL: `wsl --terminate <distro>` from Windows).
+virtual host controller (and to agent-hardware's own devices' nodes, so their input and
+disks can be checked), adds you to it, and loads the `uinput` and `vhci-hcd` modules now and
+at boot. Rerun it after upgrading. Open a new shell afterwards (on WSL: `wsl --terminate <distro>` from Windows).
 
 ## Use
 

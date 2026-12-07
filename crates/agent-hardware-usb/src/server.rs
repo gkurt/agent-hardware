@@ -68,6 +68,16 @@ pub trait Function: Send + Sync + 'static {
     /// Signalled whenever [`Function::poll_in`] may now return data.
     fn ready(&self) -> &Notify;
 
+    /// Whether `ep` is one of this device's bulk or interrupt OUT endpoints.
+    fn has_out(&self, _ep: u32) -> bool {
+        false
+    }
+
+    /// Take the data of one OUT transfer on `ep`. `false` stalls the endpoint.
+    fn bulk_out(&self, _ep: u32, _data: &[u8]) -> bool {
+        false
+    }
+
     /// For devices with their own clock (a camera's frame rate): how often to call
     /// [`Function::tick`].
     fn tick_interval(&self) -> Option<Duration> {
@@ -246,6 +256,9 @@ where
                             }
                         } else if s.dir_in && device.has_in(s.ep) {
                             pending.push_back(s);
+                        } else if !s.dir_in && device.has_out(s.ep) {
+                            let status = if device.bulk_out(s.ep, &s.data) { 0 } else { usbip::STATUS_STALL };
+                            wr.write_all(&usbip::ret_submit(&s, status, &[])).await?;
                         } else {
                             wr.write_all(&usbip::ret_submit(&s, usbip::STATUS_STALL, &[])).await?;
                         }

@@ -11,6 +11,7 @@ mod envelope;
 mod error;
 mod input;
 mod protocol;
+mod storage;
 mod video;
 
 pub use audio::*;
@@ -19,4 +20,5 @@ pub use envelope::*;
 pub use error::*;
 pub use input::*;
 pub use protocol::*;
+pub use storage::*;
 pub use video::*;

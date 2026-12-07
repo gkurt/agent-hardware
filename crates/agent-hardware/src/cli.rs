@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones and speakers into this computer and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, cameras, microphones, speakers and USB sticks into this computer and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -27,9 +27,10 @@ pub enum Command {
     /// Platform, available backends (and how to enable the rest), and the session's devices.
     Status,
 
-    /// Plug in a new virtual device: keyboard, mouse, gamepad, camera, microphone or speaker.
+    /// Plug in a new virtual device: keyboard, mouse, gamepad, camera, microphone, speaker or
+    /// storage (a USB stick).
     Plug {
-        /// keyboard | mouse | gamepad | camera | microphone | speaker
+        /// keyboard | mouse | gamepad | camera | microphone | speaker | storage
         kind: String,
         /// auto | usb | uinput. `usb` is an emulated USB device the OS's own driver binds to;
         /// `uinput` is a lighter, visibly virtual input device. `auto` prefers usb.
@@ -47,12 +48,22 @@ pub enum Command {
         /// USB product id, hex.
         #[arg(long, value_parser = parse_hex16)]
         product_id: Option<u16>,
-        /// Camera frame size (default 640x480).
+        /// Camera frame size (default 640x480), or storage capacity (default 64M, or what
+        /// --from needs).
         #[arg(long)]
         size: Option<String>,
         /// Camera frame rate (default 30).
         #[arg(long)]
         fps: Option<u16>,
+        /// Storage: put a copy of this directory's files on the new disk.
+        #[arg(long, conflicts_with = "image")]
+        from: Option<String>,
+        /// Storage: serve this disk image file instead of a new disk. The host's writes change it.
+        #[arg(long)]
+        image: Option<String>,
+        /// Storage: write-protect the disk.
+        #[arg(long)]
+        read_only: bool,
     },
 
     /// Unplug a device, or every device in the session.
@@ -153,6 +164,14 @@ pub enum Command {
         out: Option<String>,
     },
 
+    /// List the files on a storage device's disk, as the host left them; `--out` copies them.
+    Files {
+        device: String,
+        /// Copy every file to this directory (created if missing).
+        #[arg(long)]
+        out: Option<String>,
+    },
+
     /// Unplug everything and stop the session's daemon.
     Stop,
 
@@ -190,7 +209,7 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -199,14 +218,18 @@ impl Command {
                 product_id: *product_id,
                 size: size.clone(),
                 fps: *fps,
+                from: from.as_deref().map(absolute),
+                image: image.as_deref().map(absolute),
+                read_only: *read_only,
             },
+            Command::Files { device, out } => Request::Files { device: device.clone(), out: out.as_deref().map(absolute) },
             Command::Feed { device, source, looped } => {
                 Request::Feed { device: device.clone(), source: absolute_source(source), looped: *looped }
             }
             Command::Record { device, stop, out } => Request::Record {
                 device: device.clone(),
                 stop: *stop,
-                out: out.as_ref().map(|o| std::path::absolute(o).map(|p| p.display().to_string()).unwrap_or_else(|_| o.clone())),
+                out: out.as_deref().map(absolute),
             },
             Command::Unplug { device, all } => Request::Unplug { device: device.clone(), all: *all },
             Command::List => Request::List,
@@ -246,6 +269,11 @@ impl Command {
             other => other.request(None).map(|r| r.command()).unwrap_or("unknown"),
         }
     }
+}
+
+/// A path made absolute, since the daemon's working directory is not the caller's.
+fn absolute(path: &str) -> String {
+    std::path::absolute(path).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string())
 }
 
 /// A built-in pattern or sound passes through; a path is made absolute, since the daemon's working directory is

@@ -4,7 +4,7 @@
 //! is handed to the kernel by writing `"<port> <fd> <devid> <speed>"` to vhci's `attach` file,
 //! and [`agent_hardware_usb::serve`] speaks USB/IP on the other end. The kernel then enumerates
 //! the device like any USB hardware and binds its own class driver (`usbhid`, `uvcvideo`,
-//! `snd-usb-audio`). If the daemon dies, the socket closes and the kernel detaches the device
+//! `snd-usb-audio`, `usb-storage`). If the daemon dies, the socket closes and the kernel detaches the device
 //! itself, so devices never outlive their owner.
 
 use crate::sys::{self, Nodes, FIX};
@@ -13,7 +13,7 @@ use agent_hardware_core::{
     VideoSink,
 };
 use agent_hardware_usb::descriptors::Identity;
-use agent_hardware_usb::{hid, serve, Function, HidDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
+use agent_hardware_usb::{hid, serve, FileStore, Function, HidDevice, MscDevice, Speed, UacDevice, UacSpeaker, UvcDevice};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -47,6 +47,7 @@ enum Func {
     Uvc(Arc<UvcDevice>),
     Uac(Arc<UacDevice>),
     Speaker(Arc<UacSpeaker>),
+    Msc(Arc<MscDevice>),
 }
 
 impl Func {
@@ -56,6 +57,7 @@ impl Func {
             Func::Uvc(u) => u.view().configured,
             Func::Uac(a) => a.view().configured,
             Func::Speaker(s) => s.view().configured,
+            Func::Msc(m) => m.view().configured,
         }
     }
 
@@ -65,6 +67,7 @@ impl Func {
             Func::Uvc(u) => u.identity(),
             Func::Uac(a) => a.identity(),
             Func::Speaker(s) => s.identity(),
+            Func::Msc(m) => m.identity(),
         }
     }
 
@@ -74,6 +77,7 @@ impl Func {
             Func::Uvc(u) => u.clone(),
             Func::Uac(a) => a.clone(),
             Func::Speaker(s) => s.clone(),
+            Func::Msc(m) => m.clone(),
         }
     }
 }
@@ -129,6 +133,13 @@ impl Backend for UsbBackend {
             DeviceKind::Microphone => (Func::Uac(UacDevice::new(identity)), Speed::Full),
             // 48 kHz stereo 16-bit is 192 bytes a millisecond: full speed too.
             DeviceKind::Speaker => (Func::Speaker(UacSpeaker::new(identity)), Speed::Full),
+            // High speed: 512-byte bulk packets, and a stick's usual 30+ MB/s.
+            DeviceKind::Storage => {
+                let disk = spec.disk.as_ref().ok_or_else(|| Error::internal("a storage device needs a disk image"))?;
+                let store = FileStore::open(&disk.path, disk.read_only)
+                    .map_err(|e| Error::from_io(&format!("opening {}", disk.path.display()), &e))?;
+                (Func::Msc(MscDevice::new(identity, Box::new(store), disk.read_only)), Speed::High)
+            }
         };
 
         let (ours, theirs) = UnixStream::pair().map_err(|e| Error::from_io("socketpair", &e))?;
@@ -148,9 +159,17 @@ impl Backend for UsbBackend {
             let _ = serve(stream, served).await;
         });
 
-        let device = UsbDevice { port, kind: spec.kind, func, task: Mutex::new(Some(task)), found: Mutex::new(None) };
-        // A first camera loads uvcvideo, which takes longer than an already-loaded usbhid.
-        device.locate(Duration::from_secs(5));
+        let device = UsbDevice {
+            port,
+            kind: spec.kind,
+            func,
+            task: Mutex::new(Some(task)),
+            found: Mutex::new(None),
+            image: spec.disk.as_ref().map(|d| d.path.clone()),
+        };
+        // A first camera loads uvcvideo, which takes longer than an already-loaded usbhid;
+        // usb-storage waits a second (its delay_use) before it scans a new disk.
+        device.locate(Duration::from_secs(if spec.kind == DeviceKind::Storage { 10 } else { 5 }));
         if !device.func.configured() {
             let _ = device.unplug();
             return Err(Error::internal(format!("the kernel did not configure the device on vhci port {port}"))
@@ -209,6 +228,8 @@ struct UsbDevice {
     func: Func,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     found: Mutex<Option<Found>>,
+    /// A storage device's disk image file.
+    image: Option<PathBuf>,
 }
 
 impl UsbDevice {
@@ -221,6 +242,7 @@ impl UsbDevice {
             let bound = match self.kind {
                 DeviceKind::Camera => !nodes.video.is_empty(),
                 DeviceKind::Microphone | DeviceKind::Speaker => !nodes.pcm.is_empty(),
+                DeviceKind::Storage => !nodes.block.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => !nodes.events.is_empty(),
             };
             if !bound || !self.func.configured() {
@@ -290,6 +312,9 @@ impl Device for UsbDevice {
         if let Func::Uvc(u) = &self.func {
             d["format"] = json!(u.format());
         }
+        if let Some(image) = &self.image {
+            d["image"] = json!(image);
+        }
         if let Some(f) = found.as_ref() {
             d["busid"] = json!(f.busid);
             d["sysfs"] = json!(f.sysfs);
@@ -302,6 +327,7 @@ impl Device for UsbDevice {
                     }
                     d["pcm_nodes"] = json!(f.nodes.pcm);
                 }
+                DeviceKind::Storage => d["block_nodes"] = json!(f.nodes.block),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad => {
                     d["event_nodes"] = json!(f.nodes.events);
                     d["hidraw_nodes"] = json!(f.nodes.hidraw);
@@ -340,6 +366,18 @@ impl Device for UsbDevice {
                 }
                 o
             }
+            Func::Msc(m) => {
+                let v = m.view();
+                json!({
+                    "configured": v.configured,
+                    "capacity": v.capacity,
+                    "read_only": v.read_only,
+                    "locked": v.locked,
+                    "ejected": v.ejected,
+                    "bytes_read": v.bytes_read,
+                    "bytes_written": v.bytes_written,
+                })
+            }
             Func::Speaker(s) => {
                 let v = s.view();
                 let mut o = json!({
@@ -361,21 +399,21 @@ impl Device for UsbDevice {
     fn video(&self) -> Option<&dyn VideoSink> {
         match &self.func {
             Func::Uvc(u) => Some(u.as_ref()),
-            Func::Hid(_) | Func::Uac(_) | Func::Speaker(_) => None,
+            Func::Hid(_) | Func::Uac(_) | Func::Speaker(_) | Func::Msc(_) => None,
         }
     }
 
     fn audio(&self) -> Option<&dyn AudioSink> {
         match &self.func {
             Func::Uac(a) => Some(a.as_ref()),
-            Func::Hid(_) | Func::Uvc(_) | Func::Speaker(_) => None,
+            Func::Hid(_) | Func::Uvc(_) | Func::Speaker(_) | Func::Msc(_) => None,
         }
     }
 
     fn recorder(&self) -> Option<&dyn Recorder> {
         match &self.func {
             Func::Speaker(s) => Some(s.as_ref()),
-            Func::Hid(_) | Func::Uvc(_) | Func::Uac(_) => None,
+            Func::Hid(_) | Func::Uvc(_) | Func::Uac(_) | Func::Msc(_) => None,
         }
     }
 

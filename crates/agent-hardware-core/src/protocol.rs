@@ -18,9 +18,18 @@ pub enum Request {
         name: Option<String>,
         vendor_id: Option<u16>,
         product_id: Option<u16>,
-        /// Camera frame size, `WIDTHxHEIGHT`.
+        /// Camera frame size, `WIDTHxHEIGHT`; storage capacity, `64M`.
         size: Option<String>,
         fps: Option<u16>,
+        /// Storage: a directory whose files the new disk holds (absolute).
+        #[serde(default)]
+        from: Option<String>,
+        /// Storage: an existing disk image to serve instead of a new one (absolute).
+        #[serde(default)]
+        image: Option<String>,
+        /// Storage: refuse the host's writes.
+        #[serde(default)]
+        read_only: bool,
     },
     Unplug {
         device: Option<String>,
@@ -90,6 +99,12 @@ pub enum Request {
         #[serde(default)]
         out: Option<String>,
     },
+    /// The files on a storage device's disk, copied to `out` (absolute) if given.
+    Files {
+        device: String,
+        #[serde(default)]
+        out: Option<String>,
+    },
     /// Unplug everything and exit the daemon.
     Stop,
 }
@@ -113,6 +128,7 @@ impl Request {
             Request::Trigger { .. } => "trigger",
             Request::Feed { .. } => "feed",
             Request::Record { .. } => "record",
+            Request::Files { .. } => "files",
             Request::Stop => "stop",
         }
     }

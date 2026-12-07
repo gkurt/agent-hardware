@@ -462,6 +462,135 @@ fn usb_speaker() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A disk's block device, opened read-write once udev has applied the group's permission.
+fn open_disk(node: &str) -> std::fs::File {
+    let start = Instant::now();
+    loop {
+        match std::fs::OpenOptions::new().read(true).write(true).open(node) {
+            Ok(f) => return f,
+            Err(e) if start.elapsed() > Duration::from_secs(3) => {
+                panic!("opening {node}: {e} (rerun `sudo agent-hardware setup` for the block device rule)")
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn read_fat(fs: &fatfs::FileSystem<&mut std::fs::File>, path: &str) -> Vec<u8> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    fs.root_dir().open_file(path).unwrap_or_else(|e| panic!("{path}: {e}")).read_to_end(&mut data).unwrap();
+    data
+}
+
+fn write_fat(fs: &fatfs::FileSystem<&mut std::fs::File>, path: &str, data: &[u8]) {
+    use std::io::Write;
+    let mut f = fs.root_dir().create_file(path).unwrap();
+    f.truncate().unwrap();
+    f.write_all(data).unwrap();
+}
+
+#[test]
+#[ignore = "needs `sudo agent-hardware setup`"]
+fn usb_storage() {
+    let s = Session::new();
+    let dir = std::env::temp_dir().join(format!("ah-e2e-disk-{}", std::process::id()));
+    let src = dir.join("src");
+    std::fs::create_dir_all(src.join("photos")).unwrap();
+    std::fs::write(src.join("readme.txt"), b"hello from agent-hardware\n").unwrap();
+    let photo: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+    std::fs::write(src.join("photos").join("Holiday picture.bin"), &photo).unwrap();
+
+    let data = s.ok(&["plug", "storage", "--from", src.to_str().unwrap()]);
+    let node = data["os"]["block_nodes"][0].as_str().unwrap_or_else(|| panic!("no block device: {data:#}")).to_string();
+    let image = data["os"]["image"].as_str().unwrap().to_string();
+    let sys = format!("/sys/block/{}", node.trim_start_matches("/dev/"));
+    let attr = |name: &str| std::fs::read_to_string(format!("{sys}/{name}")).unwrap().trim().to_string();
+    assert_eq!((attr("size"), attr("removable"), attr("ro")), ("131072".into(), "1".into(), "0".into()), "64 MiB, removable, writable");
+    assert_eq!(attr("device/vendor"), "agent-hw");
+
+    // Through the kernel's SCSI disk driver: the files are there, byte for byte...
+    let mut disk = open_disk(&node);
+    {
+        let fs = fatfs::FileSystem::new(&mut disk, fatfs::FsOptions::new()).expect("a FAT filesystem on the disk");
+        assert_eq!(fs.volume_label().trim_end(), "AGENT HW");
+        assert_eq!(read_fat(&fs, "readme.txt"), b"hello from agent-hardware\n");
+        assert!(read_fat(&fs, "photos/Holiday picture.bin") == photo, "the photo came back changed");
+        // ...and what the host writes lands on the device's disk.
+        fs.root_dir().create_dir("export").unwrap();
+        write_fat(&fs, "export/report.csv", b"id,total\n1,42\n");
+        fs.unmount().unwrap();
+    }
+    disk.sync_all().unwrap();
+    drop(disk);
+    let out = dir.join("out");
+    let listing = s.ok(&["files", "disk1", "--out", out.to_str().unwrap()]);
+    let entries = listing["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["path"] == "export/report.csv" && e["size"] == 14), "{listing:#}");
+    assert_eq!(std::fs::read(out.join("export/report.csv")).unwrap(), b"id,total\n1,42\n");
+    assert!(std::fs::read(out.join("photos/Holiday picture.bin")).unwrap() == photo);
+    let observed = s.ok(&["get", "disk1"])["observed"].clone();
+    assert!(observed["bytes_written"].as_u64().unwrap() > 0 && observed["bytes_read"].as_u64().unwrap() >= 300_000, "{observed:#}");
+
+    // The host's eject (START STOP UNIT) shows up, and the kernel sees no medium.
+    let ejected = Command::new("eject").arg(&node).status().expect("run eject");
+    assert!(ejected.success(), "eject {node} failed");
+    let observed = s.ok(&["get", "disk1"])["observed"].clone();
+    assert_eq!((observed["ejected"].clone(), observed["locked"].clone()), (Value::Bool(true), Value::Bool(false)), "{observed:#}");
+
+    // An existing image, served in place: what the host writes is in the file afterwards.
+    let img = dir.join("stick.img");
+    {
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
+        f.set_len(8 << 20).unwrap();
+        fatfs::format_volume(&mut f, fatfs::FormatVolumeOptions::new()).unwrap();
+    }
+    let data = s.ok(&["plug", "storage", "--image", img.to_str().unwrap()]);
+    assert_eq!(data["state"]["source"], img.to_str().unwrap());
+    let node2 = data["os"]["block_nodes"][0].as_str().unwrap().to_string();
+    let mut disk = open_disk(&node2);
+    {
+        let fs = fatfs::FileSystem::new(&mut disk, fatfs::FsOptions::new()).unwrap();
+        write_fat(&fs, "saved.txt", b"kept");
+        fs.unmount().unwrap();
+    }
+    disk.sync_all().unwrap();
+    drop(disk);
+    s.ok(&["unplug", "disk2"]);
+    {
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&img).unwrap();
+        let fs = fatfs::FileSystem::new(&mut f, fatfs::FsOptions::new()).unwrap();
+        assert_eq!(read_fat(&fs, "saved.txt"), b"kept");
+    }
+    assert!(img.exists(), "an --image file is the user's: it stays");
+
+    // Read-only: the kernel sees write protection and will not open it for writing.
+    let data = s.ok(&["plug", "storage", "--size", "8M", "--read-only"]);
+    let node3 = data["os"]["block_nodes"][0].as_str().unwrap().to_string();
+    let ro = format!("/sys/block/{}/ro", node3.trim_start_matches("/dev/"));
+    assert_eq!(std::fs::read_to_string(ro).unwrap().trim(), "1");
+    assert_eq!(data["state"]["read_only"], true);
+
+    for (args, code) in [
+        (vec!["plug", "storage", "--from", "/nonexistent-ah-dir"], "INVALID_ARGS"),
+        (vec!["plug", "storage", "--size", "1K"], "INVALID_ARGS"),
+        (vec!["plug", "keyboard", "--size", "64M"], "INVALID_ARGS"),
+        (vec!["plug", "storage", "--via", "uinput"], "UNSUPPORTED"),
+        (vec!["press", "disk1", "a"], "WRONG_KIND"),
+        (vec!["files", "disk9"], "UNKNOWN_DEVICE"),
+    ] {
+        assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");
+    }
+
+    s.ok(&["unplug", "--all"]);
+    let gone = Instant::now();
+    while std::path::Path::new(&node).exists() || std::path::Path::new(&image).exists() {
+        assert!(gone.elapsed() < Duration::from_secs(3), "{node} or {image} outlived its stick");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 #[ignore = "needs `sudo agent-hardware setup`"]
 fn usb_keyboard_leds_round_trip() {

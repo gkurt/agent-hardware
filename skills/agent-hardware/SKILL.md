@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, webcams, microphones and speakers into the computer and drive them, to test or operate software that reads real input devices or plays sound. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, webcams, microphones, speakers and USB sticks into the computer and drive them, to test or operate software that reads real input devices, plays sound, or imports and exports files on removable drives. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -13,9 +13,9 @@ them or stop the session.
 
 1. `agent-hardware status`: which backends work here, and the `fix` for any that don't.
 2. `agent-hardware plug <kind>`: returns the device's `id` (`kbd1`, `mouse1`, `pad1`, `cam1`,
-   `mic1`, `spk1`).
+   `mic1`, `spk1`, `disk1`).
 3. Act on the id: `press`, `hold`/`release`, `type`, `move`, `scroll`, `stick`, `trigger`;
-   for a camera or microphone, `feed`; for a speaker, `record`.
+   for a camera or microphone, `feed`; for a speaker, `record`; for storage, `files`.
 4. Observe the effect with agent-desktop, agent-browser or a screenshot. `get <id>` shows
    what the device *sent* and what the OS told it (keyboard LEDs); it cannot show what the
    app did with the input.
@@ -57,6 +57,12 @@ agent-hardware record spk1                   # start recording what plays
 agent-hardware record spk1 --stop            # length, peak and RMS level, silent or not
 agent-hardware record spk1 --stop --out ./played.wav   # ...and keep it as a WAV
 
+agent-hardware plug storage --from ./fixtures  # a USB stick holding a copy of these files
+agent-hardware plug storage --size 1G        # blank (default 64M), FAT formatted
+agent-hardware plug storage --image ./stick.img --read-only   # an existing disk image
+agent-hardware files disk1                   # what is on the stick now
+agent-hardware files disk1 --out ./exported  # ...copied out
+
 agent-hardware list
 agent-hardware get kbd1
 agent-hardware unplug --all
@@ -67,7 +73,7 @@ agent-hardware unplug --all
 - `usb` (default when available): an emulated USB device on a virtual host controller. The
   OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
 - `uinput` (Linux): a kernel input device. Lighter, but reports itself as virtual. Input
-  devices only: cameras, microphones and speakers always come `--via usb`.
+  devices only: cameras, microphones, speakers and storage always come `--via usb`.
 
 Both need a one-time `sudo agent-hardware setup`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
@@ -110,5 +116,14 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   recording. Most apps play to the OS's *default* output: make the speaker the default, or
   pick it in the app, or nothing reaches it. Its `observed.volume_db` and `muted` are the
   OS's volume, applied to what it records, as a speaker's amplifier would.
+- A USB stick is one FAT filesystem labelled `AGENT HW`; `--from` copies the directory, so
+  the original is never touched. `files` reads the disk as the host left it, and hosts
+  cache writes: a file an app saved shows up once the OS flushes it (seconds on Linux, at
+  once with "safely remove" / eject, or `sync`). `observed.ejected` turns true when the OS
+  ejects the stick, and `locked` while it has the disk open; `bytes_written` shows any
+  write at all. `--image` serves a file in place, so the host's writes change that file; a
+  new disk is a temporary file, gone when unplugged, so copy what you need with
+  `files --out` first. Unplugging is pulling the stick out, unsafe for a host that is
+  still writing, as with hardware.
 - Absolute pointing ("click at x, y") is agent-desktop's job; this mouse moves relatively,
   like a real one.

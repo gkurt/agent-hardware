@@ -52,6 +52,8 @@ pub struct Nodes {
     pub cards: Vec<(u32, String)>,
     /// ALSA PCM nodes, `/dev/snd/pcmC<card>D<device><c or p>`.
     pub pcm: Vec<PathBuf>,
+    /// Whole-disk block devices (`/dev/sdX`), from `.../block/<name>` in sysfs.
+    pub block: Vec<PathBuf>,
 }
 
 /// `name` is `prefix` followed by a number.
@@ -59,7 +61,7 @@ fn numbered(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Find the input, hidraw, V4L2 and ALSA nodes under a sysfs device directory.
+/// Find the input, hidraw, V4L2, ALSA and block nodes under a sysfs device directory.
 pub fn device_nodes(sysfs: &Path) -> Nodes {
     let mut nodes = Nodes::default();
     let mut video: Vec<(u32, PathBuf)> = Vec::new();
@@ -73,6 +75,8 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.cards.push((name[4..].parse().unwrap_or(0), id));
         } else if name.starts_with("pcmC") && (name.ends_with('c') || name.ends_with('p')) {
             nodes.pcm.push(PathBuf::from("/dev/snd").join(name));
+        } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "block") {
+            nodes.block.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "video") {
             let index = std::fs::read_to_string(path.join("index")).ok().and_then(|s| s.trim().parse().ok());
             video.push((index.unwrap_or(u32::MAX), PathBuf::from("/dev").join(name)));
@@ -80,7 +84,7 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
     });
     nodes.cards.sort();
     nodes.cards.dedup();
-    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm] {
+    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block] {
         list.sort();
         list.dedup();
     }
@@ -116,7 +120,9 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
 ///   capability beyond that: the kernel takes a socket the caller already owns);
 /// - read access to the event and hidraw nodes of agent-hardware's own devices (USB serial
 ///   `AH…`, or a uinput name starting "agent-hardware"), so tests and agents can confirm what
-///   the kernel received. Those nodes carry nothing but what agent-hardware itself sent.
+///   the kernel received. Those nodes carry nothing but what agent-hardware itself sent;
+/// - read and write access to the block devices of agent-hardware's own USB sticks (serial
+///   `AH…`): their disks are image files this user already owns.
 ///
 /// and loads both modules now and at every boot.
 pub fn setup_script(user: Option<&str>) -> String {
@@ -138,6 +144,7 @@ ACTION=="add", SUBSYSTEM=="platform", KERNEL=="vhci_hcd.*", RUN+="/bin/sh -c 'ch
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{name}}=="agent-hardware*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="hidraw", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
+SUBSYSTEM=="block", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 EOF
 modprobe uinput
 modprobe vhci-hcd

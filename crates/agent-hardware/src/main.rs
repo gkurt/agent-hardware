@@ -10,6 +10,8 @@ mod client;
 #[cfg(unix)]
 mod daemon;
 #[cfg(unix)]
+mod disk;
+#[cfg(unix)]
 mod feed;
 #[cfg(unix)]
 mod paths;
