@@ -284,8 +284,20 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   screen, a compositor runs on it as on any monitor, e.g. weston: `apt-get install weston
   seatd`, then `seatd -g root` and `XDG_RUNTIME_DIR=/run/w LIBSEAT_BACKEND=seatd weston
   --backend=drm` (both detached, as `vm exec` needs); keyboards and mice plugged into the
-  same guest drive its windows. Which screen a
-  touchscreen maps to is the OS's choice. Windows has no GUD driver: there, displays need
+  same guest drive its windows.
+- Several displays are several monitors: where each sits, its rotation, scale and which one
+  is primary are the OS's settings, not the device's, so lay them out with the desktop's own
+  tool from `vm exec`. GNOME (mutter): `org.gnome.Mutter.DisplayConfig` over D-Bus
+  (`GetCurrentState`, then `ApplyMonitorsConfig` with each monitor's x, y, scale, rotation
+  and primary flag); KDE: `kscreen-doctor output.HDMI-A-2.position.1920,0`; sway:
+  `swaymsg output HDMI-A-2 pos 1920 0 transform 90`; X11: `xrandr --output HDMI-2 --pos
+  1920x0 --rotate left`. Each display's EDID serial ends in its id (`…-display2`), which is
+  how desktops tell identical monitors apart and remember their places. Each display is a
+  DRM device of its own, so a guest without a GPU limits the choice: mutter drives several
+  (copying frames to the others with the CPU; it needs a logind session, e.g. autologin on
+  tty1); weston drives several with `--additional-devices=card1` but always side by side;
+  sway (wlroots 0.17) and Xorg drive only one there. Which screen a touchscreen maps to is
+  the OS's choice. Windows has no GUD driver: there, displays need
   a different backend (later).
 - A VM is a QEMU guest the session owns: `vm start` boots a disk image (cloud images work
   as they are) and returns at once; `vm wait` blocks until the guest agent answers. The

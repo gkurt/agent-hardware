@@ -184,7 +184,17 @@ fn size_mm(pixels: u32) -> u32 {
 /// The monitor's EDID (VESA E-EDID 1.4, one 128-byte block): manufacturer "AHW", a digital
 /// 8-bit HDMI input, sRGB, the native mode as the preferred detailed timing, then the
 /// monitor's name and serial number.
+///
+/// Desktops tell identical monitors apart by the serial (GNOME's monitors.xml, KDE's
+/// kscreen and Windows key their saved layouts on it), so each display's must differ.
+/// The text field holds 13 characters (E-EDID 1.4 section 3.10.3.1), and the serial ends
+/// in the device id while its start is shared by every device of the daemon: the field
+/// keeps the end. The numeric serial (bytes 12-15) is a hash of the whole serial.
 pub fn edid(native: DisplayMode, serial: &str) -> Vec<u8> {
+    let serial: Vec<u8> = serial.bytes().filter(|b| b.is_ascii_graphic() || *b == b' ').collect();
+    // FNV-1a, 32-bit: stable across runs and platforms, unlike std's hasher.
+    let number = serial.iter().fold(0x811c_9dc5u32, |h, b| (h ^ *b as u32).wrapping_mul(0x0100_0193));
+    let serial = &serial[serial.len().saturating_sub(13)..];
     let t = Timing::cvt_rb(native.width, native.height, native.refresh);
     let (w_mm, h_mm) = (size_mm(native.width), size_mm(native.height));
     let mut e = vec![0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00];
@@ -192,7 +202,7 @@ pub fn edid(native: DisplayMode, serial: &str) -> Vec<u8> {
     let id = b"AHW".iter().fold(0u16, |acc, c| (acc << 5) | (c - b'@') as u16);
     e.extend_from_slice(&id.to_be_bytes());
     e.extend_from_slice(&1u16.to_le_bytes()); // product code
-    e.extend_from_slice(&0u32.to_le_bytes()); // serial number: in the descriptor below
+    e.extend_from_slice(&number.to_le_bytes()); // serial number, also as text below
     e.extend_from_slice(&[1, (2026 - 1990) as u8]); // week, year of manufacture (from 1990)
     e.extend_from_slice(&[1, 4]); // EDID 1.4
     e.push(0x80 | 0x20 | 0x02); // digital, 8 bits a color, HDMI-a
@@ -219,9 +229,9 @@ pub fn edid(native: DisplayMode, serial: &str) -> Vec<u8> {
     e.extend_from_slice(&[w_mm as u8, h_mm as u8, hi(w_mm as u16, h_mm as u16), 0, 0]);
     e.push(0x18 | 0x02); // digital separate sync, vertical negative, horizontal positive
     // Descriptors 2 and 3: text, 13 bytes ended by a newline and padded with spaces.
-    for (tag, text) in [(0xFC, "agent-hw"), (0xFF, serial)] {
+    for (tag, text) in [(0xFC, &b"agent-hw"[..]), (0xFF, serial)] {
         e.extend_from_slice(&[0, 0, 0, tag, 0]);
-        let mut field: Vec<u8> = text.bytes().filter(|b| b.is_ascii_graphic() || *b == b' ').take(13).collect();
+        let mut field = text.to_vec();
         if field.len() < 13 {
             field.push(b'\n');
         }
@@ -624,6 +634,12 @@ mod tests {
         assert_eq!(&e[77..86], b"agent-hw\n");
         assert_eq!(&e[90..95], &[0, 0, 0, 0xFF, 0]);
         assert_eq!(&e[95..108], b"AH1-display1\n");
+        // Two displays of one daemon: the same start, too long for the field, and still
+        // told apart, in the text and in the number.
+        let one = edid(DisplayMode::default(), "AH2412768-display1");
+        let two = edid(DisplayMode::default(), "AH2412768-display2");
+        assert_eq!((&one[95..108], &two[95..108]), (&b"2768-display1"[..], &b"2768-display2"[..]));
+        assert_ne!(one[12..16], two[12..16]);
     }
 
     #[test]

@@ -1884,8 +1884,6 @@ fn test_image() -> Option<String> {
     std::path::Path::new(&path).is_file().then_some(path)
 }
 
-/// Run a shell command in the guest (as root: the guest agent runs as root); returns stdout,
-/// failing on a non-zero exit.
 /// A PNG's width and its pixels as RGB.
 fn read_png(path: &std::path::Path) -> (usize, Vec<u8>) {
     let decoder = png::Decoder::new(std::fs::File::open(path).unwrap());
@@ -1897,6 +1895,8 @@ fn read_png(path: &std::path::Path) -> (usize, Vec<u8>) {
     (info.width as usize, buf)
 }
 
+/// Run a shell command in the guest (as root: the guest agent runs as root); returns stdout,
+/// failing on a non-zero exit.
 fn guest(s: &Session, script: &str) -> String {
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "60000", "--", "sh", "-c", script]);
     assert_eq!(r["exit_code"], 0, "guest `{script}` failed: {r:#}");
@@ -2056,11 +2056,13 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
     // hid-generic, hid-sensor-hub the sensors, gud the display. The guest also needs programs
     // that open a camera, a sound card, a smart card and a display: v4l-utils, alsa-utils,
     // pcscd with libccid, OpenSC, polkitd, which pcscd asks whether a client may use it
-    // (refusing all without it), libdrm's modetest, and weston with seatd for a desktop.
+    // (refusing all without it), libdrm's modetest, weston with seatd for a desktop, and
+    // mutter (without GNOME's recommends) with gdbus for a desktop on several displays.
     let modules = "cdc_acm uvcvideo snd-usb-audio hid_multitouch hid_sensor_hub hid_sensor_accel_3d hid_sensor_gyro_3d hid_sensor_magn_3d hid_sensor_als gud";
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c", &format!(
-        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool && command -v modetest && command -v weston; }} >/dev/null 2>&1 || \
+        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool && command -v modetest && command -v weston && command -v mutter && command -v gdbus; }} >/dev/null 2>&1 || \
          {{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils pcscd libccid opensc polkitd libdrm-tests weston seatd >/dev/null \
+           && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mutter dbus-user-session libglib2.0-bin >/dev/null \
            && modprobe -a {modules}; }}")]);
     assert_eq!(r["exit_code"], 0, "no USB class drivers in the guest: {r:#}");
 
@@ -2311,6 +2313,82 @@ open(\"/dev/{fb}\", \"wb\").write(band * 100 + row * (h - 100))
     assert!(at(640, 10).iter().all(|&c| c < 0x50), "no panel: {:?}", at(640, 10));
     let black = rgb.chunks(3).filter(|p| p == &[0, 0, 0]).count();
     assert!(black > 100_000, "no terminal window: {black} black pixels");
+
+    // Several displays, laid out by the OS: where each sits, its rotation and which one is
+    // primary are the desktop's settings, as with real monitors. Each gud display is a DRM
+    // device of its own, and a guest without a GPU leaves wlroots 0.17 and Xorg's
+    // modesetting unable to share frames between them; mutter copies to the second with
+    // the CPU. It takes the seat from logind, so it runs in an autologin session on tty1.
+    let second = s.ok(&["plug", "display", "--vm", "vm1", "--size", "1024x768"]);
+    let mouse = s.ok(&["plug", "mouse", "--vm", "vm1"])["id"].as_str().unwrap().to_string();
+    guest(&s, r#"pkill -x weston-terminal; pkill -x weston; pkill -x seatd
+for i in $(seq 50); do [ -e /dev/dri/card1 ] && break; sleep 0.2; done
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear %%I $TERM\n' > /etc/systemd/system/getty@tty1.service.d/autologin.conf
+cat >> /root/.profile <<'P'
+if [ "$(tty)" = /dev/tty1 ]; then
+  exec dbus-run-session -- sh -c 'echo $DBUS_SESSION_BUS_ADDRESS > /run/bus-addr; exec mutter --wayland --no-x11 --display-server' >/tmp/mutter.log 2>&1
+fi
+P
+systemctl daemon-reload; systemctl restart getty@tty1"#);
+    // Desktops tell the two apart by the EDID serial, which ends in the device id.
+    let tail = |serial: &serde_json::Value| serial.as_str().unwrap().chars().rev().take(13).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+    let (serial1, serial2) = (tail(&s.ok(&["get", "display1"])["os"]["serial"]), tail(&second["os"]["serial"]));
+    let dbus = "DBUS_SESSION_BUS_ADDRESS=$(cat /run/bus-addr) gdbus call --session -d org.gnome.Mutter.DisplayConfig -o /org/gnome/Mutter/DisplayConfig -m org.gnome.Mutter.DisplayConfig";
+    let start = Instant::now();
+    let state = loop {
+        let state = guest(&s, &format!("{dbus}.GetCurrentState 2>/dev/null; true"));
+        if state.contains(&serial1) && state.contains(&serial2) {
+            break state;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "mutter never showed both displays: {state}\n{}", guest(&s, "tail -20 /tmp/mutter.log"));
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    // Each monitor's connector and its first (preferred) mode, found by serial:
+    // (('HDMI-1', 'AHW', 'agent-hw', '<serial>'), [('1280x800@59.910', ...
+    let monitor = |serial: &str| {
+        let pattern = format!("'agent-hw', '{serial}'), [('");
+        let at = state.find(&pattern).unwrap_or_else(|| panic!("{serial} not in {state}"));
+        let connector = state[state[..at].rfind("('").unwrap() + 2..].split('\'').next().unwrap().to_string();
+        let mode = state[at + pattern.len()..].split('\'').next().unwrap().to_string();
+        (connector, mode)
+    };
+    let ((c1, m1), (c2, m2)) = (monitor(&serial1), monitor(&serial2));
+    // display2 on the left turned a quarter (768 wide, 1024 tall), display1 to its right
+    // and 100 pixels lower, primary. Method 1: temporary, not saved to monitors.xml.
+    guest(&s, &format!(
+        "serial=$({dbus}.GetCurrentState | sed 's/^(uint32 \\([0-9]*\\),.*/\\1/'); \
+         {dbus}.ApplyMonitorsConfig $serial 1 \"[(0, 0, 1.0, uint32 1, false, [('{c2}', '{m2}', @a{{sv}} {{}})]), (768, 100, 1.0, 0, true, [('{c1}', '{m1}', {{}})])]\" '{{}}'"
+    ));
+    std::thread::sleep(Duration::from_secs(1));
+    // The pointer shows where each display is: the USB mouse pushed up and left stops at
+    // display1's top-left corner (above it, at y < 100, nothing joins the two), then
+    // straight left it crosses onto display2 at y = 100, drawn turned on the rotated panel.
+    let pointer = |id: &str| {
+        s.ok(&["screenshot", id, "--out", shot.to_str().unwrap(), "--settle-ms", "300"]);
+        let (w, rgb) = read_png(&shot);
+        // The arrow's white fill; mutter's backgrounds are dark gradients.
+        let white: Vec<(usize, usize)> = rgb.chunks(3).enumerate().filter(|(_, p)| p.iter().all(|&c| c > 200)).map(|(i, _)| (i % w, i / w)).collect();
+        let (xs, ys) = (white.iter().map(|p| p.0), white.iter().map(|p| p.1));
+        (!white.is_empty()).then(|| (xs.clone().min().unwrap(), ys.clone().min().unwrap(), xs.max().unwrap(), ys.max().unwrap()))
+    };
+    s.ok(&["move", &mouse, "--", "-5000", "-5000"]);
+    std::thread::sleep(Duration::from_millis(500));
+    let (on1, on2) = (pointer("display1"), pointer("display2"));
+    let (x0, y0, x1, y1) = on1.unwrap_or_else(|| panic!("no pointer on display1 (display2: {on2:?})"));
+    assert!(x0 < 5 && y0 < 5 && on2.is_none(), "pointer at {on1:?} on display1, {on2:?} on display2");
+    assert!(y1 - y0 > x1 - x0, "an upright arrow is taller than wide: {on1:?}");
+    s.ok(&["move", &mouse, "--", "-300", "0"]);
+    std::thread::sleep(Duration::from_millis(500));
+    let (on1, on2) = (pointer("display1"), pointer("display2"));
+    let (x0, y0, x1, y1) = on2.unwrap_or_else(|| panic!("the pointer never crossed to display2 (display1: {on1:?})"));
+    // Turned a quarter, the logical y of 100 runs along the panel's x.
+    assert!((95..=110).contains(&x0) && on1.is_none(), "pointer at {on2:?} on display2, {on1:?} on display1");
+    assert!(x1 - x0 > y1 - y0, "a turned arrow is wider than tall: {on2:?}");
+    for id in ["display1", "display2"] {
+        let o = s.ok(&["get", id])["observed"].clone();
+        assert_eq!((o["mode"].clone(), o["rejected"].as_u64()), (o["native"].clone(), Some(0)), "{id}: {o:#}");
+    }
 
     // The screen, as a PNG.
     let png = dir.join("screen.png");
