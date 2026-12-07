@@ -596,18 +596,31 @@ fn usb_storage() {
 fn usb_keyboard_leds_round_trip() {
     let s = Session::new();
     s.ok(&["plug", "keyboard", "--via", "usb"]);
+    // Caps Lock is one state shared by every keyboard the kernel has, so it may already be on.
+    // The kernel's keyboard handler sends that state to a new keyboard once it is configured;
+    // give it a moment, then expect each press to flip the LED from wherever it started.
+    let caps = |want: Option<bool>, what: &str| -> bool {
+        let start = Instant::now();
+        loop {
+            let got = s.ok(&["get", "kbd1"])["observed"].clone();
+            let on = got["leds"]["caps_lock"].as_bool().unwrap();
+            match want {
+                None if got["configured"] == true => return on,
+                Some(w) if on == w => return on,
+                _ => {}
+            }
+            assert!(start.elapsed() < Duration::from_secs(3), "Caps Lock LED never {what}: {got:#}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    caps(None, "got configured");
+    std::thread::sleep(Duration::from_millis(300));
+    let before = caps(None, "got configured");
     // The kernel's keyboard handler toggles Caps Lock and sets the LED with an output report.
     s.ok(&["press", "kbd1", "capslock"]);
-    let start = Instant::now();
-    loop {
-        let leds = s.ok(&["get", "kbd1"])["observed"]["leds"]["caps_lock"].clone();
-        if leds == true {
-            break;
-        }
-        assert!(start.elapsed() < Duration::from_secs(3), "Caps Lock LED never came on");
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    caps(Some(!before), "toggled");
     s.ok(&["press", "kbd1", "capslock"]);
+    caps(Some(before), "toggled back");
 }
 
 #[test]
@@ -674,7 +687,8 @@ fn batch_wait_and_mcp() {
     assert_eq!(got["result"]["structuredContent"]["data"]["kind"], "keyboard");
     drop(stdin);
     assert!(server.wait().unwrap().success());
-    s.ok(&["press", "kbd1", "capslock"]);
+    // Caps Lock was pressed twice (the first batch and the failed one), so it is back where it
+    // started; another press here would leave it on for every later test.
 }
 
 /// A serial port opened as a program would: raw, at `baud` with even parity, non-blocking.
