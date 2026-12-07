@@ -2124,14 +2124,46 @@ timeout 10 python3 /tmp/keys.py > /tmp/keys 2>&1 &"
     // that open a camera, a sound card, a smart card and a display: v4l-utils, alsa-utils,
     // pcscd with libccid, OpenSC, polkitd, which pcscd asks whether a client may use it
     // (refusing all without it), libdrm's modetest, weston with seatd for a desktop, and
-    // mutter (without GNOME's recommends) with gdbus for a desktop on several displays.
+    // mutter (without GNOME's recommends) with gdbus for a desktop on several displays, and
+    // xkbcommon's xkbcli with X11's Compose tables to read the keyboard through a layout.
     let modules = "cdc_acm uvcvideo snd-usb-audio hid_multitouch hid_sensor_hub hid_sensor_accel_3d hid_sensor_gyro_3d hid_sensor_magn_3d hid_sensor_als gud";
     let r = s.ok(&["vm", "exec", "vm1", "--timeout-ms", "900000", "--", "sh", "-c", &format!(
-        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool && command -v modetest && command -v weston && command -v mutter && command -v gdbus; }} >/dev/null 2>&1 || \
+        "{{ modprobe -a {modules} && command -v v4l2-ctl && command -v arecord && command -v pkcs11-tool && command -v modetest && command -v weston && command -v mutter && command -v gdbus && command -v xkbcli; }} >/dev/null 2>&1 || \
          {{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-modules-extra-$(uname -r) v4l-utils alsa-utils pcscd libccid opensc polkitd libdrm-tests weston seatd >/dev/null \
-           && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mutter dbus-user-session libglib2.0-bin >/dev/null \
+           && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mutter dbus-user-session libglib2.0-bin libxkbcommon-tools libx11-data >/dev/null \
            && modprobe -a {modules}; }}")]);
     assert_eq!(r["exit_code"], 0, "no USB class drivers in the guest: {r:#}");
+
+    // Keyboard layouts: the guest's XKB reads the keyboard through each layout, composing
+    // dead keys as a desktop does, and must give back every character the layout types.
+    for &layout in agent_hardware_core::Layout::ALL {
+        let text: String = agent_hardware_core::Keymap::new(layout).all().into_iter().map(|(c, _)| c).filter(|c| !c.is_control()).collect();
+        guest(&s, &format!(
+            "(LC_ALL=en_US.UTF-8 XCOMPOSEFILE=/usr/share/X11/locale/en_US.UTF-8/Compose timeout 30 stdbuf -oL \
+              xkbcli interactive-evdev --layout {} --enable-compose > /tmp/xkb 2>&1 &); sleep 1",
+            layout.name()
+        ));
+        s.ok(&["type", "kbd1", "--layout", layout.name(), "--delay-ms", "2", &text]);
+        // A line a key press: `keycode [ AD01 ] keysyms [ at ] unicode [ @ ] layout ...`.
+        // Modifiers and a dead key on its own type nothing; the composed character comes
+        // with the letter after it.
+        let typed = || -> String {
+            guest(&s, "cat /tmp/xkb").lines().filter_map(|line| {
+                let keysym = line.split("keysyms [ ").nth(1)?.split_whitespace().next()?;
+                let unicode = line.split("unicode [ ").nth(1)?.split(" ] layout").next()?;
+                let silent = ["Shift_", "ISO_Level3", "dead_", "Alt_"].iter().any(|p| keysym.starts_with(p));
+                (!silent).then(|| unicode.to_string())
+            }).collect()
+        };
+        let start = Instant::now();
+        let mut got = typed();
+        while got.chars().count() < text.chars().count() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(200));
+            got = typed();
+        }
+        guest(&s, "pkill xkbcli; true");
+        assert_eq!(got, text, "the {layout} layout typed something else");
+    }
 
     // Serial: a conversation with a program in the guest. Its port and the GPS receiver's are
     // both cdc_acm ttys, told apart by product id.

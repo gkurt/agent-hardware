@@ -12,7 +12,9 @@ mod display;
 mod envelope;
 mod error;
 mod gps;
+#[macro_use]
 mod input;
+mod layout;
 mod protocol;
 mod sensor;
 mod serial;
@@ -28,6 +30,7 @@ pub use envelope::*;
 pub use error::*;
 pub use gps::*;
 pub use input::*;
+pub use layout::*;
 pub use protocol::*;
 pub use sensor::*;
 pub use serial::*;

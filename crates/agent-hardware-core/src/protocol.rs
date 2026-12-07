@@ -78,6 +78,9 @@ pub enum Request {
         device: String,
         text: String,
         delay_ms: u64,
+        /// The layout the OS reads the keyboard through (default us).
+        #[serde(default)]
+        layout: Option<String>,
     },
     Move {
         device: String,

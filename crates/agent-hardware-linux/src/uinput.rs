@@ -347,6 +347,7 @@ fn key_code(key: Key) -> KeyCode {
         LeftCtrl => KeyCode::KEY_LEFTCTRL, LeftShift => KeyCode::KEY_LEFTSHIFT, LeftAlt => KeyCode::KEY_LEFTALT,
         LeftMeta => KeyCode::KEY_LEFTMETA, RightCtrl => KeyCode::KEY_RIGHTCTRL,
         RightShift => KeyCode::KEY_RIGHTSHIFT, RightAlt => KeyCode::KEY_RIGHTALT, RightMeta => KeyCode::KEY_RIGHTMETA,
+        Iso102 => KeyCode::KEY_102ND,
     }
 }
 

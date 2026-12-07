@@ -255,6 +255,7 @@ pub fn key_usage(key: Key) -> u8 {
         Left => 0x50, Down => 0x51, Up => 0x52, NumLock => 0x53, Menu => 0x65,
         LeftCtrl => 0xE0, LeftShift => 0xE1, LeftAlt => 0xE2, LeftMeta => 0xE3,
         RightCtrl => 0xE4, RightShift => 0xE5, RightAlt => 0xE6, RightMeta => 0xE7,
+        Iso102 => 0x64,
     }
 }
 

@@ -132,13 +132,18 @@ pub enum Command {
     /// Release held keys or buttons; with no target, release everything and center the sticks.
     Release { device: String, target: Option<String> },
 
-    /// Type text on a keyboard (US layout).
+    /// Type text on a keyboard, through the keyboard layout the OS uses.
     Type {
         device: String,
         text: Option<String>,
         /// Read the text from stdin instead, keeping it out of the process list.
         #[arg(long, conflicts_with = "text")]
         stdin: bool,
+        /// The keyboard layout the OS reads this keyboard through: us, gb, de, fr, es or it
+        /// (default us). A USB keyboard sends keys, not characters, so typing "z" on a German
+        /// layout presses the key a US keyboard has "y" on.
+        #[arg(long)]
+        layout: Option<String>,
         /// Pause between characters.
         #[arg(long, default_value_t = 8)]
         delay_ms: u64,
@@ -700,10 +705,11 @@ impl Command {
             }
             Command::Hold { device, target } => Request::Hold { device: device.clone(), target: target.clone() },
             Command::Release { device, target } => Request::Release { device: device.clone(), target: target.clone() },
-            Command::Type { device, text, delay_ms, .. } => Request::Type {
+            Command::Type { device, text, delay_ms, layout, .. } => Request::Type {
                 device: device.clone(),
                 text: stdin_text.or_else(|| text.clone()).unwrap_or_default(),
                 delay_ms: *delay_ms,
+                layout: layout.clone(),
             },
             Command::Move { device, dx, dy } => Request::Move { device: device.clone(), dx: *dx, dy: *dy },
             Command::Scroll { device, dy, dx } => Request::Scroll { device: device.clone(), dx: *dx, dy: *dy },

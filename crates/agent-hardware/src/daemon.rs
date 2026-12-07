@@ -5,7 +5,7 @@ use crate::gesture::{self, FRAME};
 use crate::{disk, feed, paths, serial, vm};
 use agent_hardware_core::{
     check_card_pin, parse_bytes, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, CardSpec, Device, DeviceKind, DiskSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -440,42 +440,41 @@ impl Hub {
                 }
                 Ok(describe(&slot))
             }
-            Request::Type { device, text, delay_ms } => {
+            Request::Type { device, text, delay_ms, layout } => {
                 let slot = self.slot(&device)?;
                 if slot.kind != DeviceKind::Keyboard {
                     return Err(Error::new(ErrorCode::WrongKind, format!("{device} is a {}, not a keyboard", slot.kind.name())));
                 }
-                let keys = text
-                    .chars()
-                    .enumerate()
-                    .map(|(i, c)| {
-                        Key::for_char(c).ok_or_else(|| {
-                            Error::invalid(format!("'{}' cannot be typed on a US keyboard layout", c.escape_default()))
-                                .with_details(json!({ "index": i }))
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let layout = layout.as_deref().map(Layout::parse).transpose()?.unwrap_or_default();
+                let strokes = Keymap::new(layout).text(&text)?;
                 let delay = Duration::from_millis(delay_ms.min(10_000));
                 let _seq = slot.sequence.lock().await;
-                let shift_held = |slot: &Slot| match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
-                    State::Keyboard { held } => held.contains(&Key::LeftShift) || held.contains(&Key::RightShift),
+                let held = |slot: &Slot, keys: &[Key]| match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+                    State::Keyboard { held } => keys.iter().any(|k| held.contains(k)),
                     _ => false,
                 };
-                for (i, (key, shift)) in keys.into_iter().enumerate() {
+                for (i, stroke) in strokes.into_iter().enumerate() {
                     if i > 0 && !delay.is_zero() {
                         tokio::time::sleep(delay).await;
                     }
-                    let add_shift = shift && !shift_held(&slot);
-                    if add_shift {
-                        apply(&slot, InputEvent::Key { key: Key::LeftShift, down: true })?;
+                    // AltGr is the right Alt key on every layout here (XKB's lv3:ralt_switch,
+                    // Windows' KLLF_ALTGR); either Shift does.
+                    let add_shift = stroke.shift && !held(&slot, &[Key::LeftShift, Key::RightShift]);
+                    let add_altgr = stroke.altgr && !held(&slot, &[Key::RightAlt]);
+                    for (add, key) in [(add_shift, Key::LeftShift), (add_altgr, Key::RightAlt)] {
+                        if add {
+                            apply(&slot, InputEvent::Key { key, down: true })?;
+                        }
                     }
-                    apply(&slot, InputEvent::Key { key, down: true })?;
-                    apply(&slot, InputEvent::Key { key, down: false })?;
-                    if add_shift {
-                        apply(&slot, InputEvent::Key { key: Key::LeftShift, down: false })?;
+                    apply(&slot, InputEvent::Key { key: stroke.key, down: true })?;
+                    apply(&slot, InputEvent::Key { key: stroke.key, down: false })?;
+                    for (add, key) in [(add_altgr, Key::RightAlt), (add_shift, Key::LeftShift)] {
+                        if add {
+                            apply(&slot, InputEvent::Key { key, down: false })?;
+                        }
                     }
                 }
-                Ok(json!({ "typed": text.chars().count(), "device": describe(&slot) }))
+                Ok(json!({ "typed": text.chars().count(), "layout": layout.name(), "device": describe(&slot) }))
             }
             Request::Move { device, dx, dy } => {
                 let slot = self.slot(&device)?;

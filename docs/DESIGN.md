@@ -124,7 +124,8 @@ and display (gud's framebuffer console, then pixels written to its fbdev and mod
 pattern at a mode it set, each read back exactly in a screenshot, then weston's desktop
 with a terminal running what the USB keyboard typed, then a second display and mutter
 laying the two out, one turned and offset, which the USB mouse's pointer crossing between
-them shows in their screenshots). One difference from the host:
+them shows in their screenshots), and every character of the six keyboard layouts `type`
+knows, read back through the guest's XKB with its Compose rules. One difference from the host:
 a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-audio had
 queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
 emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows guest in CI.
@@ -341,7 +342,5 @@ words, so the two cannot drift apart.
 - **USB ids.** Defaults use 0x1209 (pid.codes) with test product ids 0x0001-0x000F. A
   release needs product ids allocated by pid.codes. A display uses 1d50:614d, the id gud
   binds (OpenMoko's, for the protocol's reference device).
-- **Keyboard layouts.** `type` assumes US. A `--layout` that maps characters through the
-  target's layout is needed for non-US machines.
 - **XInput on Windows.** A HID gamepad is DirectInput-only on Windows; XInput games need an
   Xbox 360 (vendor class 0xFF, xusb) emulation in the USB engine.

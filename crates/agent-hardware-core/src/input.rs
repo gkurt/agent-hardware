@@ -3,9 +3,8 @@
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::fmt;
 
-fn normalize(name: &str) -> String {
+pub(crate) fn normalize(name: &str) -> String {
     name.trim().chars().filter(|c| *c != '-' && *c != '_').map(|c| c.to_ascii_lowercase()).collect()
 }
 
@@ -26,40 +25,40 @@ macro_rules! named_enum {
             /// Case-insensitive, ignoring `-` and `_` (`page_up`, `PageUp`, `dpad-up`, `dpadup`).
             pub fn from_name(input: &str) -> Option<Self> {
                 const NAMES: &[(&str, $ty)] = &[$(($name, $ty::$variant), $(($alias, $ty::$variant),)*)*];
-                let wanted = normalize(input);
-                NAMES.iter().find(|(name, _)| normalize(name) == wanted).map(|&(_, v)| v)
+                let wanted = $crate::input::normalize(input);
+                NAMES.iter().find(|(name, _)| $crate::input::normalize(name) == wanted).map(|&(_, v)| v)
             }
 
-            pub fn parse(input: &str) -> Result<Self> {
+            pub fn parse(input: &str) -> $crate::Result<Self> {
                 Self::from_name(input).ok_or_else(|| {
-                    Error::invalid(format!("unknown {} '{}'", $what, input)).with_details(serde_json::json!({
+                    $crate::Error::invalid(format!("unknown {} '{}'", $what, input)).with_details(serde_json::json!({
                         "valid": Self::ALL.iter().map(|v| v.name()).collect::<Vec<_>>()
                     }))
                 })
             }
         }
 
-        impl fmt::Display for $ty {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(self.name()) }
+        impl std::fmt::Display for $ty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.name()) }
         }
 
-        impl Serialize for $ty {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        impl ::serde::Serialize for $ty {
+            fn serialize<S: ::serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
                 s.serialize_str(self.name())
             }
         }
 
-        impl<'de> Deserialize<'de> for $ty {
-            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-                let s = String::deserialize(d)?;
-                $ty::from_name(&s).ok_or_else(|| serde::de::Error::custom(format!("unknown {} '{}'", $what, s)))
+        impl<'de> ::serde::Deserialize<'de> for $ty {
+            fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+                let s = <String as ::serde::Deserialize>::deserialize(d)?;
+                $ty::from_name(&s).ok_or_else(|| ::serde::de::Error::custom(format!("unknown {} '{}'", $what, s)))
             }
         }
     };
 }
 
 named_enum!(
-    /// A key on a US-layout keyboard.
+    /// A key, named for what it types on a US-layout keyboard.
     Key, "key" {
     A => "a", B => "b", C => "c", D => "d", E => "e", F => "f", G => "g", H => "h", I => "i",
     J => "j", K => "k", L => "l", M => "m", N => "n", O => "o", P => "p", Q => "q", R => "r",
@@ -82,6 +81,8 @@ named_enum!(
     Comma => "comma",
     Period => "period" | "dot",
     Slash => "slash",
+    // The key beside the left Shift on ISO keyboards (`<>` on most European ones; HID 0x64).
+    Iso102 => "iso102" | "102nd" | "intlbackslash" | "lessgreater",
     CapsLock => "capslock",
     F1 => "f1", F2 => "f2", F3 => "f3", F4 => "f4", F5 => "f5", F6 => "f6",
     F7 => "f7", F8 => "f8", F9 => "f9", F10 => "f10", F11 => "f11", F12 => "f12",
@@ -123,36 +124,6 @@ impl Key {
                 | Key::RightAlt
                 | Key::RightMeta
         )
-    }
-
-    /// The key (and whether Shift is needed) that produces `c` on a US layout.
-    pub fn for_char(c: char) -> Option<(Key, bool)> {
-        use Key::*;
-        if c.is_ascii_alphabetic() {
-            let lower = c.to_ascii_lowercase().to_string();
-            return Key::from_name(&lower).map(|k| (k, c.is_ascii_uppercase()));
-        }
-        Some(match c {
-            '1' => (D1, false), '2' => (D2, false), '3' => (D3, false), '4' => (D4, false),
-            '5' => (D5, false), '6' => (D6, false), '7' => (D7, false), '8' => (D8, false),
-            '9' => (D9, false), '0' => (D0, false),
-            '!' => (D1, true), '@' => (D2, true), '#' => (D3, true), '$' => (D4, true),
-            '%' => (D5, true), '^' => (D6, true), '&' => (D7, true), '*' => (D8, true),
-            '(' => (D9, true), ')' => (D0, true),
-            ' ' => (Space, false), '\n' => (Enter, false), '\t' => (Tab, false),
-            '-' => (Minus, false), '_' => (Minus, true),
-            '=' => (Equal, false), '+' => (Equal, true),
-            '[' => (LeftBracket, false), '{' => (LeftBracket, true),
-            ']' => (RightBracket, false), '}' => (RightBracket, true),
-            '\\' => (Backslash, false), '|' => (Backslash, true),
-            ';' => (Semicolon, false), ':' => (Semicolon, true),
-            '\'' => (Apostrophe, false), '"' => (Apostrophe, true),
-            '`' => (Grave, false), '~' => (Grave, true),
-            ',' => (Comma, false), '<' => (Comma, true),
-            '.' => (Period, false), '>' => (Period, true),
-            '/' => (Slash, false), '?' => (Slash, true),
-            _ => return None,
-        })
     }
 }
 
@@ -293,10 +264,4 @@ mod tests {
         assert!(parse_combo("ctrl+nope").is_err());
     }
 
-    #[test]
-    fn chars() {
-        assert_eq!(Key::for_char('A'), Some((Key::A, true)));
-        assert_eq!(Key::for_char('?'), Some((Key::Slash, true)));
-        assert_eq!(Key::for_char('é'), None);
-    }
 }
