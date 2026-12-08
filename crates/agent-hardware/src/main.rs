@@ -25,6 +25,7 @@ mod serial;
 mod timeline;
 #[cfg(any(unix, windows))]
 mod vm;
+mod install;
 mod setup;
 mod mcp;
 #[cfg(any(unix, windows))]
@@ -101,6 +102,7 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
     let name = command.name();
     match command {
         Command::Setup { print, pcsc } => return setup::run(*print, *pcsc),
+        Command::Install { names, print } => return install::run(names, *print),
         Command::Skills { action: SkillsAction::Get } => {
             return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE }));
         }

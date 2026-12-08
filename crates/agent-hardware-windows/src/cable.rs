@@ -153,6 +153,11 @@ fn recognize(render: &[Endpoint], capture: &[Endpoint]) -> Vec<Cable> {
         .collect()
 }
 
+/// Whether a virtual audio cable is installed.
+pub(crate) fn present() -> bool {
+    !cables().is_empty()
+}
+
 fn cables() -> Vec<Cable> {
     let _com = Apartment::enter();
     recognize(&wasapi::render_endpoints(), &wasapi::capture_endpoints())

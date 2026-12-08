@@ -27,6 +27,8 @@ pub enum ErrorCode {
     DeviceGone,
     /// A wait ran out (`expect` saw no match in time). Nothing was consumed.
     Timeout,
+    /// A package manager `install` ran failed; `details` has its command and output.
+    InstallFailed,
     /// A bug or an unexpected OS answer.
     Internal,
 }
@@ -61,7 +63,8 @@ pub struct Error {
 impl Error {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         let retry = match code {
-            ErrorCode::DeviceGone | ErrorCode::Internal => Retry::Unsafe,
+            // A failed install may have installed part of what it was asked for.
+            ErrorCode::DeviceGone | ErrorCode::InstallFailed | ErrorCode::Internal => Retry::Unsafe,
             _ => Retry::Safe,
         };
         Self { code, message: message.into(), disposition: Disposition { retry }, fix: None, details: None }

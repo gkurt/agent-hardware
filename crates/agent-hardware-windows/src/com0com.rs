@@ -46,7 +46,7 @@ use windows::Win32::System::IO::DeviceIoControl;
 
 const PARAMETERS: &str = r"SYSTEM\CurrentControlSet\Services\com0com\Parameters";
 const INSTALL_FIX: &str = "install com0com (https://sourceforge.net/projects/com0com/, the signed 3.0.0.0 build; its installer needs an administrator), \
-     then run `agent-hardware setup` from an elevated shell to add a pair wired for agent-hardware";
+     then run `agent-hardware setup` from an elevated PowerShell to add a pair wired for agent-hardware";
 /// How long one read waits for the program before the pump looks at the modem lines and its
 /// own outbox again.
 const READ_WAIT_MS: u32 = 20;
@@ -220,7 +220,7 @@ impl Backend for Com0comBackend {
             }
         }
         Err(Error::new(ErrorCode::BackendUnavailable, "every com0com pair is in use")
-            .with_fix("run `agent-hardware setup` from an elevated shell to add a pair")
+            .with_fix("run `agent-hardware setup` from an elevated PowerShell to add a pair")
             .with_details(json!({ "pairs": busy })))
     }
 }

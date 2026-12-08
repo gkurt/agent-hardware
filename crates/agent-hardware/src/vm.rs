@@ -33,9 +33,9 @@ use std::time::{Duration, Instant};
 
 const QEMU: &str = "qemu-system-x86_64";
 #[cfg(unix)]
-const INSTALL_FIX: &str = "install QEMU (Debian/Ubuntu: sudo apt install qemu-system-x86 qemu-utils; Fedora: sudo dnf install qemu-kvm)";
+const INSTALL_FIX: &str = "`sudo agent-hardware install qemu` (Debian/Ubuntu: qemu-system-x86 qemu-utils; Fedora: qemu-kvm qemu-img)";
 #[cfg(windows)]
-const INSTALL_FIX: &str = "install QEMU (winget install SoftwareFreedomConservancy.QEMU) and put its folder on PATH";
+const INSTALL_FIX: &str = "`agent-hardware install qemu` (winget's SoftwareFreedomConservancy.QEMU)";
 
 /// QEMU's executable: on PATH, or on Windows where its installer puts it, since that
 /// installer does not add itself to PATH.
@@ -166,19 +166,10 @@ const HW_ACCEL: &str = "whpx";
 /// Whether hardware acceleration can be used, and why not if not.
 #[cfg(windows)]
 fn hw_accel() -> std::result::Result<(), String> {
-    use windows::core::w;
-    use windows::Win32::Foundation::FreeLibrary;
-    use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
-    // WinHvPlatform.dll is in System32 only when the "Windows Hypervisor Platform" optional
-    // feature is on, and QEMU's WHPX accelerator is a client of it.
-    // SAFETY: loading a system DLL by name from System32 and freeing it again.
-    match unsafe { LoadLibraryExW(w!("WinHvPlatform.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) } {
-        Ok(module) => {
-            // SAFETY: the module was loaded just above.
-            let _ = unsafe { FreeLibrary(module) };
-            Ok(())
-        }
-        Err(_) => Err("the Windows Hypervisor Platform feature is off (WinHvPlatform.dll is missing)".into()),
+    if agent_hardware_windows::whpx() {
+        Ok(())
+    } else {
+        Err("the Windows Hypervisor Platform feature is off (WinHvPlatform.dll is missing)".into())
     }
 }
 

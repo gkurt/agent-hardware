@@ -1,6 +1,8 @@
 # Test-signs the built driver and installs it into the driver store. Elevated PowerShell only.
 #
 #   .\install.ps1            sign and install (run build.ps1 first)
+#   .\install.ps1 -Out dir   ...the build in dir instead of out\ (agent-hardware setup runs
+#                            this script from its own copy, so it says where the build is)
 #   .\install.ps1 -Remove    remove any agent-hardware display devices, the package and the
 #                            test certificate
 #
@@ -19,11 +21,10 @@
 # graphics stack. A driver fault takes down WUDFHost.exe, which Windows restarts; it cannot
 # bugcheck the machine.
 
-param([switch]$Remove)
+param([switch]$Remove, [string]$Out)
 
 $ErrorActionPreference = 'Stop'
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$out = Join-Path $here 'out'
+$out = if ($Out) { $Out } else { Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'out' }
 $subject = 'CN=agent-hardware Indirect Display (test)'
 $inf = 'agent-hardware-idd.inf'
 

@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 const FIX: &str = "run PipeWire with pipewire-pulse (or PulseAudio), and install pactl, pacat and parec: \
-                   sudo apt install pipewire-pulse pulseaudio-utils";
+                   `sudo agent-hardware install pulse` (pulseaudio-utils, or your distribution's equivalent)";
 /// Samples a chunk: 10 ms.
 const CHUNK: usize = SAMPLE_RATE as usize / 100;
 /// Chunks the speaker's level is the peak of: 100 ms.

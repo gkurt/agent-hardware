@@ -37,6 +37,23 @@ fn version() -> (u32, u32, u32) {
 }
 
 /// Whether this process runs with an administrator's full token.
+/// Whether the Windows Hypervisor Platform is on, which QEMU's WHPX accelerator is a client
+/// of: WinHvPlatform.dll is in System32 only when that optional feature is.
+pub fn whpx() -> bool {
+    use windows::core::w;
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    // SAFETY: loading a system DLL by name from System32 and freeing it again.
+    match unsafe { LoadLibraryExW(w!("WinHvPlatform.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) } {
+        Ok(module) => {
+            // SAFETY: the module was loaded just above.
+            let _ = unsafe { FreeLibrary(module) };
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 pub fn elevated() -> bool {
     // SAFETY: plain token queries on our own process; the handle is closed before returning.
     unsafe {

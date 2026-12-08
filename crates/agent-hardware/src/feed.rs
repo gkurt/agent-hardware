@@ -43,7 +43,7 @@ fn ffmpeg(args: &[&str]) -> Result<Child> {
         .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Error::new(ErrorCode::Unsupported, "feeding files needs ffmpeg, which is not installed")
-                .with_fix("Install ffmpeg (e.g. `sudo apt install ffmpeg`), or feed a built-in source: bars or color:<color> to a camera, silence, tone or noise to a microphone"),
+                .with_fix("`agent-hardware install ffmpeg` (sudo on Linux), or feed a built-in source: bars or color:<color> to a camera, silence, tone or noise to a microphone"),
             _ => Error::from_io("starting ffmpeg", &e),
         })
 }

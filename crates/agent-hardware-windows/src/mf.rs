@@ -61,9 +61,8 @@ const MIN_BUILD: u32 = 22000;
 /// builds the camera's sensor group before it returns.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 
-const FIX_REGISTER: &str = "from an elevated PowerShell, run crates\\agent-hardware-mfcam\\register.ps1 \
-     (it copies agent_hardware_mfcam.dll under Program Files and registers it with regsvr32); \
-     build the DLL first with `cargo build -p agent-hardware-mfcam`";
+const FIX_REGISTER: &str = "run `agent-hardware setup` from an elevated PowerShell: it copies agent_hardware_mfcam.dll \
+     (beside agent-hardware.exe) under Program Files and registers it for the Frame Server";
 
 /// `MFCreateVirtualCamera`, looked up at run time: mfsensorgroup.dll exports it only from
 /// Windows 11, and a static import would stop the whole binary from loading on Windows 10.
@@ -124,6 +123,16 @@ impl MfBackend {
 /// Whether this machine can make an mf camera: Windows 11 and the source DLL registered.
 pub(crate) fn registered() -> bool {
     probe().is_ok()
+}
+
+/// Whether this Windows has virtual cameras (Windows 11).
+pub(crate) fn windows_11() -> bool {
+    build() >= MIN_BUILD
+}
+
+/// The DLL the camera slots are registered to, if they are, completely.
+pub(crate) fn registered_dll() -> Option<std::path::PathBuf> {
+    registration::check_registered().ok().map(|r| r.dll)
 }
 
 impl Backend for MfBackend {
@@ -408,7 +417,7 @@ unsafe fn start(create: CreateVirtualCamera, slot: u32, name: &str, shared: &Arc
             // VCamSample's README: Start is denied when the Frame Server cannot read the DLL,
             // as when it lies in a user's profile.
             Error::new(ErrorCode::PermissionDenied, format!("IMFVirtualCamera::Start was denied: {e}"))
-                .with_fix("register a copy of the DLL under Program Files (register.ps1 does), and check camera privacy settings")
+                .with_fix("register the DLL under Program Files (`agent-hardware setup`, elevated, does), and check camera privacy settings")
         } else {
             Error::internal(format!("IMFVirtualCamera::Start: {e}"))
         };

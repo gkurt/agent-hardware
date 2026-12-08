@@ -484,7 +484,8 @@ pub enum Command {
     /// Unplug everything and stop the session's daemon.
     Stop,
 
-    /// One-time OS setup that lets this user create devices. Run with sudo.
+    /// One-time OS setup that lets this user create devices. Run with sudo (Windows: from an
+    /// elevated PowerShell).
     Setup {
         /// Print what would run instead of running it.
         #[arg(long)]
@@ -495,6 +496,16 @@ pub enum Command {
         /// remote sessions included. Setup without it takes the rule away again.
         #[arg(long)]
         pcsc: bool,
+    },
+
+    /// Install what backends and commands need (ffmpeg, QEMU, usbip-win2, ...) with the OS's
+    /// package manager. Without names, lists each requirement and whether it is installed.
+    Install {
+        /// What to install, by the names the list gives; `all` for every missing one.
+        names: Vec<String>,
+        /// Print what would run instead of running it.
+        #[arg(long)]
+        print: bool,
     },
 
     /// Guides for agents.
@@ -750,7 +761,7 @@ impl Command {
                 Request::Trigger { device: device.clone(), trigger: trigger.clone(), value: *value }
             }
             Command::Stop => Request::Stop,
-            Command::Setup { .. } | Command::Skills { .. } | Command::Daemon | Command::Wait { .. } | Command::Batch { .. } | Command::Mcp => {
+            Command::Setup { .. } | Command::Install { .. } | Command::Skills { .. } | Command::Daemon | Command::Wait { .. } | Command::Batch { .. } | Command::Mcp => {
                 return None
             }
         })
@@ -762,6 +773,7 @@ impl Command {
             Command::Batch { .. } => "batch",
             Command::Mcp => "mcp",
             Command::Setup { .. } => "setup",
+            Command::Install { .. } => "install",
             Command::Skills { .. } => "skills",
             Command::Daemon => "daemon",
             Command::Click { .. } => "click",

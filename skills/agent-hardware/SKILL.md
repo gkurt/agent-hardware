@@ -238,11 +238,26 @@ history stays after it is unplugged.
   position and size); `screenshot`, `record` and `observed` (mode, `on`, updates) work as
   for a USB display. The pointer is drawn into its picture.
 
-On Linux, `usb` and `uinput` need a one-time `sudo agent-hardware setup`; `pty` and `pulse`
-need none. On Windows nothing needs setup beyond each backend's own driver, which `status`
-names with where to get it; `agent-hardware setup` lists them all and, from an elevated
-shell, adds a com0com pair wired for `signal`. When `status` or `plug` fails with
-`BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
+Two commands prepare a machine, and both change it, so run them only when the user asks
+(`--print` on either shows what would happen, changing nothing):
+
+- `agent-hardware install` lists what backends and commands stand on (ffmpeg, QEMU,
+  usbip-win2, pcscd, ...), whether each is installed, and how. `install <name>...` (or
+  `all`, every missing one) installs them with the OS's package manager: apt-get, dnf or
+  pacman as root on Linux, winget on Windows (an installer may raise its own UAC prompt).
+  What has no package (com0com, VB-CABLE) is listed in `details.by_hand` with where it
+  comes from, and the command fails with `UNSUPPORTED`. A package manager that fails gives
+  `INSTALL_FAILED` with its output's last lines in `details.results`. Afterwards open a new
+  shell (for PATH) and run `agent-hardware stop`, so the daemon sees the new tools.
+- `agent-hardware setup` (Linux: `sudo`; Windows: an elevated PowerShell) makes
+  agent-hardware's own machine-wide changes. On Linux, `usb` and `uinput` need it once
+  (`pty` and `pulse` don't). On Windows its `steps` are: wire a com0com pair for `signal`,
+  register the `mf` camera's source DLL, and test-sign and install the `idd` display
+  driver. Each runs only when due and possible; `skipped` says why not and `fix` what to
+  do. Setup never turns test signing on: that is the user's decision about their machine.
+
+When `status` or `plug` fails with `BACKEND_UNAVAILABLE`, show the user the `fix` rather
+than retrying.
 
 ## Output and errors
 
@@ -259,6 +274,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 | `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
 | `UNSUPPORTED` | nothing on this OS can do that yet |
 | `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
+| `INSTALL_FAILED` | a package manager `install` ran failed; `details.results` has each command and its output's last lines; `retry` is unsafe, since part may have installed: check `install` first |
 | `TIMEOUT` | `expect` saw no match in time (nothing consumed; `details.unread` shows what came), `approve` found no request waiting, `screenshot` found no mode set or no settled screen, or `wait --until` never saw its value (`details.value`: the last) |
 
 ## Notes

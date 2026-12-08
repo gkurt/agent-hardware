@@ -30,8 +30,8 @@ use std::time::Duration;
 /// usbip-win2's virtual host controller: its root-enumerated device's hardware id
 /// (the uninstall instructions in its README remove `ROOT\USBIP_WIN2\UDE`).
 const CONTROLLER: &str = r"ROOT\USBIP_WIN2";
-const INSTALL_FIX: &str = "install usbip-win2 from https://github.com/vadimgrn/usbip-win2/releases (its installer needs an administrator; \
-     read its README on driver signing first), then run `agent-hardware status` again";
+const INSTALL_FIX: &str = "`agent-hardware install usbip-win2` (winget; its installer needs an administrator; read \
+     https://github.com/vadimgrn/usbip-win2 on driver signing first), then run `agent-hardware status` again";
 
 pub struct UsbBackend {
     rt: tokio::runtime::Handle,

@@ -448,9 +448,20 @@ sockets; QEMU is found on PATH or in `Program Files\qemu`, `--accel auto` picks 
 Windows Hypervisor Platform is enabled (WinHvPlatform.dll loads), and every QEMU process is
 in a job object that kills it when the daemon exits. Untested on Windows.
 
-**`setup`.** Nothing is downloaded or installed by agent-hardware: `setup --print` lists each
-backend's requirement, whether it is met, and where to get it; `setup`, elevated, creates and
-wires a com0com pair (the one change the vendors' installers do not make).
+**`install` and `setup`.** Two commands, because they change different things. `install`
+fetches other people's software with the OS's package manager, and only what the user names
+(`all` is every missing one): winget for usbip-win2, ffmpeg and QEMU, dism for the Windows
+Hypervisor Platform, and on Linux apt-get, dnf or pacman for ffmpeg, QEMU, pcscd and the
+pulse tools. Each requirement (`agent_hardware_core::Requirement`) says what it is for,
+whether it is installed, and how; what has no package (com0com, VB-CABLE) is named with its
+vendor's page, never downloaded from somewhere else. A failing package manager is
+`INSTALL_FAILED`, with its output. `setup` makes agent-hardware's own machine-wide changes,
+elevated, as steps that each run only when due and possible: a com0com pair wired for
+`signal`, the `mf` source DLL copied under Program Files and registered, and the display
+driver test-signed and added to the driver store. The scripts for the last two are built
+into the binary (`include_str!`), so a release needs no source tree. Turning test signing on
+is a decision about the machine's security, so setup skips the driver step and says how
+instead; the script's output is captured, so stdout still carries one envelope.
 
 ## Layout
 
@@ -495,7 +506,7 @@ screenshot <id> --out <file.png> [--settle-ms] [--timeout-ms]
 vm start <image> [--name] [--memory] [--cpus] [--persist] [--user-data|--no-seed] [--cdrom] [--accel]
 vm stop <name>|--all | vm list | vm get <name> | vm wait <name> | vm exec <name> -- <argv...>
 vm screenshot <name> --out <file.png> | plug <kind> --vm <name>
-stop | setup [--print] | skills get
+stop | setup [--print] | install [<name>...|all] [--print] | skills get
 wait <ms> | wait <id> --until <path>[=|!=value] [--timeout-ms] | batch [<json>] [--bail] | mcp
 timeline [<id>] [--since <seq>]
 ```

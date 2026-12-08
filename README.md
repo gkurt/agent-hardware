@@ -89,6 +89,7 @@ sounds don't.
 cargo build --release
 install -m 0755 target/release/agent-hardware ~/.local/bin/
 sudo ~/.local/bin/agent-hardware setup     # once; review first with: agent-hardware setup --print
+sudo ~/.local/bin/agent-hardware install ffmpeg qemu   # optional tools; `install` alone lists them
 ```
 
 `setup` creates an `agent-hardware` group with access to `/dev/uinput` and the USB/IP
@@ -104,16 +105,21 @@ On Windows:
 
 ```powershell
 cargo build --release
-# ship targeteleasegent-hardware.exe with targeteleasegent_hardware_vcam.dll and
+# ship target\release\agent-hardware.exe with target\release\agent_hardware_vcam.dll and
 # agent_hardware_mfcam.dll beside it (the camera backends' COM servers)
-agent-hardware status          # each backend, and what to install for those that are missing
-agent-hardware setup --print   # the requirements, where to get each, and the script setup runs
+agent-hardware status          # each backend, and the fix for those that don't work yet
+agent-hardware install         # what backends need, whether it's installed, and how
+agent-hardware install usbip-win2 ffmpeg qemu   # with winget
+agent-hardware setup --print   # agent-hardware's own machine-wide steps, and the script
+agent-hardware setup           # from an elevated PowerShell
 ```
 
-Nothing is installed for you: usbip-win2 (for `--via usb`), com0com, a virtual audio cable
-and QEMU are the vendors' own installers, and `setup` (from an elevated shell) only wires a
-com0com pair the way agent-hardware needs it. The display driver is in
-[drivers/idd](drivers/idd): `build.ps1`, then `install.ps1` elevated, with test signing on.
+`install` uses winget for what has a package (usbip-win2, ffmpeg, QEMU, and dism for the
+Windows Hypervisor Platform); com0com and VB-CABLE come only from their vendors' sites, which
+it names. `setup` wires a com0com pair for agent-hardware, registers the `mf` camera's source
+DLL, and test-signs and installs the display driver once it is built
+([drivers/idd](drivers/idd)`/build.ps1`, which needs Visual Studio's C++ tools and the WDK).
+The display driver loads only with test signing on, which `setup` leaves to you.
 
 ## Use
 

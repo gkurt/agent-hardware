@@ -1,6 +1,7 @@
 //! The Media Foundation virtual camera, through the backend.
 //!
-//! Without the one-time elevated registration (`crates\agent-hardware-mfcam\register.ps1`)
+//! Without the one-time elevated registration (`agent-hardware setup`, which runs
+//! `crates\agent-hardware-mfcam\register.ps1`)
 //! the backend must say it is unavailable, why, and what to run, and refuse to plug with the
 //! same fix. With it, a camera is plugged and checked end to end through the Frame Server:
 //! Media Foundation lists it by name, a source reader opened on its symbolic link (which
@@ -52,7 +53,7 @@ fn unregistered_says_why_and_how_or_registered_streams_through_the_frame_server(
         let reason = status.reason.clone().expect("a reason");
         eprintln!("mf unavailable here ({reason}); checking the refusal only");
         if reason.contains("registered") || reason.contains("register") {
-            assert!(status.fix.as_deref().is_some_and(|f| f.contains("register.ps1")), "{status:?}");
+            assert!(status.fix.as_deref().is_some_and(|f| f.contains("agent-hardware setup")), "{status:?}");
         }
         let err = mf.plug(&spec()).err().expect("plug refuses");
         assert_eq!(err.code, ErrorCode::BackendUnavailable);

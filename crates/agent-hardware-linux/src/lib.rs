@@ -16,12 +16,14 @@
 
 mod pty;
 mod pulse;
+mod requirements;
 mod sys;
 mod uinput;
 mod usb;
 
 use agent_hardware_core::Backend;
 
+pub use requirements::requirements;
 pub use sys::{platform, setup_script};
 
 /// Every backend this OS has, most faithful first.

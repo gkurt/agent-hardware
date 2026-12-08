@@ -11,6 +11,7 @@ repository.workspace = true
 [target.'cfg(windows)'.dependencies]
 agent-hardware-core.workspace = true
 agent-hardware-usb.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "io-util", "time"] }
 windows.workspace = true

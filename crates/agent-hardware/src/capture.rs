@@ -84,7 +84,7 @@ impl Drop for Take {
 fn ffmpeg_missing(e: std::io::Error, what: &str) -> Error {
     match e.kind() {
         std::io::ErrorKind::NotFound => Error::new(ErrorCode::Unsupported, format!("{what} needs ffmpeg, which is not installed"))
-            .with_fix("Install ffmpeg (e.g. `sudo apt install ffmpeg`); screenshot needs none"),
+            .with_fix("`agent-hardware install ffmpeg` (sudo on Linux); screenshot needs none"),
         _ => Error::from_io("starting ffmpeg", &e),
     }
 }

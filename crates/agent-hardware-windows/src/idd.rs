@@ -58,7 +58,7 @@ const CREATE_TIMEOUT: Duration = Duration::from_secs(30);
 /// EvtIddCxAdapterInitFinished.
 const SECTION_TIMEOUT: Duration = Duration::from_secs(15);
 
-const INSTALL_FIX: &str = r"build and install the driver: drivers\idd\build.ps1, then drivers\idd\install.ps1 from an elevated PowerShell (the driver is test-signed: test signing must be on, with Secure Boot off: bcdedit /set testsigning on, then reboot)";
+const INSTALL_FIX: &str = r"build the driver (drivers\idd\build.ps1), then run `agent-hardware setup` from an elevated PowerShell to install it; the driver is test-signed, so test signing must be on (Secure Boot off, `bcdedit /set testsigning on`, then reboot), which setup leaves to you";
 const TESTSIGNING_FIX: &str = "from an elevated shell, with Secure Boot off in the firmware: bcdedit /set testsigning on, then reboot";
 const ELEVATE_FIX: &str = "stop the daemon (agent-hardware stop) and run agent-hardware from an elevated shell";
 
