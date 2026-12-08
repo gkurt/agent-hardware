@@ -150,7 +150,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done** |
 | GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | usb | **done** |
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver; accelerometer and gyroscope verified, the magnetometer and light sensor bind but WinRT does not yet return them) | — | **partial on Windows** |
-| battery | usb (HID Power Device, a UPS) | usb (hidbatt binds it as "HID UPS Battery", but the system battery status does not yet follow its reports) | usb | **partial on Windows** |
+| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done** |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers) | usb | **done** |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | CGVirtualDisplay | **done** |
 
@@ -268,10 +268,15 @@ value. Named arrays (reporting and power state) count from 1, as Linux's driver 
 
 A battery is a HID Power Device (USB Power Device Class 1.0): a UPS application collection
 with a PowerSummary, the layout Windows maps to the system battery and UPower, NUT and
-apcupsd read through hiddev. Report 1 (feature) holds the constants and the two limits the
-host may set, warning and low capacity; report 2 (input and feature) the charge in
-percent, the seconds left and the status bits (charging, discharging, AC present, battery
-present, below the low limit, time expired, needs replacement, shutdown imminent).
+apcupsd read through hiddev. Report 1 (feature) holds the constants; report 2 (input and
+feature) the charge in percent, the seconds left and the status bits (charging,
+discharging, AC present, battery present, below the low limit, time expired, needs
+replacement, shutdown imminent); reports 3 and 4 (feature) the two limits the host may set,
+warning and low capacity. Windows' hidbatt shapes two of these choices: it polls only
+feature fields marked Volatile and ignores the input report, so report 2's features carry
+the bit; and it moves the low limit to the level it next wants to hear about, writing a
+report with only that field filled, so each limit has a report of its own. Capacities are
+percent (capacity mode 2), so Windows has a charge and AC state but no mWh figures.
 
 A smart card reader is CCID 1.1 (one slot, short APDU exchange, T=1), the class every OS
 has a driver for, with a PIV card (NIST SP 800-73-4) behind it: SELECT, GET DATA (CHUID,
@@ -555,7 +560,7 @@ record <id> [--fps] | record <id> --stop [--out <file.wav|.mp4|.mkv|.mov|.webm|.
 files <id> [--out <dir>]
 send <id> <text>|--hex <hex> | read <id> [--wait-ms] [--max] | expect <id> <pattern> [--regex] [--timeout-ms]
 position <id> [<lat,lon>...] [--alt] [--speed] [--heading] [--satellites] [--hdop] | position <id> --lost
-sensor <id> <accel|gyro|magnet|light> <values...> | battery <id> [<percent>] [--plugged|--unplugged] [--charging] [--minutes]
+sensor <id> <accel|gyro|magnet|light> <values...> | battery <id> [<percent>] [--plugged|--unplugged] [--charging true|false] [--minutes <n>]
 card <id> <insert|remove> | approve <id> [--deny]
 screenshot <id> --out <file.png> [--settle-ms] [--timeout-ms]
 vm start <image> [--name] [--memory] [--cpus] [--persist] [--user-data|--no-seed] [--cdrom] [--accel]

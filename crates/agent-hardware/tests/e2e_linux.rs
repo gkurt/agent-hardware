@@ -1937,13 +1937,13 @@ fn usb_battery() {
     let mut status = [2u8, 0, 0, 0, 0, 0, 0];
     hid_feature(&dev, false, &mut status);
     assert_eq!(status[1], 3);
-    let mut limits = [0u8; 13];
-    limits[0] = 1;
-    assert_eq!(hid_feature(&dev, false, &mut limits), 13);
-    assert_eq!((limits[9], limits[10]), (10, 5), "warning and low limits");
-    (limits[9], limits[10]) = (20, 2);
-    hid_feature(&dev, true, &mut limits);
-    let o = wait_observed(&s, "bat1", "the new limits", |o| o["warning_level"] == 20);
+    // Each limit is its own report (3 warning, 4 low), as Windows writes one at a time.
+    let (mut warning, mut low) = ([3u8, 0], [4u8, 0]);
+    assert_eq!((hid_feature(&dev, false, &mut warning), hid_feature(&dev, false, &mut low)), (2, 2));
+    assert_eq!((warning[1], low[1]), (10, 5), "warning and low limits");
+    hid_feature(&dev, true, &mut [3, 20]);
+    hid_feature(&dev, true, &mut [4, 2]);
+    let o = wait_observed(&s, "bat1", "the new limits", |o| o["warning_level"] == 20 && o["low_level"] == 2);
     assert_eq!((o["low_level"].as_u64(), o["status"].as_array().unwrap().len()), (Some(2), 3), "no longer below the limit: {o:#}");
 
     for (args, code) in [

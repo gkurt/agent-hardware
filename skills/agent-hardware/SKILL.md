@@ -381,7 +381,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   follows (plugged and not full) unless `--charging`, and minutes left follow the charge
   unless `--minutes`. `get bat1` shows `observed.status` (charging, discharging,
   ac-present, below-limit, shutdown-imminent, ...) and the `warning_level` and `low_level`
-  the OS set; at or under the low level the battery says it is below its limit, which is
+  the OS set; under the low level the battery says it is below its limit, which is
   what makes an OS warn, hibernate or shut down: try that in a VM, not on this computer.
 - A smart card reader holds a PIV card (NIST SP 800-73): one P-256 key in its
   authentication slot (9A) with a self-signed certificate for `CN=agent-hardware`, or

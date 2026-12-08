@@ -4,9 +4,19 @@
 //! system battery: the battery icon, power plans and the battery APIs follow it. On Linux it
 //! is a hiddev device that UPower and NUT read as a UPS.
 //!
-//! Report 1 holds what does not change (capacity mode and limits, strings); report 2 the
-//! charge, time left and status bits, sent as an input report whenever they change and
-//! readable as a feature report, as Power Device hosts poll either.
+//! Report 1 holds what does not change (capacity mode, design capacity, strings); report 2
+//! the charge, time left and status bits, sent as an input report whenever they change and
+//! readable as a feature report, as Power Device hosts poll either. Reports 3 and 4 are the
+//! two limits the host sets, one per report.
+//!
+//! What Windows' hidbatt needs, found by tracing it:
+//!
+//! - Report 2's feature fields are Volatile. hidbatt reads every feature once at start and
+//!   polls again only the volatile ones; it does not act on the input report, so without the
+//!   bit the battery stayed at its first charge forever.
+//! - Each limit is its own report. hidbatt sets the remaining capacity limit to the level it
+//!   wants to hear about (its status alarm), writing a report with only that field filled
+//!   and the rest zero: sharing a report, the write would also zero the other limit.
 
 use crate::descriptors::Identity;
 use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, CONST_VAR, DATA_VAR, LOGICAL, PHYSICAL};
@@ -57,11 +67,16 @@ const MODE_PERCENT: u8 = 2;
 const STRING_CHEMISTRY: u8 = 4;
 const CHEMISTRY: &str = "LION";
 
+/// Main item bit 7 (HID 1.11 §6.2.2.5): the value can change without the host writing it.
+const VOLATILE: u8 = 0x80;
+
 const STATIC_REPORT: u8 = 1;
 const STATUS_REPORT: u8 = 2;
+const WARNING_REPORT: u8 = 3;
+const LOW_REPORT: u8 = 4;
 
 /// Report 1's fields, one byte each, in order: what each holds.
-const STATIC_FIELDS: [(u16, u16); 12] = [
+const STATIC_FIELDS: [(u16, u16); 10] = [
     (PAGE_POWER, I_MANUFACTURER),
     (PAGE_POWER, I_PRODUCT),
     (PAGE_POWER, I_SERIAL_NUMBER),
@@ -70,8 +85,6 @@ const STATIC_FIELDS: [(u16, u16); 12] = [
     (PAGE_BATTERY, CAPACITY_MODE),
     (PAGE_BATTERY, DESIGN_CAPACITY),
     (PAGE_BATTERY, FULL_CHARGE_CAPACITY),
-    (PAGE_BATTERY, WARNING_CAPACITY_LIMIT),
-    (PAGE_BATTERY, REMAINING_CAPACITY_LIMIT),
     (PAGE_BATTERY, CAPACITY_GRANULARITY_1),
     (PAGE_BATTERY, CAPACITY_GRANULARITY_2),
 ];
@@ -94,17 +107,16 @@ pub fn report_descriptor() -> Vec<u8> {
     d.usage(POWER_SUMMARY).collection(PHYSICAL);
     d.report_id(STATIC_REPORT).unit_exponent(0).logical(0, 255).fields(8, 1);
     for (page, usage) in STATIC_FIELDS {
-        d.usage_page(page).usage(usage);
-        // The warning and low limits are the host's to set (Power Device 1.0 §4.2); the rest
-        // describe the battery and are constant.
-        let host_set = usage == WARNING_CAPACITY_LIMIT || usage == REMAINING_CAPACITY_LIMIT;
-        d.feature(if host_set { DATA_VAR } else { CONST_VAR });
+        d.usage_page(page).usage(usage).feature(CONST_VAR);
     }
+    // The warning and low limits are the host's to set (Power Device 1.0 §4.2).
+    d.report_id(WARNING_REPORT).usage_page(PAGE_BATTERY).usage(WARNING_CAPACITY_LIMIT).logical(0, 100).feature(DATA_VAR);
+    d.report_id(LOW_REPORT).usage(REMAINING_CAPACITY_LIMIT).feature(DATA_VAR);
     d.report_id(STATUS_REPORT);
     d.usage_page(PAGE_BATTERY).usage(REMAINING_CAPACITY).logical(0, 100).fields(8, 1).input(DATA_VAR);
-    d.usage(REMAINING_CAPACITY).feature(DATA_VAR);
+    d.usage(REMAINING_CAPACITY).feature(DATA_VAR | VOLATILE);
     d.usage(RUN_TIME_TO_EMPTY).logical(0, i32::MAX).fields(32, 1).unit(UNIT_SECONDS).input(DATA_VAR);
-    d.usage(RUN_TIME_TO_EMPTY).feature(DATA_VAR);
+    d.usage(RUN_TIME_TO_EMPTY).feature(DATA_VAR | VOLATILE);
     d.unit(0);
     d.usage_page(PAGE_POWER).usage(PRESENT_STATUS).collection(LOGICAL);
     d.logical(0, 1).fields(1, 1);
@@ -112,7 +124,7 @@ pub fn report_descriptor() -> Vec<u8> {
         d.usage_page(page).usage(usage).input(DATA_VAR);
     }
     for (page, usage) in STATUS_BITS {
-        d.usage_page(page).usage(usage).feature(DATA_VAR);
+        d.usage_page(page).usage(usage).feature(DATA_VAR | VOLATILE);
     }
     d.end();
     d.end();
@@ -188,7 +200,6 @@ impl BatteryDevice {
     fn report(&self, request: ReportRequest) -> ControlReply {
         match request {
             ReportRequest::Get { kind: ReportKind::Feature, id: STATIC_REPORT } => {
-                let p = self.lock();
                 ControlReply::Data(vec![
                     STATIC_REPORT,
                     crate::descriptors::STRING_MANUFACTURER,
@@ -199,26 +210,34 @@ impl BatteryDevice {
                     MODE_PERCENT,
                     100,
                     100,
-                    p.warning,
-                    p.low,
                     1,
                     1,
                 ])
             }
+            ReportRequest::Get { kind: ReportKind::Feature, id: WARNING_REPORT } => ControlReply::Data(vec![WARNING_REPORT, self.lock().warning]),
+            ReportRequest::Get { kind: ReportKind::Feature, id: LOW_REPORT } => ControlReply::Data(vec![LOW_REPORT, self.lock().low]),
             ReportRequest::Get { kind: ReportKind::Feature | ReportKind::Input, id: STATUS_REPORT } => {
                 ControlReply::Data(status_report(&self.lock()))
             }
-            // Only the two limits are the host's; the rest of report 1 is constant.
-            ReportRequest::Set { kind: ReportKind::Feature, id: STATIC_REPORT, data } => match (data.get(9), data.get(10)) {
-                (Some(&warning), Some(&low)) if warning <= 100 && low <= warning => {
+            // Each limit on its own: the host need not keep warning above low, and Windows moves
+            // the low limit to whatever level it next wants to hear about.
+            ReportRequest::Set { kind: ReportKind::Feature, id: id @ (WARNING_REPORT | LOW_REPORT), data } => match data.get(1) {
+                Some(&level) if level <= 100 => {
                     let mut p = self.lock();
-                    (p.warning, p.low, p.sets) = (warning, low, p.sets + 1);
+                    if id == WARNING_REPORT {
+                        p.warning = level;
+                    } else {
+                        p.low = level;
+                    }
+                    p.sets += 1;
                     drop(p);
                     self.push();
                     ControlReply::Ack
                 }
                 _ => ControlReply::Stall,
             },
+            // Report 1 describes the battery: a host writing it changes nothing.
+            ReportRequest::Set { kind: ReportKind::Feature, id: STATIC_REPORT, .. } => ControlReply::Ack,
             // The status describes the battery: a host writing it changes nothing.
             ReportRequest::Set { kind: ReportKind::Feature, id: STATUS_REPORT, .. } => ControlReply::Ack,
             ReportRequest::Get { .. } | ReportRequest::Set { .. } => ControlReply::Stall,
@@ -233,7 +252,8 @@ fn status_bits(p: &Pack) -> [bool; 8] {
         !s.plugged,
         s.plugged,
         true,
-        s.level <= p.low,
+        // "Below": the spec's BelowRemainingCapacityLimit is strictly under the limit.
+        s.level < p.low,
         !s.plugged && s.minutes == 0,
         false,
         // A UPS says this just before it cuts power: on battery and empty.
@@ -293,6 +313,10 @@ mod tests {
         let b = BatteryDevice::new(identity());
         let ControlReply::Data(fixed) = b.report(ReportRequest::Get { kind: ReportKind::Feature, id: 1 }) else { panic!() };
         assert_eq!(bits[&(3, 1)], (fixed.len() as u32 - 1) * 8);
+        for id in [3, 4] {
+            let ControlReply::Data(limit) = b.report(ReportRequest::Get { kind: ReportKind::Feature, id }) else { panic!() };
+            assert_eq!(bits[&(3, id)], (limit.len() as u32 - 1) * 8);
+        }
         let ControlReply::Data(status) = b.report(ReportRequest::Get { kind: ReportKind::Input, id: 2 }) else { panic!() };
         assert_eq!(bits[&(1, 2)], (status.len() as u32 - 1) * 8);
         assert_eq!(bits[&(3, 2)], bits[&(1, 2)], "status reads the same as a feature");
@@ -310,10 +334,13 @@ mod tests {
         assert_eq!(r[6], 0b0001_1010, "discharging, battery present, below the low limit");
         assert_eq!(b.view()["status"], json!(["discharging", "battery-present", "below-limit"]));
         // The host moves the low limit down: no longer below it.
-        let mut fixed = vec![1u8; 13];
-        (fixed[9], fixed[10]) = (8, 3);
-        assert_eq!(b.report(ReportRequest::Set { kind: ReportKind::Feature, id: 1, data: &fixed }), ControlReply::Ack);
+        assert_eq!(b.report(ReportRequest::Set { kind: ReportKind::Feature, id: 4, data: &[4, 3] }), ControlReply::Ack);
         assert_eq!(b.shell.poll_in(1, 64).unwrap()[6], 0b0000_1010);
+        assert_eq!(b.view()["warning_level"], 10, "a low limit leaves the warning alone");
+        // Windows' status alarm: the low limit at the current level, which is not below it.
+        assert_eq!(b.report(ReportRequest::Set { kind: ReportKind::Feature, id: 4, data: &[4, 4] }), ControlReply::Ack);
+        assert_eq!(b.shell.poll_in(1, 64).unwrap()[6], 0b0000_1010);
+        assert_eq!(b.report(ReportRequest::Set { kind: ReportKind::Feature, id: 3, data: &[3, 101] }), ControlReply::Stall);
         b.set(&BatteryState::default().with(Some(0.0), Some(false), None, None).unwrap());
         assert_eq!(b.shell.poll_in(1, 64).unwrap()[6] & 0x80, 0x80, "empty on battery: shutdown imminent");
     }
