@@ -45,7 +45,8 @@ use windows::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, FILE
 use windows::Win32::System::IO::DeviceIoControl;
 
 const PARAMETERS: &str = r"SYSTEM\CurrentControlSet\Services\com0com\Parameters";
-const INSTALL_FIX: &str = "install com0com (https://sourceforge.net/projects/com0com/, the signed 3.0.0.0 build; its installer needs an administrator), \
+const INSTALL_FIX: &str = "run `agent-hardware install com0com` from an elevated PowerShell (it downloads the signed 3.0.0.0 build and checks \
+     it against pinned hashes), \
      then run `agent-hardware setup` from an elevated PowerShell to add a pair wired for agent-hardware";
 /// How long one read waits for the program before the pump looks at the modem lines and its
 /// own outbox again.

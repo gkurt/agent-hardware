@@ -115,8 +115,10 @@ agent-hardware setup           # from an elevated PowerShell
 ```
 
 `install` uses winget for what has a package (usbip-win2, ffmpeg, QEMU, and dism for the
-Windows Hypervisor Platform); com0com and VB-CABLE come only from their vendors' sites, which
-it names. `setup` wires a com0com pair for agent-hardware, registers the `mf` camera's source
+Windows Hypervisor Platform). com0com has no package: `install com0com`, elevated, downloads
+the signed 3.0.0.0 build from its SourceForge project, checks the zip and its installer against
+SHA-256 hashes pinned in agent-hardware, and runs the installer silently. VB-CABLE's licence
+does not let another program install it, so `install` names its site instead. `setup` wires a com0com pair for agent-hardware, registers the `mf` camera's source
 DLL, and test-signs and installs the display driver once it is built
 ([drivers/idd](drivers/idd)`/build.ps1`, which needs Visual Studio's C++ tools and the WDK).
 The display driver loads only with test signing on, which `setup` leaves to you. Once

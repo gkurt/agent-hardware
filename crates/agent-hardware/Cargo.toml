@@ -16,6 +16,7 @@ path = "src/main.rs"
 agent-hardware-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 clap.workspace = true
 
 [target.'cfg(any(unix, windows))'.dependencies]
@@ -41,4 +42,3 @@ evdev.workspace = true
 fatfs.workspace = true
 ciborium.workspace = true
 p256.workspace = true
-sha2.workspace = true

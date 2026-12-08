@@ -245,8 +245,11 @@ the user asks (`--print` on any shows what would happen, changing nothing):
   usbip-win2, pcscd, ...), whether each is installed, and how. `install <name>...` (or
   `all`, every missing one) installs them with the OS's package manager: apt-get, dnf or
   pacman as root on Linux, winget on Windows (an installer may raise its own UAC prompt).
-  What has no package (com0com, VB-CABLE) is listed in `details.by_hand` with where it
-  comes from, and the command fails with `UNSUPPORTED`. A package manager that fails gives
+  com0com (Windows) has no package: `install com0com`, elevated, downloads its signed build
+  and runs the installer only if the zip and installer match the SHA-256 hashes pinned in
+  agent-hardware (`details.results[].stages` shows each check). VB-CABLE's licence leaves
+  installing it to the user: it is listed in `details.by_hand` with where it comes from, and
+  the command fails with `UNSUPPORTED`. A package manager that fails gives
   `INSTALL_FAILED` with its output's last lines in `details.results`. Afterwards open a new
   shell (for PATH) and run `agent-hardware stop`, so the daemon sees the new tools.
 - `agent-hardware setup` (Linux: `sudo`; Windows: an elevated PowerShell) makes

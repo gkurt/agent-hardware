@@ -39,6 +39,24 @@ pub enum Install {
         /// The command line `uninstall` runs, for the packages `install` added.
         uninstall: Vec<String>,
     },
+    /// A vendor's installer that no package manager carries: a zip downloaded from `url`, checked
+    /// against `sha256` before anything in it runs, and `installer` from inside it, checked
+    /// against its own hash and run unattended with `args`. Pinning both hashes means a changed
+    /// file at the same address is refused, never run: a new release is a new pin, here.
+    Download {
+        url: &'static str,
+        /// SHA-256 of the zip at `url`, lower-case hex.
+        sha256: &'static str,
+        /// The installer's path inside the zip.
+        installer: &'static str,
+        /// SHA-256 of the installer, lower-case hex.
+        installer_sha256: &'static str,
+        /// The installer's arguments for an unattended install.
+        args: &'static [&'static str],
+        /// The command `uninstall` runs: the vendor's own uninstaller, when it is on this
+        /// machine (read from where the vendor's installer put it, never from the ledger).
+        uninstall: Option<Vec<String>>,
+    },
     /// Nothing to download: `agent-hardware setup` does it.
     Setup,
     /// No package for it: the user installs it from `url` by hand.
@@ -52,7 +70,15 @@ impl Install {
         let m = Manager::named(manager)?;
         Some(Install::Package { manager: m.name(), command: m.install(&packages)?, uninstall: m.uninstall(&packages)?, packages })
     }
+
+    /// The file name a download is recorded under in the ledger: the last part of its url.
+    pub fn download_name(url: &str) -> &str {
+        url.rsplit('/').next().unwrap_or(url)
+    }
 }
+
+/// What the ledger names as the manager of a requirement [`Install::Download`] installed.
+pub const DOWNLOAD: &str = "download";
 
 /// A package manager `install` and `uninstall` drive, with the commands for each. The commands
 /// are unattended: the install is the user's explicit request, and an agent's shell cannot

@@ -482,8 +482,14 @@ fetches other people's software with the OS's package manager, and only what the
 (`all` is every missing one): winget for usbip-win2, ffmpeg and QEMU, dism for the Windows
 Hypervisor Platform, and on Linux apt-get, dnf or pacman for ffmpeg, QEMU, pcscd and the
 pulse tools. Each requirement (`agent_hardware_core::Requirement`) says what it is for,
-whether it is installed, and how; what has no package (com0com, VB-CABLE) is named with its
-vendor's page, never downloaded from somewhere else. A failing package manager is
+whether it is installed, and how. com0com has no package, so it is an `Install::Download`: the
+zip at its SourceForge project's address, its SHA-256 and its installer's pinned in the code,
+fetched (System32's curl, HTTPS only, redirects too) into
+`Program Files\agent-hardware\downloads`, where only an administrator can write, so nothing
+can swap the installer between its check and its elevated run; a file that is not the pinned one is refused, and a new
+release means a new pin. `uninstall` runs the vendor's own uninstaller, found where its
+installer put it. VB-CABLE's licence forbids integrating it in another program's install, so it
+stays named with its vendor's page. A failing package manager is
 `INSTALL_FAILED`, with its output. `setup` makes agent-hardware's own machine-wide changes,
 elevated, as steps that each run only when due and possible: a com0com pair wired for
 `signal`, the `mf` source DLL copied under Program Files and registered, the display driver

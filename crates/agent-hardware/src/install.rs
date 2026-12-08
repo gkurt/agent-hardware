@@ -3,16 +3,19 @@
 //!
 //! Without names it lists every requirement, whether this machine has it, and how it would be
 //! installed. With names (or `all`, every missing one) it runs each package manager command in
-//! turn and reports each. It installs only what has a package: software that comes only from
-//! its vendor's site (com0com, VB-CABLE) is named with where to get it, and agent-hardware's
-//! own machine-wide steps are `setup`'s. Nothing is installed without being named.
+//! turn and reports each. Software no package manager carries is either downloaded from its
+//! vendor, checked against pinned hashes and its installer run unattended ([`crate::download`];
+//! com0com), or, where its licence does not allow another program to install it (VB-CABLE),
+//! named with where to get it. agent-hardware's own machine-wide steps are `setup`'s. Nothing
+//! is installed without being named.
 //!
 //! Each package is checked before and after: one that was missing and then is present goes
 //! into the [ledger](crate::ledger), and only those are what `uninstall` will remove. A package
-//! the user had already is never recorded.
+//! the user had already is never recorded. A download is recorded the same way, by the
+//! requirement's own check, under the manager name `download`.
 
 use crate::ledger::{self, Ledger};
-use agent_hardware_core::{Envelope, Error, ErrorCode, Install, Manager, Requirement};
+use agent_hardware_core::{Envelope, Error, ErrorCode, Install, Manager, Requirement, DOWNLOAD};
 use serde_json::json;
 
 /// The last lines of a command's output, for an envelope: enough to see why it failed.
@@ -57,11 +60,16 @@ pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
 
 #[cfg(windows)]
 pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
-    // winget raises a UAC prompt itself for a machine-wide installer; dism cannot.
-    if manager == "dism" && !agent_hardware_windows::elevated() {
-        let what = if doing == "installing" { "turning on" } else { "turning off" };
-        return Err(Error::new(ErrorCode::PermissionDenied, format!("{what} a Windows feature needs an administrator"))
-            .with_fix("rerun it from an elevated PowerShell"));
+    // winget raises a UAC prompt itself for a machine-wide installer; dism cannot, and a
+    // downloaded installer is run only from a directory only an administrator can write.
+    if (manager == "dism" || manager == DOWNLOAD) && !agent_hardware_windows::elevated() {
+        let what = match (manager == "dism", doing == "installing") {
+            (true, true) => "turning on a Windows feature",
+            (true, false) => "turning off a Windows feature",
+            (false, true) => "running a downloaded installer",
+            (false, false) => "running a vendor's uninstaller",
+        };
+        return Err(Error::new(ErrorCode::PermissionDenied, format!("{what} needs an administrator")).with_fix("rerun it from an elevated PowerShell"));
     }
     Ok(())
 }
@@ -116,7 +124,7 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
     let mut chosen: Vec<&Requirement> = Vec::new();
     for name in names {
         if name == "all" {
-            chosen.extend(all.iter().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Package { .. })));
+            chosen.extend(all.iter().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Package { .. } | Install::Download { .. })));
             continue;
         }
         match all.iter().find(|r| r.name.eq_ignore_ascii_case(name)) {
@@ -136,6 +144,9 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         let (action, command) = match (&r.install, r.installed) {
             (_, Some(true)) => ("installed already", None),
             (Install::Package { command, .. }, _) => ("run", Some(command.clone())),
+            (Install::Download { installer, args, .. }, _) => {
+                ("download, check both pinned hashes, run", Some(std::iter::once(installer.to_string()).chain(args.iter().map(|a| a.to_string())).collect()))
+            }
             (Install::Setup, _) => ("run `agent-hardware setup`", None),
             (Install::Manual { .. }, _) => ("install it by hand", None),
         };
@@ -150,11 +161,14 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         .filter(|r| r.installed != Some(true))
         .filter_map(|r| match &r.install {
             Install::Package { manager, packages, command, .. } => Manager::named(manager).map(|m| (*r, m, packages, command)),
-            Install::Setup | Install::Manual { .. } => None,
+            Install::Download { .. } | Install::Setup | Install::Manual { .. } => None,
         })
         .collect();
-    for (_, manager, _, _) in &runnable {
-        if let Err(e) = may_run(manager.name(), "installing") {
+    let downloads: Vec<&Requirement> =
+        chosen.iter().copied().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Download { .. })).collect();
+    let managers = runnable.iter().map(|(_, m, _, _)| m.name()).chain(downloads.iter().map(|_| DOWNLOAD));
+    for manager in managers {
+        if let Err(e) = may_run(manager, "installing") {
             return Envelope::err("install", e.with_details(json!({ "plan": plan })));
         }
     }
@@ -185,6 +199,22 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
             }
         }
     }
+    for r in &downloads {
+        let Install::Download { url, sha256, installer, installer_sha256, args, .. } = &r.install else { continue };
+        let pinned = crate::download::Pinned { name: r.name, url, sha256, installer, installer_sha256, args };
+        let (ok, result) = crate::download::install(&pinned);
+        results.push(result);
+        // The requirement's own check says whether it is there now; it said missing before.
+        let present = requirements().iter().any(|n| n.name == r.name && n.installed == Some(true));
+        if !ok || !present {
+            failed.push(r.name);
+        }
+        if let (true, Ok(ledger)) = (present, ledger.as_mut()) {
+            let file = Install::download_name(url);
+            ledger.record_package(r.name, DOWNLOAD, file);
+            recorded.push(json!({ "requirement": r.name, "manager": DOWNLOAD, "package": file }));
+        }
+    }
     let ledger_note = match &ledger {
         Ok(l) => l.save(&ledger_path).err().map(|e| e.message),
         Err(e) => Some(e.message.clone()),
@@ -194,7 +224,7 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
     let by_setup: Vec<&str> = chosen.iter().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Setup)).map(|r| r.name).collect();
     let after: Vec<Requirement> = requirements().into_iter().filter(|r| chosen.iter().any(|c| c.name == r.name)).collect();
     let data = json!({
-        "ran": !runnable.is_empty(),
+        "ran": !runnable.is_empty() || !downloads.is_empty(),
         "results": results,
         "recorded": recorded,
         "ledger": ledger_path,

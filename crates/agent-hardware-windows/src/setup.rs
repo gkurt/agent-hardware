@@ -4,7 +4,9 @@
 //!
 //! Two kinds of thing stand under the Windows backends. Other people's software (usbip-win2,
 //! com0com, a virtual audio cable, QEMU, ffmpeg) is listed by [`requirements`], and `install`
-//! fetches what has a package; the rest says where it comes from. agent-hardware's own parts
+//! fetches what has a package, downloads com0com from its project with pinned hashes, and says
+//! where the rest comes from (VB-CABLE's licence forbids another program installing it).
+//! agent-hardware's own parts
 //! need one elevated step each, which [`steps`] plans and setup runs:
 //!
 //! - `com0com-pair`: com0com's default pairs tie DCD and DSR together and keep RI off, so
@@ -216,7 +218,7 @@ fn wired_pair_exists() -> bool {
 fn com0com_pair() -> Step {
     const DOES: &str = "add a com0com port pair whose modem lines agent-hardware can set one by one";
     let Some(setupc) = setupc() else {
-        return Step::skip("com0com-pair", DOES, "com0com is not installed", Some("install com0com (`agent-hardware install com0com` says where), then rerun setup".into()));
+        return Step::skip("com0com-pair", DOES, "com0com is not installed", Some("run `agent-hardware install com0com` from an elevated PowerShell, then rerun setup".into()));
     };
     if wired_pair_exists() {
         return Step::skip("com0com-pair", DOES, "a pair wired for agent-hardware exists", None);
@@ -427,10 +429,29 @@ fn winget(id: &str) -> Install {
     Install::package("winget", vec![id.to_string()]).expect("winget takes one id")
 }
 
+/// com0com 3.0.0.0, the last signed build, from its SourceForge project. The hashes are of the
+/// files as published there (zip downloaded and checked 2026-12-08; the x64 installer inside
+/// carries a valid Authenticode signature by CyberCircuits). Its installer is NSIS: `/S` is
+/// silent. NSIS's uninstaller copies itself away and returns at once unless `_?=` names the
+/// install directory, so `uninstall` passes it, to wait for the removal.
+fn com0com_download() -> Install {
+    let uninstall = setupc().and_then(|s| s.parent().map(Path::to_path_buf)).and_then(|dir| {
+        let exe = dir.join("uninstall.exe");
+        exe.is_file().then(|| vec![exe.display().to_string(), "/S".into(), format!("_?={}", dir.display())])
+    });
+    Install::Download {
+        url: "https://downloads.sourceforge.net/project/com0com/com0com/3.0.0.0/com0com-3.0.0.0-i386-and-x64-signed.zip",
+        sha256: "6e5d4359865277430d4ae88c73fb7e648a0ed8e81aea5002478179cfcb0bb0e1",
+        installer: "Setup_com0com_v3.0.0.0_W7_x64_signed.exe",
+        installer_sha256: "26486b28604b49a9008c54feb11b9ece0008a8287ee5caf0bcf2a62f4317128f",
+        args: &["/S"],
+        uninstall,
+    }
+}
+
 /// What the Windows backends and commands need, and whether this machine has it.
 pub fn requirements() -> Vec<Requirement> {
     let usbip = !sys::instances_with_hardware_id("ROOT", crate::usb::CONTROLLER).is_empty();
-    let com0com = !sys::instance_ids("COM0COM").is_empty();
     let qemu = on_path("qemu-system-x86_64.exe")
         || std::env::var_os("ProgramFiles").is_some_and(|b| PathBuf::from(b).join(r"qemu\qemu-system-x86_64.exe").is_file());
     vec![
@@ -453,13 +474,14 @@ pub fn requirements() -> Vec<Requirement> {
         Requirement {
             name: "com0com",
             purpose: "--via com0com: serial ports and GPS receivers",
-            needs: "com0com (the signed 3.0.0.0 build), and a pair setup wires".into(),
-            installed: Some(com0com && wired_pair_exists()),
-            install: Install::Manual {
-                url: "https://sourceforge.net/projects/com0com/files/com0com/3.0.0.0/",
-                steps: "run the signed x64 installer as administrator, then `agent-hardware setup` elevated",
-            },
-            note: None,
+            needs: "com0com (the signed 3.0.0.0 build); setup then adds a pair wired for agent-hardware".into(),
+            installed: Some(setupc().is_some()),
+            install: com0com_download(),
+            note: Some(if setupc().is_some() && !wired_pair_exists() {
+                "installed, with no pair wired for agent-hardware yet: run `agent-hardware setup` elevated".into()
+            } else {
+                "installs a kernel driver signed by CyberCircuits (the 2017 3.0.0.0 build), and com0com's own CNCA0/CNCB0 pair; needs an elevated shell".into()
+            }),
         },
         Requirement {
             name: "vb-cable",
@@ -470,7 +492,9 @@ pub fn requirements() -> Vec<Requirement> {
                 url: "https://vb-audio.com/Cable/",
                 steps: "unzip, run VBCABLE_Setup_x64.exe as administrator, restart Windows; it makes itself the default playback device, so set yours back",
             },
-            note: None,
+            // Not downloaded like com0com: VB-CABLE's licence (readme.txt in its pack) does not
+            // allow integrating the package in another software's installation procedure.
+            note: Some("one cable carries one microphone or speaker; VB-Audio's licence leaves installing it to you".into()),
         },
         Requirement {
             name: "idd-driver",
