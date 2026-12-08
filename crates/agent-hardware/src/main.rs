@@ -26,6 +26,8 @@ mod timeline;
 #[cfg(any(unix, windows))]
 mod vm;
 mod install;
+mod ledger;
+mod uninstall;
 mod setup;
 mod mcp;
 #[cfg(any(unix, windows))]
@@ -103,6 +105,8 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
     match command {
         Command::Setup { print, pcsc } => return setup::run(*print, *pcsc),
         Command::Install { names, print } => return install::run(names, *print),
+        Command::Teardown { print } => return setup::teardown(*print),
+        Command::Uninstall { names, print } => return uninstall::run(names, *print),
         Command::Skills { action: SkillsAction::Get } => {
             return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE }));
         }

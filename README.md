@@ -121,6 +121,19 @@ DLL, and test-signs and installs the display driver once it is built
 ([drivers/idd](drivers/idd)`/build.ps1`, which needs Visual Studio's C++ tools and the WDK).
 The display driver loads only with test signing on, which `setup` leaves to you.
 
+### Removing it
+
+```sh
+agent-hardware stop                        # unplug everything first
+sudo agent-hardware teardown               # undo setup (Windows: elevated); --print to review
+sudo agent-hardware uninstall all          # remove the packages install added (Windows: no sudo)
+```
+
+`install` records only packages that were missing before it ran, so `uninstall` never removes
+one you already had; `uninstall` alone lists them. `teardown` removes what `setup` made (the
+group, rules and libccid entry; on Windows the com0com pair, the camera registration and the
+display driver) and leaves test signing as it is.
+
 ## Use
 
 ```sh

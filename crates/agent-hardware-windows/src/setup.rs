@@ -1,5 +1,6 @@
-//! `agent-hardware setup` and `install` on Windows: what each backend needs, which of it this
-//! machine has, and the machine-wide steps agent-hardware makes for its own parts.
+//! `agent-hardware setup`, `teardown` and `install` on Windows: what each backend needs, which
+//! of it this machine has, and the machine-wide steps agent-hardware makes for its own parts
+//! ([`steps`]) and takes back ([`teardown_steps`]).
 //!
 //! Two kinds of thing stand under the Windows backends. Other people's software (usbip-win2,
 //! com0com, a virtual audio cable, QEMU, ffmpeg) is listed by [`requirements`], and `install`
@@ -96,12 +97,25 @@ pub fn setupc() -> Option<PathBuf> {
         .find(|f| f.is_file())
 }
 
+/// The numbers `n` of the com0com pairs (CNCA<n>/CNCB<n>) wired as setup wires one: no other
+/// wiring routes the A end's DCD from the B end's OUT1.
+pub fn wired_pairs() -> Vec<u32> {
+    let mut pairs: Vec<u32> = sys::instance_ids("COM0COM")
+        .iter()
+        .filter_map(|id| id.to_ascii_uppercase().strip_prefix(r"COM0COM\PORT\CNCA").and_then(|n| n.parse().ok()))
+        .filter(|n| {
+            let key = format!(r"SYSTEM\CurrentControlSet\Services\com0com\Parameters\CNCA{n}");
+            sys::reg_string(&key, "dcd").is_some_and(|v| v.eq_ignore_ascii_case("rout1"))
+        })
+        .collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    pairs
+}
+
 /// Whether some com0com pair is already wired as setup wires one.
 fn wired_pair_exists() -> bool {
-    sys::instance_ids("COM0COM").iter().filter_map(|id| id.to_ascii_uppercase().strip_prefix(r"COM0COM\PORT\CNCA").map(str::to_string)).any(|n| {
-        let key = format!(r"SYSTEM\CurrentControlSet\Services\com0com\Parameters\CNCA{n}");
-        sys::reg_string(&key, "dcd").is_some_and(|v| v.eq_ignore_ascii_case("rout1"))
-    })
+    !wired_pairs().is_empty()
 }
 
 fn com0com_pair() -> Step {
@@ -235,19 +249,86 @@ fn idd_driver() -> Step {
     Step::run("idd-driver", format!("{DOES}, from {}", out.display()), script)
 }
 
+/// The steps teardown would take on this machine now: setup's, backwards. `pairs` are the
+/// com0com pairs the ledger says setup made; without a record, every pair wired as setup
+/// wires one is taken for setup's. `idd_recorded` says setup installed the display driver,
+/// so teardown removes its test certificate even when the driver itself is gone.
+pub fn teardown_steps(pairs: Option<&[u32]>, idd_recorded: bool) -> Vec<Step> {
+    vec![remove_com0com_pairs(pairs), unregister_mf_camera(), remove_idd_driver(idd_recorded)]
+}
+
+fn remove_com0com_pairs(recorded: Option<&[u32]>) -> Step {
+    const DOES: &str = "remove the com0com port pairs setup added";
+    let wired = wired_pairs();
+    let pairs: Vec<u32> = match recorded {
+        // A recorded pair that is gone, or that someone rewired since, is not touched.
+        Some(recorded) => wired.iter().copied().filter(|n| recorded.contains(n)).collect(),
+        None => wired,
+    };
+    if pairs.is_empty() {
+        return Step::skip("com0com-pair", DOES, "no pair setup added is here", None);
+    }
+    let Some(dir) = setupc().and_then(|s| s.parent().map(Path::to_path_buf)) else {
+        return Step::skip("com0com-pair", DOES, "com0com's setupc.exe is not where its installer puts it", Some("remove the pair with com0com's own setup".into()));
+    };
+    let names: Vec<String> = pairs.iter().map(|n| format!("CNCA{n}/CNCB{n}")).collect();
+    let mut step = Step::run("com0com-pair", format!("{DOES}: {}", names.join(", ")), remove_pairs_script(&dir, &pairs));
+    if recorded.is_none() {
+        step.does.push_str(" (no ledger: every pair wired for agent-hardware)");
+    }
+    step
+}
+
+/// `setupc remove <n>` for each pair, from com0com's directory (where setupc finds its INF).
+fn remove_pairs_script(dir: &Path, pairs: &[u32]) -> String {
+    let removes: String = pairs
+        .iter()
+        .map(|n| format!("  & '.\\setupc.exe' --silent remove {n}; if ($LASTEXITCODE) {{ throw \"setupc remove {n} failed ($LASTEXITCODE)\" }}\r\n"))
+        .collect();
+    format!("Push-Location {}\r\ntry {{\r\n{removes}}}\r\nfinally {{ Pop-Location }}\r\n", quoted(dir))
+}
+
+/// register.ps1 -Unregister, then the directories it leaves when they are empty; a copy the
+/// Frame Server still has loaded stays, and the script says so.
+fn unregister_mf_script() -> String {
+    let tidy = "foreach ($d in @((Join-Path $env:ProgramFiles 'agent-hardware\\mfcam'), (Join-Path $env:ProgramFiles 'agent-hardware'), \
+                (Join-Path $env:ProgramData 'agent-hardware\\mfcam'), (Join-Path $env:ProgramData 'agent-hardware'))) {\r\n  \
+                if ((Test-Path $d) -and -not (Get-ChildItem $d -Force)) { Remove-Item $d }\r\n}\r\n";
+    format!("{}{tidy}", block(REGISTER_MF, "-Unregister"))
+}
+
+fn unregister_mf_camera() -> Step {
+    const DOES: &str = "unregister the mf camera's source DLL and delete its copies under Program Files";
+    let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
+    let copies = program_files
+        .as_ref()
+        .and_then(|p| std::fs::read_dir(p.join(r"agent-hardware\mfcam")).ok())
+        .is_some_and(|mut d| d.any(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".dll"))));
+    if crate::mf::registered_dll().is_none() && !copies {
+        return Step::skip("mf-camera", DOES, "not registered", None);
+    }
+    Step::run("mf-camera", DOES.into(), unregister_mf_script())
+}
+
+/// Whether this boot has test signing on, for teardown's word on what it left.
+pub fn test_signing() -> bool {
+    crate::idd::test_signing()
+}
+
+fn remove_idd_driver(recorded: bool) -> Step {
+    const DOES: &str = "remove agent-hardware's display devices, its driver package and its test certificate (test signing stays as it is)";
+    if !crate::idd::driver_installed() && !recorded {
+        return Step::skip("idd-driver", DOES, "not installed", None);
+    }
+    Step::run("idd-driver", DOES.into(), block(INSTALL_IDD, "-Remove"))
+}
+
 fn on_path(exe: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
 }
 
 fn winget(id: &str) -> Install {
-    // Unattended: the install is the user's explicit request, and an agent's shell cannot
-    // answer winget's prompts. Machine-wide installers still raise their own UAC prompt.
-    Install::Package {
-        manager: "winget",
-        command: ["winget", "install", "--exact", "--id", id, "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]
-            .map(String::from)
-            .to_vec(),
-    }
+    Install::package("winget", vec![id.to_string()]).expect("winget takes one id")
 }
 
 /// What the Windows backends and commands need, and whether this machine has it.
@@ -324,11 +405,43 @@ pub fn requirements() -> Vec<Requirement> {
             purpose: "vm start at native speed",
             needs: "the Windows Hypervisor Platform".into(),
             installed: Some(sys::whpx()),
-            install: Install::Package {
-                manager: "dism",
-                command: ["dism.exe", "/online", "/enable-feature", "/featurename:HypervisorPlatform", "/all", "/norestart"].map(String::from).to_vec(),
-            },
+            install: Install::package("dism", vec!["HypervisorPlatform".into()]).expect("dism takes one feature"),
             note: Some("needs an administrator, and a restart before it works".into()),
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PowerShell's own parser on `script`: its syntax errors, without running any of it.
+    fn parse_errors(script: &str) -> String {
+        let file = std::env::temp_dir().join(format!("agent-hardware-parse-{}-{}.ps1", std::process::id(), script.len()));
+        std::fs::write(&file, script).unwrap();
+        let check = format!(
+            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, [ref]$e); $e | ForEach-Object {{ $_.Message }}",
+            file.display()
+        );
+        let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &check]).output().unwrap();
+        let _ = std::fs::remove_file(&file);
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn teardown_scripts_parse() {
+        let steps = [
+            Step::run("com0com-pair", String::new(), remove_pairs_script(Path::new(r"C:\Program Files (x86)\com0com"), &[3, 7])),
+            Step::run("mf-camera", String::new(), unregister_mf_script()),
+            Step::run("idd-driver", String::new(), block(INSTALL_IDD, "-Remove")),
+        ];
+        let script = script(&steps).unwrap();
+        assert_eq!(parse_errors(&script), "", "{script}");
+        assert!(script.contains("--silent remove 3") && script.contains("--silent remove 7"));
+    }
+
+    #[test]
+    fn a_script_with_an_error_is_caught() {
+        assert_ne!(parse_errors("& { if ( }"), "");
+    }
 }

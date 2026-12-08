@@ -498,10 +498,28 @@ pub enum Command {
         pcsc: bool,
     },
 
+    /// Undo setup: remove agent-hardware's own machine-wide changes. Run with sudo (Windows:
+    /// from an elevated PowerShell). Leaves installed packages and test signing alone.
+    Teardown {
+        /// Print what would run instead of running it.
+        #[arg(long)]
+        print: bool,
+    },
+
     /// Install what backends and commands need (ffmpeg, QEMU, usbip-win2, ...) with the OS's
     /// package manager. Without names, lists each requirement and whether it is installed.
     Install {
         /// What to install, by the names the list gives; `all` for every missing one.
+        names: Vec<String>,
+        /// Print what would run instead of running it.
+        #[arg(long)]
+        print: bool,
+    },
+
+    /// Remove packages `install` added, and only those: one the machine had before is never
+    /// recorded. Without names, lists what install recorded.
+    Uninstall {
+        /// What to remove, by requirement name; `all` for everything recorded.
         names: Vec<String>,
         /// Print what would run instead of running it.
         #[arg(long)]
@@ -761,7 +779,15 @@ impl Command {
                 Request::Trigger { device: device.clone(), trigger: trigger.clone(), value: *value }
             }
             Command::Stop => Request::Stop,
-            Command::Setup { .. } | Command::Install { .. } | Command::Skills { .. } | Command::Daemon | Command::Wait { .. } | Command::Batch { .. } | Command::Mcp => {
+            Command::Setup { .. }
+            | Command::Teardown { .. }
+            | Command::Install { .. }
+            | Command::Uninstall { .. }
+            | Command::Skills { .. }
+            | Command::Daemon
+            | Command::Wait { .. }
+            | Command::Batch { .. }
+            | Command::Mcp => {
                 return None
             }
         })
@@ -774,6 +800,8 @@ impl Command {
             Command::Mcp => "mcp",
             Command::Setup { .. } => "setup",
             Command::Install { .. } => "install",
+            Command::Teardown { .. } => "teardown",
+            Command::Uninstall { .. } => "uninstall",
             Command::Skills { .. } => "skills",
             Command::Daemon => "daemon",
             Command::Click { .. } => "click",

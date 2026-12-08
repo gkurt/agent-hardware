@@ -19,8 +19,8 @@ are settled.
   agent-hardware-windows`. Tests that need ffmpeg or a virtual audio cable skip, saying so,
   without them; tests that write HKCU registrations remove them. Never install drivers
   (usbip-win2, com0com, `drivers/idd`), change boot or signing settings, or elevate on
-  the user's behalf, and do not run `install` or `setup` without `--print` unasked: say
-  what would verify a backend and let them do it.
+  the user's behalf, and do not run `install`, `uninstall`, `setup` or `teardown` without
+  `--print` unasked: say what would verify a backend and let them do it.
 - A new requirement of a backend goes into `requirements()` of its OS crate, with how it
   is installed, so `install` and `setup --print` list it.
 - A workspace `cargo build` puts the camera DLLs beside `agent-hardware.exe`; `-p

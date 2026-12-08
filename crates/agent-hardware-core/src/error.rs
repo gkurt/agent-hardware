@@ -27,7 +27,8 @@ pub enum ErrorCode {
     DeviceGone,
     /// A wait ran out (`expect` saw no match in time). Nothing was consumed.
     Timeout,
-    /// A package manager `install` ran failed; `details` has its command and output.
+    /// A package manager command `install` or `uninstall` ran failed; `details` has its
+    /// command and output.
     InstallFailed,
     /// A bug or an unexpected OS answer.
     Internal,

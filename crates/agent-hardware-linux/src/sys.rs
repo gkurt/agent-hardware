@@ -249,3 +249,112 @@ if [ -f "$plist" ] && ! grep -q 'agent-hardware Smart Card Reader' "$plist"; the
 fi
 # <<< libccid
 "#;
+
+const UDEV_RULES_PATH: &str = "/etc/udev/rules.d/70-agent-hardware.rules";
+const MODULES_LOAD_PATH: &str = "/etc/modules-load.d/agent-hardware.conf";
+const CCID_PLIST: &str = "/usr/lib/pcsc/drivers/ifd-ccid.bundle/Contents/Info.plist";
+
+/// [`CCID_READER_SCRIPT`] backwards: drop the entry it put first in each of libccid's three
+/// parallel arrays, and only when the name array's first entry is still ours, so the arrays
+/// stay parallel. A libccid update rewrites the file, taking the entry with it, and then
+/// there is nothing to do.
+const CCID_UNLIST_SCRIPT: &str = r#"# >>> libccid
+plist=/usr/lib/pcsc/drivers/ifd-ccid.bundle/Contents/Info.plist
+if [ -f "$plist" ] && sed -n '/<key>ifdFriendlyName<\/key>/,/<array>/{/<array>/{n;p;}}' "$plist" | grep -q '<string>agent-hardware Smart Card Reader</string>'; then
+  sed -i -e '/<key>ifdVendorID<\/key>/,/<array>/{/<array>/{n;/<string>0x1209<\/string>/d;}}' \
+    -e '/<key>ifdProductID<\/key>/,/<array>/{/<array>/{n;/<string>0x000F<\/string>/d;}}' \
+    -e '/<key>ifdFriendlyName<\/key>/,/<array>/{/<array>/{n;/<string>agent-hardware Smart Card Reader<\/string>/d;}}' "$plist"
+  systemctl try-restart pcscd.service 2>/dev/null || true
+fi
+# <<< libccid
+"#;
+
+/// What [`teardown_script`] would remove on this machine now, in words; empty when setup left
+/// nothing here.
+pub fn teardown_found() -> Vec<String> {
+    let mut found = Vec::new();
+    for path in [UDEV_RULES_PATH, MODULES_LOAD_PATH, PCSC_RULE_PATH] {
+        if Path::new(path).exists() {
+            found.push(format!("the file {path}"));
+        }
+    }
+    let group = std::process::Command::new("getent").args(["group", GROUP]).output();
+    if let Some(out) = group.ok().filter(|o| o.status.success()) {
+        let members = String::from_utf8_lossy(&out.stdout).trim().rsplit(':').next().unwrap_or("").to_string();
+        found.push(if members.is_empty() { format!("the {GROUP} group") } else { format!("the {GROUP} group (members: {members})") });
+    }
+    if std::fs::read_to_string(CCID_PLIST).is_ok_and(|s| s.contains("agent-hardware Smart Card Reader")) {
+        found.push(format!("agent-hardware's reader in libccid's list ({CCID_PLIST})"));
+    }
+    found
+}
+
+/// The script that undoes [`setup_script`]: the udev rules, the modules list, the polkit rule,
+/// the group (with the ACL setup gave it on /dev/kvm) and the libccid entry. The device nodes
+/// go back to their default owners. The modules stay loaded until the next boot, since
+/// something else may be using them; setup's own `modprobe` is the only thing not undone.
+pub fn teardown_script() -> String {
+    format!(
+        r#"set -eu
+rm -f {UDEV_RULES_PATH} {MODULES_LOAD_PATH} {PCSC_RULE_PATH}
+udevadm control --reload 2>/dev/null || true
+udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+# vhci-hcd's attach and detach are root's, write-only (drivers/usb/usbip/vhci_sysfs.c).
+for f in /sys/devices/platform/vhci_hcd.*/attach /sys/devices/platform/vhci_hcd.*/detach; do
+  if [ -e "$f" ]; then chgrp root "$f"; chmod 0200 "$f"; fi
+done
+if getent group {GROUP} >/dev/null; then
+  if [ -e /dev/kvm ] && command -v setfacl >/dev/null; then setfacl -x g:{GROUP} /dev/kvm 2>/dev/null || true; fi
+  groupdel {GROUP}
+fi
+{CCID_UNLIST_SCRIPT}"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The libccid part of a script, run on a copy of a plist instead of the real one.
+    fn run_on(script: &str, plist: &Path) {
+        let part = &script[script.find("# >>> libccid").unwrap()..script.find("# <<< libccid").unwrap()];
+        let part = part.replace(CCID_PLIST, &plist.display().to_string()).replace("systemctl", "true");
+        let status = std::process::Command::new("sh").arg("-c").arg(format!("set -eu\n{part}")).status().unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn teardown_unlists_exactly_what_setup_listed() {
+        // The shape of libccid's Info.plist: three parallel arrays, and another reader with
+        // pid.codes' vendor id, which must stay.
+        let original = "<dict>\n\t<key>ifdVendorID</key>\n\t<array>\n\t\t<string>0x1209</string>\n\t\t<string>0x072F</string>\n\t</array>\n\
+                        \t<key>ifdProductID</key>\n\t<array>\n\t\t<string>0x0001</string>\n\t\t<string>0x90CC</string>\n\t</array>\n\
+                        \t<key>ifdFriendlyName</key>\n\t<array>\n\t\t<string>Some Reader</string>\n\t\t<string>ACR38U</string>\n\t</array>\n</dict>\n";
+        let dir = std::env::temp_dir().join(format!("agent-hardware-ccid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plist = dir.join("Info.plist");
+        std::fs::write(&plist, original).unwrap();
+
+        run_on(&setup_script(None, false), &plist);
+        let listed = std::fs::read_to_string(&plist).unwrap();
+        assert!(listed.contains("<array>\n\t\t<string>agent-hardware Smart Card Reader</string>\n\t\t<string>Some Reader</string>"), "{listed}");
+        run_on(&setup_script(None, false), &plist);
+        assert_eq!(std::fs::read_to_string(&plist).unwrap(), listed, "setup lists it once");
+
+        run_on(&teardown_script(), &plist);
+        assert_eq!(std::fs::read_to_string(&plist).unwrap(), original);
+        run_on(&teardown_script(), &plist);
+        assert_eq!(std::fs::read_to_string(&plist).unwrap(), original, "a second teardown changes nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn teardown_removes_every_file_setup_writes() {
+        let setup = setup_script(Some("someone"), true);
+        let teardown = teardown_script();
+        for path in [UDEV_RULES_PATH, MODULES_LOAD_PATH, PCSC_RULE_PATH] {
+            assert!(setup.contains(path) && teardown.contains(path), "{path}");
+        }
+        assert!(setup.contains(&format!("groupadd -f -r {GROUP}")) && teardown.contains(&format!("groupdel {GROUP}")));
+    }
+}

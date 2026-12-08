@@ -5,17 +5,11 @@ use agent_hardware_core::{Install, Requirement};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// The package manager this distribution has, with the command that installs packages
-/// unattended (the install is the user's explicit request; an agent's shell cannot answer
-/// prompts).
-fn manager() -> Option<(&'static str, &'static [&'static str])> {
-    [
-        ("apt-get", &["apt-get", "install", "-y"][..]),
-        ("dnf", &["dnf", "install", "-y"][..]),
-        ("pacman", &["pacman", "-S", "--needed", "--noconfirm"][..]),
-    ]
-    .into_iter()
-    .find(|(name, _)| on_path(name))
+/// The package manager this distribution has; its commands are core's [`Manager`] templates.
+///
+/// [`Manager`]: agent_hardware_core::Manager
+fn manager() -> Option<&'static str> {
+    ["apt-get", "dnf", "pacman"].into_iter().find(|name| on_path(name))
 }
 
 fn on_path(exe: &str) -> bool {
@@ -39,12 +33,8 @@ fn package(per: [&[&str]; 3]) -> Install {
         url: "https://github.com/gkurt/agent-hardware#install-from-source",
         steps: "install it with your distribution's package manager",
     };
-    let Some((name, command)) = manager() else { return MANUAL };
-    let list = packages(name, per);
-    if list.is_empty() {
-        return MANUAL;
-    }
-    Install::Package { manager: name, command: command.iter().map(|c| c.to_string()).chain(list).collect() }
+    let Some(name) = manager() else { return MANUAL };
+    Install::package(name, packages(name, per)).unwrap_or(MANUAL)
 }
 
 /// Whether the kernel has `module`, loaded or loadable.

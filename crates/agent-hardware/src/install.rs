@@ -6,8 +6,13 @@
 //! turn and reports each. It installs only what has a package: software that comes only from
 //! its vendor's site (com0com, VB-CABLE) is named with where to get it, and agent-hardware's
 //! own machine-wide steps are `setup`'s. Nothing is installed without being named.
+//!
+//! Each package is checked before and after: one that was missing and then is present goes
+//! into the [ledger](crate::ledger), and only those are what `uninstall` will remove. A package
+//! the user had already is never recorded.
 
-use agent_hardware_core::{Envelope, Error, ErrorCode, Install, Requirement};
+use crate::ledger::{self, Ledger};
+use agent_hardware_core::{Envelope, Error, ErrorCode, Install, Manager, Requirement};
 use serde_json::json;
 
 /// The last lines of a command's output, for an envelope: enough to see why it failed.
@@ -24,44 +29,69 @@ pub fn tail(stdout: &[u8], stderr: &[u8]) -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn requirements() -> Vec<Requirement> {
+pub fn requirements() -> Vec<Requirement> {
     agent_hardware_linux::requirements()
 }
 
 #[cfg(windows)]
-fn requirements() -> Vec<Requirement> {
+pub fn requirements() -> Vec<Requirement> {
     agent_hardware_windows::setup::requirements()
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn requirements() -> Vec<Requirement> {
+pub fn requirements() -> Vec<Requirement> {
     Vec::new()
 }
 
 /// Whether package managers on this OS need the administrator, and whether we are one.
+/// `doing` is `installing` or `removing`.
 #[cfg(target_os = "linux")]
-fn may_install(manager: &str) -> Result<(), Error> {
+pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
     let _ = manager;
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } == 0 {
         return Ok(());
     }
-    Err(Error::new(ErrorCode::PermissionDenied, "installing packages needs root").with_fix("rerun it with sudo"))
+    Err(Error::new(ErrorCode::PermissionDenied, format!("{doing} packages needs root")).with_fix("rerun it with sudo"))
 }
 
 #[cfg(windows)]
-fn may_install(manager: &str) -> Result<(), Error> {
+pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
     // winget raises a UAC prompt itself for a machine-wide installer; dism cannot.
     if manager == "dism" && !agent_hardware_windows::elevated() {
-        return Err(Error::new(ErrorCode::PermissionDenied, "turning on a Windows feature needs an administrator")
+        let what = if doing == "installing" { "turning on" } else { "turning off" };
+        return Err(Error::new(ErrorCode::PermissionDenied, format!("{what} a Windows feature needs an administrator"))
             .with_fix("rerun it from an elevated PowerShell"));
     }
     Ok(())
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn may_install(_manager: &str) -> Result<(), Error> {
+pub fn may_run(_manager: &str, _doing: &str) -> Result<(), Error> {
     Ok(())
+}
+
+/// Whether `package` of `manager` is installed, by the manager's own query; `None` when the
+/// manager has no query anyone may run (dism) or the query could not run.
+pub fn present(manager: Manager, package: &str) -> Option<bool> {
+    let query = manager.query(package)?;
+    let out = std::process::Command::new(&query[0])
+        .args(&query[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    Some(manager.installed(out.status.success(), &String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Run a command line, captured (stdout carries exactly one envelope), into a result entry.
+pub fn run_command(name: &str, command: &[String]) -> (bool, serde_json::Value) {
+    match std::process::Command::new(&command[0]).args(&command[1..]).stdin(std::process::Stdio::null()).output() {
+        Ok(out) => {
+            let ok = out.status.success();
+            (ok, json!({ "name": name, "command": command, "ok": ok, "exit": out.status.code(), "output": tail(&out.stdout, &out.stderr) }))
+        }
+        Err(e) => (false, json!({ "name": name, "command": command, "ok": false, "error": e.to_string() })),
+    }
 }
 
 pub fn run(names: &[String], print_only: bool) -> Envelope {
@@ -69,12 +99,16 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
     if all.is_empty() {
         return Envelope::err("install", Error::new(ErrorCode::Unsupported, "install knows no requirements on this OS yet"));
     }
+    let ledger_path = ledger::path();
     if names.is_empty() {
+        let recorded = Ledger::load(&ledger_path).map(|l| l.packages);
         return Envelope::ok(
             "install",
             json!({
                 "requirements": all,
-                "hint": "agent-hardware install <name>... installs those with a package; `all` installs every missing one",
+                "installed_by_agent_hardware": recorded.as_ref().ok(),
+                "ledger": ledger_path,
+                "hint": "agent-hardware install <name>... installs those with a package; `all` installs every missing one; `uninstall` removes what install added",
             }),
         );
     }
@@ -108,42 +142,53 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         plan.push(json!({ "name": r.name, "action": action, "command": command, "install": r.install, "note": r.note }));
     }
     if print_only {
-        return Envelope::ok("install", json!({ "ran": false, "plan": plan }));
+        return Envelope::ok("install", json!({ "ran": false, "plan": plan, "ledger": ledger_path }));
     }
 
-    let runnable: Vec<(&Requirement, &str, &Vec<String>)> = chosen
+    let runnable: Vec<(&Requirement, Manager, &Vec<String>, &Vec<String>)> = chosen
         .iter()
         .filter(|r| r.installed != Some(true))
         .filter_map(|r| match &r.install {
-            Install::Package { manager, command } => Some((*r, *manager, command)),
+            Install::Package { manager, packages, command, .. } => Manager::named(manager).map(|m| (*r, m, packages, command)),
             Install::Setup | Install::Manual { .. } => None,
         })
         .collect();
-    for (_, manager, _) in &runnable {
-        if let Err(e) = may_install(manager) {
+    for (_, manager, _, _) in &runnable {
+        if let Err(e) = may_run(manager.name(), "installing") {
             return Envelope::err("install", e.with_details(json!({ "plan": plan })));
         }
     }
+    // A damaged ledger stops nothing being installed, but nothing is recorded in it either.
+    let mut ledger = Ledger::load(&ledger_path);
 
     let mut results = Vec::new();
     let mut failed = Vec::new();
-    for (r, _, command) in &runnable {
-        // Captured, not inherited: stdout carries exactly one envelope.
-        let output = std::process::Command::new(&command[0]).args(&command[1..]).stdin(std::process::Stdio::null()).output();
-        match output {
-            Ok(out) => {
-                let ok = out.status.success();
-                if !ok {
-                    failed.push(r.name);
+    let mut recorded = Vec::new();
+    for (r, manager, packages, command) in &runnable {
+        // By the manager's own query; where it has none (dism), the requirement's own check
+        // stands, which said missing or this would not be runnable, and the command's success
+        // says present. A query that could not run says nothing, and nothing is recorded.
+        let has_query = manager.query("").is_some();
+        let state = |p: &str, otherwise: bool| if has_query { present(*manager, p) } else { Some(otherwise) };
+        let missing: Vec<&String> = packages.iter().filter(|p| state(p, false) == Some(false)).collect();
+        let (ok, result) = run_command(r.name, command);
+        if !ok {
+            failed.push(r.name);
+        }
+        results.push(result);
+        if let Ok(ledger) = ledger.as_mut() {
+            for p in missing {
+                if state(p, ok) == Some(true) {
+                    ledger.record_package(r.name, manager.name(), p);
+                    recorded.push(json!({ "requirement": r.name, "manager": manager.name(), "package": p }));
                 }
-                results.push(json!({ "name": r.name, "command": command, "ok": ok, "exit": out.status.code(), "output": tail(&out.stdout, &out.stderr) }));
-            }
-            Err(e) => {
-                failed.push(r.name);
-                results.push(json!({ "name": r.name, "command": command, "ok": false, "error": e.to_string() }));
             }
         }
     }
+    let ledger_note = match &ledger {
+        Ok(l) => l.save(&ledger_path).err().map(|e| e.message),
+        Err(e) => Some(e.message.clone()),
+    };
 
     let by_hand: Vec<&Requirement> = chosen.iter().copied().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Manual { .. })).collect();
     let by_setup: Vec<&str> = chosen.iter().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Setup)).map(|r| r.name).collect();
@@ -151,6 +196,9 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
     let data = json!({
         "ran": !runnable.is_empty(),
         "results": results,
+        "recorded": recorded,
+        "ledger": ledger_path,
+        "ledger_error": ledger_note,
         "by_hand": by_hand,
         "by_setup": by_setup,
         "after": after,

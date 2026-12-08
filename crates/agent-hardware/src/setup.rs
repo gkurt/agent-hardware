@@ -1,14 +1,39 @@
 //! `agent-hardware setup`: the one step that needs root (Windows: an administrator).
-//! Everything after it runs as the user.
+//! Everything after it runs as the user. `agent-hardware teardown` undoes it.
+//!
+//! Setup records what it changed in the [ledger](crate::ledger); teardown removes what it
+//! finds of agent-hardware's own (files, a group, registrations, a driver, all by their
+//! names), and uses the record where a name is not enough: which com0com pairs setup added.
+//! Neither touches what `install` added, nor test signing.
 
 use agent_hardware_core::{Envelope, Error, ErrorCode};
 #[cfg(any(target_os = "linux", windows))]
-use serde_json::json;
+use {
+    crate::ledger::{self, Ledger},
+    serde_json::json,
+};
+
+/// Record a finished setup step, or clear setup's records, in the ledger; the error's message
+/// when the ledger could not be read or written, which the envelope reports without failing.
+#[cfg(any(target_os = "linux", windows))]
+fn update_ledger(change: impl FnOnce(&mut Ledger)) -> Option<String> {
+    let path = ledger::path();
+    let result = Ledger::load(&path).and_then(|mut l| {
+        change(&mut l);
+        l.save(&path)
+    });
+    result.err().map(|e| e.message)
+}
+
+#[cfg(target_os = "linux")]
+fn root() -> bool {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() == 0 }
+}
 
 #[cfg(target_os = "linux")]
 pub fn run(print_only: bool, pcsc: bool) -> Envelope {
-    // SAFETY: geteuid has no preconditions.
-    let root = unsafe { libc::geteuid() } == 0;
+    let root = root();
     let user = std::env::var("SUDO_USER").ok().or_else(|| (!root).then(|| std::env::var("USER").ok()).flatten());
     let script = agent_hardware_linux::setup_script(user.as_deref(), pcsc);
     if print_only || !root {
@@ -28,18 +53,113 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     // The script's own output goes to stderr: stdout carries exactly one envelope.
     let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
     match status {
-        Ok(s) if s.success() => Envelope::ok(
-            "setup",
-            json!({
-                "ran": true,
-                "user": user,
-                "pcsc": pcsc,
-                "next": "Group membership applies to new logins: open a new shell (on WSL, `wsl --terminate <distro>` from Windows), then run `agent-hardware stop` so the daemon restarts with it.",
-            }),
-        ),
+        Ok(s) if s.success() => {
+            let ledger_error = update_ledger(|l| l.record_setup("linux", json!({ "user": user, "pcsc": pcsc })));
+            Envelope::ok(
+                "setup",
+                json!({
+                    "ran": true,
+                    "user": user,
+                    "pcsc": pcsc,
+                    "ledger": ledger::path(),
+                    "ledger_error": ledger_error,
+                    "next": "Group membership applies to new logins: open a new shell (on WSL, `wsl --terminate <distro>` from Windows), then run `agent-hardware stop` so the daemon restarts with it.",
+                }),
+            )
+        }
         Ok(s) => Envelope::err("setup", Error::internal(format!("the setup script failed ({s})")).with_details(json!({ "script": script }))),
         Err(e) => Envelope::err("setup", Error::from_io("running sh", &e)),
     }
+}
+
+/// Linux: remove the udev rules, the modules list, the polkit rule, the group and libccid's
+/// entry for agent-hardware's reader.
+#[cfg(target_os = "linux")]
+pub fn teardown(print_only: bool) -> Envelope {
+    let found = agent_hardware_linux::teardown_found();
+    let script = agent_hardware_linux::teardown_script();
+    let root = root();
+    if print_only || !root || found.is_empty() {
+        let mut data = json!({ "ran": false, "found": found, "script": script });
+        if found.is_empty() {
+            data["note"] = json!("setup left nothing here");
+            if root && !print_only {
+                data["ledger_error"] = json!(update_ledger(|l| l.setup.clear()));
+            }
+        } else if !root && !print_only {
+            data["run"] = json!("sudo agent-hardware teardown");
+            return Envelope::err(
+                "teardown",
+                Error::new(ErrorCode::PermissionDenied, "teardown changes system configuration and must run as root")
+                    .with_fix("sudo agent-hardware teardown  (add --print to review the script first)")
+                    .with_details(data),
+            );
+        }
+        return Envelope::ok("teardown", data);
+    }
+    let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
+    match status {
+        Ok(s) if s.success() => {
+            let ledger_error = update_ledger(|l| l.setup.clear());
+            Envelope::ok(
+                "teardown",
+                json!({
+                    "ran": true,
+                    "removed": found,
+                    "left": agent_hardware_linux::teardown_found(),
+                    "ledger_error": ledger_error,
+                    "next": "uinput and vhci-hcd stay loaded until the next boot; a shell opened while in the group keeps its access until it ends. Packages install added stay: `agent-hardware uninstall` lists them.",
+                }),
+            )
+        }
+        Ok(s) => Envelope::err(
+            "teardown",
+            Error::internal(format!("the teardown script failed ({s}); its output went to stderr"))
+                .unsafe_retry()
+                .with_details(json!({ "script": script, "left": agent_hardware_linux::teardown_found() })),
+        ),
+        Err(e) => Envelope::err("teardown", Error::from_io("running sh", &e)),
+    }
+}
+
+/// Run a PowerShell script elevated steps make, captured: its exit status and last lines.
+#[cfg(windows)]
+fn powershell(script: &str, what: &str) -> Result<(bool, Vec<String>), Error> {
+    // A file, not -Command: the steps carry whole scripts, past the command line's length limit.
+    let file = std::env::temp_dir().join(format!("agent-hardware-{what}-{}.ps1", std::process::id()));
+    std::fs::write(&file, script.as_bytes()).map_err(|e| Error::from_io(&format!("writing the {what} script"), &e))?;
+    // Captured, not inherited: stdout carries exactly one envelope.
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&file)
+        .stdin(std::process::Stdio::null())
+        .output();
+    let _ = std::fs::remove_file(&file);
+    let out = output.map_err(|e| Error::from_io("running powershell.exe", &e))?;
+    Ok((out.status.success(), crate::install::tail(&out.stdout, &out.stderr)))
+}
+
+#[cfg(windows)]
+fn not_elevated(command: &str, data: serde_json::Value) -> Envelope {
+    Envelope::err(
+        command,
+        Error::new(ErrorCode::PermissionDenied, format!("{command} changes machine-wide configuration and needs an administrator"))
+            .with_fix(format!("run `agent-hardware {command}` from an elevated PowerShell (add --print to review the steps and script first)"))
+            .with_details(data),
+    )
+}
+
+/// The com0com pairs the ledger says setup added, if it says.
+#[cfg(windows)]
+fn recorded_pairs(ledger: &Ledger) -> Option<Vec<u32>> {
+    let pairs = ledger.setup_record("com0com-pair")?.detail.get("pairs")?.as_array()?;
+    Some(pairs.iter().filter_map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok())).collect())
+}
+
+/// Whether a requirement setup provides is in place now.
+#[cfg(windows)]
+fn in_place(name: &str) -> bool {
+    agent_hardware_windows::setup::requirements().iter().any(|r| r.name == name && r.installed == Some(true))
 }
 
 /// Windows: the machine-wide steps for agent-hardware's own parts (a com0com pair wired for
@@ -62,45 +182,121 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     }
     if !agent_hardware_windows::elevated() {
         data["run"] = json!("agent-hardware setup  (from an elevated PowerShell)");
-        return Envelope::err(
-            "setup",
-            Error::new(ErrorCode::PermissionDenied, "setup changes machine-wide configuration and needs an administrator")
-                .with_fix("run `agent-hardware setup` from an elevated PowerShell (add --print to review the steps and script first)")
-                .with_details(data),
-        );
+        return not_elevated("setup", data);
     }
-    // A file, not -Command: the steps carry whole scripts, past the command line's length limit.
-    let file = std::env::temp_dir().join(format!("agent-hardware-setup-{}.ps1", std::process::id()));
-    if let Err(e) = std::fs::write(&file, script.as_bytes()) {
-        return Envelope::err("setup", Error::from_io("writing the setup script", &e));
-    }
-    // Captured, not inherited: stdout carries exactly one envelope.
-    let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&file)
-        .stdin(std::process::Stdio::null())
-        .output();
-    let _ = std::fs::remove_file(&file);
-    match output {
-        Ok(out) => {
-            let log = crate::install::tail(&out.stdout, &out.stderr);
-            if out.status.success() {
-                Envelope::ok("setup", json!({ "ran": true, "steps": steps, "output": log, "after": setup::steps(), "requirements": setup::requirements() }))
-            } else {
-                data["output"] = json!(log);
-                Envelope::err(
-                    "setup",
-                    Error::new(ErrorCode::Internal, format!("the setup script failed ({}); details.output has its last lines", out.status))
-                        .unsafe_retry()
-                        .with_details(data),
-                )
+    let pairs_before = setup::wired_pairs();
+    let result = powershell(&script, "setup");
+    // What the steps that ran left in place, whether or not the script got to its end.
+    let ledger_error = update_ledger(|l| {
+        for step in steps.iter().filter(|s| s.run) {
+            match step.name {
+                "com0com-pair" => {
+                    let added: Vec<u32> = setup::wired_pairs().into_iter().filter(|n| !pairs_before.contains(n)).collect();
+                    if !added.is_empty() {
+                        let mut pairs = recorded_pairs(l).unwrap_or_default();
+                        pairs.extend(added);
+                        l.record_setup("com0com-pair", json!({ "pairs": pairs }));
+                    }
+                }
+                name => {
+                    if in_place(name) {
+                        l.record_setup(name, serde_json::Value::Null);
+                    }
+                }
             }
         }
-        Err(e) => Envelope::err("setup", Error::from_io("running powershell.exe", &e)),
+    });
+    data["ledger"] = json!(ledger::path());
+    data["ledger_error"] = json!(ledger_error);
+    match result {
+        Ok((true, log)) => Envelope::ok(
+            "setup",
+            json!({ "ran": true, "steps": steps, "output": log, "after": setup::steps(), "requirements": setup::requirements(), "ledger": ledger::path(), "ledger_error": ledger_error }),
+        ),
+        Ok((false, log)) => {
+            data["output"] = json!(log);
+            Envelope::err(
+                "setup",
+                Error::new(ErrorCode::Internal, "the setup script failed; details.output has its last lines").unsafe_retry().with_details(data),
+            )
+        }
+        Err(e) => Envelope::err("setup", e),
+    }
+}
+
+/// Windows: setup's steps backwards: remove the com0com pairs it added, unregister the mf
+/// camera, and remove the display driver and its test certificate.
+#[cfg(windows)]
+pub fn teardown(print_only: bool) -> Envelope {
+    use agent_hardware_windows::setup;
+    let path = ledger::path();
+    let (ledger, ledger_error) = match Ledger::load(&path) {
+        Ok(l) => (l, None),
+        Err(e) => (Ledger::default(), Some(e.message)),
+    };
+    let pairs = recorded_pairs(&ledger);
+    let steps = setup::teardown_steps(pairs.as_deref(), ledger.setup_record("idd-driver").is_some());
+    let script = setup::script(&steps);
+    let mut data = json!({ "ran": false, "steps": steps, "script": script, "ledger": path, "ledger_error": ledger_error });
+    let Some(script) = script else {
+        data["note"] = json!("setup left nothing here");
+        if !print_only && ledger_error.is_none() && !ledger.setup.is_empty() && agent_hardware_windows::elevated() {
+            data["ledger_error"] = json!(update_ledger(|l| l.setup.clear()));
+        }
+        return Envelope::ok("teardown", data);
+    };
+    if print_only {
+        return Envelope::ok("teardown", data);
+    }
+    if !agent_hardware_windows::elevated() {
+        data["run"] = json!("agent-hardware teardown  (from an elevated PowerShell)");
+        return not_elevated("teardown", data);
+    }
+    let result = powershell(&script, "teardown");
+    // Forget what is gone now, whether or not the script got to its end.
+    let wired = setup::wired_pairs();
+    let ledger_error = update_ledger(|l| {
+        if let Some(pairs) = recorded_pairs(l) {
+            let left: Vec<u32> = pairs.into_iter().filter(|n| wired.contains(n)).collect();
+            if left.is_empty() {
+                l.setup.retain(|s| s.step != "com0com-pair");
+            } else {
+                l.record_setup("com0com-pair", json!({ "pairs": left }));
+            }
+        }
+        for name in ["mf-camera", "idd-driver"] {
+            if !in_place(name) {
+                l.setup.retain(|s| s.step != name);
+            }
+        }
+    });
+    let mut next = vec!["packages install added stay: `agent-hardware uninstall` lists them".to_string()];
+    if setup::test_signing() {
+        next.push("test signing is still on; turning it off is yours to decide: `bcdedit /set testsigning off` (elevated), then a restart".into());
+    }
+    match result {
+        Ok((true, log)) => Envelope::ok(
+            "teardown",
+            json!({ "ran": true, "steps": steps, "output": log, "after": setup::teardown_steps(None, false), "ledger": path, "ledger_error": ledger_error, "next": next }),
+        ),
+        Ok((false, log)) => {
+            data["output"] = json!(log);
+            data["after"] = json!(setup::teardown_steps(None, false));
+            Envelope::err(
+                "teardown",
+                Error::new(ErrorCode::Internal, "the teardown script failed; details.output has its last lines, details.after what is left").unsafe_retry().with_details(data),
+            )
+        }
+        Err(e) => Envelope::err("teardown", e),
     }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn run(_print_only: bool, _pcsc: bool) -> Envelope {
     Envelope::err("setup", Error::new(ErrorCode::Unsupported, "setup is only needed, and only implemented, on Linux and Windows so far"))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn teardown(_print_only: bool) -> Envelope {
+    Envelope::err("teardown", Error::new(ErrorCode::Unsupported, "teardown is only implemented on Linux and Windows so far"))
 }

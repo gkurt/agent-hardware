@@ -24,7 +24,7 @@ mod usb;
 use agent_hardware_core::Backend;
 
 pub use requirements::requirements;
-pub use sys::{platform, setup_script};
+pub use sys::{platform, setup_script, teardown_found, teardown_script};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {

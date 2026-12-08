@@ -463,6 +463,24 @@ into the binary (`include_str!`), so a release needs no source tree. Turning tes
 is a decision about the machine's security, so setup skips the driver step and says how
 instead; the script's output is captured, so stdout still carries one envelope.
 
+**`uninstall` and `teardown`.** Each takes back one of the two, and only what agent-hardware
+put there. `install` asks the package manager about each package before and after it runs
+(dpkg-query, rpm, `pacman -Q`, `winget list`; for dism the requirement's own check) and
+records in a ledger only those that were missing and then present. `uninstall` removes those
+and refuses every other name: a package the user already had is theirs. The ledger holds
+names, never commands; each command comes from core's `Manager` templates, and only for a
+package that is still one of the requirement's own. On Linux the removal is dpkg, rpm or
+`pacman -R`, which refuse to remove a package something depends on, where `apt-get remove`
+and `dnf remove` would quietly remove the dependents too. The ledger is
+`/var/lib/agent-hardware/ledger.json` on Linux, where install runs as root, and
+`%LOCALAPPDATA%\agent-hardware\ledger.json` on Windows, where winget runs unelevated and
+setup runs as the same user elevated: a file under ProgramData would be one other users can
+create first. `teardown` finds agent-hardware's own parts by name (its files, its group, its
+reader's libccid entry, its CLSIDs, its driver package and test certificate) and needs the
+ledger only for which com0com pairs setup added; without a record it takes every pair wired
+as setup wires them. It leaves test signing as it is, as setup does, and the kernel modules
+loaded until the next boot.
+
 ## Layout
 
 ```

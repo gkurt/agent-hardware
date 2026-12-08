@@ -238,8 +238,8 @@ history stays after it is unplugged.
   position and size); `screenshot`, `record` and `observed` (mode, `on`, updates) work as
   for a USB display. The pointer is drawn into its picture.
 
-Two commands prepare a machine, and both change it, so run them only when the user asks
-(`--print` on either shows what would happen, changing nothing):
+Four commands prepare a machine and take it back, and all change it, so run them only when
+the user asks (`--print` on any shows what would happen, changing nothing):
 
 - `agent-hardware install` lists what backends and commands stand on (ffmpeg, QEMU,
   usbip-win2, pcscd, ...), whether each is installed, and how. `install <name>...` (or
@@ -255,6 +255,18 @@ Two commands prepare a machine, and both change it, so run them only when the us
   register the `mf` camera's source DLL, and test-sign and install the `idd` display
   driver. Each runs only when due and possible; `skipped` says why not and `fix` what to
   do. Setup never turns test signing on: that is the user's decision about their machine.
+- `agent-hardware uninstall` lists the packages `install` added (it records only those
+  that were missing before, in a ledger: `/var/lib/agent-hardware/ledger.json` on Linux,
+  `%LOCALAPPDATA%\agent-hardware\ledger.json` on Windows). `uninstall <name>...` (or `all`)
+  removes them; a name install did not record is refused with `INVALID_ARGS`, since the
+  package is the user's. On Linux dpkg, rpm or `pacman -R` remove them, which refuse to
+  take anything that depends on them along (`INSTALL_FAILED`, and the package stays
+  recorded).
+- `agent-hardware teardown` (sudo; Windows: elevated) undoes `setup`: on Linux the udev
+  rules, modules list, polkit rule, `agent-hardware` group and libccid entry; on Windows the
+  com0com pairs setup added, the `mf` registration, and the display driver with its test
+  certificate. It leaves installed packages and test signing alone. Run `agent-hardware
+  stop` first, so no device is plugged while its backend goes.
 
 When `status` or `plug` fails with `BACKEND_UNAVAILABLE`, show the user the `fix` rather
 than retrying.
@@ -274,7 +286,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 | `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
 | `UNSUPPORTED` | nothing on this OS can do that yet |
 | `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
-| `INSTALL_FAILED` | a package manager `install` ran failed; `details.results` has each command and its output's last lines; `retry` is unsafe, since part may have installed: check `install` first |
+| `INSTALL_FAILED` | a package manager command `install` or `uninstall` ran failed; `details.results` has each command and its output's last lines; `retry` is unsafe, since part may have run: check `install` or `uninstall` (no names) first |
 | `TIMEOUT` | `expect` saw no match in time (nothing consumed; `details.unread` shows what came), `approve` found no request waiting, `screenshot` found no mode set or no settled screen, or `wait --until` never saw its value (`details.value`: the last) |
 
 ## Notes
