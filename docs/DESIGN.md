@@ -344,6 +344,121 @@ is wall-clock time; the picture the OS last sent is held between updates, as a p
 Windows has no GUD driver; there a display is a monitor on agent-hardware's own IddCx driver
 (`--via idd`, see [Windows](#windows)).
 
+## Host settings
+
+Status: **planned**. Nothing below is built yet.
+
+A plugged device is often only half useful until the OS is told about it. Many apps record
+only from the default microphone, and a new display lands wherever the OS puts it, while an
+agent usually wants it at a known position and mode. Host settings close that gap. They
+cover the settings that belong to a device agent-hardware plugged, and no others.
+
+### Scope
+
+- **Only our own devices.** `configure` takes a device id this daemon plugged. The user's
+  real monitors and sound cards are never changed. They may move as a side effect of
+  placing ours (a layout is one whole), and only as far as that placement needs.
+- **Undone with the device.** Principle 7 says devices never outlive the daemon, and a
+  setting must not either. Before the first change to a setting, the daemon saves the OS's
+  value in the device's `State`. It puts the value back on `unplug`, on `stop`, and at the
+  next daemon start after a crash: the saved values are also written to a file in the
+  daemon's state directory, with its pid and start time, as the vcam registrations are.
+- **The user wins.** A setting is restored only while it still holds what we set. If the
+  user, or another daemon, changed it since, it stays as they left it, and `unplug`
+  reports `restored: false` with the reason. If the value we saved names a device that is
+  gone, the OS's own choice stands.
+- **Reading the host is free.** `host displays` and `host audio` report the OS's whole
+  layout and defaults, ours and the user's, and change nothing, so an agent can check the
+  result as principle 3 asks.
+
+### Commands
+
+The same words on every OS:
+
+```
+plug display [--mode WxH[@Hz]] [--position <where>] [--scale <s>] [--rotate 0|90|180|270] [--primary]
+plug microphone|speaker [--via …] [--default [--role <role>]]
+configure <id> --mode WxH[@Hz] | --position <where> | --scale <s> | --rotate <deg> | --primary
+configure <id> --default [--role all|console|multimedia|communications|alerts]
+configure <id> --reset            # put back what this daemon changed, now
+host displays | host audio        # read-only
+```
+
+`<where>` is `right-of|left-of|above|below:<id|primary>` or `x,y` in the desktop's
+coordinates. A mode must be one the display offers (its EDID's list); any other mode is
+INVALID_ARGS, and `details` lists the modes it does offer. A flag the platform or
+compositor cannot honour is UNSUPPORTED, with the platform and the reason in `details`.
+It is never silently skipped. So the flags stay the same everywhere and only the answers
+differ, which `status` lists in advance under `host_settings`. No new error code is needed.
+
+`--default` works on any microphone or speaker the OS's sound system sees, whatever its
+`--via`: a `usb` microphone is set through the same call as a `pulse` or `cable` one.
+`--role` is Windows' three endpoint roles (default `all`, which sets all three) plus
+macOS's alert sound device (`alerts`). Linux has one default per direction, so any role
+other than `all` is UNSUPPORTED there.
+
+### Shape in code
+
+Host settings are not a device backend. One setting call serves every backend of a kind:
+a USB display and an IddCx display are both placed through the OS's display API. So each
+OS crate gets a `HostSettings` implementation beside its device backends, chosen at
+daemon start by probing (below). Core gets the vocabulary: `DisplayPlacement` (position,
+mode, scale, rotation, primary) and `AudioDefault` (direction, roles), both in `State`
+with their saved values. Backends map those enums with exhaustive `match`es, as they map
+keys. A display is found in the OS's list by its EDID serial (an `AH` serial,
+principle 10), never by connector name or index, which change from run to run.
+
+### Platforms
+
+| | default audio | display layout |
+|---|---|---|
+| Windows | `IPolicyConfig::SetDefaultEndpoint`, per role. Undocumented COM, but unchanged since Vista and what every tool that switches endpoints calls. | `SetDisplayConfig` with `SDC_APPLY` and without `SDC_SAVE_TO_DATABASE`, so nothing is persisted. The primary is the display at 0,0. Scale needs undocumented `DisplayConfigSetDeviceInfo` types, so it is UNSUPPORTED at first. |
+| macOS | CoreAudio's `kAudioHardwarePropertyDefaultInputDevice`, `…DefaultOutputDevice` and `…DefaultSystemOutputDevice` (documented). | `CGBeginDisplayConfiguration`, `CGConfigureDisplayOrigin` and `CGConfigureDisplayWithDisplayMode`, completed with `kCGConfigureForSession`, which the system undoes when our process exits. Main display is the one at 0,0; scale is choosing a HiDPI mode. Rotation has no public API, so it is UNSUPPORTED. |
+| Linux | `pactl set-default-sink` / `set-default-source`, as the `pulse` backend already runs `pactl`. WirePlumber takes these as the user's choice, so PipeWire works as PulseAudio does. | One implementation per compositor family; see below. |
+
+The macOS column waits for the macOS backends (see [Platform plan](#platform-plan)).
+
+### Linux compositors
+
+| desktop | interface | notes |
+|---|---|---|
+| X11, any window manager | RandR 1.5 through x11rb | Position, mode, rotation and primary. RandR has no per-output scale, so scale is UNSUPPORTED. |
+| GNOME (Mutter) | `org.gnome.Mutter.DisplayConfig` on the session bus: `GetCurrentState`, then `ApplyMonitorsConfig` | Applied with method 1 (temporary), so nothing is written to `monitors.xml`. Full set. |
+| KDE Plasma (KWin) | `kde_output_device_v2` and `kde_output_management_v2` (the protocol `kscreen-doctor` speaks) | Full set; primary is the output's priority. |
+| wlroots and others: Sway, river, labwc, Hyprland, niri, COSMIC | `wlr-output-management-unstable-v1` | One implementation for all of them. The protocol has no primary, so `--primary` is UNSUPPORTED. |
+| Weston (and WSLg, which is Weston) | none at run time | UNSUPPORTED, saying so. |
+
+Mutter, KWin and wlr-output-management each apply a whole layout, not one output, so each
+implementation reads the current layout, changes our display's part of it, and applies all
+of it.
+
+The probe asks the compositor which Wayland globals it advertises, rather than trusting
+`XDG_CURRENT_DESKTOP`; Mutter is the D-Bus name being owned. Under Wayland RandR is never
+used, because Xwayland's RandR shows the layout but cannot change it. With no Wayland
+display and a `DISPLAY`, it is X11. `status` reports the choice, and `--compositor
+x11|mutter|kwin|wlr` on `plug` and `configure` overrides a wrong guess.
+
+### Verification
+
+Each Linux implementation is tested in WSL against a headless session of its compositor:
+`mutter --headless --virtual-monitor`, `kwin_wayland --virtual`, Sway with
+`WLR_BACKENDS=headless`, and Xvfb with RandR. Where the kernel has `gud` (not WSL's), the
+test plugs a GUD display and places it. Elsewhere it places the compositor's own headless
+outputs, which the same code path drives. Audio defaults are tested on WSLg's PulseAudio
+and on PipeWire with WirePlumber, then read back with `pactl get-default-sink`. On
+Windows, the tests set and restore a `cable` endpoint and an `idd` display, and check that
+the user's other displays are where they were. Each test also kills the daemon midway and
+checks that the next start restores everything.
+
+### Risks
+
+- `IPolicyConfig` and the Windows DPI calls are undocumented and could change in a
+  Windows update. A failure there is BACKEND_UNAVAILABLE, never a crash.
+- `wlr-output-management` is still marked unstable, though it has rarely changed.
+- A layout the user cannot see is the worst failure: making our display primary moves the
+  taskbar or panel onto a screen nobody watches. `--primary` is never implied by any
+  other flag, and `unplug` puts the primary back first.
+
 ## Platform plan
 
 1. **Linux** (now). Developed and tested in WSL2, whose kernel ships `vhci-hcd`, `uinput`,
