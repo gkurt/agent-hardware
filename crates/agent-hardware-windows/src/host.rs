@@ -165,7 +165,11 @@ impl HostSettings for PolicySettings {
 
     fn default_endpoint(&self, direction: AudioDirection, r: AudioRole) -> Result<Option<String>> {
         let _com = Apartment::enter();
-        default_of(&enumerator()?, direction, r)
+        // A local, not a temporary in the tail expression: those outlive `_com` (edition
+        // 2021), and releasing the enumerator after COM is uninitialized crashes a thread
+        // that had no apartment before.
+        let enumerator = enumerator()?;
+        default_of(&enumerator, direction, r)
     }
 
     fn set_default_endpoint(&self, _direction: AudioDirection, r: AudioRole, endpoint: &str) -> Result<()> {

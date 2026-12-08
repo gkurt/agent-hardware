@@ -1558,30 +1558,34 @@ impl Hub {
         let roles = chosen_roles(direction, AudioRole::parse_choice(role.unwrap_or("all"))?, host.roles(direction))?;
         let ours = self.endpoint(host, slot, direction, wait)?;
         let mut defaults = slot.defaults.lock().unwrap_or_else(|e| e.into_inner());
+        // Every role's default before anything changes: on Windows, setting the console role
+        // sets the multimedia one with it, so reading each just before setting it would find
+        // multimedia already ours and record nothing to put back.
+        let before: Vec<(AudioRole, Option<String>)> =
+            roles.iter().map(|&r| host.default_endpoint(direction, r).map(|d| (r, d))).collect::<Result<_>>()?;
         let mut result = Ok(());
-        for role in roles {
-            let current = match host.default_endpoint(direction, role) {
-                Ok(c) => c,
+        for (role, previous) in before {
+            if previous.as_deref() == Some(ours.as_str()) {
+                // Already ours, by our doing or the OS's (a new device can become the
+                // default by itself); there is nothing of ours to put back in the second case.
+                continue;
+            }
+            let now = match host.default_endpoint(direction, role) {
+                Ok(n) => n,
                 Err(e) => {
                     result = Err(e);
                     break;
                 }
             };
-            let recorded = defaults.iter().position(|c| c.role == role && c.direction == direction);
-            if current.as_deref() == Some(ours.as_str()) {
-                // Already ours, by our doing or the OS's (a new device can become the
-                // default by itself); there is nothing of ours to put back in the second case.
-                continue;
+            if now.as_deref() != Some(ours.as_str()) {
+                if let Err(e) = host.set_default_endpoint(direction, role, &ours) {
+                    result = Err(e);
+                    break;
+                }
             }
-            if let Err(e) = host.set_default_endpoint(direction, role, &ours) {
-                result = Err(e);
-                break;
-            }
-            let change = AudioDefaultChange { direction, role, ours: ours.clone(), previous: current };
+            let change = AudioDefaultChange { direction, role, ours: ours.clone(), previous };
             // Set again after someone else changed it: what it replaces now is theirs.
-            if let Some(i) = recorded {
-                defaults.remove(i);
-            }
+            defaults.retain(|c| !(c.role == role && c.direction == direction));
             defaults.push(change.clone());
             self.audio_history.lock().unwrap_or_else(|e| e.into_inner()).push(change);
             drop(defaults);

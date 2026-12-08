@@ -200,6 +200,11 @@ pub fn plan_restore(
     history: &[AudioDefaultChange],
     exists: impl Fn(&str) -> bool,
 ) -> Restore {
+    // Already back: putting back one role can put back another with it (Windows sets the
+    // multimedia default with the console one).
+    if current.is_some() && current == change.previous.as_deref() && current != Some(change.ours.as_str()) {
+        return Restore::Put(change.previous.clone().unwrap_or_default());
+    }
     if current != Some(change.ours.as_str()) {
         return Restore::Leave(match current {
             Some(now) => format!("the default {} is {now} now, set since; it stays", change.role.name()),
@@ -240,6 +245,12 @@ mod tests {
     fn puts_back_what_ours_replaced() {
         let c = change("mic1", Some("realtek"));
         assert_eq!(plan_restore(&c, Some("mic1"), std::slice::from_ref(&c), |e| e == "realtek"), Restore::Put("realtek".into()));
+    }
+
+    #[test]
+    fn a_role_already_back_counts_as_put_back() {
+        let c = change("mic1", Some("realtek"));
+        assert_eq!(plan_restore(&c, Some("realtek"), std::slice::from_ref(&c), |_| true), Restore::Put("realtek".into()));
     }
 
     #[test]
