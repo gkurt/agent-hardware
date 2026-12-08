@@ -12,6 +12,7 @@
 //! - [`idd`]: a monitor on agent-hardware's Indirect Display driver (test-signed).
 #![cfg(windows)]
 
+pub mod broker;
 mod com0com;
 pub mod setup;
 mod sys;

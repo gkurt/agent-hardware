@@ -534,6 +534,11 @@ pub enum Command {
 
     #[command(hide = true)]
     Daemon,
+
+    /// The Windows service that attaches USB devices and creates displays for unelevated
+    /// daemons. Started by Windows, never by hand; `setup` installs it.
+    #[command(hide = true)]
+    Broker,
 }
 
 #[derive(Debug, Subcommand)]
@@ -785,6 +790,7 @@ impl Command {
             | Command::Uninstall { .. }
             | Command::Skills { .. }
             | Command::Daemon
+            | Command::Broker
             | Command::Wait { .. }
             | Command::Batch { .. }
             | Command::Mcp => {
@@ -804,6 +810,7 @@ impl Command {
             Command::Uninstall { .. } => "uninstall",
             Command::Skills { .. } => "skills",
             Command::Daemon => "daemon",
+            Command::Broker => "broker",
             Command::Click { .. } => "click",
             other => other.request(None).map(|r| r.command()).unwrap_or("unknown"),
         }

@@ -10,7 +10,10 @@
 //!
 //! The driver is test-signed, so it loads only with test signing on, and creating a root
 //! software device needs an administrator: SwDeviceCreate returns E_ACCESSDENIED to an
-//! unelevated process before the driver is ever reached.
+//! unelevated process before the driver is ever reached. An
+//! unelevated daemon has the [broker](crate::broker) service create the device instead; the
+//! device then lives as long as the daemon's connection to it, and the frame section is
+//! still the daemon's to read.
 
 mod section;
 mod spec;
@@ -21,7 +24,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use windows::core::{GUID, HRESULT, PCWSTR, PWSTR};
+use windows::core::{GUID, HRESULT, PCWSTR};
 use windows::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
     DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
@@ -31,14 +34,11 @@ use windows::Win32::Devices::Enumeration::Pnp::{
     SW_DEVICE_CREATE_INFO,
 };
 use windows::Win32::Devices::Properties::{DEVPROPCOMPKEY, DEVPROPERTY, DEVPROPKEY, DEVPROPTYPE, DEVPROP_STORE_SYSTEM, DEVPROP_TYPE_BINARY, DEVPROP_TYPE_STRING};
-use windows::Win32::Foundation::{CloseHandle, LocalFree, E_ACCESSDENIED, ERROR_SUCCESS, HANDLE, HLOCAL};
-use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, ERROR_SUCCESS, HANDLE};
 use windows::Win32::System::Memory::{MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use crate::sys;
+use crate::{broker, sys};
 
 /// The enumerator the software devices are created under: their instance ids are
 /// `SWD\AgentHardwareIdd\<serial>`.
@@ -60,7 +60,7 @@ const SECTION_TIMEOUT: Duration = Duration::from_secs(15);
 
 const INSTALL_FIX: &str = r"build the driver (drivers\idd\build.ps1), then run `agent-hardware setup` from an elevated PowerShell to install it; the driver is test-signed, so test signing must be on (Secure Boot off, `bcdedit /set testsigning on`, then reboot), which setup leaves to you";
 const TESTSIGNING_FIX: &str = "from an elevated shell, with Secure Boot off in the firmware: bcdedit /set testsigning on, then reboot";
-const ELEVATE_FIX: &str = "stop the daemon (agent-hardware stop) and run agent-hardware from an elevated shell";
+const ELEVATE_FIX: &str = "run `agent-hardware setup` from an elevated PowerShell once: it installs the agent-hardware-broker service, which creates      displays for unelevated daemons; or stop the daemon (agent-hardware stop) and run agent-hardware from an elevated shell";
 
 pub struct IddBackend;
 
@@ -78,7 +78,9 @@ impl IddBackend {
             return Some(("test signing is off, so Windows refuses to load the test-signed display driver".into(), TESTSIGNING_FIX));
         }
         if !sys::elevated() {
-            return Some(("creating a display's device needs an administrator: SwDeviceCreate refuses an unelevated process".into(), ELEVATE_FIX));
+            if let Some(why) = broker::unavailable() {
+                return Some((format!("creating a display's device needs an administrator (SwDeviceCreate refuses an unelevated process), and {why}"), ELEVATE_FIX));
+            }
         }
         None
     }
@@ -118,19 +120,18 @@ impl Backend for IddBackend {
             return Err(Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix));
         }
         let native = spec.display;
-        let edid = spec::edid(native, &spec.serial);
-        let modes = spec::encode_modes(&spec::modes(native));
-        let section = spec::section_name(&spec.serial, nonce());
-        let reader = user_sid().ok_or_else(|| Error::internal("could not read this process's user SID"))?;
-        let instance = spec::instance_id(&spec.serial);
-        let instance_id = format!(r"SWD\{ENUMERATOR}\{instance}");
-
-        let handle = create_device(&instance, &spec.name, &[
-            Property::binary(spec::PID_EDID, &edid),
-            Property::binary(spec::PID_MODES, &modes),
-            Property::string(spec::PID_SECTION, &section),
-            Property::string(spec::PID_READER, &reader),
-        ])?;
+        let (handle, section, instance_id) = if sys::elevated() {
+            let reader = sys::user_sid().ok_or_else(|| Error::internal("could not read this process's user SID"))?;
+            let (device, section, instance_id) = create_display(&spec.serial, &spec.name, native, &reader)?;
+            (Handle::Own(device), section, instance_id)
+        } else {
+            let reply = broker::request(&broker::Request::DisplayCreate { serial: spec.serial.clone(), name: spec.name.clone(), mode: native })?;
+            let reply = broker::check(reply, "creating the display's device")?;
+            let (Some(id), Some(section), Some(instance_id)) = (reply.id, reply.section, reply.instance_id) else {
+                return Err(Error::internal("the broker created a display but did not say which"));
+            };
+            (Handle::Brokered(Brokered(id)), section, instance_id)
+        };
         let device = IddDevice {
             instance_id,
             section_name: section,
@@ -173,30 +174,6 @@ pub(crate) fn test_signing() -> bool {
     sys::reg_string(r"SYSTEM\CurrentControlSet\Control", "SystemStartOptions").is_some_and(|s| s.to_ascii_uppercase().contains("TESTSIGNING"))
 }
 
-/// This process's user SID as `S-1-5-...`: the user the driver lets read the frame section.
-/// It is the token's user, the same whether the token is elevated or not.
-fn user_sid() -> Option<String> {
-    // SAFETY: token queries on our own process into a buffer of the size the first call asked
-    // for; the handle and the string are freed before returning.
-    unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let mut len = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        // u64s, so the TOKEN_USER at its start is aligned.
-        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
-        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as *mut c_void), len, &mut len);
-        let _ = CloseHandle(token);
-        got.ok()?;
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
-        let sid = text.to_string().ok();
-        let _ = LocalFree(HLOCAL(text.0 as *mut c_void));
-        sid
-    }
-}
-
 fn qpc_frequency() -> i64 {
     let mut hz = 0i64;
     // SAFETY: an out-parameter.
@@ -233,8 +210,42 @@ impl Property {
     }
 }
 
+/// Create a display's software device for the user whose SID is `reader`, and wait until
+/// Windows has started it: its EDID and modes made from `native`, a fresh frame section name.
+/// Returns the device, the section's name and the device's instance id. The broker calls this
+/// for an unelevated daemon, with that daemon's user as the reader.
+pub(crate) fn create_display(serial: &str, name: &str, native: DisplayMode, reader: &str) -> Result<(SwDevice, String, String)> {
+    let edid = spec::edid(native, serial);
+    let modes = spec::encode_modes(&spec::modes(native));
+    let section = spec::section_name(serial, nonce());
+    let instance = spec::instance_id(serial);
+    let device = create_device(&instance, name, &[
+        Property::binary(spec::PID_EDID, &edid),
+        Property::binary(spec::PID_MODES, &modes),
+        Property::string(spec::PID_SECTION, &section),
+        Property::string(spec::PID_READER, reader),
+    ])?;
+    Ok((device, section, format!(r"SWD\{ENUMERATOR}\{instance}")))
+}
+
+/// A display device this daemon holds: its own handle, or the broker's.
+enum Handle {
+    Own(#[allow(dead_code)] SwDevice),
+    Brokered(#[allow(dead_code)] Brokered),
+}
+
+/// A display the broker created for this daemon, removed when dropped.
+struct Brokered(u64);
+
+impl Drop for Brokered {
+    fn drop(&mut self) {
+        // A broken connection took the device with it already.
+        let _ = broker::request(&broker::Request::DisplayRemove { id: self.0 });
+    }
+}
+
 /// The software device's handle. Closing it removes the device.
-struct SwDevice(HSWDEVICE);
+pub(crate) struct SwDevice(HSWDEVICE);
 
 // SAFETY: an HSWDEVICE is an opaque handle cfgmgr32 accepts from any thread.
 unsafe impl Send for SwDevice {}
@@ -364,7 +375,7 @@ struct IddDevice {
     instance_id: String,
     section_name: String,
     native: DisplayMode,
-    device: Mutex<Option<SwDevice>>,
+    device: Mutex<Option<Handle>>,
     /// Opened when the driver has made the section; the driver's header is complete only once
     /// its magic is written, which `section::View::header` checks.
     mapping: Mutex<Option<Mapping>>,

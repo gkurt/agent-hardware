@@ -354,7 +354,8 @@ same connection as the Linux backend serves vhci-hcd's socket. `plug` runs `usbi
 node `USB\VID_xxxx&PID_yyyy\<serial>` to start with the driver the kind expects (HidUsb,
 xusb22, usbvideo, usbaudio, disk, usbser, WUDFRd for CCID); `get` reports the node tree, the
 COM port and the disk number with its drive letters. `unplug` detaches the port before closing
-the socket, because usbip-win2 retries a dropped connection. Attaching needs an administrator.
+the socket, because usbip-win2 retries a dropped connection. Attaching needs an administrator,
+so an unelevated daemon has the broker attach and detach for it.
 
 **`com0com`.** A serial port or GPS receiver is the B end (CNCB<n>) of a com0com pair; apps
 open the A end, which has the COM name. com0com's default wiring ties DCD and DSR to the
@@ -440,8 +441,36 @@ changed swapchain frame through a staging texture into one of two BGRA slots und
 seqlock, with the mode the OS committed, whether a swapchain is assigned, and update counters.
 The daemon maps the section read-only and pulls pictures from it as from the GUD display's
 framebuffer, so `screenshot`, `record` and `get` behave the same on both. No hardware cursor is
-set up, so the pointer is in the picture as a monitor would show it. Built, not yet installed on
-a test machine.
+set up, so the pointer is in the picture as a monitor would show it. An unelevated daemon has
+the broker create the device, with itself as the reader. Built, not yet installed on a test
+machine.
+
+**The broker.** Two plugs need an administrator on every call, `usbip attach` and
+SwDeviceCreate, and the daemon holds every device, so without help the whole daemon would run
+elevated. The broker is a Windows service (`agent-hardware-broker`, LocalSystem) that does just
+those two things for the daemons of the users `setup` named, as the `agent-hardware` group does
+on Linux: one elevated step, then nothing elevated. Setup copies `agent-hardware.exe` under
+Program Files, since anyone who could replace the service's executable would run code as
+SYSTEM, registers it to run `agent-hardware broker`, and lists the user who ran setup in the
+service's `Parameters\Users` (HKLM). The daemon talks to it over `\\.\pipe\agent-hardware-broker`,
+a JSON line each way, one connection for the daemon's life. The service trusts nothing the
+request does not prove: the pipe admits only the listed users (and SYSTEM and Administrators),
+without the right to create another instance of the pipe, and each connection's user is checked
+against the list again from its process's token. An attach must point at `127.0.0.1:<port>`
+where the connecting process itself listens (the TCP table's owning PID), so a user attaches
+only devices their own daemon serves, never a remote host's; a detach must name a port the same
+connection attached. A display's EDID, modes and section name are made in the service from the
+serial and mode (the mode within `plug`'s own bounds), and its reader is the connecting user, so
+nobody can read another user's display or feed the driver bytes a plug could not. What a
+connection made goes when it ends, however the daemon ended, as devices go with the daemon
+itself. The daemon in turn requires the pipe's server to be the service's process (the SCM's
+PID), so a process that took the name first gets nothing, and connects at identification level,
+so the service can read its token but not act as it. The service keeps the next pipe instance
+ready before handing one off, so the name never lapses for someone else to take. Setup installs
+it only once usbip-win2 or the display driver is there for it to serve. `status` reports
+`broker` under `platform`; `usb` and `idd` are unavailable when neither elevation nor the broker
+can plug them. The protocol and its checks are tested over a real pipe with stand-in actions;
+the service itself, which needs the elevated setup, is not yet run on a test machine.
 
 **VMs.** QEMU's QMP, guest-agent and usbredir endpoints are loopback TCP ports instead of Unix
 sockets; QEMU is found on PATH or in `Program Files\qemu`, `--accel auto` picks WHPX when the
@@ -457,8 +486,9 @@ whether it is installed, and how; what has no package (com0com, VB-CABLE) is nam
 vendor's page, never downloaded from somewhere else. A failing package manager is
 `INSTALL_FAILED`, with its output. `setup` makes agent-hardware's own machine-wide changes,
 elevated, as steps that each run only when due and possible: a com0com pair wired for
-`signal`, the `mf` source DLL copied under Program Files and registered, and the display
-driver test-signed and added to the driver store. The scripts for the last two are built
+`signal`, the `mf` source DLL copied under Program Files and registered, the display driver
+test-signed and added to the driver store, and the broker service. The scripts for the mf and
+driver steps are built
 into the binary (`include_str!`), so a release needs no source tree. Turning test signing on
 is a decision about the machine's security, so setup skips the driver step and says how
 instead; the script's output is captured, so stdout still carries one envelope.
@@ -476,7 +506,8 @@ and `dnf remove` would quietly remove the dependents too. The ledger is
 `%LOCALAPPDATA%\agent-hardware\ledger.json` on Windows, where winget runs unelevated and
 setup runs as the same user elevated: a file under ProgramData would be one other users can
 create first. `teardown` finds agent-hardware's own parts by name (its files, its group, its
-reader's libccid entry, its CLSIDs, its driver package and test certificate) and needs the
+reader's libccid entry, its CLSIDs, its driver package and test certificate, the broker
+service, which goes first so the devices it holds go before their drivers) and needs the
 ledger only for which com0com pairs setup added; without a record it takes every pair wired
 as setup wires them. It leaves test signing as it is, as setup does, and the kernel modules
 loaded until the next boot.

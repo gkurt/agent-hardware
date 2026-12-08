@@ -9,12 +9,17 @@
 //! the device on usbip-win2's virtual host controller and binds its in-box class driver
 //! (HidUsb, usbvideo, usbaudio, USBSTOR, usbser, the CCID reader driver).
 //!
+//! `usbip.exe attach` needs an administrator. An unelevated daemon has the
+//! [broker](crate::broker) service attach and detach its ports instead; the broker checks
+//! that the port it attaches to is this daemon's own listener.
+//!
 //! Unplugging detaches the port first, then closes the server, because usbip-win2 retries a
 //! connection that drops on its own (its "reattach" feature) and would find nothing to
 //! retry. If the daemon dies without unplugging, the connection drops: the device leaves
 //! Windows, and the driver's retries find the server gone and give up after their limit
 //! (usbip-win2's `ReattachMaxAttempts`).
 
+use crate::broker;
 use crate::sys::{self, Node};
 use agent_hardware_core::{
     AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, Via,
@@ -32,6 +37,8 @@ use std::time::Duration;
 const CONTROLLER: &str = r"ROOT\USBIP_WIN2";
 const INSTALL_FIX: &str = "`agent-hardware install usbip-win2` (winget; its installer needs an administrator; read \
      https://github.com/vadimgrn/usbip-win2 on driver signing first), then run `agent-hardware status` again";
+const ELEVATE_FIX: &str = "run `agent-hardware setup` from an elevated PowerShell once: it installs the agent-hardware-broker service, which \
+     attaches devices for unelevated daemons; or stop the daemon (agent-hardware stop) and run agent-hardware from an elevated shell";
 
 pub struct UsbBackend {
     rt: tokio::runtime::Handle,
@@ -44,19 +51,23 @@ impl UsbBackend {
 }
 
 /// `usbip.exe`: on PATH, or where usbip-win2's installer puts it.
-fn usbip_exe() -> Option<PathBuf> {
+pub(crate) fn usbip_exe() -> Option<PathBuf> {
     let on_path = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("usbip.exe")).find(|f| f.is_file()));
-    on_path.or_else(|| {
-        [std::env::var_os("ProgramW6432"), std::env::var_os("ProgramFiles")]
-            .into_iter()
-            .flatten()
-            .map(|base| PathBuf::from(base).join("USBip").join("usbip.exe"))
-            .find(|f| f.is_file())
-    })
+    on_path.or_else(installed_usbip_exe)
+}
+
+/// `usbip.exe` where usbip-win2's installer puts it, under Program Files, and nowhere else:
+/// the broker runs it as SYSTEM, and a directory on PATH may be one a user can write to.
+pub(crate) fn installed_usbip_exe() -> Option<PathBuf> {
+    [std::env::var_os("ProgramW6432"), std::env::var_os("ProgramFiles")]
+        .into_iter()
+        .flatten()
+        .map(|base| PathBuf::from(base).join("USBip").join("usbip.exe"))
+        .find(|f| f.is_file())
 }
 
 /// Whether usbip-win2's host controller is present and started.
-fn controller() -> std::result::Result<(), String> {
+pub(crate) fn controller() -> std::result::Result<(), String> {
     let ids = sys::instance_ids("ROOT");
     let Some(id) = ids.iter().find(|id| id.to_ascii_uppercase().starts_with(CONTROLLER)) else {
         return Err("usbip-win2's virtual host controller is not installed".into());
@@ -78,16 +89,20 @@ impl Backend for UsbBackend {
     }
 
     fn status(&self) -> BackendStatus {
-        let reason = match (controller(), usbip_exe()) {
-            (Err(why), _) => Some(why),
-            (Ok(()), None) => Some("usbip.exe, usbip-win2's command-line tool, is not on PATH or in Program Files\\USBip".to_string()),
-            (Ok(()), Some(_)) => None,
+        let (reason, fix) = match (controller(), usbip_exe()) {
+            (Err(why), _) => (Some(why), INSTALL_FIX),
+            (Ok(()), None) => (Some("usbip.exe, usbip-win2's command-line tool, is not on PATH or in Program Files\\USBip".to_string()), INSTALL_FIX),
+            (Ok(()), Some(_)) if !sys::elevated() => match broker::unavailable() {
+                Some(why) => (Some(format!("attaching a device needs an administrator, and {why}")), ELEVATE_FIX),
+                None => (None, ""),
+            },
+            (Ok(()), Some(_)) => (None, ""),
         };
         BackendStatus {
             via: Via::Usb,
             available: reason.is_none(),
             kinds: self.kinds().to_vec(),
-            fix: reason.is_some().then(|| INSTALL_FIX.to_string()),
+            fix: reason.is_some().then(|| fix.to_string()),
             reason,
         }
     }
@@ -156,7 +171,8 @@ impl Backend for UsbBackend {
             }
         });
 
-        let attached = attach(&exe, port, &busid);
+        let brokered = !sys::elevated();
+        let attached = if brokered { attach_brokered(port, &busid) } else { attach_direct(&exe, port, &busid) };
         let usbip_port = match attached {
             Ok(p) => p,
             Err(e) => {
@@ -166,6 +182,7 @@ impl Backend for UsbBackend {
         };
         let device = UsbDevice {
             exe,
+            brokered,
             usbip_port,
             tcp_port: port,
             kind: spec.kind,
@@ -197,7 +214,7 @@ impl Backend for UsbBackend {
 /// Options as usbip-win2's `userspace/usbip/usbip.cpp` defines them: `--tcp-port` is global;
 /// `--terse` prints only the port number; `--once` makes a failed connection an error at
 /// once instead of starting the driver's background attach attempts.
-fn attach(exe: &std::path::Path, port: u16, busid: &str) -> Result<u32> {
+pub(crate) fn attach_direct(exe: &std::path::Path, port: u16, busid: &str) -> Result<u32> {
     let port_s = port.to_string();
     let (ok, out) = sys::run(exe, &["--tcp-port", &port_s, "attach", "--remote", "127.0.0.1", "--bus-id", busid, "--terse", "--once"])
         .map_err(|e| Error::from_io("running usbip.exe", &e))?;
@@ -215,9 +232,24 @@ fn attach(exe: &std::path::Path, port: u16, busid: &str) -> Result<u32> {
     let mut err = Error::new(code, format!("usbip attach failed: {}", out.lines().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim()))
         .with_details(json!({ "output": out }));
     if code == ErrorCode::PermissionDenied {
-        err = err.with_fix("run agent-hardware from an elevated shell (agent-hardware stop first, so the daemon restarts elevated)");
+        err = err.with_fix(ELEVATE_FIX);
     }
     Err(err)
+}
+
+/// Have the broker attach the device this daemon serves at `127.0.0.1:<port>`.
+fn attach_brokered(port: u16, busid: &str) -> Result<u32> {
+    let reply = broker::request(&broker::Request::UsbAttach { tcp_port: port, busid: busid.to_string() })?;
+    broker::check(reply, "attaching the device")?.usbip_port.ok_or_else(|| Error::internal("the broker attached a device but did not say on which port"))
+}
+
+/// `usbip detach` a port; the error carries usbip's output.
+pub(crate) fn detach_direct(exe: &std::path::Path, usbip_port: u32) -> Result<()> {
+    match sys::run(exe, &["detach", "--port", &usbip_port.to_string()]) {
+        Ok((true, _)) => Ok(()),
+        Ok((false, out)) => Err(Error::internal(format!("usbip detach failed: {}", out.trim()))),
+        Err(e) => Err(Error::from_io("running usbip.exe", &e)),
+    }
 }
 
 /// The port number `attach --terse` prints, or the one in "successfully attached to port N".
@@ -232,6 +264,8 @@ fn attached_port(out: &str) -> Option<u32> {
 
 struct UsbDevice {
     exe: PathBuf,
+    /// Attached by the broker, which detaches it too.
+    brokered: bool,
     usbip_port: u32,
     tcp_port: u16,
     kind: DeviceKind,
@@ -378,19 +412,19 @@ impl Device for UsbDevice {
     fn unplug(&self) -> Result<()> {
         let task = self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
         // Detach first: dropping the connection alone makes usbip-win2 try to reattach.
-        let detached = sys::run(&self.exe, &["detach", "--port", &self.usbip_port.to_string()]);
+        let detached = if self.brokered {
+            broker::request(&broker::Request::UsbDetach { usbip_port: self.usbip_port }).and_then(|r| broker::check(r, "detaching the device").map(|_| ()))
+        } else {
+            detach_direct(&self.exe, self.usbip_port)
+        };
         if let Some(task) = task {
             task.abort();
         }
         match detached {
-            Ok((true, _)) => Ok(()),
+            Ok(()) => Ok(()),
             // Already gone (the device dropped by itself): nothing left to do.
-            Ok((false, out)) if self.instance.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|id| sys::node(id).is_none()) => {
-                let _ = out;
-                Ok(())
-            }
-            Ok((false, out)) => Err(Error::internal(format!("usbip detach failed: {}", out.trim()))),
-            Err(e) => Err(Error::from_io("running usbip.exe", &e)),
+            Err(_) if self.instance.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|id| sys::node(id).is_none()) => Ok(()),
+            Err(e) => Err(e),
         }
     }
 }

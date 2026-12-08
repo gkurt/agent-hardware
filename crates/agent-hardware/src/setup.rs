@@ -264,7 +264,7 @@ pub fn teardown(print_only: bool) -> Envelope {
                 l.record_setup("com0com-pair", json!({ "pairs": left }));
             }
         }
-        for name in ["mf-camera", "idd-driver"] {
+        for name in ["mf-camera", "idd-driver", "broker"] {
             if !in_place(name) {
                 l.setup.retain(|s| s.step != name);
             }

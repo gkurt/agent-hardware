@@ -119,7 +119,11 @@ Windows Hypervisor Platform); com0com and VB-CABLE come only from their vendors'
 it names. `setup` wires a com0com pair for agent-hardware, registers the `mf` camera's source
 DLL, and test-signs and installs the display driver once it is built
 ([drivers/idd](drivers/idd)`/build.ps1`, which needs Visual Studio's C++ tools and the WDK).
-The display driver loads only with test signing on, which `setup` leaves to you.
+The display driver loads only with test signing on, which `setup` leaves to you. Once
+usbip-win2 or the display driver is there, `setup` also installs the `agent-hardware-broker`
+service, which attaches USB devices and creates displays for you, so agent-hardware itself
+never needs to run elevated; rerun `setup` after upgrading agent-hardware, so the service runs
+the new build.
 
 ### Removing it
 
@@ -131,8 +135,8 @@ sudo agent-hardware uninstall all          # remove the packages install added (
 
 `install` records only packages that were missing before it ran, so `uninstall` never removes
 one you already had; `uninstall` alone lists them. `teardown` removes what `setup` made (the
-group, rules and libccid entry; on Windows the com0com pair, the camera registration and the
-display driver) and leaves test signing as it is.
+group, rules and libccid entry; on Windows the broker service, the com0com pair, the camera
+registration and the display driver) and leaves test signing as it is.
 
 ## Use
 

@@ -234,7 +234,7 @@ history stays after it is unplugged.
   devices.
 - `idd` (Windows): a display as a monitor on agent-hardware's Indirect Display driver,
   which must be installed (`drivers/idd`) with test signing on; plugging needs an elevated
-  daemon. Windows lists it among its displays (`os.display` gives its `\\.\DISPLAYn`,
+  daemon or the broker (below). Windows lists it among its displays (`os.display` gives its `\\.\DISPLAYn`,
   position and size); `screenshot`, `record` and `observed` (mode, `on`, updates) work as
   for a USB display. The pointer is drawn into its picture.
 
@@ -252,9 +252,13 @@ the user asks (`--print` on any shows what would happen, changing nothing):
 - `agent-hardware setup` (Linux: `sudo`; Windows: an elevated PowerShell) makes
   agent-hardware's own machine-wide changes. On Linux, `usb` and `uinput` need it once
   (`pty` and `pulse` don't). On Windows its `steps` are: wire a com0com pair for `signal`,
-  register the `mf` camera's source DLL, and test-sign and install the `idd` display
-  driver. Each runs only when due and possible; `skipped` says why not and `fix` what to
-  do. Setup never turns test signing on: that is the user's decision about their machine.
+  register the `mf` camera's source DLL, test-sign and install the `idd` display driver,
+  and install the `agent-hardware-broker` service. Each runs only when due and possible;
+  `skipped` says why not and `fix` what to do. Setup never turns test signing on: that is
+  the user's decision about their machine. The broker attaches `usb` devices and creates
+  `idd` displays for the user who ran setup, so their daemons need no administrator;
+  `status` shows `platform.broker`. Without it, those two backends need the daemon elevated
+  (`agent-hardware stop`, then run from an elevated shell).
 - `agent-hardware uninstall` lists the packages `install` added (it records only those
   that were missing before, in a ledger: `/var/lib/agent-hardware/ledger.json` on Linux,
   `%LOCALAPPDATA%\agent-hardware\ledger.json` on Windows). `uninstall <name>...` (or `all`)
@@ -264,8 +268,8 @@ the user asks (`--print` on any shows what would happen, changing nothing):
   recorded).
 - `agent-hardware teardown` (sudo; Windows: elevated) undoes `setup`: on Linux the udev
   rules, modules list, polkit rule, `agent-hardware` group and libccid entry; on Windows the
-  com0com pairs setup added, the `mf` registration, and the display driver with its test
-  certificate. It leaves installed packages and test signing alone. Run `agent-hardware
+  broker service, the com0com pairs setup added, the `mf` registration, and the display
+  driver with its test certificate. It leaves installed packages and test signing alone. Run `agent-hardware
   stop` first, so no device is plugged while its backend goes.
 
 When `status` or `plug` fails with `BACKEND_UNAVAILABLE`, show the user the `fix` rather

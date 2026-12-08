@@ -63,6 +63,19 @@ fn main() {
         #[cfg(not(any(unix, windows)))]
         std::process::exit(1);
     }
+    if matches!(cli.command, Command::Broker) {
+        // Returns when the service stops; an envelope only for a start by hand.
+        #[cfg(windows)]
+        let result = agent_hardware_windows::broker::run_service();
+        #[cfg(not(windows))]
+        let result: agent_hardware_core::Result<()> =
+            Err(Error::new(agent_hardware_core::ErrorCode::Unsupported, "the broker is Windows' way to plug without an administrator; Linux has setup's group"));
+        if let Err(e) = result {
+            print(&Envelope::err("broker", e), pretty);
+            std::process::exit(1);
+        }
+        std::process::exit(0);
+    }
 
     let envelope = run(&cli);
     print(&envelope, pretty);
@@ -110,7 +123,7 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
         Command::Skills { action: SkillsAction::Get } => {
             return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE }));
         }
-        Command::Mcp | Command::Daemon => {
+        Command::Mcp | Command::Daemon | Command::Broker => {
             return Envelope::err(name, Error::invalid(format!("`{name}` is a server of its own, not a step of another command")));
         }
         _ => {}

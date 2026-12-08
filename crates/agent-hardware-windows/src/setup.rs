@@ -15,6 +15,10 @@
 //! - `idd-driver`: the display driver is test-signed and put in the driver store
 //!   (`drivers/idd/install.ps1`). Turning test signing on is a decision about the machine's
 //!   security, so setup never does it: without it the step is skipped, with the command.
+//! - `broker`: the [broker](crate::broker) service, which attaches USB devices and creates
+//!   displays for the users setup names (the one running it), so their daemons run
+//!   unelevated. Its executable is copied under Program Files, since the service runs it as
+//!   SYSTEM and nobody but an administrator may be able to replace it.
 
 use crate::sys;
 use agent_hardware_core::{Install, Requirement};
@@ -68,7 +72,98 @@ impl Step {
 
 /// The steps setup would take on this machine now.
 pub fn steps() -> Vec<Step> {
-    vec![com0com_pair(), mf_camera(), idd_driver()]
+    let idd = idd_driver();
+    let display_driver = idd.run || crate::idd::driver_installed();
+    vec![com0com_pair(), mf_camera(), idd, broker_service(display_driver)]
+}
+
+/// A PowerShell single-quoted string of any text.
+fn ps(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// `display_driver`: the display driver is installed, or this setup installs it.
+fn broker_service(display_driver: bool) -> Step {
+    const DOES: &str = "install the agent-hardware-broker service (LocalSystem, from a copy of agent-hardware.exe under Program Files), which attaches USB devices \
+                        and creates displays for this user's daemons, so they need no administrator";
+    let (Some(exe), Some(target), Some(sid)) = (std::env::current_exe().ok(), crate::broker::installed_exe(), sys::user_sid()) else {
+        return Step::skip("broker", DOES, "this executable, Program Files or this user's SID could not be found", None);
+    };
+    // A service running as SYSTEM is worth having only for something it serves.
+    if !crate::broker::registered() && !display_driver && crate::usb::controller().is_err() {
+        return Step::skip(
+            "broker",
+            DOES,
+            "nothing it serves is installed: neither usbip-win2 nor the display driver",
+            Some("install usbip-win2 (`agent-hardware install usbip-win2`) or build the display driver, then rerun setup".into()),
+        );
+    }
+    let serves = crate::broker::users().iter().any(|u| u.eq_ignore_ascii_case(&sid));
+    let current = same_file_contents(&exe, &target);
+    if crate::broker::registered() && crate::broker::running() && serves && current {
+        return Step::skip("broker", DOES, format!("installed, running and serving this user ({sid})"), None);
+    }
+    let mut does = format!("{DOES}; it serves {sid}");
+    if crate::broker::running() {
+        does.push_str("; restarting it removes the devices it holds for running daemons");
+    }
+    Step::run("broker", does, broker_install_script(&exe, &target, &sid))
+}
+
+/// Stop the service if it runs, copy the executable, register the service if it is not, add
+/// `sid` to the users it serves, and start it.
+fn broker_install_script(exe: &Path, target: &Path, sid: &str) -> String {
+    let service = crate::broker::SERVICE;
+    let parameters = format!(r"HKLM:\{}", crate::broker::PARAMETERS);
+    let dir = target.parent().unwrap_or(target);
+    format!(
+        "$service = Get-Service {name} -ErrorAction SilentlyContinue\r\n\
+         if ($service -and $service.Status -ne 'Stopped') {{ Stop-Service {name} -Force; $service.WaitForStatus('Stopped', '00:00:30') }}\r\n\
+         New-Item -ItemType Directory -Force {dir} | Out-Null\r\n\
+         Copy-Item -LiteralPath {exe} -Destination {target} -Force\r\n\
+         if (-not $service) {{\r\n  \
+           New-Service -Name {name} -BinaryPathName {bin} -DisplayName 'agent-hardware broker' -StartupType Automatic \
+             -Description 'Attaches USB devices and creates displays for the agent-hardware daemons of the users agent-hardware setup named.' | Out-Null\r\n\
+         }}\r\n\
+         if (-not (Test-Path {key})) {{ New-Item -Path {key} | Out-Null }}\r\n\
+         $users = @((Get-ItemProperty -Path {key} -Name Users -ErrorAction SilentlyContinue).Users | Where-Object {{ $_ }})\r\n\
+         if ($users -notcontains {sid}) {{ $users += {sid} }}\r\n\
+         New-ItemProperty -Path {key} -Name Users -PropertyType MultiString -Value ([string[]]$users) -Force | Out-Null\r\n\
+         Start-Service {name}\r\n",
+        name = ps(service),
+        dir = ps(&dir.display().to_string()),
+        exe = ps(&exe.display().to_string()),
+        target = ps(&target.display().to_string()),
+        bin = ps(&format!("\"{}\" broker", target.display())),
+        key = ps(&parameters),
+        sid = ps(sid),
+    )
+}
+
+/// Stop and delete the service, and delete its executable's directory.
+fn broker_remove_script() -> String {
+    let service = crate::broker::SERVICE;
+    format!(
+        "if (Get-Service {name} -ErrorAction SilentlyContinue) {{\r\n  \
+           Stop-Service {name} -Force -ErrorAction SilentlyContinue\r\n  \
+           sc.exe delete {name} | Out-Null\r\n  \
+           if ($LASTEXITCODE) {{ throw \"sc delete {service} failed ($LASTEXITCODE)\" }}\r\n\
+         }}\r\n\
+         $dir = Join-Path $env:ProgramFiles 'agent-hardware\\broker'\r\n\
+         if (Test-Path $dir) {{ Remove-Item -Recurse -Force $dir }}\r\n\
+         $parent = Join-Path $env:ProgramFiles 'agent-hardware'\r\n\
+         if ((Test-Path $parent) -and -not (Get-ChildItem $parent -Force)) {{ Remove-Item $parent }}\r\n",
+        name = ps(service),
+    )
+}
+
+fn remove_broker_service() -> Step {
+    const DOES: &str = "stop and delete the agent-hardware-broker service and its copy of agent-hardware.exe (the devices it holds go with it)";
+    let dir_exists = crate::broker::installed_exe().and_then(|e| e.parent().map(Path::is_dir)).unwrap_or(false);
+    if !crate::broker::registered() && !dir_exists {
+        return Step::skip("broker", DOES, "not installed", None);
+    }
+    Step::run("broker", DOES.into(), broker_remove_script())
 }
 
 /// The PowerShell that runs the steps marked to run, or `None` when none is.
@@ -254,7 +349,8 @@ fn idd_driver() -> Step {
 /// wires one is taken for setup's. `idd_recorded` says setup installed the display driver,
 /// so teardown removes its test certificate even when the driver itself is gone.
 pub fn teardown_steps(pairs: Option<&[u32]>, idd_recorded: bool) -> Vec<Step> {
-    vec![remove_com0com_pairs(pairs), unregister_mf_camera(), remove_idd_driver(idd_recorded)]
+    // The broker first: the devices it holds go before the drivers under them.
+    vec![remove_broker_service(), remove_com0com_pairs(pairs), unregister_mf_camera(), remove_idd_driver(idd_recorded)]
 }
 
 fn remove_com0com_pairs(recorded: Option<&[u32]>) -> Step {
@@ -385,6 +481,14 @@ pub fn requirements() -> Vec<Requirement> {
             note: Some(format!("test signing is {}", if crate::idd::test_signing() { "on" } else { "off" })),
         },
         Requirement {
+            name: "broker",
+            purpose: "--via usb and --via idd without an administrator",
+            needs: "the agent-hardware-broker service, running and serving this user".into(),
+            installed: Some(crate::broker::unavailable().is_none()),
+            install: Install::Setup,
+            note: (!crate::broker::registered()).then(|| "without it, plugging those needs agent-hardware run elevated".into()),
+        },
+        Requirement {
             name: "ffmpeg",
             purpose: "feeding files to cameras and microphones, recording displays",
             needs: "ffmpeg on PATH".into(),
@@ -434,10 +538,23 @@ mod tests {
             Step::run("com0com-pair", String::new(), remove_pairs_script(Path::new(r"C:\Program Files (x86)\com0com"), &[3, 7])),
             Step::run("mf-camera", String::new(), unregister_mf_script()),
             Step::run("idd-driver", String::new(), block(INSTALL_IDD, "-Remove")),
+            Step::run("broker", String::new(), broker_remove_script()),
         ];
         let script = script(&steps).unwrap();
         assert_eq!(parse_errors(&script), "", "{script}");
         assert!(script.contains("--silent remove 3") && script.contains("--silent remove 7"));
+    }
+
+    #[test]
+    fn the_broker_install_script_parses_and_quotes_its_paths() {
+        let script = broker_install_script(
+            Path::new(r"S:\it's here\agent-hardware.exe"),
+            Path::new(r"C:\Program Files\agent-hardware\broker\agent-hardware.exe"),
+            "S-1-5-21-1-2-3-1001",
+        );
+        assert_eq!(parse_errors(&script), "", "{script}");
+        assert!(script.contains(r"'S:\it''s here\agent-hardware.exe'"));
+        assert!(script.contains(r#"'"C:\Program Files\agent-hardware\broker\agent-hardware.exe" broker'"#));
     }
 
     #[test]

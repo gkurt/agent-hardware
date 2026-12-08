@@ -22,6 +22,8 @@ pub fn platform() -> Value {
         // Windows 11 kept major version 10; build 22000 is its first.
         "windows11": major == 10 && build >= 22000,
         "elevated": elevated(),
+        // Whether the broker service plugs usb and idd devices for this user, unelevated.
+        "broker": crate::broker::unavailable().is_none(),
         "arch": std::env::consts::ARCH,
     })
 }
@@ -36,7 +38,6 @@ fn version() -> (u32, u32, u32) {
     (major, minor, build)
 }
 
-/// Whether this process runs with an administrator's full token.
 /// Whether the Windows Hypervisor Platform is on, which QEMU's WHPX accelerator is a client
 /// of: WinHvPlatform.dll is in System32 only when that optional feature is.
 pub fn whpx() -> bool {
@@ -54,6 +55,7 @@ pub fn whpx() -> bool {
     }
 }
 
+/// Whether this process runs with an administrator's full token.
 pub fn elevated() -> bool {
     // SAFETY: plain token queries on our own process; the handle is closed before returning.
     unsafe {
@@ -124,6 +126,59 @@ pub fn reg_string(key: &str, value: &str) -> Option<String> {
         RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len))
     };
     r.is_ok().then(|| from_wide(&buf))
+}
+
+/// A REG_MULTI_SZ under HKEY_LOCAL_MACHINE, as its strings.
+pub fn reg_multi_string(key: &str, value: &str) -> Option<Vec<String>> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_MULTI_SZ};
+    let (k, v) = (wide(key), wide(value));
+    let mut len = 0u32;
+    // SAFETY: a size query, then a read into a buffer of that size, which outlives the call.
+    unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_MULTI_SZ, None, None, Some(&mut len)).ok().ok()?;
+        let mut buf = vec![0u16; (len as usize).div_ceil(2) + 1];
+        len = (buf.len() * 2) as u32;
+        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_MULTI_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len))
+            .ok()
+            .ok()?;
+        buf.truncate(len as usize / 2);
+        Some(buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect())
+    }
+}
+
+/// The user SID of a process's token as `S-1-5-...`: the same whether the token is elevated
+/// or not. `process` needs PROCESS_QUERY_LIMITED_INFORMATION.
+pub fn process_user_sid(process: HANDLE) -> Option<String> {
+    use std::ffi::c_void;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{TokenUser, TOKEN_USER};
+    // SAFETY: token queries into a buffer of the size the first call asked for; the handle and
+    // the string are freed before returning.
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+        let mut len = 0u32;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+        // u64s, so the TOKEN_USER at its start is aligned.
+        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
+        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as *mut c_void), len, &mut len);
+        let _ = CloseHandle(token);
+        got.ok()?;
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+        let sid = text.to_string().ok();
+        let _ = LocalFree(HLOCAL(text.0 as *mut c_void));
+        sid
+    }
+}
+
+/// This process's user SID.
+pub fn user_sid() -> Option<String> {
+    // SAFETY: the pseudo-handle needs no closing.
+    process_user_sid(unsafe { GetCurrentProcess() })
 }
 
 /// Present device instance ids under one enumerator (`USB`, `ROOT`, `SWD`, ...).
