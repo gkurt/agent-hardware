@@ -97,6 +97,11 @@ an environment, `{"wsl:usb": "why"}` one backend of it there.
   so the page waits for the AudioContext's clock before it plays.
 - Chrome on Linux misses a gamepad button already held when it opens the pad, and reports no
   change of the uinput pad's ABS_Z/ABS_RZ triggers, though joydev does.
+- CI (GitHub's ubuntu-24.04, Xorg with the dummy driver and libinput): UPower takes the
+  battery as a UPS and polls it every 30 s, but Chrome reads only UPower's DisplayDevice and
+  only when its type is Battery, which a UPS makes type UPS, so the page always sees a full,
+  charging battery. An X server that loads only the dummy driver crashes when the display's
+  gud card appears, unless `AutoAddGPU` is off.
 - Native (2026-12-09): serial, GPS, storage, smart card and display pass on Windows (usb,
   com0com, idd); serial, GPS and smart card pass in WSL. Windows' smart card service sends
   its own APDUs to a new card, so a PIV read outside a transaction can lose its pending

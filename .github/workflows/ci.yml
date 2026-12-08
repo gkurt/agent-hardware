@@ -32,9 +32,14 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The dshow tests register the camera filter DLL. Newer cargo runs test binaries from
+      # its build directory, away from target\debug where the cdylib lands, so name it.
+      - run: cargo build -p agent-hardware-vcam
       # Tests that need ffmpeg or a virtual audio cable skip, saying so; HKCU registrations
       # are removed.
       - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-windows
+        env:
+          AGENT_HARDWARE_VCAM_DLL: ${{ github.workspace }}\target\debug\agent_hardware_vcam.dll
 
   probe-linux:
     name: Probe on Linux (real kernel drivers)
@@ -80,7 +85,7 @@ jobs:
           # sudo -u starts a fresh login, so the groups added above apply.
           sudo --preserve-env=RUNNER_TEMP,GITHUB_ACTIONS,CI,PATH -u "$USER" \
             ci/probe-linux.sh "$PWD/target/debug" "$RUNNER_TEMP/probe-report.json" --verbose
-      - name: Diagnose pen and battery
+      - name: Diagnose the wheel and the pen under X
         if: always()
         run: |
           chmod +x ci/diagnose-linux.sh
@@ -98,4 +103,5 @@ jobs:
           path: |
             ${{ runner.temp }}/probe-report.json
             ${{ runner.temp }}/Xorg.log
+            ${{ runner.temp }}/xi2.log
             ${{ runner.temp }}/pulseaudio.log
