@@ -14,9 +14,12 @@
     { "run": ["pen", "$pen", "hover", "$at.result.center"] },
     { "expect": { "type": "pointer", "pointer_type": "pen", "pressure": 0 }, "timeout_ms": 1000, "tries": 5, "hint": "a pen maps onto one screen: if it is not the one the probe window is on, it points elsewhere" },
     { "run": ["pen", "$pen", "down", "--pressure", "0.8", "--tilt", "-10,20"] },
-    { "expect": { "type": "pointer", "phase": "down", "pointer_type": "pen", "pressure": { "$near": [0.8, 0.05] }, "tilt_x": { "$near": [-10, 2] }, "tilt_y": { "$near": [20, 2] }, "sx": { "$near": ["$at.result.cx", 0.02] }, "sy": { "$near": ["$at.result.cy", 0.02] } } },
+    { "expect": { "$any": [
+      { "type": "pointer", "phase": "down", "pointer_type": "pen", "pressure": { "$near": [0.8, 0.05] }, "tilt_x": { "$near": [-10, 2] }, "tilt_y": { "$near": [20, 2] }, "sx": { "$near": ["$at.result.cx", 0.02] }, "sy": { "$near": ["$at.result.cy", 0.02] } },
+      { "type": "pointer", "phase": "down", "pointer_type": "pen", "pressure": 0, "tilt_x": 0, "tilt_y": 0, "sx": { "$near": ["$at.result.cx", 0.02] }, "sy": { "$near": ["$at.result.cy", 0.02] } }
+    ] }, "hint": "on X11, xf86-input-libinput posts the tip press without its axes and Chrome reads pressure and tilt from that event alone, so the down has neither and the moves after it carry them" },
     { "run": ["pen", "$pen", "move", "$at.result.right"] },
-    { "expect": { "type": "pointer", "phase": "move", "pointer_type": "pen", "pressure": { "$gt": 0.5 }, "sx": { "$near": ["$at.result.rx", 0.02] } } },
+    { "expect": { "type": "pointer", "phase": "move", "pointer_type": "pen", "pressure": { "$gt": 0.5 }, "tilt_x": { "$near": [-10, 2] }, "tilt_y": { "$near": [20, 2] }, "sx": { "$near": ["$at.result.rx", 0.02] } } },
     { "run": ["pen", "$pen", "up"] },
     { "expect": { "type": "pointer", "phase": "up", "pointer_type": "pen" } },
     { "run": ["pen", "$pen", "away"] }

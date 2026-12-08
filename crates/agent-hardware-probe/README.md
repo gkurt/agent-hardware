@@ -105,8 +105,10 @@ an environment, `{"wsl:usb": "why"}` one backend of it there.
   valuators, and Chrome takes the first value after a mouse appears as its starting point,
   so the first wheel report scrolls nothing. xf86-input-libinput makes a pen's tool device
   when the pen first comes in range and loses that event, and the next one arrives without
-  moving the pointer, so the scenario hovers the pen at two other points before the hover it
-  checks. The tool's pressure axis is 0..2047.
+  moving the pointer. Chrome sends no pointer events at all from a tool device made after it
+  started, so the scenario brings the pen in range at two points and then restarts the
+  browser. Its pointerdown has pressure 0 and tilt 0, as the driver posts the tip press
+  without axes; the moves after it carry them.
 - Native (2026-12-09): serial, GPS, storage, smart card and display pass on Windows (usb,
   com0com, idd); serial, GPS and smart card pass in WSL. Windows' smart card service sends
   its own APDUs to a new card, so a PIV read outside a transaction can lose its pending
