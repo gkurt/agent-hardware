@@ -456,7 +456,10 @@ slot's CLSID; closing that needs `IMFActivate` to learn the client.
 
 **`idd`.**
 A display is a monitor on agent-hardware's own Indirect Display driver (`drivers/idd`,
-IddCx 1.2, user-mode, test-signed: it loads only with test signing on). `plug` creates a software
+IddCx 1.2, user-mode, test-signed). Test signing stays off: the kernel's code-signing policy,
+which it relaxes, does not cover a UMDF driver, whose package only has to chain to the test
+certificate setup trusts (seen on Windows 11 build 26300 with Secure Boot off; Secure Boot
+on is untested). `plug` creates a software
 device (SwDeviceCreate, which needs an administrator) whose properties carry the whole monitor:
 the GUD display's EDID and mode list (pixel clocks rounded up so Windows reports 60 Hz, not 59),
 the name of a frame section, and the daemon user's SID. One device is one adapter with one
@@ -522,9 +525,9 @@ elevated, as steps that each run only when due and possible: a com0com pair wire
 `signal`, the `mf` source DLL copied under Program Files and registered, the display driver
 test-signed and added to the driver store, and the broker service. The scripts for the mf and
 driver steps are built
-into the binary (`include_str!`), so a release needs no source tree. Turning test signing on
-is a decision about the machine's security, so setup skips the driver step and says how
-instead; the script's output is captured, so stdout still carries one envelope.
+into the binary (`include_str!`), so a release needs no source tree. Setup leaves test
+signing off, since the user-mode display driver loads without it; the script's output is
+captured, so stdout still carries one envelope.
 
 **`uninstall` and `teardown`.** Each takes back one of the two, and only what agent-hardware
 put there. `install` asks the package manager about each package before and after it runs

@@ -15,8 +15,8 @@
 //!   cannot read a user's profile, so the DLL is copied under Program Files and registered
 //!   (`crates/agent-hardware-mfcam/register.ps1`).
 //! - `idd-driver`: the display driver is test-signed and put in the driver store
-//!   (`drivers/idd/install.ps1`). Turning test signing on is a decision about the machine's
-//!   security, so setup never does it: without it the step is skipped, with the command.
+//!   (`drivers/idd/install.ps1`), its test certificate trusted in Root and TrustedPublisher.
+//!   Test signing stays off: a user-mode driver loads without it.
 //! - `broker`: the [broker](crate::broker) service, which attaches USB devices and creates
 //!   displays for the users setup names (the one running it), so their daemons run
 //!   unelevated. Its executable is copied under Program Files, since the service runs it as
@@ -325,14 +325,6 @@ fn idd_driver() -> Step {
     if crate::idd::driver_installed() && !rebuilt {
         return Step::skip("idd-driver", DOES, "installed already", None);
     }
-    if !crate::idd::test_signing() {
-        return Step::skip(
-            "idd-driver",
-            DOES,
-            "test signing is off, so Windows would refuse to load the driver",
-            Some("turn test signing on yourself if you accept what it means for this machine: Secure Boot off in the firmware, then `bcdedit /set testsigning on` (elevated) and a restart; then rerun setup".into()),
-        );
-    }
     if !signing_tools() {
         return Step::skip(
             "idd-driver",
@@ -498,10 +490,10 @@ pub fn requirements() -> Vec<Requirement> {
         Requirement {
             name: "idd-driver",
             purpose: "--via idd: displays",
-            needs: "agent-hardware's display driver, built and test-signed, with test signing on".into(),
+            needs: "agent-hardware's display driver, built and test-signed".into(),
             installed: Some(crate::idd::driver_installed()),
             install: Install::Setup,
-            note: Some(format!("test signing is {}", if crate::idd::test_signing() { "on" } else { "off" })),
+            note: None,
         },
         Requirement {
             name: "broker",

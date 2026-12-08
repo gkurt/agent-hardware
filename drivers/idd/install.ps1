@@ -6,13 +6,10 @@
 #   .\install.ps1 -Remove    remove any agent-hardware display devices, the package and the
 #                            test certificate
 #
-# A test-signed driver loads only with test signing on, which needs Secure Boot off:
-#
-#   bcdedit /set testsigning on        (elevated; then reboot)
-#
-# Both are machine-wide, this script changes neither, and -Remove does not turn them back.
-# The test certificate goes into the machine's Root and TrustedPublisher stores: a dev
-# machine's trust decision, which -Remove takes back. A release needs the driver attested
+# Test signing stays off: the driver is user-mode (UMDF), outside the kernel's code-signing
+# policy that test signing relaxes, so it loads once its package chains to a trusted root.
+# The test certificate goes into the machine's Root and TrustedPublisher stores for that: a
+# dev machine's trust decision, which -Remove takes back. A release needs the driver attested
 # through Microsoft's Partner Center instead, and then none of this.
 #
 # Getting out if a display goes wrong: unplug it (`agent-hardware unplug <id>`) or stop the
@@ -61,19 +58,11 @@ if ($Remove) {
   }
   Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher, Cert:\CurrentUser\My |
     Where-Object Subject -eq $subject | Remove-Item
-  Write-Host 'removed. Test signing is as it was; turn it off yourself if you are done (bcdedit /set testsigning off).'
+  Write-Host 'removed.'
   return
 }
 
 if (-not (Test-Path (Join-Path $out 'agent-hardware-idd.dll'))) { throw 'nothing built: run build.ps1 first' }
-
-# A driver that installs and then silently refuses to load is the confusing failure, so say it
-# first. SystemStartOptions is what the boot loader actually applied.
-$options = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control').SystemStartOptions
-if ($options -notmatch 'TESTSIGNING') {
-  Write-Warning 'test signing is off: the driver will install and Windows will refuse to load it.'
-  Write-Warning 'To turn it on (Secure Boot must be off): bcdedit /set testsigning on, then reboot.'
-}
 
 $cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq $subject | Select-Object -First 1
 if (-not $cert) {

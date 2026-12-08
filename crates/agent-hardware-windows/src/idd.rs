@@ -8,8 +8,11 @@
 //! holds the device's handle, and the device's lifetime is that handle's (SwDeviceCreate's
 //! default), so unplugging closes it and a daemon that dies takes its monitors with it.
 //!
-//! The driver is test-signed, so it loads only with test signing on, and creating a root
-//! software device needs an administrator: SwDeviceCreate returns E_ACCESSDENIED to an
+//! The driver is test-signed and loads without test signing on: it is user-mode (UMDF), so
+//! the kernel's code-signing policy that test signing relaxes does not cover it, and its
+//! package only has to chain to the test certificate setup trusts (seen on Windows 11 build
+//! 26300 with test signing and Secure Boot off). Creating a root software device needs an
+//! administrator: SwDeviceCreate returns E_ACCESSDENIED to an
 //! unelevated process before the driver is ever reached. An
 //! unelevated daemon has the [broker](crate::broker) service create the device instead; the
 //! device then lives as long as the daemon's connection to it, and the frame section is
@@ -58,8 +61,7 @@ const CREATE_TIMEOUT: Duration = Duration::from_secs(30);
 /// EvtIddCxAdapterInitFinished.
 const SECTION_TIMEOUT: Duration = Duration::from_secs(15);
 
-const INSTALL_FIX: &str = r"build the driver (drivers\idd\build.ps1), then run `agent-hardware setup` from an elevated PowerShell to install it; the driver is test-signed, so test signing must be on (Secure Boot off, `bcdedit /set testsigning on`, then reboot), which setup leaves to you";
-const TESTSIGNING_FIX: &str = "from an elevated shell, with Secure Boot off in the firmware: bcdedit /set testsigning on, then reboot";
+const INSTALL_FIX: &str = r"build the driver (drivers\idd\build.ps1), then run `agent-hardware setup` from an elevated PowerShell to test-sign and install it";
 const ELEVATE_FIX: &str = "run `agent-hardware setup` from an elevated PowerShell once: it installs the agent-hardware-broker service, which creates      displays for unelevated daemons; or stop the daemon (agent-hardware stop) and run agent-hardware from an elevated shell";
 
 pub struct IddBackend;
@@ -73,9 +75,6 @@ impl IddBackend {
     fn unavailable(&self) -> Option<(String, &'static str)> {
         if !driver_installed() {
             return Some(("agent-hardware's IddCx display driver is not installed".into(), INSTALL_FIX));
-        }
-        if !test_signing() {
-            return Some(("test signing is off, so Windows refuses to load the test-signed display driver".into(), TESTSIGNING_FIX));
         }
         if !sys::elevated() {
             if let Some(why) = broker::unavailable() {
@@ -169,7 +168,8 @@ pub(crate) fn driver_installed() -> bool {
 }
 
 /// Whether this boot has test signing on: the boot options the loader applied, which any user
-/// may read (bcdedit needs an administrator).
+/// may read (bcdedit needs an administrator). The driver does not need it; teardown mentions
+/// it to someone who turned it on for an older agent-hardware that said it did.
 pub(crate) fn test_signing() -> bool {
     sys::reg_string(r"SYSTEM\CurrentControlSet\Control", "SystemStartOptions").is_some_and(|s| s.to_ascii_uppercase().contains("TESTSIGNING"))
 }

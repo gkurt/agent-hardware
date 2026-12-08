@@ -235,7 +235,7 @@ history stays after it is unplugged.
   mute are the endpoint's, set in Windows; agent-hardware never changes them or the default
   devices.
 - `idd` (Windows): a display as a monitor on agent-hardware's Indirect Display driver,
-  which must be installed (`drivers/idd`) with test signing on; plugging needs an elevated
+  which must be installed (`drivers/idd`, by setup; test signing stays off); plugging needs an elevated
   daemon or the broker (below). Windows lists it among its displays (`os.display` gives its `\\.\DISPLAYn`,
   position and size); `screenshot`, `record` and `observed` (mode, `on`, updates) work as
   for a USB display. The pointer is drawn into its picture.
@@ -259,8 +259,8 @@ the user asks (`--print` on any shows what would happen, changing nothing):
   (`pty` and `pulse` don't). On Windows its `steps` are: wire a com0com pair for `signal`,
   register the `mf` camera's source DLL, test-sign and install the `idd` display driver,
   and install the `agent-hardware-broker` service. Each runs only when due and possible;
-  `skipped` says why not and `fix` what to do. Setup never turns test signing on: that is
-  the user's decision about their machine. The broker attaches `usb` devices and creates
+  `skipped` says why not and `fix` what to do. Setup never turns test signing on, and
+  nothing needs it. The broker attaches `usb` devices and creates
   `idd` displays for the user who ran setup, so their daemons need no administrator;
   `status` shows `platform.broker`. Without it, those two backends need the daemon elevated
   (`agent-hardware stop`, then run from an elevated shell).

@@ -121,7 +121,8 @@ SHA-256 hashes pinned in agent-hardware, and runs the installer silently. VB-CAB
 does not let another program install it, so `install` names its site instead. `setup` wires a com0com pair for agent-hardware, registers the `mf` camera's source
 DLL, and test-signs and installs the display driver once it is built
 ([drivers/idd](drivers/idd)`/build.ps1`, which needs Visual Studio's C++ tools and the WDK).
-The display driver loads only with test signing on, which `setup` leaves to you. Once
+The display driver is user-mode, so it loads without test signing; `setup` trusts its test
+certificate. Once
 usbip-win2 or the display driver is there, `setup` also installs the `agent-hardware-broker`
 service, which attaches USB devices and creates displays for you, so agent-hardware itself
 never needs to run elevated; rerun `setup` after upgrading agent-hardware, so the service runs

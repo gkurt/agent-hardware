@@ -279,7 +279,7 @@ pub fn teardown(print_only: bool) -> Envelope {
     });
     let mut next = vec!["packages install added stay: `agent-hardware uninstall` lists them".to_string()];
     if setup::test_signing() {
-        next.push("test signing is still on; turning it off is yours to decide: `bcdedit /set testsigning off` (elevated), then a restart".into());
+        next.push("test signing is still on, and agent-hardware does not need it; turning it off is yours to decide: `bcdedit /set testsigning off` (elevated), then a restart".into());
     }
     match result {
         Ok((true, log)) => Envelope::ok(
