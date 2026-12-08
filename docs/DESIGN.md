@@ -149,7 +149,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | serial | usb (CDC-ACM), pty | usb, com0com | pty | **done** |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done** |
 | GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | usb | **done** |
-| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver; accelerometer and gyroscope verified, the magnetometer and light sensor bind but WinRT does not yet return them) | — | **partial on Windows** |
+| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer and LightSensor read it; the magnetometer is a raw Compass 3D sensor, which WinRT's Magnetometer and Compass do not read) | — | **partial on Windows** |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done** |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers) | usb | **done** |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | CGVirtualDisplay | **done** |

@@ -9,6 +9,14 @@
 //! Linux finds a sensor's fields by that physical collection and its properties by the
 //! logical collection around each named array (hid-sensor-hub.c,
 //! sensor_hub_input_get_attribute_info), so the nesting matters as much as the bytes.
+//!
+//! Windows drops a sensor that lacks a field it requires, and what it requires comes from
+//! Microsoft's "HID Sensors Usages" paper: a Compass 3D must report Heading Compensated
+//! Magnetic North and should report Magnetometer Accuracy, and a per-field property must sit
+//! on a usage the paper lists for that sensor (Magnetic Flux for the compass; Illuminance,
+//! relative, for the light sensor, as in its sample ALS). Windows makes the compass a raw
+//! Compass 3D sensor; WinRT's Magnetometer and Compass read other sensor types
+//! (Magnetometer 3D, and the aggregated Device Orientation, HID 0x8A), so they do not see it.
 
 use crate::descriptors::Identity;
 use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, DATA_ARRAY, DATA_VAR, LOGICAL, PHYSICAL};
@@ -39,8 +47,17 @@ const SENSOR_STATES: [u16; 7] = [0x0800, 0x0801, 0x0802, 0x0803, 0x0804, 0x0805,
 const SENSOR_EVENT: u16 = 0x0202;
 /// Unknown, state changed, property changed, data updated, poll response, change sensitivity.
 const SENSOR_EVENTS: [u16; 6] = [0x0810, 0x0811, 0x0812, 0x0813, 0x0814, 0x0815];
-/// A data field's usage with this modifier names its change sensitivity, absolute.
+/// A data field's usage with these modifiers names its change sensitivity: absolute, or
+/// relative in percent of the value.
 const MOD_CHANGE_SENSITIVITY_ABS: u16 = 0x1000;
+const MOD_CHANGE_SENSITIVITY_REL_PCT: u16 = 0xE000;
+
+/// Heading Compensated Magnetic North, degrees clockwise from magnetic north.
+const COMPASS_HEADING: u16 = 0x0475;
+const MAGNETOMETER_ACCURACY: u16 = 0x0488;
+/// Low, medium, high.
+const ACCURACIES: [u16; 3] = [0x08E0, 0x08E1, 0x08E2];
+const ACCURACY_HIGH: u8 = 3;
 
 /// Named arrays count from 1. Linux writes a state as its selector's index plus 1 whatever
 /// the descriptor says (hid-sensor-attributes.c sets logical_minimum = 1 for the power and
@@ -62,8 +79,8 @@ const DEFAULT_INTERVAL_MS: u32 = 100;
 struct Kind {
     sensor: Sensor,
     usage: u16,
-    /// The data usage the change sensitivity modifies.
-    data: u16,
+    /// The usage of its change sensitivity property: a data usage with a modifier.
+    sensitivity: u16,
     axes: &'static [u16],
     /// Fields are 32-bit integers in the sensor's HID unit times 10^exponent.
     exponent: i8,
@@ -75,11 +92,11 @@ struct Kind {
 }
 
 const KINDS: [Kind; 4] = [
-    Kind { sensor: Sensor::Accel, usage: 0x0073, data: 0x0452, axes: &[0x0453, 0x0454, 0x0455], exponent: -3, scale: 1.0 / G, min: -16_000, max: 16_000 },
-    Kind { sensor: Sensor::Gyro, usage: 0x0076, data: 0x0456, axes: &[0x0457, 0x0458, 0x0459], exponent: -3, scale: 1.0, min: -2_000_000, max: 2_000_000 },
+    Kind { sensor: Sensor::Accel, usage: 0x0073, sensitivity: 0x0452 | MOD_CHANGE_SENSITIVITY_ABS, axes: &[0x0453, 0x0454, 0x0455], exponent: -3, scale: 1.0 / G, min: -16_000, max: 16_000 },
+    Kind { sensor: Sensor::Gyro, usage: 0x0076, sensitivity: 0x0456 | MOD_CHANGE_SENSITIVITY_ABS, axes: &[0x0457, 0x0458, 0x0459], exponent: -3, scale: 1.0, min: -2_000_000, max: 2_000_000 },
     // Microtesla to milligauss: 1 µT = 10 mG.
-    Kind { sensor: Sensor::Magnet, usage: 0x0083, data: 0x0470, axes: &[0x0485, 0x0486, 0x0487], exponent: -3, scale: 10.0, min: -49_000_000, max: 49_000_000 },
-    Kind { sensor: Sensor::Light, usage: 0x0041, data: 0x04D0, axes: &[0x04D1], exponent: -2, scale: 1.0, min: 0, max: 20_000_000 },
+    Kind { sensor: Sensor::Magnet, usage: 0x0083, sensitivity: 0x0484 | MOD_CHANGE_SENSITIVITY_ABS, axes: &[0x0485, 0x0486, 0x0487], exponent: -3, scale: 10.0, min: -49_000_000, max: 49_000_000 },
+    Kind { sensor: Sensor::Light, usage: 0x0041, sensitivity: 0x04D1 | MOD_CHANGE_SENSITIVITY_REL_PCT, axes: &[0x04D1], exponent: -2, scale: 1.0, min: 0, max: 20_000_000 },
 ];
 
 /// Report IDs are the sensor's place in KINDS, from 1.
@@ -118,7 +135,7 @@ pub fn report_descriptor() -> Vec<u8> {
         // takes as milliseconds (hid_sensor_parse_common_attributes).
         d.usage(PROP_MIN_REPORT_INTERVAL).logical(0, i32::MAX).fields(32, 1).feature(DATA_VAR);
         d.usage(PROP_REPORT_INTERVAL).logical(0, i32::MAX).fields(32, 1).feature(DATA_VAR);
-        d.usage(k.data | MOD_CHANGE_SENSITIVITY_ABS).logical(0, k.max).fields(32, 1).unit_exponent(k.exponent).feature(DATA_VAR);
+        d.usage(k.sensitivity).logical(0, k.max).fields(32, 1).unit_exponent(k.exponent).feature(DATA_VAR);
         // Input report: [id, state, event, data...].
         d.unit_exponent(0);
         named_array(&mut d, SENSOR_STATE, &SENSOR_STATES, true);
@@ -126,6 +143,12 @@ pub fn report_descriptor() -> Vec<u8> {
         d.unit_exponent(k.exponent);
         for axis in k.axes {
             d.usage(*axis).logical(k.min, k.max).fields(32, 1).input(DATA_VAR);
+        }
+        // After the axes, so the axes keep their offsets: Linux and the tests read them there.
+        if k.sensor == Sensor::Magnet {
+            d.usage(COMPASS_HEADING).logical(0, 360_000).fields(32, 1).input(DATA_VAR);
+            d.unit_exponent(0);
+            named_array(&mut d, MAGNETOMETER_ACCURACY, &ACCURACIES, true);
         }
         d.end();
     }
@@ -308,7 +331,28 @@ fn input_report(i: usize, readings: &Readings, event: u8) -> Vec<u8> {
         let raw = (v * k.scale * 10f32.powi(-k.exponent as i32)).round().clamp(k.min as f32, k.max as f32) as i32;
         r.extend_from_slice(&raw.to_le_bytes());
     }
+    if k.sensor == Sensor::Magnet {
+        let raw = (heading(&readings.magnet) * 10f32.powi(-k.exponent as i32)).round() as i32;
+        r.extend_from_slice(&raw.to_le_bytes());
+        // The field is whatever the agent set, exactly: nothing to calibrate.
+        r.push(ACCURACY_HIGH);
+    }
     r
+}
+
+/// Degrees clockwise from magnetic north of the device's top (+Y), from the field in the
+/// device frame (x right, y up the screen, z out of it): with the top facing north the
+/// field's horizontal part lies along +y; turned to face east, along -x. Assumes the device
+/// lies flat, as the agent's field has no tilt to compensate against.
+fn heading(field: &[f32; 3]) -> f32 {
+    let degrees = (-field[0]).atan2(field[1]).to_degrees();
+    let degrees = if degrees < 0.0 { degrees + 360.0 } else { degrees };
+    // 359.9996 rounds to 360, which is north again.
+    if degrees >= 359.9995 {
+        0.0
+    } else {
+        degrees
+    }
 }
 
 fn feature_report(i: usize, p: &Props) -> Vec<u8> {
@@ -407,6 +451,15 @@ pub(crate) mod tests {
         // Flat on its back: z is -1 g, in milli-g.
         let accel = input_report(0, &readings, EVENT_DATA_UPDATED);
         assert_eq!(i32::from_le_bytes(accel[11..15].try_into().unwrap()), -1000);
+        // The field along the top: facing north. Along -x: facing east.
+        let compass = |field: [f32; 3]| {
+            let r = input_report(2, &Readings { magnet: field, ..readings }, EVENT_DATA_UPDATED);
+            (i32::from_le_bytes(r[15..19].try_into().unwrap()), r[19])
+        };
+        assert_eq!(compass([0.0, 30.0, -40.0]), (0, ACCURACY_HIGH));
+        assert_eq!(compass([-30.0, 0.0, -40.0]).0, 90_000);
+        assert_eq!(compass([0.0, -30.0, -40.0]).0, 180_000);
+        assert_eq!(compass([30.0, 0.0, -40.0]).0, 270_000);
         // 320 lux in hundredths.
         let light = input_report(3, &readings, EVENT_DATA_UPDATED);
         assert_eq!(i32::from_le_bytes(light[3..7].try_into().unwrap()), 32_000);

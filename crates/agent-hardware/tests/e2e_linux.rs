@@ -1868,8 +1868,11 @@ fn usb_sensors() {
     // -3, ambient light report 4 in centilux.
     s.ok(&["sensor", "sensors1", "gyro", "1.5", "0", "-90"]);
     hid_input(&mut dev, 2, |r| i32s(r, 3) == [1500, 0, -90_000]);
+    // Then the heading in millidegrees (the field along +x: the top faces west) and the
+    // accuracy, which Windows requires of a compass.
     s.ok(&["sensor", "sensors1", "magnet", "20", "0", "-44"]);
-    hid_input(&mut dev, 3, |r| i32s(r, 3) == [200_000, 0, -440_000]);
+    let r = hid_input(&mut dev, 3, |r| i32s(r, 3)[..3] == [200_000, 0, -440_000]);
+    assert_eq!((i32s(&r, 3)[3], r[19]), (270_000, 3), "heading and high accuracy: {r:?}");
     s.ok(&["sensor", "sensors1", "light", "512.5"]);
     hid_input(&mut dev, 4, |r| i32s(r, 3) == [51_250]);
     assert_eq!(s.ok(&["get", "sensors1"])["state"]["light"], 512.5);
