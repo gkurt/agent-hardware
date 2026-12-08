@@ -1171,7 +1171,7 @@ impl Hub {
         };
         let default_name = if xinput { "agent-hardware Xbox 360 Controller" } else { default_name };
         let spec = PlugSpec {
-            serial: format!("AH{}-{id}", std::process::id()),
+            serial: usb_serial(&std::env::var(USER_VAR).unwrap_or_default(), &self.session, &id),
             id: id.clone(),
             kind,
             name: name.unwrap_or_else(|| default_name.to_string()),
@@ -1732,6 +1732,24 @@ async fn card_identity(cert: &str, key: &str) -> Result<(Vec<u8>, Vec<u8>)> {
 /// Pressure for a pen that is put down without one: halfway, a natural writing pressure.
 const DEFAULT_PRESSURE: f32 = 0.5;
 
+/// Where the OS keeps the user's name.
+#[cfg(windows)]
+const USER_VAR: &str = "USERNAME";
+#[cfg(not(windows))]
+const USER_VAR: &str = "USER";
+
+/// The USB serial number of device `id`: the same from every daemon of this user's session,
+/// so the OS knows the device again. Windows keys a USB device instance by vendor, product
+/// and serial: a new serial on each daemon start made it a new device each time, its audio
+/// endpoints renamed "2- Microphone", "3- Microphone", ... and its registry entries piling
+/// up. "AH" leads it for setup's udev rules; the hash of user and session keeps devices of
+/// two users or two sessions apart on a machine-wide USB/IP controller, in eight characters
+/// however long the session name. FNV-1a, because its value must not change between builds.
+fn usb_serial(user: &str, session: &str, id: &str) -> String {
+    let hash = user.bytes().chain([0]).chain(session.bytes()).fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    format!("AH{hash:08X}-{id}")
+}
+
 fn wrong_kind(slot: &Slot, what: &str) -> Error {
     Error::new(ErrorCode::WrongKind, format!("{} is a {}; {what}", slot.id, slot.kind.name()))
 }
@@ -1802,4 +1820,23 @@ async fn pen_path(slot: &Slot, path: &[Point], pressure: f32, hold: Duration) ->
         apply(slot, InputEvent::Pen(PenState { at: None, ..last }))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::usb_serial;
+
+    #[test]
+    fn usb_serials_are_stable_per_user_and_session() {
+        let serial = usb_serial("ada", "default", "mic1");
+        assert_eq!(serial, usb_serial("ada", "default", "mic1"), "the same on every start");
+        assert!(serial.starts_with("AH") && serial.ends_with("-mic1") && serial.len() == "AH".len() + 8 + "-mic1".len(), "{serial}");
+        assert_ne!(serial, usb_serial("bob", "default", "mic1"), "another user");
+        assert_ne!(serial, usb_serial("ada", "ci", "mic1"), "another session");
+        // The separator keeps user and session from running together.
+        assert_ne!(usb_serial("ab", "c", "x"), usb_serial("a", "bc", "x"));
+        // FNV-1a of "\0" alone, a fixed value: a change to the hash fails here, not on users'
+        // machines as renamed devices.
+        assert_eq!(usb_serial("", "", "x"), "AH050C5D1F-x");
+    }
 }
