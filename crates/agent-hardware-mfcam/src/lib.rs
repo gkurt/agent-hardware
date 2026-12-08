@@ -50,6 +50,7 @@ use windows::core::{implement, Interface, Result, GUID, HRESULT};
 use windows::Win32::Foundation::{BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, S_FALSE, S_OK};
 use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
 
+pub mod activate;
 pub mod convert;
 pub mod registration;
 pub mod section;
@@ -118,8 +119,16 @@ impl IClassFactory_Impl for Factory_Impl {
         if punkouter.is_some() {
             return Err(CLASS_E_NOAGGREGATION.into());
         }
-        // The frame file is found now, not when the factory was made: the camera that claimed
-        // the slot may have been replugged since.
+        if riid.is_null() || ppvobject.is_null() {
+            return Err(E_POINTER.into());
+        }
+        // The Frame Server asks for `IMFActivate` ([`activate`] says why); anyone asking for
+        // the source itself, such as a direct CoCreate, gets it, made now rather than when the
+        // factory was: the camera that claimed the slot may have been replugged since.
+        let activate = activate::Activate::create(self.slot)?;
+        if unsafe { activate.query(riid, ppvobject) }.is_ok() {
+            return Ok(());
+        }
         let source = source::create_for_slot(self.slot)?;
         unsafe { source.query(riid, ppvobject).ok() }
     }

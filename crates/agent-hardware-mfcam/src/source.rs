@@ -6,11 +6,10 @@
 //! camera controls; this camera has none, so every set is `ERROR_SET_NOT_FOUND`); its one
 //! stream is `IMFMediaStream2` and `IKsControl`, with `MF_DEVICESTREAM_STREAM_CATEGORY` =
 //! `PINNAME_VIDEO_CAPTURE` (the only category a custom source may use), stream id 0, shared
-//! with every app (`MF_DEVICESTREAM_FRAMESERVER_SHARED`) and a color source. The source is
-//! CoCreated directly; the optional `IMFActivate` wrapper (Windows 10 1809+) carries the
-//! device's symbolic link, which this source does not need, since its CLSID already names its
-//! slot. Frame Server copies its settings into the attribute store
-//! `IMFMediaSourceEx::GetSourceAttributes` returns, which is an ordinary store here.
+//! with every app (`MF_DEVICESTREAM_FRAMESERVER_SHARED`) and a color source. The Frame Server
+//! reaches it through an `IMFActivate` ([`crate::activate`]). It copies its settings into the
+//! attribute store `IMFMediaSourceEx::GetSourceAttributes` returns, which is an ordinary store
+//! here.
 //!
 //! Samples are system-memory buffers from `MFCreateMemoryBuffer` (the docs require MF's own
 //! allocation functions rather than custom buffers); the source asks for no D3D device and
