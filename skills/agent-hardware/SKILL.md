@@ -393,8 +393,11 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   `--allow-critical` goes ahead, and only the user can say this computer may go down.
 - A smart card reader holds a PIV card (NIST SP 800-73): one P-256 key in its
   authentication slot (9A) with a self-signed certificate for `CN=agent-hardware`, or
-  your own with `--cert` and `--key` (PEM or DER; the key P-256). OpenSC, Windows' built-in
-  PIV minidriver, browsers' client certificates, SSH (PKCS#11) and smart card logins use it.
+  your own with `--cert` and `--key` (PEM or DER; the key P-256). OpenSC, browsers' client
+  certificates, SSH (PKCS#11) and smart card logins on Linux use it. On Windows the
+  built-in PIV minidriver sees the reader, the card and its certificate, but offers no key:
+  it reads only RSA keys from a PIV certificate, so CNG, certutil and Windows logins find
+  no key on this card ("Missing stored keyset").
   The PIN is 123456 unless `--pin` (6 to 8 digits); three wrong tries block it, as on a
   real card, until it is plugged again. The reader is CCID: Linux needs `pcscd` with
   `libccid` (`sudo apt install pcscd libccid opensc`), and then `sudo agent-hardware setup`
