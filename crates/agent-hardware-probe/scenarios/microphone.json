@@ -2,7 +2,10 @@
   "name": "microphone",
   "about": "getUserMedia finds the microphone and hears what `feed` plays: a 440 Hz tone, then 1000 Hz, then silence.",
   "kind": "microphone",
-  "skip": { "wsl:usb": "Chrome in WSLg records through WSLg's PulseAudio server, which offers only its RDP source and never sees the WSL kernel's ALSA cards; --via pulse is the WSL microphone." },
+  "skip": {
+    "wsl:usb": "Chrome in WSLg records through WSLg's PulseAudio server, which offers only its RDP source and never sees the WSL kernel's ALSA cards; --via pulse is the WSL microphone.",
+    "ci:usb": "the CI runner's kernel (7.0.0-1018-aws, seen 2026-12-09) has no snd-usb-audio module, so nothing binds USB audio."
+  },
   "steps": [
     { "plug": "microphone", "as": "mic", "args": ["--name", "agent-hardware Microphone {run}"] },
     { "run": ["feed", "$mic", "tone:440"] },

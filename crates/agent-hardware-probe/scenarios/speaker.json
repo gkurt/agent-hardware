@@ -2,7 +2,10 @@
   "name": "speaker",
   "about": "A page picks the speaker as its output (setSinkId) and plays a tone; `record` hears it.",
   "kind": "speaker",
-  "skip": { "wsl:usb": "WSLg's PulseAudio server shows only its RDP sink, not the USB speaker (as for the USB microphone)." },
+  "skip": {
+    "wsl:usb": "WSLg's PulseAudio server shows only its RDP sink, not the USB speaker (as for the USB microphone).",
+    "ci:usb": "the CI runner's kernel (7.0.0-1018-aws, seen 2026-12-09) has no snd-usb-audio module, so nothing binds USB audio."
+  },
   "steps": [
     { "plug": "speaker", "as": "spk", "args": ["--name", "agent-hardware Speaker {run}"] },
     { "run": ["record", "$spk"] },

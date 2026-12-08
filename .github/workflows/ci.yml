@@ -61,7 +61,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-libinput \
             pulseaudio pulseaudio-utils alsa-utils \
-            pcscd libccid upower usbutils acl
+            pcscd libccid upower usbutils acl xinput
       - name: agent-hardware setup
         run: |
           sudo target/debug/agent-hardware setup --pcsc
@@ -80,6 +80,11 @@ jobs:
           # sudo -u starts a fresh login, so the groups added above apply.
           sudo --preserve-env=RUNNER_TEMP,GITHUB_ACTIONS,CI,PATH -u "$USER" \
             ci/probe-linux.sh "$PWD/target/debug" "$RUNNER_TEMP/probe-report.json" --verbose
+      - name: Diagnose pen and battery
+        if: always()
+        run: |
+          chmod +x ci/diagnose-linux.sh
+          sudo --preserve-env=RUNNER_TEMP,PATH -u "$USER" ci/diagnose-linux.sh "$PWD/target/debug"
       - name: Report
         if: always()
         run: |
