@@ -139,6 +139,7 @@ impl Backend for UsbBackend {
             task: Mutex::new(Some(task)),
             found: Mutex::new(None),
             image: spec.disk.as_ref().map(|d| d.path.clone()),
+            module: needed_module(spec.kind, spec.xinput),
         };
         // A first camera loads uvcvideo, which takes longer than an already-loaded usbhid;
         // usb-storage waits a second (its delay_use) before it scans a new disk.
@@ -203,6 +204,15 @@ struct UsbDevice {
     found: Mutex<Option<Found>>,
     /// A storage device's disk image file.
     image: Option<PathBuf>,
+    /// The kernel module that binds it, where kernels are built without it (WSL's has no xpad).
+    module: Option<&'static str>,
+}
+
+/// The module a device needs where the backend's caveat cannot say so: an Xbox 360 controller
+/// is vendor-specific and only xpad binds it, but a gamepad is otherwise a HID gamepad that any
+/// kernel's usbhid binds, so `plug` succeeds and `get` says what is missing.
+fn needed_module(kind: DeviceKind, xinput: bool) -> Option<&'static str> {
+    (kind == DeviceKind::Gamepad && xinput).then_some("xpad")
 }
 
 impl UsbDevice {
@@ -268,6 +278,10 @@ impl Device for UsbDevice {
         d["vhci_port"] = json!(self.port);
         if let Some(image) = &self.image {
             d["image"] = json!(image);
+        }
+        if let Some(module) = self.module.filter(|m| !sys::has_module(m)) {
+            d["missing_module"] = json!(module);
+            d["missing_module_effect"] = json!(format!("this kernel has no {module} module, so no driver binds the device and apps do not see it"));
         }
         if let Some(f) = found.as_ref() {
             d["busid"] = json!(f.busid);

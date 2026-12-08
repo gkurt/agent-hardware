@@ -179,8 +179,10 @@ history stays after it is unplugged.
   the kernel's vhci-hcd. Windows: usbip-win2, installed by an administrator; `os.instance_id`
   is the device's PnP instance id, `os.pnp` its device tree with each node's driver,
   `os.com_ports` a serial port's or GPS receiver's `COMx`, `os.disks` a USB stick's
-  `\\.\PhysicalDriveN` and drive letters. Windows has no driver for USB displays, so
-  there `plug display --via usb` warns and nothing draws on it: use `--via idd`.
+  `\\.\PhysicalDriveN` and drive letters. On Linux, `os.missing_module` names a kernel
+  module the device needs and this kernel lacks (xpad for `--xinput`), so nothing binds it.
+  Windows has no driver for USB displays, so there `plug display --via usb` warns and
+  nothing draws on it: use `--via idd`.
 - `vm`: the same USB device, plugged into a QEMU guest's USB controller with `--vm <name>`.
   The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
   QEMU runs on Windows hosts too (WHPX acceleration when the Windows Hypervisor Platform is

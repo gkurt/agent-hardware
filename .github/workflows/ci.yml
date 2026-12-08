@@ -48,10 +48,17 @@ jobs:
       - name: Kernel modules and what a desktop would have
         run: |
           sudo apt-get update
-          # The runner's kernel keeps most drivers (vhci-hcd, xpad, hid-multitouch,
-          # hid-sensor-hub, gud, uvcvideo, snd-usb-audio, ...) in the extra package.
+          # Ubuntu kernels keep many drivers (vhci-hcd, xpad, hid-multitouch, hid-sensor-hub,
+          # gud, uvcvideo, snd-usb-audio, ...) in the extra package, which the archive may not
+          # carry for the runner's kernel; then the run shows which ones are missing.
+          uname -r
+          sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)" \
+            || echo "::warning::no linux-modules-extra package for kernel $(uname -r)"
+          for m in vhci-hcd uinput usbhid hid-generic hid-multitouch xpad hid-sensor-hub hid-sensor-accel-3d \
+                   gud uvcvideo snd-usb-audio usb-storage cdc-acm; do
+            if modinfo "$m" > /dev/null 2>&1; then echo "module $m: yes"; else echo "module $m: MISSING"; fi
+          done
           sudo apt-get install -y --no-install-recommends \
-            "linux-modules-extra-$(uname -r)" \
             xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-libinput \
             pulseaudio pulseaudio-utils alsa-utils \
             pcscd libccid upower usbutils acl
