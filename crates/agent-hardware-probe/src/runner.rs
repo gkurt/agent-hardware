@@ -80,6 +80,10 @@ pub fn environment() -> Vec<&'static str> {
             tags.push("wsl");
         }
     }
+    // A CI runner: no desktop session, so nothing a session starts (udisks' automount).
+    if std::env::var_os("GITHUB_ACTIONS").is_some() || std::env::var("CI").is_ok_and(|v| v == "true") {
+        tags.push("ci");
+    }
     tags
 }
 

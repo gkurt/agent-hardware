@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux build, clippy, tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The OS-independent crates, and the probe's own (scenario parsing, NMEA, ...).
+      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe
+
+  windows:
+    name: Windows build, clippy, tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Tests that need ffmpeg or a virtual audio cable skip, saying so; HKCU registrations
+      # are removed.
+      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-windows
+
+  probe-linux:
+    name: Probe on Linux (real kernel drivers)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace
+      - name: Kernel modules and what a desktop would have
+        run: |
+          sudo apt-get update
+          # The runner's kernel keeps most drivers (vhci-hcd, xpad, hid-multitouch,
+          # hid-sensor-hub, gud, uvcvideo, snd-usb-audio, ...) in the extra package.
+          sudo apt-get install -y --no-install-recommends \
+            "linux-modules-extra-$(uname -r)" \
+            xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-libinput \
+            pulseaudio pulseaudio-utils alsa-utils \
+            pcscd libccid upower usbutils acl
+      - name: agent-hardware setup
+        run: |
+          sudo target/debug/agent-hardware setup --pcsc
+          # A desktop grants the seat's user sound and video devices through uaccess.
+          sudo usermod -aG audio,video "$USER"
+          lsmod | grep -E "vhci|uinput" || true
+      - name: X server with libinput input
+        run: |
+          sudo Xorg :99 -ac -noreset -nolisten tcp -config "$PWD/ci/xorg-dummy.conf" \
+            -logfile "$RUNNER_TEMP/Xorg.log" vt7 -novtswitch > /dev/null 2>&1 &
+          for i in $(seq 1 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.2; done
+          ls -l /tmp/.X11-unix/
+      - name: Probe
+        run: |
+          chmod +x ci/probe-linux.sh
+          # sudo -u starts a fresh login, so the groups added above apply.
+          sudo --preserve-env=RUNNER_TEMP,GITHUB_ACTIONS,CI,PATH -u "$USER" \
+            ci/probe-linux.sh "$PWD/target/debug" "$RUNNER_TEMP/probe-report.json" --verbose
+      - name: Report
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/probe-report.json" || true
+          echo "--- Xorg input devices"
+          grep -E "Adding input device|Using input driver" "$RUNNER_TEMP/Xorg.log" | tail -40 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-linux
+          path: |
+            ${{ runner.temp }}/probe-report.json
+            ${{ runner.temp }}/Xorg.log
+            ${{ runner.temp }}/pulseaudio.log

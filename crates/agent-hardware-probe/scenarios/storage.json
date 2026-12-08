@@ -2,7 +2,10 @@
   "name": "storage",
   "about": "An app saves a file on the stick where the OS mounted it and reads it back; the disk itself holds it, as `files` shows.",
   "kind": "storage",
-  "skip": { "wsl": "nothing mounts a USB stick in WSL: there is no desktop session and its udisks." },
+  "skip": {
+    "wsl": "nothing mounts a USB stick in WSL: there is no desktop session and its udisks.",
+    "ci": "nothing mounts a USB stick on a CI runner: there is no desktop session and its udisks."
+  },
   "steps": [
     { "plug": "storage", "as": "disk" },
     { "native": { "do": "file-write", "os": "$disk.os", "name": "probe.txt", "text": "saved by a native app" } },
