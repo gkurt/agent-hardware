@@ -63,11 +63,21 @@ PulseAudio, none of which needs setup. With `--vm <name>` the same USB device go
 into a QEMU guest (`vm start`) through QEMU's USB redirection, and the guest's own drivers
 bind it. Verified with Linux guests; Windows guests should work the same way but are untested.
 
-**Status:** early. Linux only (including WSL2): keyboard, mouse, gamepad (HID, or an Xbox 360
+On Windows, `--via usb` does the same through usbip-win2's virtual host controller, and
+Windows binds its in-box class drivers. Lighter ones need nothing signed: `--via dshow` (a
+DirectShow camera registered for this user), `--via mf` (a Windows 11 virtual camera every
+app sees), `--via cable` (a microphone or speaker on an installed virtual audio cable such as
+VB-CABLE) and `--via com0com` (a serial port or GPS receiver on a com0com null-modem pair).
+`--via idd` is a monitor on agent-hardware's own Indirect Display driver, which needs test
+signing. QEMU guests run under WHPX.
+
+**Status:** early. Linux (including WSL2): keyboard, mouse, gamepad (HID, or an Xbox 360
 controller for XInput games with `--xinput`), touchscreen, pen, webcam, microphone, speaker,
 USB storage, serial port, security key, GPS receiver, sensors, battery and smart card
 reader, on the host or in QEMU guests; displays where the kernel has `gud` (in QEMU guests
-from WSL, whose kernel lacks it). Next: Windows and macOS.
+from WSL, whose kernel lacks it). Windows: the same devices, with the backends above; the
+DirectShow camera and the audio cable are verified there, the others await their drivers
+being installed on a test machine. Next: macOS.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and
@@ -90,6 +100,21 @@ only users logged in at the machine; for smart cards from WSL or SSH, `setup --p
 polkit rule letting the group use every reader from any session (setup without it removes
 the rule). Open a new shell afterwards (on WSL: `wsl --terminate <distro>` from Windows).
 
+On Windows:
+
+```powershell
+cargo build --release
+# ship targeteleasegent-hardware.exe with targeteleasegent_hardware_vcam.dll and
+# agent_hardware_mfcam.dll beside it (the camera backends' COM servers)
+agent-hardware status          # each backend, and what to install for those that are missing
+agent-hardware setup --print   # the requirements, where to get each, and the script setup runs
+```
+
+Nothing is installed for you: usbip-win2 (for `--via usb`), com0com, a virtual audio cable
+and QEMU are the vendors' own installers, and `setup` (from an elevated shell) only wires a
+com0com pair the way agent-hardware needs it. The display driver is in
+[drivers/idd](drivers/idd): `build.ps1`, then `install.ps1` elevated, with test signing on.
+
 ## Use
 
 ```sh
@@ -110,10 +135,11 @@ Agents: run `agent-hardware skills get` for the full guide
 
 ```sh
 cargo test -p agent-hardware-core -p agent-hardware-usb   # any OS
-cargo build                                               # the CLI; backends build on Linux
+cargo build                                               # the CLI with this OS's backends
 ```
 
-On Windows, build and test the Linux backends in WSL2 with a target directory on the Linux
+On Windows, `cargo test -p agent-hardware-windows` runs the Windows backends' tests (those
+needing ffmpeg or a cable say they skipped without them). Build and test the Linux backends in WSL2 with a target directory on the Linux
 filesystem (much faster than building on the mounted drive):
 
 ```sh

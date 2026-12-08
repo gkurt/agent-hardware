@@ -267,7 +267,7 @@ impl SerialPort for CdcAcm {
         self.inbox.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn signal(&self, lines: ModemLines, events: &[LineEvent]) {
+    fn signal(&self, lines: ModemLines, events: &[LineEvent]) -> agent_hardware_core::Result<()> {
         {
             let mut p = self.lock();
             let level = line_bits(lines);
@@ -283,6 +283,7 @@ impl SerialPort for CdcAcm {
             p.lines = lines;
         }
         self.ready.notify_one();
+        Ok(())
     }
 }
 
@@ -436,7 +437,7 @@ mod tests {
         tokio::spawn(serve(ours, dev.clone()));
 
         // Carrier and DSR up, then a break: three notifications, the break's bit set once.
-        dev.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[LineEvent::Break]);
+        dev.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[LineEvent::Break]).unwrap();
         assert_eq!(dev.view().notices_pending, 3);
         let mut states = Vec::new();
         for seq in 1..=3 {
@@ -448,9 +449,9 @@ mod tests {
         assert_eq!(states, vec![0b011, 0b111, 0b011]);
 
         // Setting the same lines again says nothing; dropping carrier does.
-        dev.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[]);
+        dev.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[]).unwrap();
         assert_eq!(dev.view().notices_pending, 0);
-        dev.signal(ModemLines { dcd: false, dsr: true, ri: true }, &[]);
+        dev.signal(ModemLines { dcd: false, dsr: true, ri: true }, &[]).unwrap();
         host.write_all(&cmd_submit(4, true, NOTIFY_EP as u32, 16, [0; 8], &[])).await.unwrap();
         let r = reply_dir(&mut host, true).await;
         assert_eq!(u16::from_le_bytes([r.data[8], r.data[9]]), STATE_DSR | STATE_RING);

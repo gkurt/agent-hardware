@@ -55,7 +55,7 @@ hardware and work for more OSes, but need more setup.
 
 | tier | `--via` | what the OS sees | where |
 |---|---|---|---|
-| 1. native virtual device | `uinput` (Linux), later `vcam`/`vmic` | a kernel or OS-API virtual device | the OS itself |
+| 1. native virtual device | `uinput`, `pty`, `pulse` (Linux); `dshow`, `mf`, `cable`, `com0com`, `idd` (Windows) | a kernel or OS-API virtual device | the OS itself |
 | 2. **standard USB device** | `usb` | a USB device on a (virtual) host controller, bound to the OS's own class driver | any OS with a USB/IP client |
 | 3. VM | `vm` (`--vm <name>`) | our USB device on the guest's xHCI controller, through QEMU's USB redirection | QEMU guests: Linux (verified), Windows (untested) |
 
@@ -70,7 +70,9 @@ isochronous endpoints. It speaks the USB/IP protocol, so any USB/IP *client* can
   `/sys/devices/platform/vhci_hcd.0/attach`, and serves the other. The kernel enumerates the
   device and binds `usbhid`, `uvcvideo`, `snd-usb-audio`, `usb-storage` or `cdc_acm`.
 - **Windows**: usbip-win2's client, or a VM's USB redirection. Same engine, so the same
-  devices.
+  devices. usbip-win2 has no way to take a socket, so the daemon listens on a loopback port
+  of its own per device, answers the client's OP_REQ_IMPORT as a USB/IP host would
+  (`usbip_net`), and runs `usbip attach` against it; see [Windows](#windows).
 - **macOS**: no USB/IP client. Tier 1 there is DriverKit and Camera/Audio extensions.
 
 Only the class implementations are new work per device kind; the transport, enumeration
@@ -135,22 +137,22 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 
 | kind | Linux | Windows | macOS | status |
 |---|---|---|---|---|
-| keyboard | usb, uinput | usb (usbip-win2) | DriverKit (entitled) | **done (Linux)** |
-| mouse | usb, uinput | usb | DriverKit | **done (Linux)** |
-| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | DriverKit | **done (Linux)** |
-| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | — | **done (Linux)** |
-| pen | usb (HID digitizer), uinput | usb | — | **done (Linux)** |
-| camera | usb (UVC) | Win11 `MFCreateVirtualCamera`, DirectShow filter | CMIO extension | **done (Linux)** |
-| microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
-| speaker | usb (UAC 1.0), pulse (a virtual sink) | virtual audio driver, usb | Audio Server Plugin | **done (Linux)** |
-| storage | usb (MSC, Bulk-Only + SCSI) | usb | — | **done (Linux)** |
-| serial | usb (CDC-ACM), pty | usb, com0com | pty | **done (Linux)** |
-| security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done (Linux)** |
-| GPS | usb (CDC-ACM, NMEA 0183) | usb (a COM port; the Windows location service wants a sensor driver) | usb | **done (Linux)** |
-| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver) | — | **done (Linux)** |
-| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done (Linux)** |
-| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers) | usb | **done (Linux)** |
-| display | usb (GUD, where the kernel has `gud`) | IddCx (signed driver) | CGVirtualDisplay | **done (Linux)** |
+| keyboard | usb, uinput | usb (usbip-win2) | DriverKit (entitled) | **done** |
+| mouse | usb, uinput | usb | DriverKit | **done** |
+| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | DriverKit | **done** |
+| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | — | **done** |
+| pen | usb (HID digitizer), uinput | usb | — | **done** |
+| camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | CMIO extension | **done** |
+| microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | Audio Server Plugin | **done** |
+| speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | Audio Server Plugin | **done** |
+| storage | usb (MSC, Bulk-Only + SCSI) | usb | — | **done** |
+| serial | usb (CDC-ACM), pty | usb, com0com | pty | **done** |
+| security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done** |
+| GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | usb | **done** |
+| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver) | — | **done** |
+| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done** |
+| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers) | usb | **done** |
+| display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | CGVirtualDisplay | **done** |
 
 Cameras add *streams* to the model: `feed <id> <source>` points a camera at a pattern, an
 image or a looping video. The camera streams at its own frame rate, repeating the newest
@@ -312,7 +314,8 @@ temporary Matroska file that `--stop` copies into mp4, mkv or mov without encodi
 or encodes as webm or gif. Frames are the panel's native size, a smaller mode scaled to fit
 and letterboxed and a blank screen black, so a recording survives mode changes and its time
 is wall-clock time; the picture the OS last sent is held between updates, as a panel does.
-Windows has no GUD driver; there a display needs an IddCx driver, which must be signed.
+Windows has no GUD driver; there a display is a monitor on agent-hardware's own IddCx driver
+(`--via idd`, see [Windows](#windows)).
 
 ## Platform plan
 
@@ -320,11 +323,134 @@ Windows has no GUD driver; there a display needs an IddCx driver, which must be 
    `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc-acm` and `/dev/kvm`. Gaps: no `uhid`,
    no `dummy_hcd`/gadget, no VKMS, no `gud`, so those paths need a full Linux VM or CI runner.
 2. **VM tier** on Linux/WSL2 (done; KVM when available).
-3. **Windows**: named-pipe daemon; usbip-win2 for tier 2; Win11's virtual camera API and
-   a DirectShow filter for cameras; a virtual audio driver (the UAC microphone and
-   speaker, storage and serial should need only usbip-win2 there; untested).
+3. **Windows** (done; see [Windows](#windows)): named-pipe daemon; usbip-win2 for tier 2;
+   a DirectShow filter and Win11's virtual camera for cameras; virtual audio cables; com0com;
+   an IddCx display driver; QEMU under WHPX.
 4. **macOS**: CMIO camera extension and Audio Server Plugin; HID needs Apple's DriverKit HID
    entitlement, so it is last.
+
+## Windows
+
+The daemon, the envelope and every device's state are the same code as on Linux; only the
+transport and the backends differ.
+
+**Daemon.** The session's endpoint is the named pipe `\\.\pipe\agent-hardware-<user>-<session>`,
+created with the first-instance flag (a second daemon for the session fails instead of
+sharing it), remote clients refused, and a DACL granting only the current user's SID: the
+same "only you" a 0600 Unix socket gives. The CLI starts the daemon with no console, in its
+own process group, and out of the terminal's job object where the job allows it, so closing
+the agent's terminal does not take the daemon down; it marks its own standard handles
+uninheritable first, since CreateProcess would otherwise hand the daemon the agent's stdout
+pipe and a reader of the CLI's output would never see EOF. State, logs and disk images live
+under `%LOCALAPPDATA%\agent-hardware`. The binary links with an 8 MiB main-thread stack
+(build.rs), Windows' 1 MiB default being too small for the CLI's parser in debug builds.
+
+**`usb`.** usbip-win2 (a signed UDE driver and `usbip.exe`) attaches only by connecting to a
+USB/IP host, so each plugged device gets a TCP listener on 127.0.0.1 and an ephemeral port.
+The daemon answers the client's OP_REQ_DEVLIST and OP_REQ_IMPORT with a description built
+from the device's own descriptors (`agent_hardware_usb::usbip_net`), then serves URBs on the
+same connection as the Linux backend serves vhci-hcd's socket. `plug` runs `usbip --tcp-port
+<p> attach --remote 127.0.0.1 --bus-id 1-2 --once`, waits for the import, then for the PnP
+node `USB\VID_xxxx&PID_yyyy\<serial>` to start with the driver the kind expects (HidUsb,
+xusb22, usbvideo, usbaudio, disk, usbser, WUDFRd for CCID); `get` reports the node tree, the
+COM port and the disk number with its drive letters. `unplug` detaches the port before closing
+the socket, because usbip-win2 retries a dropped connection. Attaching needs an administrator.
+
+**`com0com`.** A serial port or GPS receiver is the B end (CNCB<n>) of a com0com pair; apps
+open the A end, which has the COM name. com0com's default wiring ties DCD and DSR to the
+other end's DTR, so the daemon could not raise DCD alone; `setup` rewires the pair it creates
+so the A end's DCD follows the B end's OUT1, DSR its DTR and RI its OUT2, and the B end's DCD
+says whether an app has the A end open. The daemon sets those lines through
+IOCTL_SERIAL_SET_MODEM_CONTROL and reads the app's DTR/RTS back as the CDC-ACM device does;
+a pair with other wiring gets the lines its wiring allows, and `signal` refuses the rest with
+UNSUPPORTED. Framing, parity and overrun errors have no com0com equivalent; a break does.
+Output is held while no app has the port open, as a USB serial device's is.
+
+**`cable`.**
+A microphone or speaker is a virtual audio cable the user installed (VB-CABLE and
+its A–D and Hi-Fi siblings, or Virtual Audio Cable), recognized by the endpoint names its
+driver gives Windows; nothing of ours is installed or signed. A cable is a render endpoint wired
+to a capture endpoint. A microphone is a shared-mode WASAPI stream the daemon plays into the
+render half while apps record the capture half; a speaker is the reverse. Each endpoint's audio
+sessions say when an app starts or stops recording or playing (the daemon's own stream is always
+on the other half), so a clip still waits for a listener and a recording still holds only what
+apps played. The cable delays sound by tens of milliseconds and an idle cable flickers in its
+last bit, so a recording runs from the first frame above −60 dBFS after an app starts playing
+to the last one before the cable falls quiet after it stops. Volume and mute are the endpoints',
+which Windows applies on the way through; the daemon reports them and changes neither them nor
+the default devices. One cable carries one device, claimed with a `Global\` named mutex so two
+daemons cannot share it; with no free cable `plug` fails with BACKEND_UNAVAILABLE. VB-CABLE
+resynchronizes its two halves' clocks by dropping or padding a few milliseconds, so a recording
+can be a few tens of milliseconds shorter than what was played. Verified with VB-CABLE on
+Windows 11 (ffmpeg hears the fed tone at its pitch and level; a WASAPI client's tone is recorded
+with no idle time around it).
+
+**`dshow`.**
+A camera is a DirectShow capture source registered for the current user, with no
+driver, signature or administrator: `agent-hardware-vcam`'s filter DLL is a COM server under
+`HKCU\Software\Classes`, listed in the video-input category with a hand-built `FilterData`
+(Chrome and Zoom skip cameras without one). Each camera has its own CLSID (a fixed agent-hardware
+prefix over a hash of its serial) and its own `Local\` section; the filter finds the section,
+size, rate and name in its own registry key. The daemon publishes YUY2 frames into three
+seqlocked slots at the camera's frame rate, repeating the newest, and that steady publishing
+tells the filter the daemon is alive (it shows black once the frames stop). The filter offers
+YUY2 unchanged and RGB32/RGB24 converted bottom-up, and writes back into the section who is
+pulling frames, in which format, and how many it delivered, which `get` reports. Registrations
+record the daemon's pid and start time, so the next backend start removes those left by a daemon
+that died. COM loads a copy of the DLL in `%LOCALAPPDATA%\agent-hardware\vcam` named after its
+contents, so an app holding it loaded never blocks an upgrade; a release ships
+`agent_hardware_vcam.dll` beside `agent-hardware.exe`. Media Foundation-only apps (the Camera
+app) do not enumerate DirectShow sources; that is `mf`. Verified with ffmpeg: two cameras at
+once, all three formats in colour and the right way up, gone from the device list after unplug.
+
+**`mf`.**
+A camera is a Windows 11 (build 22000+) Media Foundation virtual camera: the daemon
+calls `MFCreateVirtualCamera(SoftwareCameraSource, Session, CurrentUser)` and the Frame Server
+publishes it to every app, the Camera app and Store apps included, which never see a DirectShow
+filter. Frames come from `agent-hardware-mfcam`'s media source, a COM DLL the Frame Server loads
+in its own process (LocalService, session 0). That costs one elevated step per machine:
+`crates/agent-hardware-mfcam/register.ps1` copies the DLL under Program Files and registers eight
+slot CLSIDs under HKLM, since the service sees neither HKCU nor the user's profile. Per-camera
+settings cannot travel through the API without an administrator, so each camera claims a slot:
+the CLSID COM passes the DLL names the slot, and the slot names a frame file. Frames cross
+sessions in a file-backed section the daemon creates, because a `Local\` name never reaches
+session 0 and a standard user may not create `Global\` sections: the file in
+`%ProgramData%\agent-hardware\mfcam` is opened `CREATE_NEW` (the claim) and `DELETE_ON_CLOSE` (it
+goes with the daemon), with a DACL for its owner and LocalService only. The source offers NV12,
+then YUY2, converted from the daemon's YUY2, answers on its own frame clock, shows black once
+the daemon stops publishing, and writes back whether an app is streaming, in which format, and
+how many frames it delivered, which `get` reports. The two camera DLLs export their COM entry
+points under crate-unique symbol names (mfcam's build.rs maps them to `DllGetClassObject` and
+friends in its own link only), so both can be linked into one test binary or CLI. Tested
+in-process through Media Foundation's source reader; the Frame Server path is untested (it needs
+the registration). Another user on the same machine could create a virtual camera on your
+slot's CLSID; closing that needs `IMFActivate` to learn the client.
+
+**`idd`.**
+A display is a monitor on agent-hardware's own Indirect Display driver (`drivers/idd`,
+IddCx 1.2, user-mode, test-signed: it loads only with test signing on). `plug` creates a software
+device (SwDeviceCreate, which needs an administrator) whose properties carry the whole monitor:
+the GUD display's EDID and mode list (pixel clocks rounded up so Windows reports 60 Hz, not 59),
+the name of a frame section, and the daemon user's SID. One device is one adapter with one
+monitor, and it lives as long as the daemon's handle, so a dead daemon takes its monitors with
+it. The driver takes no IOCTLs and validates every property. It creates the section itself as
+`Global\agent-hardware-idd-<serial>-<nonce>`, refuses a name that already exists, and grants
+SYSTEM and LOCAL SERVICE full access and only the plugging user read access. It copies each
+changed swapchain frame through a staging texture into one of two BGRA slots under a per-slot
+seqlock, with the mode the OS committed, whether a swapchain is assigned, and update counters.
+The daemon maps the section read-only and pulls pictures from it as from the GUD display's
+framebuffer, so `screenshot`, `record` and `get` behave the same on both. No hardware cursor is
+set up, so the pointer is in the picture as a monitor would show it. Built, not yet installed on
+a test machine.
+
+**VMs.** QEMU's QMP, guest-agent and usbredir endpoints are loopback TCP ports instead of Unix
+sockets; QEMU is found on PATH or in `Program Files\qemu`, `--accel auto` picks WHPX when the
+Windows Hypervisor Platform is enabled (WinHvPlatform.dll loads), and every QEMU process is
+in a job object that kills it when the daemon exits. Untested on Windows.
+
+**`setup`.** Nothing is downloaded or installed by agent-hardware: `setup --print` lists each
+backend's requirement, whether it is met, and where to get it; `setup`, elevated, creates and
+wires a com0com pair (the one change the vendors' installers do not make).
 
 ## Layout
 
@@ -337,9 +463,15 @@ crates/
                          (serial, GPS) and CCID (PIV) class functions, USB/IP and usbredir
                          servers.
                          OS-independent, unit-tested on every OS.
-  agent-hardware-linux   backends: usb (vhci-hcd), uinput; `setup` script; platform probe.
+  agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
+  agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd; setup
+                         requirements; platform probe.
+  agent-hardware-vcam    the DirectShow camera filter (a COM DLL) and its shared-memory
+                         contract with the dshow backend.
+  agent-hardware-mfcam   the Media Foundation camera source (a COM DLL) for the mf backend.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command);
                          QEMU guests (vm.rs).
+drivers/idd/          the IddCx display driver (C++, UMDF), its INF and build/install scripts.
 skills/agent-hardware/SKILL.md   the agent guide, served by `skills get`.
 ```
 

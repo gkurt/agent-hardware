@@ -263,7 +263,9 @@ impl SerialPort for PtyPort {
         self.inbox.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn signal(&self, _lines: ModemLines, _events: &[LineEvent]) {}
+    fn signal(&self, _lines: ModemLines, _events: &[LineEvent]) -> Result<()> {
+        Err(Error::new(ErrorCode::Unsupported, "a pseudo-terminal has no modem lines or line events"))
+    }
 
     fn has_lines(&self) -> bool {
         false

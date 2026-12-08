@@ -5,29 +5,29 @@
 //! [`Request`]: agent_hardware_core::Request
 
 mod cli;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod client;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod daemon;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod disk;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod capture;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod feed;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod gesture;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod paths;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod serial;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod timeline;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod vm;
 mod setup;
 mod mcp;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod script;
 
 use agent_hardware_core::{Envelope, Error};
@@ -55,9 +55,9 @@ fn main() {
         std::process::exit(mcp::serve(&cli.session));
     }
     if matches!(cli.command, Command::Daemon) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         std::process::exit(daemon::run(&cli.session));
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         std::process::exit(1);
     }
 
@@ -110,7 +110,7 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
         _ => {}
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         match command {
             Command::Wait { target, until, timeout_ms, interval_ms } => {
@@ -131,7 +131,7 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
         envelope.command = name.to_string();
         envelope
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (session, stdin_text);
         Envelope::err(

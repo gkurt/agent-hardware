@@ -63,18 +63,18 @@ agent-hardware pen pen1 move 0.6,0.4         # draws while down; also up, away
 agent-hardware pen pen1 hover 0.5,0.5 --eraser true          # the other end; --barrel true holds the side button
 agent-hardware swipe pen1 0.1,0.1 0.9,0.9 --pressure 0.4     # a whole stroke; tap works too
 
-agent-hardware plug camera                   # --size 1280x720 --fps 30 (default 640x480 at 30)
+agent-hardware plug camera                   # --size 1280x720 --fps 30 (default 640x480 at 30); Windows: --via mf|dshow
 agent-hardware feed cam1 bars                # moving color bars (the default)
 agent-hardware feed cam1 color:#00ff80       # or a name: red, green, blue, white, black, gray
 agent-hardware feed cam1 ./face.jpg          # image, letterboxed to the camera size
 agent-hardware feed cam1 ./clip.mp4          # video, looped in real time (needs ffmpeg)
 
-agent-hardware plug microphone               # 48 kHz mono; --via pulse: a source in PipeWire/PulseAudio, no USB
+agent-hardware plug microphone               # 48 kHz mono; --via pulse: a source in PipeWire/PulseAudio, no USB; Windows: --via cable
 agent-hardware feed mic1 ./hello.wav         # any audio file, played once, then silence
 agent-hardware feed mic1 ./noise.mp3 --loop  # played over and over
 agent-hardware feed mic1 tone:1000           # or tone (440 Hz), noise, silence (the default)
 
-agent-hardware plug speaker                  # 48 kHz stereo; apps can pick it as an output (--via pulse too)
+agent-hardware plug speaker                  # 48 kHz stereo; apps can pick it as an output (--via pulse, --via cable too)
 agent-hardware record spk1                   # start recording what plays
 agent-hardware record spk1 --stop            # length, peak and RMS level, silent or not
 agent-hardware record spk1 --stop --out ./played.wav   # ...and keep it as a WAV
@@ -85,7 +85,7 @@ agent-hardware plug storage --image ./stick.img --read-only   # an existing disk
 agent-hardware files disk1                   # what is on the stick now
 agent-hardware files disk1 --out ./exported  # ...copied out
 
-agent-hardware plug serial                   # a USB serial port: /dev/ttyACM0, COM3, ...; --via pty: /dev/pts/N
+agent-hardware plug serial                   # a USB serial port: /dev/ttyACM0, COM3, ...; --via pty: /dev/pts/N; --via com0com
 agent-hardware expect serial1 "AT\r"         # wait for what the app writes (--timeout-ms, 10000)
 agent-hardware send serial1 "OK\r\n"         # answer; escapes \r \n \t \0 \e \\ \xHH
 agent-hardware expect serial1 'ver=(\d+)' --regex   # data.groups holds the captures
@@ -120,7 +120,7 @@ agent-hardware plug smartcard                # a reader with a PIV card in it (P
 agent-hardware plug smartcard --pin 24681357 --cert ./me.pem --key ./me.key   # your certificate and P-256 key
 agent-hardware card card1 remove             # take the card out; insert puts it back
 
-agent-hardware plug display --vm vm1         # a monitor the OS extends its desktop onto; --size 2560x1440 --refresh 75 (default 1920x1080 at 60)
+agent-hardware plug display --vm vm1         # a monitor the OS extends its desktop onto (Windows host: --via idd); --size 2560x1440 --refresh 75 (default 1920x1080 at 60)
 agent-hardware screenshot display1 --out ./screen.png   # exactly the pixels the OS sent it
 agent-hardware screenshot display1 --out ./screen.png --settle-ms 500   # once nothing changed for 500 ms
 agent-hardware record display1               # start filming what it shows; --fps 10 (default 30, at most 60)
@@ -169,9 +169,16 @@ history stays after it is unplugged.
 ## Backends
 
 - `usb` (default when available): an emulated USB device on a virtual host controller. The
-  OS enumerates it and binds its own driver, so apps cannot tell it from hardware.
+  OS enumerates it and binds its own driver, so apps cannot tell it from hardware. Linux:
+  the kernel's vhci-hcd. Windows: usbip-win2, installed by an administrator; `os.instance_id`
+  is the device's PnP instance id, `os.pnp` its device tree with each node's driver,
+  `os.com_ports` a serial port's or GPS receiver's `COMx`, `os.disks` a USB stick's
+  `\\.\PhysicalDriveN` and drive letters. Windows has no driver for USB displays, so
+  there `plug display --via usb` warns and nothing draws on it: use `--via idd`.
 - `vm`: the same USB device, plugged into a QEMU guest's USB controller with `--vm <name>`.
   The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
+  QEMU runs on Windows hosts too (WHPX acceleration when the Windows Hypervisor Platform is
+  on, `--accel whpx`; emulated otherwise, with a `warning`), untested there.
 - `pty` (Linux): a serial port as a pseudo-terminal, `/dev/pts/N` in `os.tty_nodes`, as
   socat makes. Needs no setup or kernel module, so it works in containers; but it has no
   modem lines (`signal` fails with `UNSUPPORTED`), and the kernel forces 8 data bits and no
@@ -195,7 +202,46 @@ history stays after it is unplugged.
   the `gud` driver (Linux 5.13+, Ubuntu's `linux-modules-extra`); WSL's kernel has none, so
   there a display enumerates but nothing draws on it, and `plug` warns: plug it `--vm`.
 
-`usb` and `uinput` need a one-time `sudo agent-hardware setup`; `pty` and `pulse` need none. When `status` or `plug` fails with
+- `com0com` (Windows): a serial port or GPS receiver as one end of a com0com null-modem
+  pair; apps open the other end, named in `os.com_ports`. Bytes, breaks and the app's DTR
+  and RTS (`observed.dtr`, `observed.rts`) cross the pair, but not the app's baud rate or
+  framing, and not framing, parity or overrun errors (`signal` refuses those with
+  `UNSUPPORTED`). On a pair com0com's installer made, `dcd` and `dsr` move together and
+  `ri` stays off, and `observed.open` is null; a pair `agent-hardware setup` made (elevated)
+  gives each line its own wire and reports `open`.
+- `dshow` (Windows): a camera as a DirectShow capture source registered for you alone: no
+  driver and no administrator. Apps that list DirectShow cameras (browsers, Zoom, Teams,
+  OBS, ffmpeg `-f dshow`) see it by its name; the Camera app and other Media
+  Foundation-only apps don't (use `mf`). An app already running may need restarting to see a
+  new camera. It offers one size and rate, as YUY2, RGB32 and RGB24. `observed.streaming`,
+  `observed.viewers` (each app's pid and format) and `observed.frames_delivered` show who is
+  watching; `os.clsid` and `os.friendly_name` identify it.
+- `mf` (Windows 11): a camera as a Media Foundation virtual camera, which every app sees,
+  the Camera app included. It needs a one-time elevated registration
+  (`crates\agent-hardware-mfcam\register.ps1`), which `status` names; the daemon then needs
+  no administrator. Windows lists it as "<name> Windows Virtual Camera", offering NV12 and
+  YUY2 at the plugged size and rate, and asks the user under Settings > Privacy > Camera
+  (a refusal is `PERMISSION_DENIED`). `observed.streaming`, `observed.format` and
+  `observed.frames_delivered` show an app using it. Eight at once at most.
+- `cable` (Windows): a microphone or speaker on a virtual audio cable you installed
+  (VB-CABLE, its A–D siblings, Virtual Audio Cable). Apps pick the endpoint in
+  `os.select`: a microphone's is the cable's recording half ("CABLE Output"), a speaker's
+  its playback half ("CABLE Input"). `feed`, `record` and `observed` work as over USB: a
+  clip plays only while an app records, a recording holds only what apps played (it can be
+  a few tens of milliseconds short where the cable resynchronizes its clocks). One device
+  per cable; with every cable in use, `plug` fails with `BACKEND_UNAVAILABLE`. Volume and
+  mute are the endpoint's, set in Windows; agent-hardware never changes them or the default
+  devices.
+- `idd` (Windows): a display as a monitor on agent-hardware's Indirect Display driver,
+  which must be installed (`drivers/idd`) with test signing on; plugging needs an elevated
+  daemon. Windows lists it among its displays (`os.display` gives its `\\.\DISPLAYn`,
+  position and size); `screenshot`, `record` and `observed` (mode, `on`, updates) work as
+  for a USB display. The pointer is drawn into its picture.
+
+On Linux, `usb` and `uinput` need a one-time `sudo agent-hardware setup`; `pty` and `pulse`
+need none. On Windows nothing needs setup beyond each backend's own driver, which `status`
+names with where to get it; `agent-hardware setup` lists them all and, from an elevated
+shell, adds a com0com pair wired for `signal`. When `status` or `plug` fails with
 `BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
 
 ## Output and errors
@@ -356,8 +402,8 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   (copying frames to the others with the CPU; it needs a logind session, e.g. autologin on
   tty1); weston drives several with `--additional-devices=card1` but always side by side;
   sway (wlroots 0.17) and Xorg drive only one there. Which screen a touchscreen maps to is
-  the OS's choice. Windows has no GUD driver: there, displays need
-  a different backend (later).
+  the OS's choice. On Windows a display comes `--via idd`, a
+  monitor Windows arranges in Settings > Display like any other.
 - A VM is a QEMU guest the session owns: `vm start` boots a disk image (cloud images work
   as they are) and returns at once; `vm wait` blocks until the guest agent answers. The
   image is not changed unless `--persist`: the guest writes to a throwaway overlay. By

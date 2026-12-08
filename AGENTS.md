@@ -14,7 +14,15 @@ are settled.
 - Device tests need the one-time `sudo agent-hardware setup` in WSL. Verify a device
   end-to-end through the kernel (`/proc/bus/input/devices`, `lsusb`, reading the
   `event_nodes` that `get` reports), not just through the envelope.
-- `cargo clippy --workspace` must be clean.
+- The Windows backends (`agent-hardware-windows`, with the camera DLLs `agent-hardware-vcam`
+  and `agent-hardware-mfcam`) build natively on Windows: `cargo test -p
+  agent-hardware-windows`. Tests that need ffmpeg or a virtual audio cable skip, saying so,
+  without them; tests that write HKCU registrations remove them. Never install drivers
+  (usbip-win2, com0com, `drivers/idd`), change boot or signing settings, or elevate on
+  the user's behalf: say what would verify a backend and let them do it.
+- A workspace `cargo build` puts the camera DLLs beside `agent-hardware.exe`; `-p
+  agent-hardware` alone leaves them in `deps\`, where the backends also look.
+- `cargo clippy --workspace` must be clean, on Linux (WSL) and on Windows.
 
 ## Conventions
 

@@ -1,5 +1,6 @@
 //! The session daemon: owns the devices, applies every event to their state, and answers one
-//! [`Request`] per connection on a Unix socket only this user can open.
+//! [`Request`] per connection on a Unix socket (Windows: a named pipe) only this user can
+//! open.
 
 use crate::gesture::{self, FRAME};
 use crate::{capture, disk, feed, paths, serial, timeline, vm};
@@ -12,8 +13,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::Notify;
 
 /// With no devices plugged and no requests, the daemon exits after this long.
@@ -107,17 +107,10 @@ fn sample_forever(hub: std::sync::Weak<Hub>) {
 
 async fn serve(session: String) -> std::io::Result<()> {
     paths::ensure_runtime_dir()?;
-    let socket = paths::socket(&session);
-    if UnixStream::connect(&socket).await.is_ok() {
+    let Some(mut listener) = listen::Listener::bind(&session).await? else {
         eprintln!("a daemon is already serving session '{session}'");
         return Ok(());
-    }
-    let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket)?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-    }
+    };
     eprintln!("agent-hardware {VERSION} daemon for session '{session}' (pid {})", std::process::id());
 
     let hub = Arc::new(Hub {
@@ -132,17 +125,17 @@ async fn serve(session: String) -> std::io::Result<()> {
     let weak = Arc::downgrade(&hub);
     std::thread::Builder::new().name("timeline".into()).spawn(move || sample_forever(weak))?;
 
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut terminate = listen::terminate()?;
     let mut idle = tokio::time::interval(Duration::from_secs(30));
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else { continue };
+                let Ok(stream) = accepted else { continue };
                 let hub = hub.clone();
                 tokio::spawn(async move { hub.connection(stream).await });
             }
             _ = hub.shutdown.notified() => break,
-            _ = sigterm.recv() => break,
+            _ = terminate.recv() => break,
             _ = tokio::signal::ctrl_c() => break,
             _ = idle.tick() => {
                 let quiet = hub.last_activity.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= IDLE_EXIT;
@@ -156,8 +149,162 @@ async fn serve(session: String) -> std::io::Result<()> {
     let unplugged = hub.unplug_all();
     let vms = hub.stop_vms(None);
     eprintln!("stopped; unplugged {unplugged:?}; powered off {vms:?}");
-    let _ = std::fs::remove_file(&socket);
+    listener.close();
     Ok(())
+}
+
+/// Where requests come in: a Unix socket, 0600, or on Windows a named pipe whose DACL admits
+/// only this user and which refuses clients from other machines.
+#[cfg(unix)]
+mod listen {
+    use crate::paths;
+    use tokio::net::{UnixListener, UnixStream};
+
+    pub struct Listener {
+        listener: UnixListener,
+        socket: std::path::PathBuf,
+    }
+
+    impl Listener {
+        /// `None` if another daemon already serves the session.
+        pub async fn bind(session: &str) -> std::io::Result<Option<Listener>> {
+            let socket = paths::socket(session);
+            if UnixStream::connect(&socket).await.is_ok() {
+                return Ok(None);
+            }
+            let _ = std::fs::remove_file(&socket);
+            let listener = UnixListener::bind(&socket)?;
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+            }
+            Ok(Some(Listener { listener, socket }))
+        }
+
+        pub async fn accept(&mut self) -> std::io::Result<UnixStream> {
+            self.listener.accept().await.map(|(s, _)| s)
+        }
+
+        pub fn close(self) {
+            let _ = std::fs::remove_file(&self.socket);
+        }
+    }
+
+    /// SIGTERM, as `kill` and service managers send.
+    pub fn terminate() -> std::io::Result<tokio::signal::unix::Signal> {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    }
+}
+
+#[cfg(windows)]
+mod listen {
+    use crate::paths;
+    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+    use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    pub struct Listener {
+        name: String,
+        next: NamedPipeServer,
+        security: Security,
+    }
+
+    /// A security descriptor allowing only the daemon's own user (SDDL `D:P(A;;GA;;;<sid>)`:
+    /// a protected DACL with one allow-all entry), kept while pipe instances are made from
+    /// it. The default pipe DACL would also give Everyone read access.
+    struct Security(PSECURITY_DESCRIPTOR);
+
+    // SAFETY: the descriptor is memory owned by this value, only read when a pipe instance is
+    // created.
+    unsafe impl Send for Security {}
+    unsafe impl Sync for Security {}
+
+    impl Drop for Security {
+        fn drop(&mut self) {
+            // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
+            unsafe {
+                let _ = LocalFree(HLOCAL(self.0 .0));
+            }
+        }
+    }
+
+    fn user_sid() -> std::io::Result<String> {
+        // SAFETY: token queries on our own process with a buffer sized by the first call; the
+        // handle and the string are freed before returning.
+        unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+            let mut len = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+            let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
+            let _ = CloseHandle(token);
+            got?;
+            let user = &*(buf.as_ptr() as *const TOKEN_USER);
+            let mut text = windows::core::PWSTR::null();
+            ConvertSidToStringSidW(user.User.Sid, &mut text)?;
+            let sid = text.to_string().map_err(|e| std::io::Error::other(e.to_string()));
+            let _ = LocalFree(HLOCAL(text.0.cast()));
+            sid
+        }
+    }
+
+    fn security() -> std::io::Result<Security> {
+        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{})", user_sid()?).encode_utf16().chain(Some(0)).collect();
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: `sddl` is NUL-terminated; the descriptor is freed by `Security`'s drop.
+        unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(sddl.as_ptr()), SDDL_REVISION_1, &mut sd, None)? };
+        Ok(Security(sd))
+    }
+
+    fn instance(name: &str, security: &Security, first: bool) -> std::io::Result<NamedPipeServer> {
+        let mut attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: security.0 .0,
+            bInheritHandle: false.into(),
+        };
+        // SAFETY: `attributes` and the descriptor it points to outlive the call.
+        unsafe {
+            ServerOptions::new()
+                .first_pipe_instance(first)
+                .reject_remote_clients(true)
+                .create_with_security_attributes_raw(name, &mut attributes as *mut _ as *mut std::ffi::c_void)
+        }
+    }
+
+    impl Listener {
+        /// `None` if another daemon already serves the session: it holds the first instance.
+        pub async fn bind(session: &str) -> std::io::Result<Option<Listener>> {
+            let name = paths::pipe(session);
+            let security = security()?;
+            let next = match instance(&name, &security, true) {
+                Ok(p) => p,
+                // ERROR_ACCESS_DENIED: `first_pipe_instance` found one another daemon made.
+                Err(e) if e.raw_os_error() == Some(5) => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            Ok(Some(Listener { name, next, security }))
+        }
+
+        /// Wait for a client, and have the next instance ready before handing this one over,
+        /// so a client never finds none at all.
+        pub async fn accept(&mut self) -> std::io::Result<NamedPipeServer> {
+            self.next.connect().await?;
+            let fresh = instance(&self.name, &self.security, false)?;
+            Ok(std::mem::replace(&mut self.next, fresh))
+        }
+
+        pub fn close(self) {}
+    }
+
+    /// Windows has no SIGTERM, and `taskkill` without /F sends WM_CLOSE to windows, which a
+    /// windowless daemon has none of; Ctrl+Break to its process group is the polite signal.
+    pub fn terminate() -> std::io::Result<tokio::signal::windows::CtrlBreak> {
+        tokio::signal::windows::ctrl_break()
+    }
 }
 
 fn backends() -> Vec<Arc<dyn Backend>> {
@@ -165,7 +312,11 @@ fn backends() -> Vec<Arc<dyn Backend>> {
     {
         agent_hardware_linux::backends(tokio::runtime::Handle::current()).into_iter().map(Arc::from).collect()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        agent_hardware_windows::backends(tokio::runtime::Handle::current()).into_iter().map(Arc::from).collect()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         Vec::new()
     }
@@ -295,8 +446,8 @@ impl Hub {
         Ok(started.describe(Vec::new()))
     }
 
-    async fn connection(self: Arc<Self>, stream: UnixStream) {
-        let (rd, mut wr) = stream.into_split();
+    async fn connection<S: AsyncRead + AsyncWrite + Send + 'static>(self: Arc<Self>, stream: S) {
+        let (rd, mut wr) = tokio::io::split(stream);
         let mut line = Vec::new();
         let mut reader = BufReader::new(rd).take(MAX_REQUEST as u64);
         if reader.read_until(b'\n', &mut line).await.is_err() || line.is_empty() {
@@ -554,7 +705,7 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 let port = serial_port(&slot)?;
                 if !port.has_lines() {
-                    return Err(Error::new(ErrorCode::Unsupported, format!("{} is a pseudo-terminal, which has no modem lines or line events", slot.id))
+                    return Err(Error::new(ErrorCode::Unsupported, format!("{} is a {} port, which has no modem lines or line events", slot.id, slot.via.name()))
                         .with_fix("plug the port --via usb for dcd, dsr, ri and breaks"));
                 }
                 let _seq = slot.sequence.lock().await;
@@ -562,7 +713,7 @@ impl Hub {
                     let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
                     let State::Serial(lines) = *state else { return Err(Error::internal("a serial port without serial state")) };
                     let (lines, events) = parse_signals(lines, &signals)?;
-                    port.signal(lines, &events);
+                    port.signal(lines, &events)?;
                     *state = State::Serial(lines);
                     events
                 };
@@ -886,7 +1037,7 @@ impl Hub {
         json!({
             "session": self.session,
             "daemon_pid": std::process::id(),
-            "socket": paths::socket(&self.session),
+            "socket": paths::endpoint(&self.session),
             "platform": platform(),
             "backends": self.backends.iter().map(|b| b.status()).collect::<Vec<_>>(),
             "devices": self.lock().keys().collect::<Vec<_>>(),
@@ -1248,7 +1399,11 @@ fn platform() -> Value {
     {
         agent_hardware_linux::platform()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        agent_hardware_windows::platform()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         json!({ "os": std::env::consts::OS })
     }

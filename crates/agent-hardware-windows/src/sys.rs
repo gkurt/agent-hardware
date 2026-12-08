@@ -1,0 +1,309 @@
+//! What every Windows backend shares: the platform probe, elevation, polling, and finding a
+//! device in the PnP tree (Configuration Manager, `cfgmgr32`) by its instance id.
+
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+use windows::core::PCWSTR;
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_Get_Child, CM_Get_DevNode_Registry_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_IDW, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW,
+    CM_Get_Sibling, CM_Locate_DevNodeW, CM_DRP_CLASS, CM_DRP_DEVICEDESC, CM_DRP_FRIENDLYNAME, CM_DRP_SERVICE, CM_GETIDLIST_FILTER_ENUMERATOR,
+    CM_GETIDLIST_FILTER_PRESENT, CM_LOCATE_DEVNODE_NORMAL, CM_PROB, CONFIGRET, CR_SUCCESS, DN_STARTED, CM_DEVNODE_STATUS_FLAGS,
+};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+/// What the OS is, for `status`.
+pub fn platform() -> Value {
+    let (major, minor, build) = version();
+    json!({
+        "os": "windows",
+        "version": format!("{major}.{minor}.{build}"),
+        // Windows 11 kept major version 10; build 22000 is its first.
+        "windows11": major == 10 && build >= 22000,
+        "elevated": elevated(),
+        "arch": std::env::consts::ARCH,
+    })
+}
+
+/// The OS version. Read from the registry: unlike `GetVersionEx` it is not shimmed by the
+/// application's manifest, and it needs no undocumented ntdll import.
+fn version() -> (u32, u32, u32) {
+    let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let major = reg_dword(key, "CurrentMajorVersionNumber").unwrap_or(10);
+    let minor = reg_dword(key, "CurrentMinorVersionNumber").unwrap_or(0);
+    let build = reg_string(key, "CurrentBuildNumber").and_then(|s| s.parse().ok()).unwrap_or(0);
+    (major, minor, build)
+}
+
+/// Whether this process runs with an administrator's full token.
+pub fn elevated() -> bool {
+    // SAFETY: plain token queries on our own process; the handle is closed before returning.
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut elevation as *mut _ as *mut _),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        ok && elevation.TokenIsElevated != 0
+    }
+}
+
+/// Poll `probe` until it yields or `limit` passes. PnP binds drivers asynchronously after a
+/// device arrives, so its children (a COM port, a disk) appear a little after it does.
+pub fn wait_for<T>(limit: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+    let start = Instant::now();
+    loop {
+        if let Some(v) = probe() {
+            return Some(v);
+        }
+        if start.elapsed() >= limit {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn from_wide(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
+/// A REG_DWORD under HKEY_LOCAL_MACHINE.
+pub fn reg_dword(key: &str, value: &str) -> Option<u32> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
+    let (k, v) = (wide(key), wide(value));
+    let mut data = 0u32;
+    let mut len = 4u32;
+    // SAFETY: the buffers outlive the call and `len` is the size of `data`.
+    let r = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_DWORD, None, Some(&mut data as *mut _ as *mut _), Some(&mut len))
+    };
+    r.is_ok().then_some(data)
+}
+
+/// A REG_SZ under HKEY_LOCAL_MACHINE.
+pub fn reg_string(key: &str, value: &str) -> Option<String> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let (k, v) = (wide(key), wide(value));
+    let mut buf = vec![0u16; 1024];
+    let mut len = (buf.len() * 2) as u32;
+    // SAFETY: `len` is the byte size of `buf`, which outlives the call.
+    let r = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len))
+    };
+    r.is_ok().then(|| from_wide(&buf))
+}
+
+/// Present device instance ids under one enumerator (`USB`, `ROOT`, `SWD`, ...).
+pub fn instance_ids(enumerator: &str) -> Vec<String> {
+    let filter = wide(enumerator);
+    let flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
+    // The list can grow between the size query and the read; retry a few times.
+    for _ in 0..4 {
+        let mut len = 0u32;
+        // SAFETY: `filter` is NUL-terminated and outlives the call.
+        if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, PCWSTR(filter.as_ptr()), flags) } != CR_SUCCESS {
+            return Vec::new();
+        }
+        let mut buf = vec![0u16; len as usize + 1];
+        // SAFETY: `buf` holds `len` characters as the size query asked for.
+        let r = unsafe { CM_Get_Device_ID_ListW(PCWSTR(filter.as_ptr()), &mut buf, flags) };
+        if r == CR_SUCCESS {
+            return buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect();
+        }
+    }
+    Vec::new()
+}
+
+/// One node of the PnP tree, as `details` reports it.
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub instance_id: String,
+    pub class: Option<String>,
+    pub name: Option<String>,
+    /// The driver service bound to it (`HidUsb`, `usbser`, `USBSTOR`, `usbvideo`, ...).
+    pub service: Option<String>,
+    pub started: bool,
+    /// The Device Manager problem code (28: no driver; 10: cannot start), if not started.
+    pub problem: Option<u32>,
+    pub children: Vec<Node>,
+}
+
+impl Node {
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({ "instance_id": self.instance_id, "class": self.class, "name": self.name, "service": self.service, "started": self.started });
+        if let Some(p) = self.problem {
+            v["problem"] = json!(p);
+        }
+        if !self.children.is_empty() {
+            v["children"] = Value::Array(self.children.iter().map(Node::to_json).collect());
+        }
+        v
+    }
+
+    /// This node and every descendant, depth first.
+    pub fn walk(&self) -> Vec<&Node> {
+        let mut out = vec![self];
+        for c in &self.children {
+            out.extend(c.walk());
+        }
+        out
+    }
+}
+
+/// The node with this instance id and its subtree, if it is present.
+pub fn node(instance_id: &str) -> Option<Node> {
+    let id = wide(instance_id);
+    let mut dev = 0u32;
+    // SAFETY: `id` is NUL-terminated and outlives the call.
+    let r = unsafe { CM_Locate_DevNodeW(&mut dev, PCWSTR(id.as_ptr()), CM_LOCATE_DEVNODE_NORMAL) };
+    (r == CR_SUCCESS).then(|| describe(dev, 0))
+}
+
+fn describe(dev: u32, depth: u32) -> Node {
+    let mut status = CM_DEVNODE_STATUS_FLAGS(0);
+    let mut problem = CM_PROB(0);
+    // SAFETY: out-parameters for a devnode handle CM gave us.
+    let r = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, dev, 0) };
+    let started = r == CR_SUCCESS && status.0 & DN_STARTED.0 != 0;
+    let mut children = Vec::new();
+    if depth < 8 {
+        let mut child = 0u32;
+        // SAFETY: as above.
+        if unsafe { CM_Get_Child(&mut child, dev, 0) } == CR_SUCCESS {
+            loop {
+                children.push(describe(child, depth + 1));
+                let mut next = 0u32;
+                // SAFETY: as above.
+                if unsafe { CM_Get_Sibling(&mut next, child, 0) } != CR_SUCCESS {
+                    break;
+                }
+                child = next;
+            }
+        }
+    }
+    Node {
+        instance_id: device_id(dev).unwrap_or_default(),
+        class: property(dev, CM_DRP_CLASS),
+        name: property(dev, CM_DRP_FRIENDLYNAME).or_else(|| property(dev, CM_DRP_DEVICEDESC)),
+        service: property(dev, CM_DRP_SERVICE),
+        started,
+        problem: (!started && problem.0 != 0).then_some(problem.0),
+        children,
+    }
+}
+
+fn device_id(dev: u32) -> Option<String> {
+    let mut buf = vec![0u16; 512];
+    // SAFETY: `buf` is writable for its length.
+    let r: CONFIGRET = unsafe { CM_Get_Device_IDW(dev, &mut buf, 0) };
+    (r == CR_SUCCESS).then(|| from_wide(&buf))
+}
+
+fn property(dev: u32, which: u32) -> Option<String> {
+    let mut buf = vec![0u16; 512];
+    let mut len = (buf.len() * 2) as u32;
+    // SAFETY: `len` is the byte size of `buf`, which outlives the call.
+    let r = unsafe { CM_Get_DevNode_Registry_PropertyW(dev, which, None, Some(buf.as_mut_ptr() as *mut _), &mut len, 0) };
+    let s = from_wide(&buf);
+    (r == CR_SUCCESS && !s.is_empty()).then_some(s)
+}
+
+/// A device's registry value under `Enum\<instance id>\Device Parameters`: where class
+/// drivers keep per-device settings such as a serial port's `PortName`.
+pub fn device_parameter(instance_id: &str, value: &str) -> Option<String> {
+    reg_string(&format!(r"SYSTEM\CurrentControlSet\Enum\{instance_id}\Device Parameters"), value)
+}
+
+/// Run a program with no console window and return its exit status and output, the way
+/// the backends drive usbip-win2's and com0com's command-line tools.
+pub fn run(program: &std::path::Path, args: &[&str]) -> std::io::Result<(bool, String)> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).output()?;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    Ok((out.status.success(), text))
+}
+
+/// The disk number (`\.\PhysicalDrive<n>`) of a disk device, from its disk interface
+/// (`GUID_DEVINTERFACE_DISK`) and `IOCTL_STORAGE_GET_DEVICE_NUMBER`.
+pub fn disk_number(instance_id: &str) -> Option<u32> {
+    use windows::core::GUID;
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW, CM_GET_DEVICE_INTERFACE_LIST_PRESENT};
+    const GUID_DEVINTERFACE_DISK: GUID = GUID::from_u128(0x53f56307_b6bf_11d0_94f2_00a0c91efb8b);
+    let id = wide(instance_id);
+    let mut len = 0u32;
+    // SAFETY: `id` is NUL-terminated and outlives both calls; `buf` holds `len` characters.
+    let paths = unsafe {
+        if CM_Get_Device_Interface_List_SizeW(&mut len, &GUID_DEVINTERFACE_DISK, PCWSTR(id.as_ptr()), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || len <= 1 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize];
+        if CM_Get_Device_Interface_ListW(&GUID_DEVINTERFACE_DISK, PCWSTR(id.as_ptr()), &mut buf, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
+            return None;
+        }
+        buf
+    };
+    let first: Vec<u16> = paths.split(|&c| c == 0).next()?.iter().copied().chain(Some(0)).collect();
+    device_number(&first).map(|(_, n)| n)
+}
+
+/// The drive letters (`E:`) of volumes on disk `number`.
+pub fn drive_letters(number: u32) -> Vec<String> {
+    use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+    // SAFETY: no arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| format!("{}:", (b'A' + i) as char))
+        .filter(|letter| {
+            let path = wide(&format!(r"\.\{letter}"));
+            // FILE_DEVICE_DISK: a CD-ROM's volume shares numbers with CD-ROM devices, not disks.
+            device_number(&path).is_some_and(|(kind, n)| kind == 7 && n == number)
+        })
+        .collect()
+}
+
+/// `(DeviceType, DeviceNumber)` of a device path, opened with no access rights, which
+/// `IOCTL_STORAGE_GET_DEVICE_NUMBER` does not need.
+fn device_number(path: &[u16]) -> Option<(u32, u32)> {
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows::Win32::System::Ioctl::{IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
+    use windows::Win32::System::IO::DeviceIoControl;
+    // SAFETY: `path` is NUL-terminated; the output buffer is a STORAGE_DEVICE_NUMBER of the
+    // size passed; the handle is closed before returning.
+    unsafe {
+        let handle = CreateFileW(PCWSTR(path.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?;
+        let mut number = STORAGE_DEVICE_NUMBER::default();
+        let mut got = 0u32;
+        let ok = DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_GET_DEVICE_NUMBER,
+            None,
+            0,
+            Some(&mut number as *mut _ as *mut _),
+            std::mem::size_of::<STORAGE_DEVICE_NUMBER>() as u32,
+            Some(&mut got),
+            None,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        ok.then_some((number.DeviceType, number.DeviceNumber))
+    }
+}

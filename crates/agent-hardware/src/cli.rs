@@ -33,11 +33,14 @@ pub enum Command {
     Plug {
         /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard | display
         kind: String,
-        /// auto | usb | uinput | pty | pulse | vm. `usb` is an emulated USB device the OS's own
-        /// driver binds to; `uinput` is a lighter, visibly virtual input device; `pty` is a serial
-        /// port as a pseudo-terminal; `pulse` is a microphone or speaker in the sound server
-        /// (PipeWire or PulseAudio); `vm` (with --vm) is the usb device in a guest. `auto`
-        /// prefers usb, or vm with --vm.
+        /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | vm. `usb` is
+        /// an emulated USB device the OS's own driver binds to; Linux: `uinput` is a lighter,
+        /// visibly virtual input device, `pty` a serial port as a pseudo-terminal, `pulse` a
+        /// microphone or speaker in the sound server (PipeWire or PulseAudio); Windows: `dshow`
+        /// a DirectShow camera, `mf` a Media Foundation virtual camera, `cable` a microphone or
+        /// speaker on a virtual audio cable, `com0com` a serial port or GPS on a com0com pair,
+        /// `idd` a monitor on agent-hardware's display driver; `vm` (with --vm) is the usb
+        /// device in a guest. `auto` prefers usb, or vm with --vm.
         #[arg(long, default_value = "auto")]
         via: String,
         /// Device id to use instead of a generated one (kbd1, mouse1, pad1, ...).
@@ -533,7 +536,8 @@ pub enum VmAction {
         /// An ISO to put in the guest's CD drive (an OS installer).
         #[arg(long)]
         cdrom: Option<String>,
-        /// auto | kvm | tcg. auto uses KVM when /dev/kvm is usable.
+        /// auto | kvm | whpx | tcg. auto uses KVM when /dev/kvm is usable (Windows: WHPX when the
+        /// Windows Hypervisor Platform is on), else emulates.
         #[arg(long, default_value = "auto")]
         accel: String,
     },

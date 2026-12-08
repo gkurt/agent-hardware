@@ -1,0 +1,20 @@
+[package]
+name = "agent-hardware-mfcam"
+description = "agent-hardware's Windows 11 camera: a Media Foundation media source the Frame Server loads for MFCreateVirtualCamera, and the backend's end of its frame file."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The cdylib is the COM server the Frame Server service loads; the rlib is how the backend
+# (and the in-process test) reaches the same frame-file layout, slot CLSIDs and source, so
+# the two ends cannot drift apart.
+[lib]
+name = "agent_hardware_mfcam"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-core.workspace = true

@@ -3,7 +3,8 @@
 //! Every message starts with a 48-byte big-endian header: a 20-byte basic header
 //! (command, seqnum, devid, direction, ep) and a 28-byte command-specific part. The
 //! `OP_REQ_DEVLIST`/`OP_REQ_IMPORT` handshake that precedes this on a network connection is
-//! not needed when the device is attached through vhci's sysfs `attach` file, and is not here.
+//! not needed when the device is attached through vhci's sysfs `attach` file; it is in
+//! [`usbip_net`](crate::usbip_net).
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 

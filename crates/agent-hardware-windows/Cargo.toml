@@ -1,0 +1,26 @@
+[package]
+name = "agent-hardware-windows"
+description = "Windows backends for agent-hardware: USB/IP through usbip-win2, a DirectShow camera, virtual audio cables, com0com serial ports and an IddCx display."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+agent-hardware-core.workspace = true
+agent-hardware-usb.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "io-util", "time"] }
+windows.workspace = true
+# The DirectShow camera's COM server and its contract with the backend (`dshow`).
+agent-hardware-vcam.workspace = true
+# The Media Foundation camera's source DLL and its contract with the backend (`mf`).
+agent-hardware-mfcam.workspace = true
+# `#[implement]` (mf's Frame Server event callback) expands to paths in windows-core.
+windows-core.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# tests/dshow.rs drives the backend from a runtime of its own.
+tokio = { workspace = true, features = ["rt"] }

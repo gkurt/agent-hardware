@@ -1,9 +1,14 @@
 //! The VM tier: QEMU guests owned by the session daemon, with agent-hardware's USB devices
 //! plugged into them.
 //!
-//! - A guest is a QEMU process (KVM when `/dev/kvm` is usable) on a q35 machine with an xHCI
-//!   controller. The daemon is its parent, and on Linux the kernel kills it if the daemon
-//!   dies, so a VM never outlives its session, like every other device.
+//! - A guest is a QEMU process (KVM when `/dev/kvm` is usable; on Windows, WHPX when the
+//!   Windows Hypervisor Platform is on) on a q35 machine with an xHCI controller. The daemon
+//!   is its parent, and the OS kills it if the daemon dies (Linux: `PR_SET_PDEATHSIG`;
+//!   Windows: a job object that kills its processes when its last handle closes), so a VM
+//!   never outlives its session, like every other device.
+//! - QEMU's control channels are Unix sockets in the VM's directory, or on Windows loopback
+//!   TCP ports: Rust's standard library has no AF_UNIX there, and QEMU builds for Windows
+//!   older than 7.1 have none either.
 //! - The daemon drives QEMU over QMP (its JSON control socket): devices are hot-plugged as
 //!   `usb-redir` devices whose chardev is a socket the daemon serves with
 //!   [`agent_hardware_usb::serve_redir`], so the guest's own USB stack enumerates the same
@@ -21,14 +26,97 @@ use agent_hardware_core::{
 use agent_hardware_usb::{serve_redir, UsbFunction};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const QEMU: &str = "qemu-system-x86_64";
+#[cfg(unix)]
 const INSTALL_FIX: &str = "install QEMU (Debian/Ubuntu: sudo apt install qemu-system-x86 qemu-utils; Fedora: sudo dnf install qemu-kvm)";
+#[cfg(windows)]
+const INSTALL_FIX: &str = "install QEMU (winget install SoftwareFreedomConservancy.QEMU) and put its folder on PATH";
+
+/// QEMU's executable: on PATH, or on Windows where its installer puts it, since that
+/// installer does not add itself to PATH.
+fn qemu() -> PathBuf {
+    #[cfg(windows)]
+    {
+        let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("qemu-system-x86_64.exe").is_file()));
+        if !on_path {
+            for base in [std::env::var_os("ProgramFiles"), std::env::var_os("ProgramW6432")].into_iter().flatten() {
+                let exe = PathBuf::from(base).join("qemu").join("qemu-system-x86_64.exe");
+                if exe.is_file() {
+                    return exe;
+                }
+            }
+        }
+    }
+    PathBuf::from(QEMU)
+}
+
+/// A local stream to QEMU: a Unix socket, or on Windows a loopback TCP connection.
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type Stream = std::net::TcpStream;
+
+/// Where one of QEMU's server sockets listens.
+#[derive(Debug, Clone)]
+enum Endpoint {
+    #[cfg(unix)]
+    Unix(PathBuf),
+    #[cfg(windows)]
+    Tcp(std::net::SocketAddr),
+}
+
+impl Endpoint {
+    /// A new endpoint named `name` in the VM's directory. On Windows a free loopback port,
+    /// found by binding port 0 and letting it go: QEMU binds it a moment later, and another
+    /// program taking it in between makes QEMU fail at start with the reason in its log.
+    fn new(dir: &Path, name: &str) -> Result<Endpoint> {
+        #[cfg(unix)]
+        {
+            Ok(Endpoint::Unix(dir.join(format!("{name}.sock"))))
+        }
+        #[cfg(windows)]
+        {
+            let _ = (dir, name);
+            let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| Error::from_io("finding a free port", &e))?;
+            let addr = probe.local_addr().map_err(|e| Error::from_io("finding a free port", &e))?;
+            Ok(Endpoint::Tcp(addr))
+        }
+    }
+
+    /// The `-chardev socket,...` address options for a server QEMU listens on.
+    fn chardev(&self) -> String {
+        match self {
+            #[cfg(unix)]
+            Endpoint::Unix(p) => format!("path={}", p.display()),
+            #[cfg(windows)]
+            Endpoint::Tcp(a) => format!("host={},port={}", a.ip(), a.port()),
+        }
+    }
+
+    /// The `-qmp` argument's address.
+    fn qmp(&self) -> String {
+        match self {
+            #[cfg(unix)]
+            Endpoint::Unix(p) => format!("unix:{}", p.display()),
+            #[cfg(windows)]
+            Endpoint::Tcp(a) => format!("tcp:{a}"),
+        }
+    }
+
+    fn connect(&self) -> std::io::Result<Stream> {
+        match self {
+            #[cfg(unix)]
+            Endpoint::Unix(p) => Stream::connect(p),
+            #[cfg(windows)]
+            Endpoint::Tcp(a) => Stream::connect_timeout(a, Duration::from_secs(1)),
+        }
+    }
+}
 const QMP_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `plug --vm` waits for the guest to configure the device before returning anyway
 /// (a guest still booting configures it later).
@@ -64,9 +152,43 @@ pub struct Vm {
     rt: tokio::runtime::Handle,
     info: Value,
     serial_log: PathBuf,
+    /// The guest agent's channel.
+    ga_at: Endpoint,
+}
+
+/// The hardware accelerator this OS offers QEMU: KVM on Linux, WHPX (the Windows Hypervisor
+/// Platform) on Windows.
+#[cfg(unix)]
+const HW_ACCEL: &str = "kvm";
+#[cfg(windows)]
+const HW_ACCEL: &str = "whpx";
+
+/// Whether hardware acceleration can be used, and why not if not.
+#[cfg(windows)]
+fn hw_accel() -> std::result::Result<(), String> {
+    use windows::core::w;
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    // WinHvPlatform.dll is in System32 only when the "Windows Hypervisor Platform" optional
+    // feature is on, and QEMU's WHPX accelerator is a client of it.
+    // SAFETY: loading a system DLL by name from System32 and freeing it again.
+    match unsafe { LoadLibraryExW(w!("WinHvPlatform.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) } {
+        Ok(module) => {
+            // SAFETY: the module was loaded just above.
+            let _ = unsafe { FreeLibrary(module) };
+            Ok(())
+        }
+        Err(_) => Err("the Windows Hypervisor Platform feature is off (WinHvPlatform.dll is missing)".into()),
+    }
+}
+
+#[cfg(unix)]
+fn hw_accel() -> std::result::Result<(), String> {
+    kvm()
 }
 
 /// Whether KVM can be used, and why not if not.
+#[cfg(unix)]
 fn kvm() -> std::result::Result<(), String> {
     let path = Path::new("/dev/kvm");
     if !path.exists() {
@@ -119,11 +241,7 @@ fn default_user_data(name: &str) -> String {
 /// (cloud-init docs, "NoCloud"). FAT rather than ISO 9660 because it needs no external tool.
 fn write_seed(path: &Path, name: &str, user_data: &str) -> Result<()> {
     let io = |e: std::io::Error| Error::internal(format!("writing the cloud-init seed: {e}"));
-    let mut file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).mode(0o600).open(path)
-    }
-    .map_err(io)?;
+    let mut file = paths::private_file().read(true).write(true).create(true).truncate(true).open(path).map_err(io)?;
     file.set_len(2 << 20).map_err(io)?;
     fatfs::format_volume(&mut file, fatfs::FormatVolumeOptions::new().volume_label(*b"CIDATA     ")).map_err(io)?;
     use std::io::Seek;
@@ -148,7 +266,8 @@ fn tail(path: &Path, n: usize) -> Vec<String> {
 impl Vm {
     /// Boot a guest. Returns once QEMU answers on QMP, not when the guest has booted.
     pub fn start(session: &str, spec: StartSpec, rt: tokio::runtime::Handle) -> Result<Vm> {
-        if Command::new(QEMU).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
+        let qemu = qemu();
+        if Command::new(&qemu).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
             return Err(Error::new(ErrorCode::BackendUnavailable, format!("{QEMU} is not installed")).with_fix(INSTALL_FIX));
         }
         if !spec.image.is_file() {
@@ -159,35 +278,42 @@ impl Vm {
                 return Err(Error::invalid(format!("no ISO at {}", c.display())));
             }
         }
-        let (accel, warning) = match (spec.accel.as_str(), kvm()) {
-            ("auto" | "kvm", Ok(())) => ("kvm", None),
-            ("kvm", Err(why)) => {
-                return Err(Error::new(ErrorCode::BackendUnavailable, format!("KVM is unavailable: {why}"))
-                    .with_fix("sudo agent-hardware setup (adds you to the kvm group), or --accel tcg"))
+        #[cfg(unix)]
+        let accel_fix = "sudo agent-hardware setup (adds you to the kvm group), or --accel tcg";
+        #[cfg(windows)]
+        let accel_fix = "turn on the Windows Hypervisor Platform (elevated: Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform, then restart), or --accel tcg";
+        let (accel, warning) = match (spec.accel.as_str(), hw_accel()) {
+            ("auto", Ok(())) => (HW_ACCEL, None),
+            (a, Ok(())) if a == HW_ACCEL => (HW_ACCEL, None),
+            (a, Err(why)) if a == HW_ACCEL => {
+                return Err(Error::new(ErrorCode::BackendUnavailable, format!("{HW_ACCEL} is unavailable: {why}")).with_fix(accel_fix))
             }
-            ("auto", Err(why)) => ("tcg", Some(format!("{why}; the guest is emulated, many times slower (fix: sudo agent-hardware setup)"))),
+            ("auto", Err(why)) => ("tcg", Some(format!("{why}; the guest is emulated, many times slower (fix: {accel_fix})"))),
             ("tcg", _) => ("tcg", None),
-            (other, _) => return Err(Error::invalid(format!("unknown --accel '{other}' (auto, kvm or tcg)"))),
+            (other, _) => return Err(Error::invalid(format!("unknown --accel '{other}' (auto, {HW_ACCEL} or tcg)"))),
         };
         let format = image_format(&spec.image)?;
 
         let dir = paths::runtime_dir().join(format!("vm-{session}-{}", spec.name));
         let _ = std::fs::remove_dir_all(&dir);
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| Error::from_io(&format!("creating {}", dir.display()), &e))?;
-        }
-        let qmp_path = dir.join("qmp.sock");
-        let ga_path = dir.join("ga.sock");
+        paths::private_dir(&dir, false).map_err(|e| Error::from_io(&format!("creating {}", dir.display()), &e))?;
+        let qmp_at = Endpoint::new(&dir, "qmp")?;
+        let ga_at = Endpoint::new(&dir, "ga")?;
         let serial_log = dir.join("console.log");
         let qemu_log = dir.join("qemu.log");
 
         let mut args: Vec<String> = vec![
             "-name".into(),
-            format!("agent-hardware-{},process=agent-hardware-vm-{}", spec.name, spec.name),
+            // `process=` names the process on Linux (prctl); QEMU has no such thing elsewhere.
+            if cfg!(target_os = "linux") {
+                format!("agent-hardware-{},process=agent-hardware-vm-{}", spec.name, spec.name)
+            } else {
+                format!("agent-hardware-{}", spec.name)
+            },
             "-machine".into(),
             format!("q35,accel={accel}"),
             "-cpu".into(),
+            // WHPX does not implement `-cpu host`.
             if accel == "kvm" { "host" } else { "max" }.into(),
             "-m".into(),
             format!("{}M", spec.memory_mb),
@@ -217,13 +343,13 @@ impl Vm {
             "-serial".into(),
             format!("file:{}", serial_log.display()),
             "-chardev".into(),
-            format!("socket,id=ga,path={},server=on,wait=off", ga_path.display()),
+            format!("socket,id=ga,{},server=on,wait=off", ga_at.chardev()),
             "-device".into(),
             "virtio-serial-pci".into(),
             "-device".into(),
             "virtserialport,chardev=ga,name=org.qemu.guest_agent.0".into(),
             "-qmp".into(),
-            format!("unix:{},server=on,wait=off", qmp_path.display()),
+            format!("{},server=on,wait=off", qmp_at.qmp()),
         ];
         if spec.seed {
             let seed = dir.join("seed.img");
@@ -237,7 +363,7 @@ impl Vm {
 
         let log = std::fs::File::create(&qemu_log).map_err(|e| Error::from_io("creating the QEMU log", &e))?;
         let log_err = log.try_clone().map_err(|e| Error::from_io("creating the QEMU log", &e))?;
-        let mut cmd = Command::new(QEMU);
+        let mut cmd = Command::new(&qemu);
         cmd.args(&args).stdin(Stdio::null()).stdout(log).stderr(log_err);
         let mut child = spawn(cmd).map_err(|e| Error::from_io(&format!("starting {QEMU}"), &e))?;
 
@@ -249,7 +375,7 @@ impl Vm {
                 return Err(Error::internal(format!("QEMU exited at start ({status})"))
                     .with_details(json!({ "qemu_log": log.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>() })));
             }
-            if let Ok(q) = Qmp::connect(&qmp_path) {
+            if let Ok(q) = Qmp::connect(&qmp_at) {
                 break q;
             }
             if started.elapsed() > QMP_TIMEOUT {
@@ -278,7 +404,7 @@ impl Vm {
         if let Some(w) = warning {
             info["warning"] = json!(w);
         }
-        Ok(Vm { name: spec.name, dir, child: Mutex::new(child), qmp: Mutex::new(qmp), ga: Mutex::new(()), rt, info, serial_log })
+        Ok(Vm { name: spec.name, dir, child: Mutex::new(child), qmp: Mutex::new(qmp), ga: Mutex::new(()), rt, info, serial_log, ga_at })
     }
 
     pub fn running(&self) -> bool {
@@ -332,7 +458,7 @@ impl Vm {
             return Err(Error::new(ErrorCode::DeviceGone, format!("VM '{}' is not running", self.name)));
         }
         let _one = self.ga.lock().unwrap_or_else(|e| e.into_inner());
-        GuestAgent::connect(&self.dir.join("ga.sock"), timeout)?;
+        GuestAgent::connect(&self.ga_at, timeout)?;
         Ok(())
     }
 
@@ -345,7 +471,7 @@ impl Vm {
             return Err(Error::new(ErrorCode::DeviceGone, format!("VM '{}' is not running", self.name)));
         }
         let _one = self.ga.lock().unwrap_or_else(|e| e.into_inner());
-        let mut ga = GuestAgent::connect(&self.dir.join("ga.sock"), Duration::from_secs(3)).map_err(|e| {
+        let mut ga = GuestAgent::connect(&self.ga_at, Duration::from_secs(3)).map_err(|e| {
             Error::new(ErrorCode::BackendUnavailable, format!("the guest agent in '{}' is not answering ({})", self.name, e.message))
                 .with_fix(format!("agent-hardware vm wait {} (a fresh cloud image installs it on first boot)", self.name))
         })?;
@@ -395,19 +521,11 @@ impl Vm {
     pub fn plug(self: &Arc<Self>, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let (func, speed) = UsbFunction::new(spec)?;
         let qemu_id = format!("ah-{}", spec.id);
-        let path = self.dir.join(format!("{}.sock", spec.id));
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).map_err(|e| Error::from_io("creating the device socket", &e))?;
-        listener.set_nonblocking(true).map_err(|e| Error::from_io("device socket", &e))?;
+        let socket = DeviceSocket::bind(&self.dir, &spec.id)?;
         // QEMU connects as the client when the chardev is added; the device then speaks
         // usbredir on it once `device_add` creates it.
-        self.qmp(
-            "chardev-add",
-            json!({ "id": qemu_id, "backend": { "type": "socket", "data": {
-                "addr": { "type": "unix", "data": { "path": path } }, "server": false } } }),
-        )?;
-        let accepted = sys_wait(Duration::from_secs(5), || listener.accept().ok().map(|(s, _)| s));
-        let _ = std::fs::remove_file(&path);
+        self.qmp("chardev-add", json!({ "id": qemu_id, "backend": { "type": "socket", "data": { "addr": socket.addr(), "server": false } } }))?;
+        let accepted = sys_wait(Duration::from_secs(5), || socket.accept());
         let Some(stream) = accepted else {
             let _ = self.qmp("chardev-remove", json!({ "id": qemu_id }));
             return Err(Error::internal("QEMU did not connect to the device socket"));
@@ -415,7 +533,11 @@ impl Vm {
         stream.set_nonblocking(true).map_err(|e| Error::from_io("device socket", &e))?;
         let stream = {
             let _guard = self.rt.enter();
-            tokio::net::UnixStream::from_std(stream).map_err(|e| Error::from_io("device socket", &e))?
+            #[cfg(unix)]
+            let stream = tokio::net::UnixStream::from_std(stream);
+            #[cfg(windows)]
+            let stream = tokio::net::TcpStream::from_std(stream);
+            stream.map_err(|e| Error::from_io("device socket", &e))?
         };
         let served = func.function();
         let task = self.rt.spawn(async move {
@@ -457,11 +579,68 @@ impl Drop for Vm {
     }
 }
 
+/// The socket a device's usbredir stream comes in on: QEMU connects to it.
+struct DeviceSocket {
+    #[cfg(unix)]
+    listener: std::os::unix::net::UnixListener,
+    #[cfg(unix)]
+    path: PathBuf,
+    #[cfg(windows)]
+    listener: std::net::TcpListener,
+}
+
+impl DeviceSocket {
+    fn bind(dir: &Path, id: &str) -> Result<DeviceSocket> {
+        let fail = |e: std::io::Error| Error::from_io("creating the device socket", &e);
+        #[cfg(unix)]
+        let socket = {
+            let path = dir.join(format!("{id}.sock"));
+            let _ = std::fs::remove_file(&path);
+            DeviceSocket { listener: std::os::unix::net::UnixListener::bind(&path).map_err(fail)?, path }
+        };
+        #[cfg(windows)]
+        let socket = {
+            let _ = (dir, id);
+            DeviceSocket { listener: std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(fail)? }
+        };
+        socket.listener.set_nonblocking(true).map_err(fail)?;
+        Ok(socket)
+    }
+
+    /// QMP's `SocketAddressLegacy` for it.
+    fn addr(&self) -> Value {
+        #[cfg(unix)]
+        {
+            json!({ "type": "unix", "data": { "path": self.path } })
+        }
+        #[cfg(windows)]
+        {
+            let port = self.listener.local_addr().map(|a| a.port()).unwrap_or(0);
+            json!({ "type": "inet", "data": { "host": "127.0.0.1", "port": port.to_string() } })
+        }
+    }
+
+    fn accept(&self) -> Option<Stream> {
+        self.listener.accept().ok().map(|(s, _)| s)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for DeviceSocket {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// Start a process that dies with the daemon.
 ///
 /// On Linux the child asks for SIGKILL when its parent goes (`PR_SET_PDEATHSIG`). The kernel
 /// means the parent *thread*, so the fork happens on one thread that lives as long as the
 /// daemon: forked from a pool thread, QEMU would be killed when the pool retired the thread.
+/// On Windows the child joins a job object whose only handle the daemon holds, marked to
+/// kill its processes when that handle closes, which it does when the daemon exits however
+/// it exits.
+#[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
 fn spawn(mut cmd: Command) -> std::io::Result<Child> {
     type Job = (Command, std::sync::mpsc::Sender<std::io::Result<Child>>);
     static SPAWNER: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
@@ -498,7 +677,49 @@ fn spawn(mut cmd: Command) -> std::io::Result<Child> {
         .unwrap_or_else(|e| e.into_inner())
         .send((cmd, reply))
         .map_err(|_| std::io::Error::other("the VM spawner thread is gone"))?;
-    result.recv().map_err(|_| std::io::Error::other("the VM spawner thread is gone"))?
+    let child = result.recv().map_err(|_| std::io::Error::other("the VM spawner thread is gone"))??;
+    #[cfg(windows)]
+    if let Err(e) = kill_with_daemon(&child) {
+        let mut child = child;
+        let _ = child.kill();
+        return Err(e);
+    }
+    Ok(child)
+}
+
+/// Put `child` in the daemon's kill-on-close job.
+#[cfg(windows)]
+fn kill_with_daemon(child: &Child) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    /// The job's handle, as an integer so the static is `Sync`; never closed, so the job lives
+    /// exactly as long as the daemon's process.
+    static JOB: std::sync::OnceLock<std::result::Result<isize, String>> = std::sync::OnceLock::new();
+    let job = JOB.get_or_init(|| {
+        // SAFETY: creating an unnamed job and setting its limits; the struct is fully
+        // initialized and its size given.
+        unsafe {
+            let job = CreateJobObjectW(None, None).map_err(|e| e.to_string())?;
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &limits as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(job.0 as isize)
+        }
+    });
+    let job = job.as_ref().map_err(|e| std::io::Error::other(format!("creating the VM job object: {e}")))?;
+    // SAFETY: both handles are live: the job's is never closed, the child's is owned by `child`.
+    unsafe { AssignProcessToJobObject(HANDLE(*job as *mut std::ffi::c_void), HANDLE(child.as_raw_handle())) }
+        .map_err(|e| std::io::Error::other(format!("adding QEMU to the VM job object: {e}")))
 }
 
 /// QEMU's `-drive file=` and `-cdrom` values separate options with commas; a literal comma
@@ -605,13 +826,13 @@ impl Device for VmDevice {
 /// A QMP connection (QEMU's docs/interop/qmp-spec): one JSON object per line; events arrive
 /// between replies and are skipped.
 struct Qmp {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: BufReader<Stream>,
+    writer: Stream,
 }
 
 impl Qmp {
-    fn connect(path: &Path) -> std::io::Result<Qmp> {
-        let stream = UnixStream::connect(path)?;
+    fn connect(at: &Endpoint) -> std::io::Result<Qmp> {
+        let stream = at.connect()?;
         stream.set_read_timeout(Some(QMP_TIMEOUT))?;
         let writer = stream.try_clone()?;
         let mut q = Qmp { reader: BufReader::new(stream), writer };
@@ -650,13 +871,13 @@ impl Qmp {
 /// virtio-serial channel. A reconnecting client first sends `guest-sync-delimited`, whose
 /// reply is preceded by a 0xFF byte, to discard anything a previous client left unread.
 struct GuestAgent {
-    stream: UnixStream,
+    stream: Stream,
     buf: Vec<u8>,
 }
 
 impl GuestAgent {
-    fn connect(path: &Path, timeout: Duration) -> Result<GuestAgent> {
-        let stream = UnixStream::connect(path).map_err(|e| Error::from_io("connecting to the guest agent channel", &e))?;
+    fn connect(at: &Endpoint, timeout: Duration) -> Result<GuestAgent> {
+        let stream = at.connect().map_err(|e| Error::from_io("connecting to the guest agent channel", &e))?;
         stream.set_read_timeout(Some(Duration::from_millis(200))).map_err(|e| Error::from_io("guest agent", &e))?;
         let mut ga = GuestAgent { stream, buf: Vec::new() };
         // A fresh id per connection, so a reply meant for an earlier client is never taken

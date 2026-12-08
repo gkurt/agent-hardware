@@ -1,0 +1,21 @@
+[package]
+name = "agent-hardware-vcam"
+description = "agent-hardware's Windows camera: a DirectShow capture filter registered per user, and the backend's end of its frame channel."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The cdylib is the COM server other applications load; the rlib is how the backend reaches
+# the same section layout and registration code, so the two ends cannot drift apart.
+[lib]
+name = "agent_hardware_vcam"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-core.workspace = true
+# The installed copy of the DLL is named after its contents.
+sha2.workspace = true

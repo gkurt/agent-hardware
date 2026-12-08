@@ -69,11 +69,12 @@ impl Image {
         };
 
         let path = std::env::temp_dir().join(format!("agent-hardware-{name}-{}.img", std::process::id()));
-        let file = {
-            use std::os::unix::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path)
-        }
-        .map_err(|e| Error::from_io(&format!("creating {}", path.display()), &e))?;
+        let file = crate::paths::private_file()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| Error::from_io(&format!("creating {}", path.display()), &e))?;
         // From here the file is removed again if anything fails.
         let image = Image { path, temporary: true };
         let io = |what: &str| {

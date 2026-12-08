@@ -1,0 +1,38 @@
+//! Windows backends, in order of preference:
+//!
+//! - [`usb`]: standard USB devices through usbip-win2's virtual host controller. Windows
+//!   enumerates them and binds its in-box class drivers (HidUsb, usbvideo, usbaudio, USBSTOR,
+//!   usbser, WUDFRd for CCID), as for any USB hardware.
+//! - [`dshow`]: a camera as a DirectShow capture source registered for this user. No driver
+//!   and no administrator, but only apps that list DirectShow cameras see it.
+//! - [`mf`]: a camera as a Windows 11 Media Foundation virtual camera, which every app sees.
+//! - [`cable`]: a microphone or speaker on a virtual audio cable the user installed
+//!   (VB-CABLE, Virtual Audio Cable).
+//! - [`com0com`]: a serial port as one end of a com0com null-modem pair.
+//! - [`idd`]: a monitor on agent-hardware's Indirect Display driver (test-signed).
+#![cfg(windows)]
+
+mod com0com;
+pub mod setup;
+mod sys;
+mod usb;
+mod cable;
+mod dshow;
+mod idd;
+mod mf;
+
+use agent_hardware_core::Backend;
+
+pub use sys::{elevated, platform};
+
+/// Every backend this OS has, most faithful first.
+pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
+    let mut all: Vec<Box<dyn Backend>> = vec![Box::new(usb::UsbBackend::new(rt.clone()))];
+    all.push(Box::new(mf::MfBackend::new()));
+    all.push(Box::new(dshow::DshowBackend::new()));
+    all.push(Box::new(cable::CableBackend::new()));
+    all.push(Box::new(com0com::Com0comBackend::new()));
+    all.push(Box::new(idd::IddBackend::new()));
+    let _ = rt;
+    all
+}

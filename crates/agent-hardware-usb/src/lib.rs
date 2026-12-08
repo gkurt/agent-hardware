@@ -19,7 +19,8 @@
 //! - [`battery`] and [`BatteryDevice`]: a HID Power Device battery.
 //! - [`ccid`] and [`CardReader`]: a smart card reader (CCID) holding a PIV card ([`piv`]).
 //! - [`gud`] and [`GudDisplay`]: a monitor (Generic USB Display).
-//! - [`usbip`]: the USB/IP wire format from the moment a device is attached.
+//! - [`usbip`]: the USB/IP wire format from the moment a device is attached, and
+//!   [`usbip_net`]: the import handshake before it on a network connection.
 //! - [`usbredir`]: QEMU's USB redirection protocol, to plug a device into a VM.
 //! - [`UsbFunction`]: the class function for a device kind, whichever transport serves it.
 //! - [`serve`]: drives any [`Function`] over a byte stream.
@@ -41,6 +42,7 @@ pub mod piv;
 pub mod sensors;
 pub mod speaker;
 pub mod usbip;
+pub mod usbip_net;
 pub mod usbredir;
 pub mod uac;
 pub mod uvc;

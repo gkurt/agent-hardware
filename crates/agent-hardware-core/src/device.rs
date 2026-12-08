@@ -138,6 +138,21 @@ pub enum Via {
     /// PulseAudio), over the PulseAudio protocol both speak: a microphone or speaker with no
     /// sound card behind it.
     Pulse,
+    /// Windows: a DirectShow capture source registered for this user, which apps that list
+    /// cameras through DirectShow (browsers, Zoom, Teams, OBS, ffmpeg) load and pull frames
+    /// from. No driver; Media Foundation-only apps (the Camera app) do not see it.
+    Dshow,
+    /// Windows 11: a Media Foundation virtual camera (`MFCreateVirtualCamera`), which the
+    /// Frame Server offers to every app, the Camera app and Store apps included.
+    Mf,
+    /// Windows: a virtual audio cable (VB-CABLE, Virtual Audio Cable) the user installed: a
+    /// render endpoint wired to a capture endpoint, which the daemon plays into (a microphone)
+    /// or records from (a speaker).
+    Cable,
+    /// Windows: one end of a com0com null-modem pair, whose other end apps open as a COM port.
+    Com0com,
+    /// Windows: a monitor on an Indirect Display (IddCx) driver.
+    Idd,
 }
 
 impl Via {
@@ -148,6 +163,11 @@ impl Via {
             Via::Vm => "vm",
             Via::Pty => "pty",
             Via::Pulse => "pulse",
+            Via::Dshow => "dshow",
+            Via::Mf => "mf",
+            Via::Cable => "cable",
+            Via::Com0com => "com0com",
+            Via::Idd => "idd",
         }
     }
 
@@ -160,7 +180,14 @@ impl Via {
             "vm" => Ok(Some(Via::Vm)),
             "pty" | "pts" => Ok(Some(Via::Pty)),
             "pulse" | "pulseaudio" | "pipewire" => Ok(Some(Via::Pulse)),
-            other => Err(Error::invalid(format!("unknown backend '{other}' (expected auto, usb, uinput, pty, pulse or vm)"))),
+            "dshow" | "directshow" => Ok(Some(Via::Dshow)),
+            "mf" | "mediafoundation" | "media-foundation" => Ok(Some(Via::Mf)),
+            "cable" | "vb-cable" | "vbcable" => Ok(Some(Via::Cable)),
+            "com0com" => Ok(Some(Via::Com0com)),
+            "idd" | "iddcx" => Ok(Some(Via::Idd)),
+            other => Err(Error::invalid(format!(
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd or vm)"
+            ))),
         }
     }
 }
@@ -263,8 +290,9 @@ pub trait SerialPort: Send + Sync {
     fn send(&self, data: &[u8]);
     /// What the host wrote and the agent has not read.
     fn inbox(&self) -> std::sync::MutexGuard<'_, Inbox>;
-    /// Set the status lines, then report each event once, as the device's UART would.
-    fn signal(&self, lines: ModemLines, events: &[LineEvent]);
+    /// Set the status lines, then report each event once, as the device's UART would. A port
+    /// that cannot drive one of them refuses with `UNSUPPORTED` and changes nothing.
+    fn signal(&self, lines: ModemLines, events: &[LineEvent]) -> Result<()>;
     /// Whether the port has status lines to set. A pseudo-terminal has none.
     fn has_lines(&self) -> bool {
         true

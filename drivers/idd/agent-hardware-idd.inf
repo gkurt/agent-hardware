@@ -1,0 +1,76 @@
+;
+; agent-hardware-idd.inf -- agent-hardware's Indirect Display (IddCx) driver.
+;
+; Matched by hardware id against the software device the agent-hardware daemon creates
+; (SwDeviceCreate) for `plug display --via idd`, so installing this package makes nothing appear:
+; the driver binds only when a display is plugged, and no device survives the daemon.
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Display
+ClassGuid   = {4d36e968-e325-11ce-bfc1-08002be10318}
+Provider    = %Provider%
+CatalogFile = agent-hardware-idd.cat
+DriverVer   = 01/01/2026,1.0.0.0
+PnpLockdown = 1
+
+[Manufacturer]
+%Provider% = AgentHardware, NTamd64.10.0...16299
+
+; 1709 (16299) is the first Windows with IddCx.
+[AgentHardware.NTamd64.10.0...16299]
+%DeviceName% = AgentHardwareIdd_Install, AgentHardwareIdd\Display
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+agent-hardware-idd.dll = 1
+
+; 13 is the driver store, which PnpLockdown wants: the binary runs from where it was verified.
+[DestinationDirs]
+DefaultDestDir = 13
+UMDriverCopy   = 13
+
+[AgentHardwareIdd_Install.NT]
+CopyFiles = UMDriverCopy
+
+[AgentHardwareIdd_Install.NT.hw]
+AddReg = AgentHardwareIdd_AddReg
+
+; IndirectKmd is IddCx's kernel half. Without this filter the driver loads, binds, reports
+; healthy, and no display ever appears.
+[AgentHardwareIdd_AddReg]
+HKR,,"UpperFilters",0x00010000,"IndirectKmd"
+
+[AgentHardwareIdd_Install.NT.Services]
+AddService = WUDFRd, 0x000001fa, WUDFRD_ServiceInstall
+
+[AgentHardwareIdd_Install.NT.Wdf]
+UmdfService                = AgentHardwareIdd, AgentHardwareIdd_Driver_Install
+UmdfServiceOrder           = AgentHardwareIdd
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+UmdfFileObjectPolicy       = AllowNullAndUnknownFileObjects
+
+[AgentHardwareIdd_Driver_Install]
+UmdfLibraryVersion = 2.33.0
+ServiceBinary      = %13%\agent-hardware-idd.dll
+UmdfExtensions     = IddCx0102
+
+[WUDFRD_ServiceInstall]
+DisplayName    = %WudfRdDisplayName%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\WUDFRd.sys
+LoadOrderGroup = Base
+
+[UMDriverCopy]
+agent-hardware-idd.dll
+
+[Strings]
+Provider          = "agent-hardware"
+DiskName          = "agent-hardware Indirect Display Installation Disk"
+DeviceName        = "agent-hardware display"
+WudfRdDisplayName = "Windows Driver Foundation - User-mode Driver Framework Reflector"

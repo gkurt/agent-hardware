@@ -21,4 +21,4 @@ cbc.workspace = true
 rand_core.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["io-util", "sync", "macros", "rt", "time"] }
+tokio = { workspace = true, features = ["io-util", "sync", "macros", "rt", "rt-multi-thread", "time", "net"] }
