@@ -128,8 +128,15 @@ fn powershell(script: &str, what: &str) -> Result<(bool, Vec<String>), Error> {
     // A file, not -Command: the steps carry whole scripts, past the command line's length limit.
     let file = std::env::temp_dir().join(format!("agent-hardware-{what}-{}.ps1", std::process::id()));
     std::fs::write(&file, script.as_bytes()).map_err(|e| Error::from_io(&format!("writing the {what} script"), &e))?;
+    // Windows PowerShell 5.1 by its own path: this runs elevated, and a powershell.exe found on
+    // PATH could be anyone's. Without the parent's PSModulePath: a PowerShell 7 parent's lists
+    // 7's modules first, and 5.1 then loads 7's Microsoft.PowerShell.Utility, which leaves
+    // cmdlets such as Get-FileHash missing (seen on a real elevated run); without the
+    // variable, 5.1 builds its own default.
+    let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
     // Captured, not inherited: stdout carries exactly one envelope.
-    let output = std::process::Command::new("powershell.exe")
+    let output = std::process::Command::new(system.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+        .env_remove("PSModulePath")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&file)
         .stdin(std::process::Stdio::null())
