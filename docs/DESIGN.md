@@ -149,7 +149,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | serial | usb (CDC-ACM), pty | usb, com0com | pty | **done** |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done** |
 | GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | usb | **done** |
-| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer and LightSensor read it; the magnetometer is a raw Compass 3D sensor, which WinRT's Magnetometer and Compass do not read) | — | **partial on Windows** |
+| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | — | **done** |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done** |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers) | usb | **done** |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | CGVirtualDisplay | **done** |
@@ -256,12 +256,20 @@ sensor driver, Linux's GeoClue reads gpsd or ModemManager), so a serial receiver
 reaches the most programs.
 
 Sensors are a HID sensor hub (HID Sensor Usage Tables, usage page 0x20): one application
-collection holding an accelerometer, gyroscope, compass and ambient light sensor, each a
-physical collection with its own report ID, an input report (sensor state, event, values)
+collection holding an accelerometer, gyroscope, compass, ambient light sensor and device
+orientation, each a physical collection with its own report ID, an input report (sensor state, event, values)
 and a feature report (connection type, reporting state, power state, sensor state, minimum
 and current report interval, sensitivity) in the layout Windows' in-box driver and Linux's
 hid-sensor-hub read. Values are fixed-point with a unit exponent: milli-g, milli-degrees a
-second, milligauss and centilux. A sensor reports on change, and periodically at the
+second, milligauss and centilux, and the orientation a quaternion in ten-thousandths.
+Windows holds the descriptor to Microsoft's "HID Sensors Usages" paper, dropping a sensor
+that strays: a compass must report its heading (here from the field, for a device lying
+flat) and per-field properties must sit on the usages the paper lists. Windows makes the
+compass a raw Compass 3D sensor, which WinRT does not read; WinRT's Compass and
+OrientationSensor read the aggregated device orientation (HID 0x8A), which the hub computes
+from the accelerometer and magnetometer readings, as a tablet's sensor hub does from its own.
+No HID sensor reaches WinRT's Magnetometer, which reads a type only sensor class extension
+drivers create. A sensor reports on change, and periodically at the
 host's interval while its reporting state is "all events" and its power state D0; a
 GET_REPORT for input answers with the current value, which is how Linux reads a raw IIO
 value. Named arrays (reporting and power state) count from 1, as Linux's driver assumes.

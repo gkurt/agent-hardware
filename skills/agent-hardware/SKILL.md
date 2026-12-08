@@ -105,7 +105,7 @@ agent-hardware position gps1 51.5007,-0.1246 51.5033,-0.1196 --speed 14   # trav
 agent-hardware position gps1 --hdop 6 --satellites 4   # a poor fix where it is
 agent-hardware position gps1 --lost          # no fix: satellites lost
 
-agent-hardware plug sensors                  # accelerometer, gyroscope, compass, ambient light
+agent-hardware plug sensors                  # accelerometer, gyroscope, compass, ambient light, orientation
 agent-hardware sensor sensors1 accel portrait   # a pose: flat, face-down, portrait, portrait-flipped, landscape-left, landscape-right
 agent-hardware sensor sensors1 accel 0 -9.8 0   # or x y z in m/s²
 agent-hardware sensor sensors1 gyro 0 0 30   # degrees a second
@@ -368,8 +368,11 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   read the port misses nothing it needs: each second's sentences replace the last unread
   ones. `--hdop` 5 and above, or fewer than 4 satellites, is a fix apps should distrust.
 - Sensors are one HID sensor hub (the kind laptops and tablets have): accelerometer,
-  gyroscope, compass and ambient light. Windows and Linux (`hid-sensor-hub`, then IIO and
-  iio-sensor-proxy) read it for screen rotation, auto-brightness and motion. Values hold
+  gyroscope, compass and ambient light, plus a device orientation the hub works out from the
+  accelerometer and compass, so `magnet` turns the heading apps see (WinRT's Compass reads
+  that, not the compass). Windows and Linux (`hid-sensor-hub`, then IIO and
+  iio-sensor-proxy) read it for screen rotation, auto-brightness and motion. WinRT's
+  Magnetometer class finds no USB sensor. Values hold
   until changed. The accelerometer measures the push against gravity, so a device lying
   flat reads z = -9.8 m/s² (`flat`); the poses set it for each orientation, which the OS
   turns into screen rotation. The host chooses how often a sensor reports, or turns it off:

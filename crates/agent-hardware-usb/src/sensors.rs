@@ -1,5 +1,5 @@
 //! A HID sensor hub (HID Usage Tables, Sensors page 0x20): an accelerometer, a gyroscope, a
-//! magnetometer and an ambient light sensor behind one HID interface. Windows binds its
+//! magnetometer, an ambient light sensor and a device orientation behind one HID interface. Windows binds its
 //! in-box sensor class driver (Windows.Devices.Sensors); Linux binds `hid-sensor-hub`, whose
 //! `hid-sensor-*` drivers make each sensor an IIO device (what iio-sensor-proxy reads).
 //!
@@ -17,6 +17,11 @@
 //! relative, for the light sensor, as in its sample ALS). Windows makes the compass a raw
 //! Compass 3D sensor; WinRT's Magnetometer and Compass read other sensor types
 //! (Magnetometer 3D, and the aggregated Device Orientation, HID 0x8A), so they do not see it.
+//!
+//! The device orientation is that aggregated sensor, what a tablet's sensor hub computes from
+//! its own accelerometer and magnetometer: here it is computed from the accelerometer and
+//! magnetometer readings the agent set, so the two always agree, and WinRT's Compass and
+//! OrientationSensor read it.
 
 use crate::descriptors::Identity;
 use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, DATA_ARRAY, DATA_VAR, LOGICAL, PHYSICAL};
@@ -54,6 +59,9 @@ const MOD_CHANGE_SENSITIVITY_REL_PCT: u16 = 0xE000;
 
 /// Heading Compensated Magnetic North, degrees clockwise from magnetic north.
 const COMPASS_HEADING: u16 = 0x0475;
+/// The device orientation's one data field: a quaternion, four 16-bit values in the order x,
+/// y, z, w ("HID Sensors Usages", Quaternion and the sample Device Orientation report).
+const QUATERNION: u16 = 0x0483;
 const MAGNETOMETER_ACCURACY: u16 = 0x0488;
 /// Low, medium, high.
 const ACCURACIES: [u16; 3] = [0x08E0, 0x08E1, 0x08E2];
@@ -75,28 +83,121 @@ const EVENT_POLL_RESPONSE: u8 = 5;
 const MIN_INTERVAL_MS: u32 = 10;
 const DEFAULT_INTERVAL_MS: u32 = 100;
 
+/// Where a sensor's values come from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Source {
+    /// A reading the agent sets.
+    Reading(Sensor),
+    /// The device's attitude, from the accelerometer and magnetometer readings.
+    Orientation,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Source::Reading(sensor) => sensor.name(),
+            Source::Orientation => "orientation",
+        }
+    }
+}
+
 /// One sensor's place in the descriptor and how its readings become report fields.
 struct Kind {
-    sensor: Sensor,
+    source: Source,
     usage: u16,
     /// The usage of its change sensitivity property: a data usage with a modifier.
     sensitivity: u16,
     axes: &'static [u16],
-    /// Fields are 32-bit integers in the sensor's HID unit times 10^exponent.
+    /// Each axis usage is `count` fields of `bits` bits: one 32-bit field, or the quaternion's
+    /// four 16-bit ones.
+    count: u8,
+    bits: u8,
+    /// Fields are integers in the sensor's HID unit times 10^exponent.
     exponent: i8,
     /// The agent's units to the HID unit (unit 0 means the Sensors page's default for the
     /// usage: g, degrees a second, milligauss, lux).
     scale: f32,
     min: i32,
     max: i32,
+    /// Magnetometer-derived sensors report how good their heading is; a compass reports the
+    /// heading itself.
+    accuracy: bool,
+    heading: bool,
 }
 
-const KINDS: [Kind; 4] = [
-    Kind { sensor: Sensor::Accel, usage: 0x0073, sensitivity: 0x0452 | MOD_CHANGE_SENSITIVITY_ABS, axes: &[0x0453, 0x0454, 0x0455], exponent: -3, scale: 1.0 / G, min: -16_000, max: 16_000 },
-    Kind { sensor: Sensor::Gyro, usage: 0x0076, sensitivity: 0x0456 | MOD_CHANGE_SENSITIVITY_ABS, axes: &[0x0457, 0x0458, 0x0459], exponent: -3, scale: 1.0, min: -2_000_000, max: 2_000_000 },
+const KINDS: [Kind; 5] = [
+    Kind {
+        source: Source::Reading(Sensor::Accel),
+        usage: 0x0073,
+        sensitivity: 0x0452 | MOD_CHANGE_SENSITIVITY_ABS,
+        axes: &[0x0453, 0x0454, 0x0455],
+        count: 1,
+        bits: 32,
+        exponent: -3,
+        scale: 1.0 / G,
+        min: -16_000,
+        max: 16_000,
+        accuracy: false,
+        heading: false,
+    },
+    Kind {
+        source: Source::Reading(Sensor::Gyro),
+        usage: 0x0076,
+        sensitivity: 0x0456 | MOD_CHANGE_SENSITIVITY_ABS,
+        axes: &[0x0457, 0x0458, 0x0459],
+        count: 1,
+        bits: 32,
+        exponent: -3,
+        scale: 1.0,
+        min: -2_000_000,
+        max: 2_000_000,
+        accuracy: false,
+        heading: false,
+    },
     // Microtesla to milligauss: 1 µT = 10 mG.
-    Kind { sensor: Sensor::Magnet, usage: 0x0083, sensitivity: 0x0484 | MOD_CHANGE_SENSITIVITY_ABS, axes: &[0x0485, 0x0486, 0x0487], exponent: -3, scale: 10.0, min: -49_000_000, max: 49_000_000 },
-    Kind { sensor: Sensor::Light, usage: 0x0041, sensitivity: 0x04D1 | MOD_CHANGE_SENSITIVITY_REL_PCT, axes: &[0x04D1], exponent: -2, scale: 1.0, min: 0, max: 20_000_000 },
+    Kind {
+        source: Source::Reading(Sensor::Magnet),
+        usage: 0x0083,
+        sensitivity: 0x0484 | MOD_CHANGE_SENSITIVITY_ABS,
+        axes: &[0x0485, 0x0486, 0x0487],
+        count: 1,
+        bits: 32,
+        exponent: -3,
+        scale: 10.0,
+        min: -49_000_000,
+        max: 49_000_000,
+        accuracy: true,
+        heading: true,
+    },
+    Kind {
+        source: Source::Reading(Sensor::Light),
+        usage: 0x0041,
+        sensitivity: 0x04D1 | MOD_CHANGE_SENSITIVITY_REL_PCT,
+        axes: &[0x04D1],
+        count: 1,
+        bits: 32,
+        exponent: -2,
+        scale: 1.0,
+        min: 0,
+        max: 20_000_000,
+        accuracy: false,
+        heading: false,
+    },
+    // A unit quaternion in ten-thousandths.
+    Kind {
+        source: Source::Orientation,
+        usage: 0x008A,
+        sensitivity: QUATERNION | MOD_CHANGE_SENSITIVITY_ABS,
+        axes: &[QUATERNION],
+        count: 4,
+        bits: 16,
+        exponent: -4,
+        scale: 1.0,
+        min: -10_000,
+        max: 10_000,
+        accuracy: true,
+        heading: false,
+    },
 ];
 
 /// Report IDs are the sensor's place in KINDS, from 1.
@@ -142,11 +243,13 @@ pub fn report_descriptor() -> Vec<u8> {
         named_array(&mut d, SENSOR_EVENT, &SENSOR_EVENTS, true);
         d.unit_exponent(k.exponent);
         for axis in k.axes {
-            d.usage(*axis).logical(k.min, k.max).fields(32, 1).input(DATA_VAR);
+            d.usage(*axis).logical(k.min, k.max).fields(k.bits, k.count).input(DATA_VAR);
         }
         // After the axes, so the axes keep their offsets: Linux and the tests read them there.
-        if k.sensor == Sensor::Magnet {
+        if k.heading {
             d.usage(COMPASS_HEADING).logical(0, 360_000).fields(32, 1).input(DATA_VAR);
+        }
+        if k.accuracy {
             d.unit_exponent(0);
             named_array(&mut d, MAGNETOMETER_ACCURACY, &ACCURACIES, true);
         }
@@ -169,7 +272,7 @@ struct Props {
 
 struct Hub {
     readings: Readings,
-    props: [Props; 4],
+    props: [Props; KINDS.len()],
     /// Feature reports the host set, and input reports it asked for.
     sets: u64,
     polls: u64,
@@ -187,7 +290,7 @@ impl SensorHub {
         let props = Props { reporting: REPORTING_ALL, power: POWER_D0, interval_ms: DEFAULT_INTERVAL_MS, sensitivity: 0, last: None };
         let hub = Arc::new(SensorHub {
             shell: HidShell::new(identity, report_descriptor(), 10, Vec::new()),
-            hub: Mutex::new(Hub { readings: Readings::default(), props: [props; 4], sets: 0, polls: 0 }),
+            hub: Mutex::new(Hub { readings: Readings::default(), props: [props; KINDS.len()], sets: 0, polls: 0 }),
         });
         let weak = Arc::downgrade(&hub);
         std::thread::Builder::new().name("sensors".into()).spawn(move || run(weak)).expect("spawning the sensor thread");
@@ -214,7 +317,7 @@ impl SensorHub {
         hub.readings = *readings;
         for (i, k) in KINDS.iter().enumerate() {
             let p = hub.props[i];
-            if values(&before, k.sensor) != values(readings, k.sensor) && p.reporting != REPORTING_NONE && p.power == POWER_D0 {
+            if values(&before, k.source) != values(readings, k.source) && p.reporting != REPORTING_NONE && p.power == POWER_D0 {
                 self.shell.push_latest(input_report(i, readings, EVENT_DATA_UPDATED));
                 hub.props[i].last = Some(Instant::now());
             }
@@ -254,7 +357,7 @@ impl SensorHub {
                 let power = ["undefined", "D0", "D1", "D2", "D3", "D4"];
                 let name = |names: &[&'static str], v: u8| -> &'static str { names.get((v as usize).wrapping_sub(1)).copied().unwrap_or("invalid") };
                 (
-                    k.sensor.name().to_string(),
+                    k.source.name().to_string(),
                     json!({
                         "reporting": name(&reporting, p.reporting),
                         "power": name(&power, p.power),
@@ -315,25 +418,73 @@ impl SensorHub {
 }
 
 /// A sensor's values in its own units.
-fn values(r: &Readings, sensor: Sensor) -> Vec<f32> {
-    match sensor {
-        Sensor::Accel => r.accel.to_vec(),
-        Sensor::Gyro => r.gyro.to_vec(),
-        Sensor::Magnet => r.magnet.to_vec(),
-        Sensor::Light => vec![r.light],
+fn values(r: &Readings, source: Source) -> Vec<f32> {
+    match source {
+        Source::Reading(Sensor::Accel) => r.accel.to_vec(),
+        Source::Reading(Sensor::Gyro) => r.gyro.to_vec(),
+        Source::Reading(Sensor::Magnet) => r.magnet.to_vec(),
+        Source::Reading(Sensor::Light) => vec![r.light],
+        Source::Orientation => orientation(&r.accel, &r.magnet).to_vec(),
+    }
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
+    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    (n > 1e-6).then(|| v.map(|c| c / n))
+}
+
+/// The rotation from the device frame (x right, y up the screen, z out of it) to the earth
+/// frame (east, north, up), as a quaternion [x, y, z, w]: identity lying face up with the top
+/// to magnetic north. Up is against the accelerometer's gravity; east is the field crossed
+/// with up, north is up crossed with east, as a sensor hub computes it from the same two
+/// sensors. Those are the rows of the rotation matrix, made a quaternion by Shepperd's
+/// method. With no gravity, or a field along it, there is no heading: identity.
+fn orientation(accel: &[f32; 3], field: &[f32; 3]) -> [f32; 4] {
+    const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+    let Some(up) = unit(accel.map(|a| -a)) else { return IDENTITY };
+    let Some(east) = unit(cross(*field, up)) else { return IDENTITY };
+    let north = cross(up, east);
+    // r[i][j]: how much device axis j points along earth axis i.
+    let r = [east, north, up];
+    let trace = r[0][0] + r[1][1] + r[2][2];
+    let q = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        [(r[2][1] - r[1][2]) / s, (r[0][2] - r[2][0]) / s, (r[1][0] - r[0][1]) / s, s / 4.0]
+    } else if r[0][0] > r[1][1] && r[0][0] > r[2][2] {
+        let s = (1.0 + r[0][0] - r[1][1] - r[2][2]).sqrt() * 2.0;
+        [s / 4.0, (r[0][1] + r[1][0]) / s, (r[0][2] + r[2][0]) / s, (r[2][1] - r[1][2]) / s]
+    } else if r[1][1] > r[2][2] {
+        let s = (1.0 + r[1][1] - r[0][0] - r[2][2]).sqrt() * 2.0;
+        [(r[0][1] + r[1][0]) / s, s / 4.0, (r[1][2] + r[2][1]) / s, (r[0][2] - r[2][0]) / s]
+    } else {
+        let s = (1.0 + r[2][2] - r[0][0] - r[1][1]).sqrt() * 2.0;
+        [(r[0][2] + r[2][0]) / s, (r[1][2] + r[2][1]) / s, s / 4.0, (r[1][0] - r[0][1]) / s]
+    };
+    // q and -q are the same attitude: w not negative, so an unchanged one reports the same.
+    if q[3] < 0.0 {
+        q.map(|c| -c)
+    } else {
+        q
     }
 }
 
 fn input_report(i: usize, readings: &Readings, event: u8) -> Vec<u8> {
     let k = &KINDS[i];
     let mut r = vec![report_id(i), STATE_READY, event];
-    for v in values(readings, k.sensor) {
+    for v in values(readings, k.source) {
         let raw = (v * k.scale * 10f32.powi(-k.exponent as i32)).round().clamp(k.min as f32, k.max as f32) as i32;
-        r.extend_from_slice(&raw.to_le_bytes());
+        // Little-endian: the low bytes are the field, for 16 bits as for 32.
+        r.extend_from_slice(&raw.to_le_bytes()[..k.bits as usize / 8]);
     }
-    if k.sensor == Sensor::Magnet {
+    if k.heading {
         let raw = (heading(&readings.magnet) * 10f32.powi(-k.exponent as i32)).round() as i32;
         r.extend_from_slice(&raw.to_le_bytes());
+    }
+    if k.accuracy {
         // The field is whatever the agent set, exactly: nothing to calibrate.
         r.push(ACCURACY_HIGH);
     }
@@ -460,6 +611,14 @@ pub(crate) mod tests {
         assert_eq!(compass([-30.0, 0.0, -40.0]).0, 90_000);
         assert_eq!(compass([0.0, -30.0, -40.0]).0, 180_000);
         assert_eq!(compass([30.0, 0.0, -40.0]).0, 270_000);
+        // Face up, top to magnetic north: no rotation. Top to the east: a quarter turn
+        // clockwise seen from above, -90° about up, [0, 0, -sin 45°, cos 45°].
+        let attitude = |field: [f32; 3]| {
+            let r = input_report(4, &Readings { magnet: field, ..readings }, EVENT_DATA_UPDATED);
+            (r[3..11].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>(), r[11])
+        };
+        assert_eq!(attitude(readings.magnet), (vec![0, 0, 0, 10_000], ACCURACY_HIGH));
+        assert_eq!(attitude([-20.0, 0.0, -44.0]).0, vec![0, 0, -7071, 7071]);
         // 320 lux in hundredths.
         let light = input_report(3, &readings, EVENT_DATA_UPDATED);
         assert_eq!(i32::from_le_bytes(light[3..7].try_into().unwrap()), 32_000);
