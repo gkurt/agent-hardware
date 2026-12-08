@@ -201,8 +201,7 @@ pub fn wired_pairs() -> Vec<u32> {
         .iter()
         .filter_map(|id| id.to_ascii_uppercase().strip_prefix(r"COM0COM\PORT\CNCA").and_then(|n| n.parse().ok()))
         .filter(|n| {
-            let key = format!(r"SYSTEM\CurrentControlSet\Services\com0com\Parameters\CNCA{n}");
-            sys::reg_string(&key, "dcd").is_some_and(|v| v.eq_ignore_ascii_case("rout1"))
+            crate::com0com::pin_setting(&format!("CNCA{n}"), "dcd").is_some_and(|v| v.eq_ignore_ascii_case("rout1"))
         })
         .collect();
     pairs.sort_unstable();

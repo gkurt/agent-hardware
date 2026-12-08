@@ -52,11 +52,13 @@ const INSTALL_FIX: &str = "run `agent-hardware install com0com` from an elevated
 /// own outbox again.
 const READ_WAIT_MS: u32 = 20;
 
-/// `IOCTL_SERIAL_GET_MODEM_CONTROL` / `IOCTL_SERIAL_SET_MODEM_CONTROL` (ntddser.h): the
-/// 16550 modem control register, whose OUT1 and OUT2 bits com0com can wire to the other
-/// end's DCD, DSR or RI. The Win32 comm API has no call for OUT1 and OUT2.
-const IOCTL_SERIAL_GET_MODEM_CONTROL: u32 = 0x001B_0064;
-const IOCTL_SERIAL_SET_MODEM_CONTROL: u32 = 0x001B_0068;
+// `IOCTL_SERIAL_GET_MODEM_CONTROL` / `IOCTL_SERIAL_SET_MODEM_CONTROL` (ntddser.h): the
+// 16550 modem control register, whose OUT1 and OUT2 bits com0com can wire to the other
+// end's DCD, DSR or RI. The Win32 comm API has no call for OUT1 and OUT2. Taken from the
+// windows crate rather than written out: CTL_CODE(FILE_DEVICE_SERIAL_PORT, 37 and 38,
+// METHOD_BUFFERED, FILE_ANY_ACCESS), 0x1B0094 and 0x1B0098 (25 and 26 are SET_HANDFLOW and
+// GET_MODEMSTATUS, which a hand-written pair once sent instead).
+use windows::Win32::Devices::SerialCommunication::{IOCTL_SERIAL_GET_MODEM_CONTROL, IOCTL_SERIAL_SET_MODEM_CONTROL};
 const MCR_DTR: u32 = 0x01;
 const MCR_RTS: u32 = 0x02;
 const MCR_OUT1: u32 = 0x04;
@@ -109,9 +111,45 @@ impl Wiring {
     /// Read a port's settings, with com0com's defaults for those not set: `cts=rrts`,
     /// `dsr=rdtr`, `dcd=rdtr`, `ri=!on` (always off).
     fn of(port: &str) -> Wiring {
-        let key = format!(r"{PARAMETERS}\{port}");
-        let read = |name: &str, default: &str| parse_source(&sys::reg_string(&key, name).unwrap_or_else(|| default.to_string()));
+        let read = |name: &str, default: &str| parse_source(&pin_setting(port, name).unwrap_or_else(|| default.to_string()));
         Wiring { dcd: read("dcd", "rdtr"), dsr: read("dsr", "rdtr"), ri: read("ri", "!on"), cts: read("cts", "rrts") }
+    }
+}
+
+/// A port's pin setting (`dcd`, `dsr`, `ri`, `cts`) in setupc's words (`rdtr`, `!on`, ...),
+/// or `None` when it is not set. setupc stores it as a REG_DWORD of com0com's C0C_PIN_* bits
+/// (include/com0com.h); a string is read as written, should someone have put one there.
+pub(crate) fn pin_setting(port: &str, name: &str) -> Option<String> {
+    let key = format!(r"{PARAMETERS}\{port}");
+    match sys::reg_dword(&key, name) {
+        Some(bits) => Some(pin_name(bits)),
+        None => sys::reg_string(&key, name).map(|s| s.trim().to_string()),
+    }
+}
+
+/// com0com's C0C_PIN_* bits (include/com0com.h) as setupc names them (setup/params.cpp). One
+/// source and the NEGATIVE flag is all setupc writes; anything else is named `?`, which
+/// [`parse_source`] reads as a level the daemon does not control.
+fn pin_name(bits: u32) -> String {
+    const NEGATIVE: u32 = 0x8000_0000;
+    let source = match bits & !NEGATIVE {
+        0x0000_0001 => "rrts",
+        0x0000_0002 => "rdtr",
+        0x0000_0004 => "rout1",
+        0x0000_0008 => "rout2",
+        0x0000_0080 => "ropen",
+        0x0000_0100 => "lrts",
+        0x0000_0200 => "ldtr",
+        0x0000_0400 => "lout1",
+        0x0000_0800 => "lout2",
+        0x0000_8000 => "lopen",
+        0x1000_0000 => "on",
+        _ => "?",
+    };
+    if bits & NEGATIVE != 0 {
+        format!("!{source}")
+    } else {
+        source.to_string()
     }
 }
 
@@ -327,8 +365,7 @@ impl Port {
     /// Whether a program has the port open: known only when the daemon's DCD follows the
     /// other end's open state (`dcd=ropen` on the B end).
     fn open_known(&self) -> bool {
-        let key = format!(r"{PARAMETERS}\CNCB{}", self.pair);
-        sys::reg_string(&key, "dcd").is_some_and(|s| s.trim().eq_ignore_ascii_case("ropen"))
+        pin_setting(&format!("CNCB{}", self.pair), "dcd").is_some_and(|s| s.eq_ignore_ascii_case("ropen"))
     }
 
     fn program_open(&self, modem: u32) -> Option<bool> {
@@ -589,5 +626,20 @@ mod tests {
         assert_eq!(all, MCR_OUT1 | MCR_OUT2);
         let inverted = Wiring { dcd: parse_source("!rout1"), ..w };
         assert_eq!(mcr_for(&inverted, 0, ModemLines::default()).unwrap(), MCR_OUT1);
+    }
+
+    /// What setupc 3.0.0.0 stored for setup's pair on a real machine (CNCA0: dsr=2, dcd=4,
+    /// ri=8; CNCB0: dcd=128) and com0com's default RI (C0C_PIN_ON | C0C_PIN_NEGATIVE).
+    #[test]
+    fn pins_stored_as_numbers_read_as_setupc_names_them() {
+        assert_eq!(pin_name(2), "rdtr");
+        assert_eq!(pin_name(4), "rout1");
+        assert_eq!(pin_name(8), "rout2");
+        assert_eq!(pin_name(0x80), "ropen");
+        assert_eq!(pin_name(0x9000_0000), "!on");
+        assert_eq!(pin_name(0x8000_0004), "!rout1");
+        assert_eq!(pin_name(0x6), "?", "two sources at once is not something setupc writes");
+        assert!(matches!(parse_source(&pin_name(0x9000_0000)), Source::Fixed(Some(false))));
+        assert!(matches!(parse_source("?"), Source::Fixed(None)));
     }
 }

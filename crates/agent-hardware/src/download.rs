@@ -79,6 +79,11 @@ pub fn install(p: &Pinned) -> (bool, Value) {
     };
     if let Some(dir) = &dir {
         let _ = std::fs::remove_dir_all(dir);
+        // `downloads`, then `agent-hardware`, if nothing else is in them (remove_dir takes
+        // only an empty directory; setup's broker and camera live beside `downloads`).
+        for parent in dir.ancestors().skip(1).take(2) {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
     let (ok, output, error) = match outcome {
         Ok(out) => (out.status.success(), crate::install::tail(&out.stdout, &out.stderr), None),
