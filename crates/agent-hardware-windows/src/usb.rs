@@ -33,8 +33,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// usbip-win2's virtual host controller: its root-enumerated device's hardware id
-/// (the uninstall instructions in its README remove `ROOT\USBIP_WIN2\UDE`).
-const CONTROLLER: &str = r"ROOT\USBIP_WIN2";
+/// (the uninstall instructions in its README remove `ROOT\USBIP_WIN2\UDE`). Matched as a
+/// hardware id, not an instance id prefix: 0.9.8's installer names the instance `ROOT\USB\0000`.
+pub(crate) const CONTROLLER: &str = r"ROOT\USBIP_WIN2\UDE";
 const INSTALL_FIX: &str = "`agent-hardware install usbip-win2` (winget; its installer needs an administrator; read \
      https://github.com/vadimgrn/usbip-win2 on driver signing first), then run `agent-hardware status` again";
 const ELEVATE_FIX: &str = "run `agent-hardware setup` from an elevated PowerShell once: it installs the agent-hardware-broker service, which \
@@ -68,8 +69,8 @@ pub(crate) fn installed_usbip_exe() -> Option<PathBuf> {
 
 /// Whether usbip-win2's host controller is present and started.
 pub(crate) fn controller() -> std::result::Result<(), String> {
-    let ids = sys::instance_ids("ROOT");
-    let Some(id) = ids.iter().find(|id| id.to_ascii_uppercase().starts_with(CONTROLLER)) else {
+    let ids = sys::instances_with_hardware_id("ROOT", CONTROLLER);
+    let Some(id) = ids.first() else {
         return Err("usbip-win2's virtual host controller is not installed".into());
     };
     match sys::node(id) {

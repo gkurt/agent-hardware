@@ -429,7 +429,7 @@ fn winget(id: &str) -> Install {
 
 /// What the Windows backends and commands need, and whether this machine has it.
 pub fn requirements() -> Vec<Requirement> {
-    let usbip = sys::instance_ids("ROOT").iter().any(|id| id.to_ascii_uppercase().starts_with(r"ROOT\USBIP_WIN2"));
+    let usbip = !sys::instances_with_hardware_id("ROOT", crate::usb::CONTROLLER).is_empty();
     let com0com = !sys::instance_ids("COM0COM").is_empty();
     let qemu = on_path("qemu-system-x86_64.exe")
         || std::env::var_os("ProgramFiles").is_some_and(|b| PathBuf::from(b).join(r"qemu\qemu-system-x86_64.exe").is_file());

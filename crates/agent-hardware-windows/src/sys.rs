@@ -181,6 +181,20 @@ pub fn user_sid() -> Option<String> {
     process_user_sid(unsafe { GetCurrentProcess() })
 }
 
+/// Present devices under one enumerator that carry `hardware_id`, compared without case. A
+/// root-enumerated device's instance id need not name it: one created by class (as usbip-win2
+/// 0.9.8 creates its controller) is `ROOT\USB\0000`, its hardware id `ROOT\USBIP_WIN2\UDE`.
+/// The id list is in the device's Enum key, which every user may read.
+pub fn instances_with_hardware_id(enumerator: &str, hardware_id: &str) -> Vec<String> {
+    instance_ids(enumerator)
+        .into_iter()
+        .filter(|id| {
+            reg_multi_string(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "HardwareID")
+                .is_some_and(|ids| ids.iter().any(|h| h.eq_ignore_ascii_case(hardware_id)))
+        })
+        .collect()
+}
+
 /// Present device instance ids under one enumerator (`USB`, `ROOT`, `SWD`, ...).
 pub fn instance_ids(enumerator: &str) -> Vec<String> {
     let filter = wide(enumerator);
