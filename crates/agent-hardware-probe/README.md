@@ -3,9 +3,14 @@
 End-to-end checks from an app's side. A web page reports what a browser sees of each virtual
 device (key events, pointer motion, touch and pen pointer events, the Gamepad API, camera
 frames, microphone levels, what plays to a speaker, the Generic Sensor and Battery Status
-APIs, WebAuthn). The runner plugs and drives devices through the `agent-hardware` CLI, as an
-agent would, and checks those reports. The page is plain HTML and JavaScript and the runner
-is std Rust, so the same scenarios run on Linux, Windows and macOS.
+APIs, WebAuthn). For the kinds a browser cannot reach, native steps do what an app does
+through the OS's own interfaces: open a COM port or tty, read a GPS's NMEA, save a file on a
+stick where the OS mounted it, read a smart card's PIV certificate over PC/SC, read a
+display's mode. The runner plugs and drives devices through the `agent-hardware` CLI, as an
+agent would, and checks both. The page is plain HTML and JavaScript and the runner is Rust
+with no other dependencies than the OS's own libraries (PC/SC is loaded at run time), so the
+same scenarios run on Linux, Windows and macOS; a browser is launched only for scenarios
+with page steps.
 
 ```sh
 cargo build                                    # the CLI and the probe, side by side
@@ -42,8 +47,20 @@ of:
 | `{"plug": "<kind>", "as": "<alias>", "args": [...]}` | plugs a device; `{run}` in an argument becomes a word unique to the run |
 | `{"run": ["<command>", "$alias", ...], "check": <pattern>, "as": "<alias>"}` | runs a CLI command; `$alias` is the device's id, `$alias.a.b` a field of what that step returned; `check` matches the command's data |
 | `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | asks the page to do something and waits for it (`focus-text`, `arm-pointer-lock`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `reset`); `$alias.result.x` is its result |
+| `{"native": {"do": "<command>", "os": "$alias.os", ...}, "check": <pattern>, "as": "<alias>", "tries": n}` | does what a native app does (below), in this process; `tries` runs it again, 300 ms apart, until `check` matches |
 | `{"expect": <pattern>, "timeout_ms": n}` | waits for a page event matching the pattern, after the last plug, run or page step |
 | `{"restart_browser": "why"}` | closes the browser and opens a new one, for what a browser takes in only once |
+
+Native commands take the device by the `os` object that `plug` or `get` returned, so the same
+step finds a COM port on Windows and a tty on Linux:
+
+| `do` | does |
+|---|---|
+| `serial-open` (`baud`), `serial-write` (`text`, with `\r \n \t`), `serial-read` (`until`, `timeout_ms`), `serial-lines`, `serial-close` | a serial port as a terminal program uses it: raw 8N1, DTR and RTS up while open; `serial-lines` reads DCD, DSR, RI and CTS |
+| `nmea` (`status` A or V, `timeout_ms`) | reads NMEA 0183 until an RMC with that status, and the rest of its epoch: `lat`, `lon`, `fix_quality`, `satellites`, the sentences seen, bad checksums |
+| `file-write` (`name`, `text`), `file-read` (`name`), `dir-list` | files where the OS mounted the stick (its drive letter, or its mount in /proc/mounts); writes are flushed to the device |
+| `card-readers`, `card-present` (`reader`), `piv-certificate` (`reader`) | PC/SC (winscard, pcsclite, or macOS' PCSC framework): the readers, whether a card is in, and the SHA-256 of the certificate in PIV slot 9A, read in one transaction |
+| `display-mode` | the mode the OS drives the display in: Windows' current display settings for its GDI name, or the DRM connector's modes on Linux |
 
 A pattern matches an event when each of its keys matches. Operators: `$gt`, `$lt`,
 `$near: [target, tolerance]`, `$contains` (substring, or array element), `$any: [patterns]`.
@@ -80,3 +97,10 @@ an environment, `{"wsl:usb": "why"}` one backend of it there.
   so the page waits for the AudioContext's clock before it plays.
 - Chrome on Linux misses a gamepad button already held when it opens the pad, and reports no
   change of the uinput pad's ABS_Z/ABS_RZ triggers, though joydev does.
+- Native (2026-12-09): serial, GPS, storage, smart card and display pass on Windows (usb,
+  com0com, idd); serial, GPS and smart card pass in WSL. Windows' smart card service sends
+  its own APDUs to a new card, so a PIV read outside a transaction can lose its pending
+  response (GET RESPONSE answered 6985); pcscd sees a card's removal a moment after `card
+  remove`; com0com sees the app's DTR a moment after it opens the port and cannot see its
+  baud rate. A display's `os` from `plug` predates its place on the desktop: `get` it once
+  `observed.mode` is set.

@@ -5,6 +5,7 @@
 //! JavaScript, so the same checks run on Linux, Windows and macOS.
 
 mod browser;
+mod native;
 mod runner;
 mod scenario;
 mod server;
@@ -154,7 +155,9 @@ fn run(args: RunArgs) -> i32 {
         Err(e) => return fail(&e),
     };
     server::spawn(listener, shared.clone(), false);
-    let exe = if no_browser || runs.is_empty() {
+    // Native-only scenarios (serial, storage, ...) need no browser.
+    let needs_page = runs.iter().any(|r| r.scenario.uses_page());
+    let exe = if no_browser || !needs_page {
         None
     } else {
         match browser::find(browser_path) {
@@ -180,7 +183,7 @@ fn run(args: RunArgs) -> i32 {
         };
         runner::wait_ready(&shared, mark, wait).ok_or_else(|| format!("no page connected to {url} within {wait:?}"))
     };
-    let page = if runs.is_empty() {
+    let page = if !needs_page {
         None
     } else {
         match launch(&mut browser) {

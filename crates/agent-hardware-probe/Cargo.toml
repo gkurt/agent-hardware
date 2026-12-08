@@ -1,6 +1,6 @@
 [package]
 name = "agent-hardware-probe"
-description = "End-to-end checks for agent-hardware from an app's side: a web page reports what a browser sees of each virtual device, and a runner drives the CLI through scenarios and checks those reports."
+description = "End-to-end checks for agent-hardware from an app's side: a web page reports what a browser sees of each virtual device, native steps check what an app sees through the OS, and a runner drives the CLI through scenarios and checks both."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,3 +16,10 @@ path = "src/main.rs"
 serde.workspace = true
 serde_json.workspace = true
 clap.workspace = true
+sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

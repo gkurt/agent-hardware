@@ -701,7 +701,9 @@ crates/
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command);
                          QEMU guests (vm.rs).
   agent-hardware-probe   end-to-end checks from an app's side: a web page reports what a
-                         browser sees, a runner drives the CLI through scenarios (JSON).
+                         browser sees, native steps check what an app sees through the OS
+                         (serial, PC/SC, files, display modes), a runner drives the CLI
+                         through scenarios (JSON).
 drivers/idd/          the IddCx display driver (C++, UMDF), its INF and build/install scripts.
 skills/agent-hardware/SKILL.md   the agent guide, served by `skills get`.
 ```

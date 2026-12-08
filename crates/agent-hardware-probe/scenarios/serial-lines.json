@@ -1,0 +1,15 @@
+{
+  "name": "serial-lines",
+  "about": "The device end's status lines reach the app (carrier, DSR, ring), and the app's DTR, raised on open, reaches the device (com0com sees it a moment later). A pseudo-terminal has no status lines, so not on pty.",
+  "kind": "serial",
+  "via": ["usb", "com0com"],
+  "steps": [
+    { "plug": "serial", "as": "ser" },
+    { "native": { "do": "serial-open", "os": "$ser.os", "baud": 115200 } },
+    { "run": ["wait", "$ser", "--until", "observed.dtr=true", "--timeout-ms", "5000"] },
+    { "run": ["signal", "$ser", "dcd", "dsr", "ri"] },
+    { "native": { "do": "serial-lines", "os": "$ser.os" }, "check": { "dcd": true, "dsr": true, "ri": true } },
+    { "run": ["signal", "$ser", "dcd=off", "ri=off"] },
+    { "native": { "do": "serial-lines", "os": "$ser.os" }, "check": { "dcd": false, "dsr": true, "ri": false } }
+  ]
+}

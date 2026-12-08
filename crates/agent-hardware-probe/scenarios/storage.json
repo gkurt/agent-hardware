@@ -1,0 +1,13 @@
+{
+  "name": "storage",
+  "about": "An app saves a file on the stick where the OS mounted it and reads it back; the disk itself holds it, as `files` shows.",
+  "kind": "storage",
+  "skip": { "wsl": "nothing mounts a USB stick in WSL: there is no desktop session and its udisks." },
+  "steps": [
+    { "plug": "storage", "as": "disk" },
+    { "native": { "do": "file-write", "os": "$disk.os", "name": "probe.txt", "text": "saved by a native app" } },
+    { "native": { "do": "dir-list", "os": "$disk.os" }, "check": { "names": { "$contains": "probe.txt" } } },
+    { "native": { "do": "file-read", "os": "$disk.os", "name": "probe.txt" }, "check": { "text": "saved by a native app" } },
+    { "run": ["files", "$disk"], "check": { "entries": { "$contains": { "path": "probe.txt", "size": 21, "type": "file" } } } }
+  ]
+}

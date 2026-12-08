@@ -21,7 +21,7 @@ pub struct Scenario {
     pub steps: Vec<Step>,
 }
 
-/// One step: exactly one of `plug`, `run`, `page`, `expect` or `restart_browser`.
+/// One step: exactly one of `plug`, `run`, `page`, `native`, `expect` or `restart_browser`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -38,10 +38,12 @@ pub struct Step {
     pub args: Vec<String>,
     /// An agent-hardware command, without `--session`.
     pub run: Option<Vec<Value>>,
-    /// For a `run`: a pattern the command's data must match.
+    /// For a `run` or `native`: a pattern what it returned must match.
     pub check: Option<Value>,
     /// A command for the page (`{"do": ...}`); the step waits for the page to finish it.
     pub page: Option<Value>,
+    /// A check from a native app's side (`{"do": ...}`, see native.rs), run in this process.
+    pub native: Option<Value>,
     /// A pattern an event from the page must match, after the last plug, run or page step.
     pub expect: Option<Value>,
     /// Close the browser and open a new one, saying why: for state a browser takes in once
@@ -51,7 +53,8 @@ pub struct Step {
     /// What a failure of this step most likely means, added to its message.
     pub hint: Option<String>,
     /// For an `expect`: how many times to try, re-running the last `run` step before each
-    /// retry (default 1).
+    /// retry; for a `native` step, how many times to run it until its `check` matches
+    /// (default 1).
     pub tries: Option<u32>,
 }
 
@@ -75,7 +78,21 @@ const FILES: &[(&str, &str)] = scenarios![
     "sensors.json",
     "battery.json",
     "security-key.json",
+    "serial.json",
+    "serial-lines.json",
+    "gps.json",
+    "storage.json",
+    "smartcard.json",
+    "display.json",
 ];
+
+/// The built-in scenarios.
+impl Scenario {
+    /// Whether it needs the page: a browser is launched only for those that do.
+    pub fn uses_page(&self) -> bool {
+        self.steps.iter().any(|s| s.page.is_some() || s.expect.is_some() || s.restart_browser.is_some())
+    }
+}
 
 /// The built-in scenarios.
 pub fn all() -> Result<Vec<Scenario>, String> {
@@ -91,9 +108,9 @@ pub fn load(path: &std::path::Path) -> Result<Scenario, String> {
 fn parse(file: &str, text: &str) -> Result<Scenario, String> {
     let s: Scenario = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
     for (i, step) in s.steps.iter().enumerate() {
-        let set = [step.plug.is_some(), step.run.is_some(), step.page.is_some(), step.expect.is_some(), step.restart_browser.is_some()];
+        let set = [step.plug.is_some(), step.run.is_some(), step.page.is_some(), step.native.is_some(), step.expect.is_some(), step.restart_browser.is_some()];
         if set.iter().filter(|b| **b).count() != 1 {
-            return Err(format!("{file}: step {} must have exactly one of plug, run, page, expect, restart_browser", i + 1));
+            return Err(format!("{file}: step {} must have exactly one of plug, run, page, native, expect, restart_browser", i + 1));
         }
     }
     Ok(s)
@@ -113,7 +130,12 @@ pub fn substitute(value: &Value, devices: &Map<String, Value>) -> Value {
             let mut any = false;
             for key in path {
                 any = true;
-                at = at.get(key).unwrap_or(&Value::Null);
+                // A number picks an array's element: `$disk.os.disks.0`.
+                at = match (key.parse::<usize>(), at) {
+                    (Ok(i), Value::Array(items)) => items.get(i),
+                    _ => at.get(key),
+                }
+                .unwrap_or(&Value::Null);
             }
             if any { at.clone() } else { device["id"].clone() }
         }

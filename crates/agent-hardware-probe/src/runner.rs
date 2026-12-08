@@ -2,6 +2,7 @@
 //! reports. Each run gets its own daemon session, stopped afterwards, so a failed run never
 //! leaves devices plugged in for the next.
 
+use crate::native::Native;
 use crate::scenario::{self, Scenario, Step};
 use crate::server::Shared;
 use serde_json::{json, Map, Value};
@@ -147,13 +148,19 @@ pub fn page(shared: &Shared, command: Value, timeout: Duration) -> Result<Value,
 /// whatever happened.
 pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
     let result = steps(run, cli, shared, restart, verbose);
-    let _ = page(shared, json!({"do": "reset"}), PAGE_TIMEOUT);
+    if run.scenario.uses_page() {
+        let _ = page(shared, json!({"do": "reset"}), PAGE_TIMEOUT);
+    }
     let _ = cli.envelope(&["stop".to_string()]);
     result
 }
 
 fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
-    page(shared, json!({"do": "reset"}), PAGE_TIMEOUT)?;
+    if run.scenario.uses_page() {
+        page(shared, json!({"do": "reset"}), PAGE_TIMEOUT)?;
+    }
+    // Ports it opens close when the run ends, before the session unplugs the devices.
+    let mut native = Native::default();
     let mut devices = Map::new();
     let mut mark = shared.last_event();
     let mut last_run: Option<Vec<String>> = None;
@@ -163,7 +170,7 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             Some(hint) => format!("step {n}: {e}\n      hint: {hint}"),
             None => format!("step {n}: {e}"),
         };
-        let Step { plug, alias, args, run: command, check, page: page_cmd, expect, restart_browser, timeout_ms, hint, tries } = step;
+        let Step { plug, alias, args, run: command, check, page: page_cmd, native: native_cmd, expect, restart_browser, timeout_ms, hint, tries } = step;
         if verbose {
             eprintln!("    step {n}");
         }
@@ -207,6 +214,28 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             let done = page(shared, scenario::substitute(cmd, &devices), timeout).map_err(fail)?;
             if let Some(name) = alias {
                 devices.insert(name.clone(), done);
+            }
+        } else if let Some(cmd) = native_cmd {
+            mark = shared.last_event();
+            let cmd = scenario::substitute(cmd, &devices);
+            // `tries`: run it again while what it returns does not match `check`, for state
+            // that takes a moment to reach the OS (a GPS's next epoch).
+            let tries = tries.unwrap_or(1).max(1);
+            let mut data = Value::Null;
+            for attempt in 1..=tries {
+                data = native.run(&cmd).map_err(fail)?;
+                let Some(pattern) = check else { break };
+                let pattern = scenario::substitute(pattern, &devices);
+                if scenario::matches(&pattern, &data) {
+                    break;
+                }
+                if attempt == tries {
+                    return Err(fail(format!("{cmd} returned {data}, which does not match {pattern}")));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            if let Some(name) = alias {
+                devices.insert(name.clone(), data);
             }
         } else if let Some(pattern) = expect {
             let pattern = scenario::substitute(pattern, &devices);

@@ -1,0 +1,15 @@
+{
+  "name": "display",
+  "about": "The OS takes the monitor into use at its native mode: Windows' display settings for the desktop it extends, the DRM connector on Linux. Plugging one rearranges the desktop while it is in.",
+  "kind": "display",
+  "skip": {
+    "windows:usb": "no driver binds a GUD display on Windows; idd is its display there.",
+    "wsl:usb": "WSL's kernel has no gud driver, so the display gets no DRM connector."
+  },
+  "steps": [
+    { "plug": "display", "as": "disp" },
+    { "run": ["wait", "$disp", "--until", "observed.mode", "--timeout-ms", "15000"] },
+    { "run": ["get", "$disp"], "as": "now" },
+    { "native": { "do": "display-mode", "os": "$now.os" }, "check": { "width": 1920, "height": 1080 } }
+  ]
+}

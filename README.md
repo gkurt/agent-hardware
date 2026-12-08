@@ -173,8 +173,10 @@ CARGO_TARGET_DIR=~/.cache/agent-hardware-target cargo build
 ```
 
 To check devices from an app's side, `agent-hardware-probe run` drives the CLI and checks what
-a browser page sees: key events, pointer motion, gamepads, camera frames and microphone
-levels. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
+a browser page sees (keys, pointers, touch and pen, gamepads, camera, microphone, speaker,
+sensors, battery, WebAuthn) and what a native app sees through the OS's own interfaces (a
+COM port or tty, NMEA from a GPS, files on a stick, PC/SC and PIV, display modes). See
+[crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
 
 ## License
 

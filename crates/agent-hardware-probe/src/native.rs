@@ -1,0 +1,809 @@
+//! Native checks: what an app sees of a device through the OS's own interfaces, for the kinds
+//! a browser cannot reach. A serial port or GPS is opened as a COM port or tty, a USB stick
+//! is read and written where the OS mounted it, a smart card is read over PC/SC, a display's
+//! mode is read from the OS's display settings. A step names the device by the `os` object
+//! `plug` returned, so one scenario finds a COM port on Windows and a tty on Linux.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// Open serial ports, by path, for the rest of a run; closed when the run ends.
+#[derive(Default)]
+pub struct Native {
+    ports: HashMap<String, serial::Port>,
+}
+
+fn text<'a>(cmd: &'a Value, key: &str) -> Result<&'a str, String> {
+    cmd[key].as_str().ok_or_else(|| format!("`{key}` is missing (a device field that is not there?)"))
+}
+
+fn timeout(cmd: &Value, default_ms: u64) -> Duration {
+    Duration::from_millis(cmd["timeout_ms"].as_u64().unwrap_or(default_ms))
+}
+
+impl Native {
+    pub fn run(&mut self, cmd: &Value) -> Result<Value, String> {
+        match text(cmd, "do")? {
+            "serial-open" => {
+                let path = port_path(&cmd["os"])?;
+                let baud = cmd["baud"].as_u64().unwrap_or(9600) as u32;
+                let port = serial::Port::open(&path, baud)?;
+                self.ports.insert(path.clone(), port);
+                Ok(json!({ "port": path, "baud": baud }))
+            }
+            "serial-write" => {
+                let data = unescape(text(cmd, "text")?);
+                self.port(cmd)?.write(&data)?;
+                Ok(json!({ "written": data.len() }))
+            }
+            "serial-read" => {
+                let until = cmd["until"].as_str().map(unescape);
+                let got = self.port(cmd)?.read_until(until.as_deref(), timeout(cmd, 5000))?;
+                let text = String::from_utf8_lossy(&got).into_owned();
+                match until {
+                    Some(u) if !got.windows(u.len().max(1)).any(|w| w == u.as_slice()) => {
+                        Err(format!("read {text:?}, without {:?}", String::from_utf8_lossy(&u)))
+                    }
+                    _ => Ok(json!({ "text": text })),
+                }
+            }
+            "serial-lines" => self.port(cmd)?.lines(),
+            "serial-close" => {
+                let path = port_path(&cmd["os"])?;
+                self.ports.remove(&path);
+                Ok(json!({}))
+            }
+            "nmea" => {
+                let path = port_path(&cmd["os"])?;
+                if !self.ports.contains_key(&path) {
+                    let port = serial::Port::open(&path, cmd["baud"].as_u64().unwrap_or(9600) as u32)?;
+                    self.ports.insert(path.clone(), port);
+                }
+                let port = self.ports.get_mut(&path).expect("just opened");
+                nmea_fix(port, cmd["status"].as_str().unwrap_or("A"), timeout(cmd, 10_000))
+            }
+            "file-write" => {
+                let path = storage_root(&cmd["os"])?.join(text(cmd, "name")?);
+                let mut f = std::fs::File::create(&path).map_err(|e| format!("create {}: {e}", path.display()))?;
+                std::io::Write::write_all(&mut f, text(cmd, "text")?.as_bytes()).map_err(|e| format!("write {}: {e}", path.display()))?;
+                // Through the OS's cache to the device, as an app that saves a file does before
+                // the stick is pulled.
+                f.sync_all().map_err(|e| format!("flush {}: {e}", path.display()))?;
+                Ok(json!({ "path": path.display().to_string() }))
+            }
+            "file-read" => {
+                let path = storage_root(&cmd["os"])?.join(text(cmd, "name")?);
+                let data = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+                Ok(json!({ "path": path.display().to_string(), "text": String::from_utf8_lossy(&data) }))
+            }
+            "dir-list" => {
+                let root = storage_root(&cmd["os"])?;
+                let mut names: Vec<String> = std::fs::read_dir(&root)
+                    .map_err(|e| format!("list {}: {e}", root.display()))?
+                    .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+                    .collect();
+                names.sort();
+                Ok(json!({ "root": root.display().to_string(), "names": names }))
+            }
+            "card-readers" => pcsc::readers().map(|r| json!({ "readers": r })),
+            "card-present" => pcsc::present(text(cmd, "reader")?).map(|p| json!({ "present": p })),
+            "piv-certificate" => pcsc::piv_certificate(text(cmd, "reader")?),
+            "display-mode" => display::mode(&cmd["os"]),
+            other => Err(format!("unknown native command {other:?}")),
+        }
+    }
+
+    fn port(&mut self, cmd: &Value) -> Result<&mut serial::Port, String> {
+        let path = port_path(&cmd["os"])?;
+        self.ports.get_mut(&path).ok_or_else(|| format!("{path} is not open: a serial-open step comes first"))
+    }
+}
+
+/// `\r`, `\n`, `\t` and `\\` in a scenario's text, as the CLI's `send` takes them.
+fn unescape(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut buf = [0; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            continue;
+        }
+        match chars.next() {
+            Some('r') => out.push(b'\r'),
+            Some('n') => out.push(b'\n'),
+            Some('t') => out.push(b'\t'),
+            Some('\\') | None => out.push(b'\\'),
+            Some(other) => {
+                out.push(b'\\');
+                out.push(other as u8);
+            }
+        }
+    }
+    out
+}
+
+fn first(os: &Value, key: &str) -> Option<String> {
+    os[key].as_array()?.first()?.as_str().map(str::to_string)
+}
+
+/// The port an app opens: a COM port on Windows, a tty on Linux.
+fn port_path(os: &Value) -> Result<String, String> {
+    if let Some(com) = first(os, "com_ports") {
+        return Ok(com);
+    }
+    first(os, "tty_nodes").ok_or_else(|| format!("the device has no COM port or tty: {os}"))
+}
+
+/// Where the OS mounted a USB stick: its drive letter, or its mount point in /proc/mounts.
+fn storage_root(os: &Value) -> Result<PathBuf, String> {
+    if let Some(letter) = os["disks"].as_array().and_then(|d| d.iter().find_map(|d| first(d, "drive_letters"))) {
+        return Ok(PathBuf::from(format!("{letter}\\")));
+    }
+    let node = first(os, "block_nodes").ok_or_else(|| format!("the device has no drive letter or block node: {os}"))?;
+    let mounts = std::fs::read_to_string("/proc/mounts").map_err(|e| format!("/proc/mounts: {e}"))?;
+    mounts
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(' ');
+            Some((f.next()?, f.next()?))
+        })
+        // The whole disk (a superfloppy, as `plug storage` makes) or a partition of it.
+        .find(|(dev, _)| dev.strip_prefix(node.as_str()).is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit())))
+        // /proc/mounts writes a space in a path as \040.
+        .map(|(_, at)| PathBuf::from(at.replace("\\040", " ")))
+        .ok_or_else(|| format!("{node} is not mounted: nothing mounted it (a desktop session's udisks does)"))
+}
+
+// ---- GPS: NMEA 0183 sentences, as a navigation app or gpsd reads them ----
+
+/// Read sentences until an RMC whose status is `status` (A: a fix, V: none), and report it
+/// with the rest of its epoch (the GGA that follows it). NMEA 0183: `$<talker><type>,<fields>*<checksum>`, the checksum
+/// the XOR of the bytes between `$` and `*`.
+fn nmea_fix(port: &mut serial::Port, status: &str, limit: Duration) -> Result<Value, String> {
+    let start = Instant::now();
+    let mut pending = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut gga: Option<Vec<String>> = None;
+    let mut bad = 0;
+    // The RMC that matched, and when: the epoch's other sentences follow within the second.
+    let mut fix: Option<(Vec<String>, Instant)> = None;
+    let report = |rmc: &[String], gga: Option<&Vec<String>>, seen: &[String], bad: u32| {
+        json!({
+            "status": status,
+            "lat": coordinate(rmc.get(3), rmc.get(4), 2),
+            "lon": coordinate(rmc.get(5), rmc.get(6), 3),
+            "time": rmc.get(1),
+            "fix_quality": gga.and_then(|g| g.get(6)?.parse::<u32>().ok()),
+            "satellites": gga.and_then(|g| g.get(7)?.parse::<u32>().ok()),
+            "sentences": seen,
+            "bad_checksums": bad,
+        })
+    };
+    while start.elapsed() < limit {
+        if let Some((rmc, at)) = &fix {
+            if at.elapsed() > Duration::from_millis(1500) {
+                return Ok(report(rmc, gga.as_ref(), &seen, bad));
+            }
+        }
+        pending.extend(port.read_until(Some(b"\n"), Duration::from_millis(500))?);
+        while let Some(end) = pending.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=end).collect();
+            let line = String::from_utf8_lossy(&line).trim().to_string();
+            let Some(body) = line.strip_prefix('$') else { continue };
+            let Some((data, sum)) = body.split_once('*') else { continue };
+            let xor = data.bytes().fold(0u8, |a, b| a ^ b);
+            if u8::from_str_radix(sum, 16) != Ok(xor) {
+                bad += 1;
+                continue;
+            }
+            let fields: Vec<String> = data.split(',').map(str::to_string).collect();
+            let kind = fields[0].get(2..).unwrap_or("").to_string();
+            if !seen.contains(&fields[0]) {
+                seen.push(fields[0].clone());
+            }
+            match kind.as_str() {
+                "GGA" => {
+                    gga = Some(fields);
+                    if let Some((rmc, _)) = &fix {
+                        return Ok(report(rmc, gga.as_ref(), &seen, bad));
+                    }
+                }
+                "RMC" if fix.is_none() && fields.get(2).map(String::as_str) == Some(status) => {
+                    gga = None;
+                    fix = Some((fields, Instant::now()));
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some((rmc, _)) = &fix {
+        return Ok(report(rmc, gga.as_ref(), &seen, bad));
+    }
+    Err(format!("no RMC with status {status} within {limit:?}; saw {seen:?}, {bad} with bad checksums"))
+}
+
+/// `ddmm.mmmm,N` (latitude, 2 degree digits) or `dddmm.mmmm,E` (longitude, 3) in degrees.
+fn coordinate(value: Option<&String>, hemisphere: Option<&String>, degree_digits: usize) -> Option<f64> {
+    let v = value?;
+    let degrees: f64 = v.get(..degree_digits)?.parse().ok()?;
+    let minutes: f64 = v.get(degree_digits..)?.parse().ok()?;
+    let d = degrees + minutes / 60.0;
+    Some(match hemisphere?.as_str() {
+        "S" | "W" => -d,
+        _ => d,
+    })
+}
+
+// ---- serial ports ----
+
+#[cfg(windows)]
+mod serial {
+    use serde_json::{json, Value};
+    use std::time::{Duration, Instant};
+    use windows::core::PCWSTR;
+    use windows::Win32::Devices::Communication::{
+        GetCommModemStatus, SetCommState, SetCommTimeouts, COMMTIMEOUTS, DCB, MODEM_STATUS_FLAGS, MS_CTS_ON, MS_DSR_ON, MS_RING_ON, MS_RLSD_ON,
+    };
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING};
+
+    pub struct Port(HANDLE);
+
+    // The handle is used from one thread at a time, through &mut.
+    unsafe impl Send for Port {}
+
+    impl Port {
+        pub fn open(name: &str, baud: u32) -> Result<Port, String> {
+            // \\.\COMn: the plain name only works for COM1 to COM9.
+            let path: Vec<u16> = format!(r"\\.\{name}").encode_utf16().chain([0]).collect();
+            let handle = unsafe {
+                CreateFileW(PCWSTR(path.as_ptr()), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_MODE(0), None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None)
+            }
+            .map_err(|e| format!("open {name}: {e}"))?;
+            let port = Port(handle);
+            let mut dcb = DCB { DCBlength: std::mem::size_of::<DCB>() as u32, BaudRate: baud, ByteSize: 8, ..Default::default() };
+            // fBinary (bit 0), fDtrControl = DTR_CONTROL_ENABLE (bits 4-5), fRtsControl =
+            // RTS_CONTROL_ENABLE (bits 12-13): DTR and RTS up while open, as terminal apps do.
+            dcb._bitfield = 1 | (1 << 4) | (1 << 12);
+            // A read returns as soon as a byte is there, or after 100 ms with none.
+            let timeouts = COMMTIMEOUTS { ReadIntervalTimeout: u32::MAX, ReadTotalTimeoutMultiplier: u32::MAX, ReadTotalTimeoutConstant: 100, ..Default::default() };
+            unsafe {
+                SetCommState(port.0, &dcb).map_err(|e| format!("SetCommState {name}: {e}"))?;
+                SetCommTimeouts(port.0, &timeouts).map_err(|e| format!("SetCommTimeouts {name}: {e}"))?;
+            }
+            Ok(port)
+        }
+
+        pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
+            let mut done = 0;
+            while done < data.len() {
+                let mut wrote = 0;
+                unsafe { WriteFile(self.0, Some(&data[done..]), Some(&mut wrote), None) }.map_err(|e| format!("write: {e}"))?;
+                done += wrote as usize;
+            }
+            Ok(())
+        }
+
+        /// What arrives within `limit`, stopping early once it contains `until`.
+        pub fn read_until(&mut self, until: Option<&[u8]>, limit: Duration) -> Result<Vec<u8>, String> {
+            let start = Instant::now();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            while start.elapsed() < limit {
+                let mut n = 0;
+                unsafe { ReadFile(self.0, Some(&mut buf), Some(&mut n), None) }.map_err(|e| format!("read: {e}"))?;
+                got.extend_from_slice(&buf[..n as usize]);
+                if until.is_some_and(|u| got.windows(u.len().max(1)).any(|w| w == u)) {
+                    break;
+                }
+            }
+            Ok(got)
+        }
+
+        /// The modem status lines the device end drives.
+        pub fn lines(&mut self) -> Result<Value, String> {
+            let mut s = MODEM_STATUS_FLAGS(0);
+            unsafe { GetCommModemStatus(self.0, &mut s) }.map_err(|e| format!("GetCommModemStatus: {e}"))?;
+            let on = |f: MODEM_STATUS_FLAGS| s.0 & f.0 != 0;
+            Ok(json!({ "dcd": on(MS_RLSD_ON), "dsr": on(MS_DSR_ON), "ri": on(MS_RING_ON), "cts": on(MS_CTS_ON) }))
+        }
+    }
+
+    impl Drop for Port {
+        fn drop(&mut self) {
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+#[cfg(unix)]
+mod serial {
+    use serde_json::{json, Value};
+    use std::ffi::CString;
+    use std::time::{Duration, Instant};
+
+    pub struct Port(libc::c_int);
+
+    fn last(what: &str) -> String {
+        format!("{what}: {}", std::io::Error::last_os_error())
+    }
+
+    fn speed(baud: u32) -> Result<libc::speed_t, String> {
+        Ok(match baud {
+            1200 => libc::B1200,
+            2400 => libc::B2400,
+            4800 => libc::B4800,
+            9600 => libc::B9600,
+            19200 => libc::B19200,
+            38400 => libc::B38400,
+            57600 => libc::B57600,
+            115_200 => libc::B115200,
+            230_400 => libc::B230400,
+            other => return Err(format!("no termios speed for {other} baud")),
+        })
+    }
+
+    impl Port {
+        pub fn open(path: &str, baud: u32) -> Result<Port, String> {
+            let c = CString::new(path).map_err(|e| e.to_string())?;
+            let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
+            if fd < 0 {
+                return Err(last(&format!("open {path}")));
+            }
+            let port = Port(fd);
+            // Raw 8N1 at `baud`, as terminal programs set a port up (termios(3)).
+            let mut t: libc::termios = unsafe { std::mem::zeroed() };
+            unsafe {
+                if libc::tcgetattr(fd, &mut t) != 0 {
+                    return Err(last(&format!("tcgetattr {path}")));
+                }
+                libc::cfmakeraw(&mut t);
+                t.c_cflag |= libc::CLOCAL | libc::CREAD;
+                let s = speed(baud)?;
+                libc::cfsetispeed(&mut t, s);
+                libc::cfsetospeed(&mut t, s);
+                if libc::tcsetattr(fd, libc::TCSANOW, &t) != 0 {
+                    return Err(last(&format!("tcsetattr {path}")));
+                }
+            }
+            Ok(port)
+        }
+
+        pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
+            let mut done = 0;
+            while done < data.len() {
+                let n = unsafe { libc::write(self.0, data[done..].as_ptr().cast(), data.len() - done) };
+                if n < 0 {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() == std::io::ErrorKind::WouldBlock {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    return Err(format!("write: {e}"));
+                }
+                done += n as usize;
+            }
+            Ok(())
+        }
+
+        pub fn read_until(&mut self, until: Option<&[u8]>, limit: Duration) -> Result<Vec<u8>, String> {
+            let start = Instant::now();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            while start.elapsed() < limit {
+                let mut p = libc::pollfd { fd: self.0, events: libc::POLLIN, revents: 0 };
+                if unsafe { libc::poll(&mut p, 1, 100) } > 0 {
+                    let n = unsafe { libc::read(self.0, buf.as_mut_ptr().cast(), buf.len()) };
+                    if n > 0 {
+                        got.extend_from_slice(&buf[..n as usize]);
+                    } else if n < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock {
+                        return Err(last("read"));
+                    }
+                }
+                if until.is_some_and(|u| got.windows(u.len().max(1)).any(|w| w == u)) {
+                    break;
+                }
+            }
+            Ok(got)
+        }
+
+        pub fn lines(&mut self) -> Result<Value, String> {
+            let mut bits: libc::c_int = 0;
+            if unsafe { libc::ioctl(self.0, libc::TIOCMGET, &mut bits) } != 0 {
+                return Err(last("TIOCMGET"));
+            }
+            let on = |f: libc::c_int| bits & f != 0;
+            Ok(json!({ "dcd": on(libc::TIOCM_CAR), "dsr": on(libc::TIOCM_DSR), "ri": on(libc::TIOCM_RNG), "cts": on(libc::TIOCM_CTS) }))
+        }
+    }
+
+    impl Drop for Port {
+        fn drop(&mut self) {
+            unsafe { libc::close(self.0) };
+        }
+    }
+}
+
+// ---- smart cards: PC/SC, loaded at run time so building needs no PC/SC headers ----
+
+mod pcsc {
+    use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
+    use std::ffi::{c_char, c_void, CString};
+
+    // The PC/SC types: Windows' winscard, pcsclite (unsigned long DWORD, long LONG), and
+    // macOS' PCSC framework (32-bit).
+    #[cfg(windows)]
+    mod types {
+        pub type Dword = u32;
+        pub type Long = i32;
+        pub type Handle = usize;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    mod types {
+        pub type Dword = std::ffi::c_ulong;
+        pub type Long = std::ffi::c_long;
+        pub type Handle = std::ffi::c_long;
+    }
+    #[cfg(target_os = "macos")]
+    mod types {
+        pub type Dword = u32;
+        pub type Long = i32;
+        pub type Handle = i32;
+    }
+    use types::{Dword, Handle, Long};
+
+    const SCOPE_USER: Dword = 0;
+    const SHARE_SHARED: Dword = 2;
+    const PROTOCOL_T0: Dword = 1;
+    const PROTOCOL_T1: Dword = 2;
+    const LEAVE_CARD: Dword = 0;
+    // A reader with no card, or with a card that was removed: PC/SC's SCARD_E_NO_SMARTCARD and
+    // SCARD_W_REMOVED_CARD.
+    const NO_SMARTCARD: u32 = 0x8010_000C;
+    const REMOVED_CARD: u32 = 0x8010_0069;
+
+    #[repr(C)]
+    struct IoRequest {
+        protocol: Dword,
+        length: Dword,
+    }
+
+    type Establish = unsafe extern "system" fn(Dword, *const c_void, *const c_void, *mut Handle) -> Long;
+    type Release = unsafe extern "system" fn(Handle) -> Long;
+    type ListReaders = unsafe extern "system" fn(Handle, *const c_char, *mut c_char, *mut Dword) -> Long;
+    type Connect = unsafe extern "system" fn(Handle, *const c_char, Dword, Dword, *mut Handle, *mut Dword) -> Long;
+    type Disconnect = unsafe extern "system" fn(Handle, Dword) -> Long;
+    type Transmit = unsafe extern "system" fn(Handle, *const IoRequest, *const u8, Dword, *mut IoRequest, *mut u8, *mut Dword) -> Long;
+    type Begin = unsafe extern "system" fn(Handle) -> Long;
+    type End = unsafe extern "system" fn(Handle, Dword) -> Long;
+
+    struct Api {
+        establish: Establish,
+        release: Release,
+        list: ListReaders,
+        connect: Connect,
+        disconnect: Disconnect,
+        transmit: Transmit,
+        begin: Begin,
+        end: End,
+    }
+
+    #[cfg(windows)]
+    const LIBRARY: &str = "winscard.dll";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const LIBRARY: &str = "libpcsclite.so.1";
+    #[cfg(target_os = "macos")]
+    const LIBRARY: &str = "/System/Library/Frameworks/PCSC.framework/PCSC";
+    // Windows exports the ANSI functions with an A suffix.
+    #[cfg(windows)]
+    const NAMES: [&str; 8] = [
+        "SCardEstablishContext", "SCardReleaseContext", "SCardListReadersA", "SCardConnectA", "SCardDisconnect", "SCardTransmit", "SCardBeginTransaction", "SCardEndTransaction",
+    ];
+    #[cfg(unix)]
+    const NAMES: [&str; 8] = [
+        "SCardEstablishContext", "SCardReleaseContext", "SCardListReaders", "SCardConnect", "SCardDisconnect", "SCardTransmit", "SCardBeginTransaction", "SCardEndTransaction",
+    ];
+
+    #[cfg(windows)]
+    fn symbols() -> Result<Vec<*const c_void>, String> {
+        use windows::core::PCSTR;
+        use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+        let lib = CString::new(LIBRARY).unwrap();
+        let module = unsafe { LoadLibraryA(PCSTR(lib.as_ptr().cast())) }.map_err(|e| format!("load {LIBRARY}: {e}"))?;
+        NAMES
+            .iter()
+            .map(|n| {
+                let c = CString::new(*n).unwrap();
+                unsafe { GetProcAddress(module, PCSTR(c.as_ptr().cast())) }.map(|f| f as *const c_void).ok_or_else(|| format!("{LIBRARY} has no {n}"))
+            })
+            .collect()
+    }
+
+    #[cfg(unix)]
+    fn symbols() -> Result<Vec<*const c_void>, String> {
+        let lib = CString::new(LIBRARY).unwrap();
+        let handle = unsafe { libc::dlopen(lib.as_ptr(), libc::RTLD_NOW) };
+        if handle.is_null() {
+            return Err(format!("cannot load {LIBRARY}: install pcscd and libpcsclite (and libccid for USB readers)"));
+        }
+        NAMES
+            .iter()
+            .map(|n| {
+                let c = CString::new(*n).unwrap();
+                let f = unsafe { libc::dlsym(handle, c.as_ptr()) };
+                if f.is_null() { Err(format!("{LIBRARY} has no {n}")) } else { Ok(f as *const c_void) }
+            })
+            .collect()
+    }
+
+    fn api() -> Result<Api, String> {
+        let s = symbols()?;
+        // SAFETY: each symbol is the PC/SC function of that name, with the signature above.
+        unsafe {
+            Ok(Api {
+                establish: std::mem::transmute::<*const c_void, Establish>(s[0]),
+                release: std::mem::transmute::<*const c_void, Release>(s[1]),
+                list: std::mem::transmute::<*const c_void, ListReaders>(s[2]),
+                connect: std::mem::transmute::<*const c_void, Connect>(s[3]),
+                disconnect: std::mem::transmute::<*const c_void, Disconnect>(s[4]),
+                transmit: std::mem::transmute::<*const c_void, Transmit>(s[5]),
+                begin: std::mem::transmute::<*const c_void, Begin>(s[6]),
+                end: std::mem::transmute::<*const c_void, End>(s[7]),
+            })
+        }
+    }
+
+    fn code(r: Long) -> u32 {
+        r as u32
+    }
+
+    /// A PC/SC context, released when dropped.
+    struct Context {
+        api: Api,
+        handle: Handle,
+    }
+
+    impl Context {
+        fn new() -> Result<Context, String> {
+            let api = api()?;
+            let mut handle: Handle = 0;
+            let r = unsafe { (api.establish)(SCOPE_USER, std::ptr::null(), std::ptr::null(), &mut handle) };
+            if r != 0 {
+                return Err(format!("SCardEstablishContext: {:#010x} (is the smart card service running?)", code(r)));
+            }
+            Ok(Context { api, handle })
+        }
+
+        fn readers(&self) -> Result<Vec<String>, String> {
+            let mut len: Dword = 0;
+            let r = unsafe { (self.api.list)(self.handle, std::ptr::null(), std::ptr::null_mut(), &mut len) };
+            // SCARD_E_NO_READERS_AVAILABLE
+            if code(r) == 0x8010_002E {
+                return Ok(Vec::new());
+            }
+            if r != 0 {
+                return Err(format!("SCardListReaders: {:#010x}", code(r)));
+            }
+            let mut buf = vec![0u8; len as usize];
+            let r = unsafe { (self.api.list)(self.handle, std::ptr::null(), buf.as_mut_ptr().cast(), &mut len) };
+            if r != 0 {
+                return Err(format!("SCardListReaders: {:#010x}", code(r)));
+            }
+            // A multi-string: names ended by NUL, the list by one more.
+            Ok(buf.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+        }
+
+        /// The reader whose name contains `like`.
+        fn reader(&self, like: &str) -> Result<String, String> {
+            let all = self.readers()?;
+            all.iter().find(|r| r.to_lowercase().contains(&like.to_lowercase())).cloned().ok_or_else(|| format!("no reader named like {like:?}; PC/SC lists {all:?}"))
+        }
+
+        /// Connect to the card in `reader`: Ok(None) when there is no card.
+        fn connect(&self, reader: &str) -> Result<Option<Card<'_>>, String> {
+            let name = CString::new(reader).map_err(|e| e.to_string())?;
+            let mut card: Handle = 0;
+            let mut protocol: Dword = 0;
+            let r = unsafe { (self.api.connect)(self.handle, name.as_ptr(), SHARE_SHARED, PROTOCOL_T0 | PROTOCOL_T1, &mut card, &mut protocol) };
+            match code(r) {
+                0 => Ok(Some(Card { context: self, handle: card, protocol })),
+                NO_SMARTCARD | REMOVED_CARD => Ok(None),
+                other => Err(format!("SCardConnect {reader}: {other:#010x}")),
+            }
+        }
+    }
+
+    impl Drop for Context {
+        fn drop(&mut self) {
+            unsafe { (self.api.release)(self.handle) };
+        }
+    }
+
+    struct Card<'a> {
+        context: &'a Context,
+        handle: Handle,
+        protocol: Dword,
+    }
+
+    impl Card<'_> {
+        /// One APDU; the response without its status word, and the status word.
+        fn transmit(&self, apdu: &[u8]) -> Result<(Vec<u8>, u16), String> {
+            let pci = IoRequest { protocol: self.protocol, length: std::mem::size_of::<IoRequest>() as Dword };
+            let mut buf = vec![0u8; 65_538];
+            let mut len = buf.len() as Dword;
+            let r = unsafe { (self.context.api.transmit)(self.handle, &pci, apdu.as_ptr(), apdu.len() as Dword, std::ptr::null_mut(), buf.as_mut_ptr(), &mut len) };
+            if r != 0 {
+                return Err(format!("SCardTransmit: {:#010x}", code(r)));
+            }
+            let len = len as usize;
+            if len < 2 {
+                return Err("a response without a status word".into());
+            }
+            Ok((buf[..len - 2].to_vec(), u16::from_be_bytes([buf[len - 2], buf[len - 1]])))
+        }
+
+        /// An APDU whose response may come in parts: ISO 7816-4's 61xx says xx more bytes
+        /// wait for a GET RESPONSE.
+        fn command(&self, apdu: &[u8]) -> Result<Vec<u8>, String> {
+            let (mut data, mut sw) = self.transmit(apdu)?;
+            while sw >> 8 == 0x61 {
+                let (more, next) = self.transmit(&[0x00, 0xC0, 0x00, 0x00, sw as u8])?;
+                data.extend(more);
+                sw = next;
+            }
+            if sw != 0x9000 {
+                return Err(format!("APDU {:02X?} answered {sw:04X}", &apdu[..4]));
+            }
+            Ok(data)
+        }
+    }
+
+    impl Drop for Card<'_> {
+        fn drop(&mut self) {
+            unsafe { (self.context.api.disconnect)(self.handle, LEAVE_CARD) };
+        }
+    }
+
+    pub fn readers() -> Result<Vec<String>, String> {
+        Context::new()?.readers()
+    }
+
+    pub fn present(like: &str) -> Result<bool, String> {
+        let ctx = Context::new()?;
+        let reader = ctx.reader(like)?;
+        let present = ctx.connect(&reader)?.is_some();
+        Ok(present)
+    }
+
+    /// A BER-TLV's value: (tag, value, rest). Lengths as ISO 7816-4 writes them: one byte
+    /// under 0x80, else 0x81 or 0x82 and one or two bytes.
+    fn tlv(data: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+        let (&tag, rest) = data.split_first()?;
+        let (&first, rest) = rest.split_first()?;
+        let (len, rest) = match first {
+            0x81 => (*rest.first()? as usize, &rest[1..]),
+            0x82 => (u16::from_be_bytes([*rest.first()?, *rest.get(1)?]) as usize, rest.get(2..)?),
+            n if n < 0x80 => (n as usize, rest),
+            _ => return None,
+        };
+        Some((tag, rest.get(..len)?, rest.get(len..)?))
+    }
+
+    /// The certificate in PIV slot 9A (authentication), as a PIV middleware reads it
+    /// (NIST SP 800-73-4): SELECT the PIV application, then GET DATA of object 5FC105,
+    /// which answers 53 { 70 certificate, 71 info, FE LRC }.
+    pub fn piv_certificate(like: &str) -> Result<Value, String> {
+        let ctx = Context::new()?;
+        let reader = ctx.reader(like)?;
+        let card = ctx.connect(&reader)?.ok_or_else(|| format!("no card in {reader}"))?;
+        // In one transaction, as middleware does: another program's APDU between ours (on
+        // Windows the smart card service reads the card too) would deselect the application
+        // or drop a pending response (seen 2026-12-09: GET RESPONSE answered 6985).
+        let r = unsafe { (ctx.api.begin)(card.handle) };
+        if r != 0 {
+            return Err(format!("SCardBeginTransaction: {:#010x}", code(r)));
+        }
+        let object = card
+            .command(&[0x00, 0xA4, 0x04, 0x00, 0x09, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x00])
+            .and_then(|_| card.command(&[0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C, 0x03, 0x5F, 0xC1, 0x05, 0x00]));
+        unsafe { (ctx.api.end)(card.handle, LEAVE_CARD) };
+        let object = object?;
+        let (tag, mut inner, _) = tlv(&object).ok_or("GET DATA answered no TLV")?;
+        if tag != 0x53 {
+            return Err(format!("GET DATA answered tag {tag:02X}, not 53"));
+        }
+        while let Some((t, value, rest)) = tlv(inner) {
+            if t == 0x70 {
+                let sha = Sha256::digest(value);
+                let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();
+                return Ok(json!({ "reader": reader, "bytes": value.len(), "sha256": hex }));
+            }
+            inner = rest;
+        }
+        Err("the certificate object has no certificate (tag 70)".into())
+    }
+}
+
+// ---- displays ----
+
+#[cfg(windows)]
+mod display {
+    use serde_json::{json, Value};
+    use windows::core::PCWSTR;
+    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+
+    /// The mode Windows drives the display in, by its GDI name (\\.\DISPLAYn).
+    pub fn mode(os: &Value) -> Result<Value, String> {
+        let gdi = os["display"]["gdi_name"].as_str().ok_or_else(|| format!("the display has no GDI name (not part of the desktop?): {}", os["display"]))?;
+        let name: Vec<u16> = gdi.encode_utf16().chain([0]).collect();
+        let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+        if !unsafe { EnumDisplaySettingsW(PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm) }.as_bool() {
+            return Err(format!("EnumDisplaySettings {gdi}: no current mode"));
+        }
+        // The position is in the union's display member (dmPosition).
+        let at = unsafe { dm.Anonymous1.Anonymous2.dmPosition };
+        Ok(json!({ "name": gdi, "width": dm.dmPelsWidth, "height": dm.dmPelsHeight, "refresh": dm.dmDisplayFrequency, "x": at.x, "y": at.y }))
+    }
+}
+
+#[cfg(unix)]
+mod display {
+    use serde_json::{json, Value};
+
+    /// The DRM connector of the display, from sysfs: whether it is connected and enabled, and
+    /// its modes (the preferred first), as a compositor sees them.
+    pub fn mode(os: &Value) -> Result<Value, String> {
+        let sysfs = os["sysfs"].as_str().ok_or("the display has no sysfs path")?;
+        let entries = std::fs::read_dir("/sys/class/drm").map_err(|e| format!("/sys/class/drm: {e}"))?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Connectors are cardN-<type>-<n>; their device is under the USB device's path.
+            if !name.contains('-') {
+                continue;
+            }
+            let Ok(real) = std::fs::canonicalize(entry.path()) else { continue };
+            if !real.to_string_lossy().starts_with(sysfs) {
+                continue;
+            }
+            let read = |f: &str| std::fs::read_to_string(entry.path().join(f)).unwrap_or_default().trim().to_string();
+            let modes: Vec<String> = read("modes").lines().map(str::to_string).collect();
+            let (width, height) = modes.first().and_then(|m| m.split_once('x')).map_or((None, None), |(w, h)| (w.parse::<u32>().ok(), h.parse::<u32>().ok()));
+            return Ok(json!({ "name": name, "status": read("status"), "enabled": read("enabled"), "modes": modes, "width": width, "height": height }));
+        }
+        Err(format!("no DRM connector under {sysfs}: no driver (gud) bound the display"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nmea_coordinates() {
+        // 41°00.4920'N 28°58.7040'E, and the southern and western hemispheres.
+        let near = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 1e-6;
+        assert!(near(coordinate(Some(&"4100.4920".into()), Some(&"N".into()), 2), 41.0082));
+        assert!(near(coordinate(Some(&"02858.7040".into()), Some(&"E".into()), 3), 28.9784));
+        assert!(near(coordinate(Some(&"3351.4080".into()), Some(&"S".into()), 2), -33.8568));
+        assert!(near(coordinate(Some(&"15112.9180".into()), Some(&"W".into()), 3), -151.2153));
+        assert_eq!(coordinate(Some(&String::new()), Some(&"N".into()), 2), None);
+    }
+
+    #[test]
+    fn escapes() {
+        assert_eq!(unescape(r"ping\r\n"), b"ping\r\n");
+        assert_eq!(unescape(r"a\\b\q"), br"a\b\q");
+    }
+
+    #[test]
+    fn ports_and_roots() {
+        assert_eq!(port_path(&json!({"com_ports": ["COM6"]})).unwrap(), "COM6");
+        assert_eq!(port_path(&json!({"tty_nodes": ["/dev/ttyACM0"]})).unwrap(), "/dev/ttyACM0");
+        assert!(port_path(&json!({})).is_err());
+        assert_eq!(storage_root(&json!({"disks": [{"drive_letters": ["D:"]}]})).unwrap(), PathBuf::from("D:\\"));
+    }
+}
