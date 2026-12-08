@@ -349,9 +349,11 @@ Windows has no GUD driver; there a display is a monitor on agent-hardware's own 
 Status: default audio devices are **done** on Linux (`pulse`) and Windows
 (`policy-config`): `plug --default`, `configure --default|--reset` and `host audio`. Verified
 on WSLg's PulseAudio (setting, stacking two microphones and putting back past the first,
-`--reset`, and a daemon killed with SIGKILL whose successor put the default back) and, read
-only, on Windows 11 (`host audio` and `status` against the real endpoints). Display layout,
-`host displays` and macOS are **planned**.
+`--reset`, and a daemon killed with SIGKILL whose successor put the default back) and on
+Windows 11 with VB-CABLE (a cable microphone the default for all three roles and the
+previous one back for all three, on unplug and after `taskkill /F`). Finding a USB device's
+endpoint is not yet run on either OS. Display layout, `host displays` and macOS are
+**planned**.
 
 A plugged device is often only half useful until the OS is told about it. Many apps record
 only from the default microphone, and a new display lands wherever the OS puts it, while an
