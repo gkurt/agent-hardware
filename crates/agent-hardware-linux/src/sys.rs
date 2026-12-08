@@ -402,3 +402,38 @@ mod tests {
         assert!(setup.contains(&format!("groupadd -f -r {GROUP}")) && teardown.contains(&format!("groupdel {GROUP}")));
     }
 }
+
+/// The system's keyboard layout as XKB names it, (layout, variant): the first of
+/// `/etc/default/keyboard` (Debian, Ubuntu) or the X11 config `localectl set-x11-keymap`
+/// writes. A desktop's own per-user setting (GNOME's input sources) can differ and is not
+/// read; with several layouts, the first is the one a session starts with.
+pub fn keyboard_layout() -> Option<(String, String)> {
+    if let Ok(text) = std::fs::read_to_string("/etc/default/keyboard") {
+        let value = |name: &str| {
+            text.lines()
+                .find_map(|l| l.trim().strip_prefix(name)?.strip_prefix('='))
+                .map(|v| v.trim().trim_matches('"').to_string())
+                .unwrap_or_default()
+        };
+        if let Some(found) = first_layout(&value("XKBLAYOUT"), &value("XKBVARIANT")) {
+            return Some(found);
+        }
+    }
+    let text = std::fs::read_to_string("/etc/X11/xorg.conf.d/00-keyboard.conf").ok()?;
+    // Option "XkbLayout" "tr"
+    let option = |name: &str| {
+        text.lines()
+            .find_map(|l| {
+                let mut words = l.split('"').map(str::trim).filter(|w| !w.is_empty());
+                (words.next()? == "Option" && words.next()? == name).then(|| words.next().unwrap_or("").to_string())
+            })
+            .unwrap_or_default()
+    };
+    first_layout(&option("XkbLayout"), &option("XkbVariant"))
+}
+
+/// The first of XKB's comma-separated layouts, with its variant.
+fn first_layout(layouts: &str, variants: &str) -> Option<(String, String)> {
+    let layout = layouts.split(',').next()?.trim();
+    (!layout.is_empty()).then(|| (layout.to_string(), variants.split(',').next().unwrap_or("").trim().to_string()))
+}

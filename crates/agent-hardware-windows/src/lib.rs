@@ -26,7 +26,7 @@ mod mf;
 use agent_hardware_core::{Backend, HostSettings};
 
 pub use agent_hardware_vcam::registry::process_started;
-pub use sys::{critical_battery, elevated, platform, whpx};
+pub use sys::{critical_battery, elevated, keyboard_layout, platform, whpx};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {

@@ -154,13 +154,14 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), Str
     page(shared, json!({"do": "reset"}), PAGE_TIMEOUT)?;
     let mut devices = Map::new();
     let mut mark = shared.last_event();
+    let mut last_run: Option<Vec<String>> = None;
     for (i, step) in run.scenario.steps.iter().enumerate() {
         let n = i + 1;
         let fail = |e: String| match &step.hint {
             Some(hint) => format!("step {n}: {e}\n      hint: {hint}"),
             None => format!("step {n}: {e}"),
         };
-        let Step { plug, alias, args, run: command, page: page_cmd, expect, timeout_ms, hint: _ } = step;
+        let Step { plug, alias, args, run: command, page: page_cmd, expect, timeout_ms, hint, tries } = step;
         if verbose {
             eprintln!("    step {n}");
         }
@@ -182,6 +183,7 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), Str
             let words = scenario::substitute(&Value::Array(command.clone()), &devices);
             let words = words.as_array().unwrap().iter().map(arg_string).collect::<Result<Vec<_>, _>>().map_err(fail)?;
             cli.ok(&words).map_err(fail)?;
+            last_run = Some(words);
         } else if let Some(cmd) = page_cmd {
             mark = shared.last_event();
             let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(PAGE_TIMEOUT);
@@ -189,7 +191,24 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), Str
         } else if let Some(pattern) = expect {
             let pattern = scenario::substitute(pattern, &devices);
             let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(DEFAULT_TIMEOUT);
-            if shared.wait_event(mark, timeout, |e| scenario::matches(&pattern, e)).is_none() {
+            let tries = tries.unwrap_or(1).max(1);
+            let mut seen = false;
+            for attempt in 1..=tries {
+                if attempt > 1 {
+                    if let Some(hint) = hint {
+                        eprintln!("    try {attempt} of {tries}: {hint}");
+                    }
+                    mark = shared.last_event();
+                    if let Some(words) = &last_run {
+                        cli.ok(words).map_err(fail)?;
+                    }
+                }
+                if shared.wait_event(mark, timeout, |e| scenario::matches(&pattern, e)).is_some() {
+                    seen = true;
+                    break;
+                }
+            }
+            if !seen {
                 return Err(fail(format!("no event matching {pattern} within {timeout:?}{}", recent(shared, mark, &pattern))));
             }
         }

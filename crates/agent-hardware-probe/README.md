@@ -21,9 +21,11 @@ auto-granted, never Chrome's fake devices. Each run gets its own daemon session,
 afterwards. Lines go to stderr; a JSON report goes to stdout; the exit code is 1 if a run
 failed.
 
-**Keyboard and mouse input is real input.** It goes to the foreground window, so don't use
-the computer while those scenarios run. Each one first presses Shift alone and types only
-once the page has seen it, so input meant for the probe never reaches another window.
+**Keyboard and mouse input is real input.** It goes to the foreground window. Windows keeps a
+newly opened window behind the one you are using, so click the probe window when it opens and
+leave the keyboard alone until it closes. Each scenario first presses Shift alone (up to four
+times, saying so) and types only once the page has seen it, so input meant for the probe never
+reaches another window. An `expect` step's `tries` re-runs the `run` step before it.
 
 ## Scenarios
 
@@ -49,7 +51,8 @@ an environment; `fresh_browser: "why"` gives it a newly launched browser.
   from iProduct alone; fixed.
 - `plug keyboard` and `plug mouse` returned before kbdhid or mouhid started, so the first
   input was lost; fixed.
-- `type` assumes a US layout. On a Turkish Q host, "Hello, World!" arrives as
-  "Helloö World!". `keyboard-text` fails until `type` can match the host's layout.
+- `type` assumed a US layout, so on a Turkish Q host "Hello, World!" arrived as
+  "Helloö World!". It now types through the host's layout and has a Turkish Q table, checked
+  character by character in Chrome.
 - Chrome reports raw pointer-lock motion at twice the counts that Raw Input reads.
 - Chrome ignores an XInput pad that is plugged in after a HID gamepad left the same browser.

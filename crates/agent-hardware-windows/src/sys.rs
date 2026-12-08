@@ -440,3 +440,22 @@ fn device_number(path: &[u16]) -> Option<(u32, u32)> {
         ok.then_some((number.DeviceType, number.DeviceNumber))
     }
 }
+
+/// The keyboard layout handle (HKL) keys typed now go through: the layout of the thread
+/// that owns the foreground window, since Windows keeps an input language per thread and
+/// translates keys with the receiving thread's. With no foreground window (a locked
+/// screen), the layout new threads get: the user's default.
+pub fn keyboard_layout() -> Option<u32> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    // SAFETY: plain queries; a window that closes in between gives thread 0, which asks
+    // for this thread's layout instead.
+    let hkl = unsafe {
+        let window = GetForegroundWindow();
+        let thread = if window.is_invalid() { 0 } else { GetWindowThreadProcessId(window, None) };
+        GetKeyboardLayout(thread)
+    };
+    // The handle's bits are the layout id; only its low 32 bits carry them.
+    let id = hkl.0 as usize as u32;
+    (id != 0).then_some(id)
+}

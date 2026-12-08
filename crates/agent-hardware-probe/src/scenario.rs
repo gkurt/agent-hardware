@@ -45,6 +45,9 @@ pub struct Step {
     pub timeout_ms: Option<u64>,
     /// What a failure of this step most likely means, added to its message.
     pub hint: Option<String>,
+    /// For an `expect`: how many times to try, re-running the last `run` step before each
+    /// retry (default 1).
+    pub tries: Option<u32>,
 }
 
 macro_rules! scenarios {

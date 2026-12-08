@@ -4,7 +4,7 @@
 //! means pressing the key a US keyboard has "y" on.
 //!
 //! The tables are XKB's default variants (xkeyboard-config's `symbols/us`, `gb`, `de`,
-//! `fr`, `es`, `it`; Windows' layouts of the same names agree on everything listed here):
+//! `fr`, `es`, `it`, `tr`; Windows' layouts of the same names agree on everything listed here):
 //! for each key, what it gives at levels 1 to 4 (none, Shift, AltGr, Shift+AltGr). A
 //! character no key gives is typed with a dead key the layout has, then its base letter.
 
@@ -20,6 +20,7 @@ named_enum!(
     Fr => "fr" | "fr-fr",
     Es => "es" | "es-es",
     It => "it" | "it-it",
+    Tr => "tr" | "tr-tr",
 });
 
 // named_enum! derives a fixed set of traits, so Default is written out.
@@ -27,6 +28,45 @@ named_enum!(
 impl Default for Layout {
     fn default() -> Self {
         Layout::Us
+    }
+}
+
+impl Layout {
+    /// The layout of a Windows keyboard layout handle (HKL), or what it is if no table here
+    /// matches. The low word is the input language, the high word the keyboard: the
+    /// language id whose default layout it is (KLID 0000xxxx), or 0xFxxx for a variant such
+    /// as US-International or Turkish F. So "English (UK), Turkish Q" is 0x041F0809.
+    pub fn from_windows_hkl(hkl: u32) -> std::result::Result<Layout, String> {
+        match hkl >> 16 {
+            0x0409 => Ok(Layout::Us),
+            0x0809 => Ok(Layout::Gb),
+            0x0407 => Ok(Layout::De),
+            0x040C => Ok(Layout::Fr),
+            0x040A => Ok(Layout::Es),
+            0x0410 => Ok(Layout::It),
+            0x041F => Ok(Layout::Tr),
+            _ => Err(format!("Windows keyboard layout {hkl:08X}")),
+        }
+    }
+
+    /// The layout of an XKB layout and variant (`setxkbmap -query`, `/etc/default/keyboard`),
+    /// or what it is if no table here matches. Only the default variants have tables.
+    pub fn from_xkb(layout: &str, variant: &str) -> std::result::Result<Layout, String> {
+        let known = match layout {
+            "us" => Some(Layout::Us),
+            "gb" => Some(Layout::Gb),
+            "de" => Some(Layout::De),
+            "fr" => Some(Layout::Fr),
+            "es" => Some(Layout::Es),
+            "it" => Some(Layout::It),
+            "tr" => Some(Layout::Tr),
+            _ => None,
+        };
+        match known {
+            Some(l) if variant.is_empty() => Ok(l),
+            _ if variant.is_empty() => Err(format!("XKB layout {layout}")),
+            _ => Err(format!("XKB layout {layout}({variant})")),
+        }
     }
 }
 
@@ -121,6 +161,19 @@ fn table(layout: Layout) -> Table {
                 "qQ wW eE€ rR tT yY uU iI oO pP èé[ +*]",
                 "aA sS dD fF gG hH jJ kK lL òç@ à°# ù§",
                 "zZ xX cC vV bB nN mM ,; .: -_ <>",
+            ],
+            dead: &[],
+        },
+        // Turkish Q: levels 1 to 3, and only where XKB and Windows agree (Windows checked by
+        // typing every character into Chrome). They differ on most AltGr letters (AltGr+a is
+        // â in XKB, æ on Windows; AltGr+ı is î, i), on AltGr+6 and AltGr+ü (~, a dead key on
+        // Windows), and on every dead key, so no accent is typed through one here.
+        Layout::Tr => Table {
+            rows: [
+                "\"é< 1!> 2'£ 3^# 4+$ 5%½ 6& 7/{ 8([ 9)] 0=} *?\\ -_|",
+                "qQ@ wW eE€ rR tT₺ yY uU ıI oO pP ğĞ üÜ",
+                "aA sSß dD fF gG hH jJ kK lL şŞ iİ ,;",
+                "zZ xX cC vV bB nN mM öÖ çÇ .: <>|",
             ],
             dead: &[],
         },
@@ -254,5 +307,29 @@ mod tests {
         let err = de.text("ok ✓").unwrap_err();
         assert_eq!(err.details.as_ref().unwrap()["index"], 3);
         assert_eq!(Layout::parse("UK").unwrap(), Layout::Gb);
+    }
+
+    #[test]
+    fn turkish_q_moves_punctuation_and_has_dotless_i() {
+        let tr = Keymap::new(Layout::Tr);
+        assert_eq!(tr.strokes('ı'), Some(vec![press(I, false, false)]));
+        assert_eq!(tr.strokes('i'), Some(vec![press(Apostrophe, false, false)]));
+        assert_eq!(tr.strokes('İ'), Some(vec![press(Apostrophe, true, false)]));
+        assert_eq!(tr.strokes(','), Some(vec![press(Backslash, false, false)]));
+        assert_eq!(tr.strokes('.'), Some(vec![press(Slash, false, false)]));
+        assert_eq!(tr.strokes('ö'), Some(vec![press(Comma, false, false)]));
+        assert_eq!(tr.strokes('@'), Some(vec![press(Q, false, true)]));
+        assert_eq!(tr.strokes('<'), Some(vec![press(Iso102, false, false)]), "the plain key, not AltGr on the left of 1");
+        assert!(tr.text("Hello, World! 123").is_ok());
+    }
+
+    #[test]
+    fn host_layouts() {
+        assert_eq!(Layout::from_windows_hkl(0x0409_0409), Ok(Layout::Us));
+        assert_eq!(Layout::from_windows_hkl(0x041F_0809), Ok(Layout::Tr), "English (UK) input with a Turkish Q keyboard");
+        assert!(Layout::from_windows_hkl(0xF002_041F).is_err(), "a variant (Turkish F style)");
+        assert_eq!(Layout::from_xkb("tr", ""), Ok(Layout::Tr));
+        assert_eq!(Layout::from_xkb("de", "nodeadkeys"), Err("XKB layout de(nodeadkeys)".to_string()));
+        assert!(Layout::from_xkb("dvorak", "").is_err());
     }
 }

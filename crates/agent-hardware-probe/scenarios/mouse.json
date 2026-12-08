@@ -8,7 +8,7 @@
     { "page": { "do": "focus-text" } },
     { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
     { "run": ["press", "$kbd", "shift"] },
-    { "expect": { "type": "key", "phase": "up", "key": "Shift" }, "timeout_ms": 3000, "hint": "the probe window says it has focus but gets no keys: it is probably not the foreground window, so keys go to whichever is. Click the probe window and run again." },
+    { "expect": { "type": "key", "phase": "up", "key": "Shift" }, "timeout_ms": 3000, "tries": 4, "hint": "the probe window gets no keys: it is not the foreground window (Windows keeps a new window behind the one you are using). Click the probe window." },
     { "page": { "do": "arm-pointer-lock" } },
     { "run": ["press", "$kbd", "space"] },
     { "expect": { "type": "pointerlock", "locked": true } },

@@ -32,7 +32,7 @@ them or stop the session.
 ```sh
 agent-hardware plug keyboard                 # --via usb|uinput, --id, --name
 agent-hardware press kbd1 ctrl+shift+t       # tap a combination
-agent-hardware type kbd1 "hello, world"      # --layout us|gb|de|fr|es|it (default us); --stdin for secrets
+agent-hardware type kbd1 "hello, world"      # through this computer's layout; --layout us|gb|de|fr|es|it|tr; --stdin for secrets
 agent-hardware hold kbd1 shift               # stays down...
 agent-hardware release kbd1                  # ...until released (no target = everything)
 
@@ -308,12 +308,17 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 - Sessions: `--session <name>` (or `AGENT_HARDWARE_SESSION`) keeps separate device sets,
   each with its own daemon. Stopping a session unplugs its devices.
 - A keyboard sends keys, not characters: the OS turns them into text through its keyboard
-  layout. Give `type` that layout with `--layout` (us, gb, de, fr, es, it; default us),
-  or a German machine types `y` for `z`. Each layout types what its keys give with Shift
-  and AltGr (the right Alt), and accented letters through its dead keys (`é` on `de` is
-  the acute dead key, then `e`). A character the layout cannot type is rejected before
-  anything is typed (`INVALID_ARGS`, `details.index`). `press` names keys by their US
-  position whatever the layout (`press kbd1 y` is the key German keyboards label Z).
+  layout. `type` reads that layout from this computer (Windows: the foreground window's;
+  Linux: the system XKB setting, not a desktop's per-user one) and reports it as `layout`
+  with `layout_source: host`; `--layout` (us, gb, de, fr, es, it, tr) overrides it, as for
+  a keyboard plugged into a VM, which types as `us` otherwise. A host layout with no table
+  here (a variant such as US-International, or Dvorak) fails with `UNSUPPORTED`
+  (`details.host_layout`) rather than type garbled text; with `--layout` it types anyway.
+  Each layout types what its keys give with Shift and AltGr (the right Alt), and accented
+  letters through its dead keys (`é` on `de` is the acute dead key, then `e`).
+  A character the layout cannot type is rejected before anything is typed (`INVALID_ARGS`,
+  `details.index`). `press` names keys by their US position whatever the layout (`press kbd1
+  y` is the key German keyboards label Z).
   `iso102` is the extra key beside the left Shift on ISO keyboards (`<>` on most
   European ones).
 - A camera streams continuously at its own frame rate whenever an app has it open;

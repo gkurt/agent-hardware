@@ -698,7 +698,24 @@ impl Hub {
                 if slot.kind != DeviceKind::Keyboard {
                     return Err(Error::new(ErrorCode::WrongKind, format!("{device} is a {}, not a keyboard", slot.kind.name())));
                 }
-                let layout = layout.as_deref().map(Layout::parse).transpose()?.unwrap_or_default();
+                let (layout, source) = match layout.as_deref() {
+                    Some(name) => (Layout::parse(name)?, "given"),
+                    // A guest's layout is the guest's own; this computer's says nothing about it.
+                    None if slot.vm.is_some() => (Layout::default(), "default"),
+                    None => match host_layout() {
+                        Some(Ok(layout)) => (layout, "host"),
+                        // Typing through the wrong table garbles text without a sign; refuse.
+                        Some(Err(host)) => {
+                            return Err(Error::new(
+                                ErrorCode::Unsupported,
+                                format!("this computer types through the {host}, which `type` has no table for"),
+                            )
+                            .with_fix("pass --layout to type as if it were one of: us, gb, de, fr, es, it, tr")
+                            .with_details(json!({ "host_layout": host, "layouts": Layout::ALL.iter().map(|l| l.name()).collect::<Vec<_>>() })))
+                        }
+                        None => (Layout::default(), "default"),
+                    },
+                };
                 let strokes = Keymap::new(layout).text(&text)?;
                 let delay = Duration::from_millis(delay_ms.min(10_000));
                 let _seq = slot.sequence.lock().await;
@@ -727,7 +744,7 @@ impl Hub {
                         }
                     }
                 }
-                Ok(json!({ "typed": text.chars().count(), "layout": layout.name(), "device": describe(&slot) }))
+                Ok(json!({ "typed": text.chars().count(), "layout": layout.name(), "layout_source": source, "device": describe(&slot) }))
             }
             Request::Move { device, dx, dy } => {
                 let slot = self.slot(&device)?;
@@ -1704,6 +1721,23 @@ fn critical_battery() -> Option<CriticalPolicy> {
     #[cfg(windows)]
     {
         agent_hardware_windows::critical_battery()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        None
+    }
+}
+
+/// The keyboard layout this computer turns keys into text with: a table `type` has, or what
+/// the layout is if it has none; `None` when the OS does not say.
+fn host_layout() -> Option<std::result::Result<Layout, String>> {
+    #[cfg(target_os = "linux")]
+    {
+        agent_hardware_linux::keyboard_layout().map(|(layout, variant)| Layout::from_xkb(&layout, &variant))
+    }
+    #[cfg(windows)]
+    {
+        agent_hardware_windows::keyboard_layout().map(Layout::from_windows_hkl)
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {

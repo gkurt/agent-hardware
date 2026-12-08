@@ -160,9 +160,9 @@ pub enum Command {
         /// Read the text from stdin instead, keeping it out of the process list.
         #[arg(long, conflicts_with = "text")]
         stdin: bool,
-        /// The keyboard layout the OS reads this keyboard through: us, gb, de, fr, es or it
-        /// (default us). A USB keyboard sends keys, not characters, so typing "z" on a German
-        /// layout presses the key a US keyboard has "y" on.
+        /// The keyboard layout the OS reads this keyboard through: us, gb, de, fr, es, it or tr
+        /// (default: this computer's, or us in a VM). A USB keyboard sends keys, not
+        /// characters, so typing "z" on a German layout presses the key a US keyboard has "y" on.
         #[arg(long)]
         layout: Option<String>,
         /// Pause between characters.
