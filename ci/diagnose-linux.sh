@@ -29,6 +29,10 @@ sleep 1
 sleep 1
 echo "--- xinput list after the pen came near"
 xinput list
+# Chrome takes a device as a pen by its XInput 1 type (STYLUS, ERASER or TABLET) and an
+# "Abs Pressure" or "Abs Tilt" valuator.
+echo "--- the pen tool's type and axes"
+xinput list --long "agent-hardware Pen Pen (0)" 2>&1 | head -40
 "$cli" scroll "$mouse" 3 --session $s > /dev/null
 "$cli" pen "$pen" hover 0.4,0.4 --session $s > /dev/null
 sleep 1

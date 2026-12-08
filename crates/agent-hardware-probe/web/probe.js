@@ -267,8 +267,15 @@ function toScreen(clientX, clientY) {
 document.body.style.touchAction = "none"; // no panning or zooming by the browser
 for (const phase of ["down", "move", "up", "cancel"]) {
   document.addEventListener("pointer" + phase, (e) => {
-    if (e.pointerType === "mouse") return; // the mouse has its own events
-    emit({ type: "pointer", phase, pointer_type: e.pointerType, id: e.pointerId, ...toScreen(e.clientX, e.clientY), pressure: round(e.pressure), tilt_x: e.tiltX, tilt_y: e.tiltY, buttons: e.buttons });
+    const event = { type: "pointer", phase, pointer_type: e.pointerType, id: e.pointerId, ...toScreen(e.clientX, e.clientY), pressure: round(e.pressure), tilt_x: e.tiltX, tilt_y: e.tiltY, buttons: e.buttons };
+    if (e.pointerType === "mouse") {
+      // The mouse has its own events, under pointer lock. Outside it, a mouse pointer is
+      // still reported, at most every 50 ms, so a pen or touch the browser took for a
+      // mouse shows up in a failed check as that.
+      if (!document.pointerLockElement) later("mouse-pointer", () => emit(event));
+      return;
+    }
+    emit(event);
     $("pointer").textContent = `${e.pointerType} ${phase} ${JSON.stringify(toScreen(e.clientX, e.clientY))} pressure ${round(e.pressure)}`;
   });
 }
