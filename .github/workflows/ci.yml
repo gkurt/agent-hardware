@@ -85,11 +85,6 @@ jobs:
           # sudo -u starts a fresh login, so the groups added above apply.
           sudo --preserve-env=RUNNER_TEMP,GITHUB_ACTIONS,CI,PATH -u "$USER" \
             ci/probe-linux.sh "$PWD/target/debug" "$RUNNER_TEMP/probe-report.json" --verbose
-      - name: Diagnose the wheel and the pen under X
-        if: always()
-        run: |
-          chmod +x ci/diagnose-linux.sh
-          sudo --preserve-env=RUNNER_TEMP,PATH -u "$USER" ci/diagnose-linux.sh "$PWD/target/debug"
       - name: Report
         if: always()
         run: |
@@ -103,5 +98,4 @@ jobs:
           path: |
             ${{ runner.temp }}/probe-report.json
             ${{ runner.temp }}/Xorg.log
-            ${{ runner.temp }}/xi2.log
             ${{ runner.temp }}/pulseaudio.log
