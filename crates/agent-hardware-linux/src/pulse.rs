@@ -13,8 +13,9 @@
 //!
 //! `pactl subscribe` tells when an app starts or stops recording from the microphone or
 //! playing to the speaker: a clip waits for a listener, and a recording holds only what
-//! apps played, as over USB. Modules are named after the daemon's pid, and a plug unloads
-//! any left by a daemon that died.
+//! apps played, as over USB. Every module carries the daemon's pid in a node property, and a
+//! plug unloads any left by a daemon that died. The node names hold the device's serial,
+//! which stays the same from one daemon to the next, so they cannot say whose a module is.
 
 use agent_hardware_core::{
     dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Player, PlugSpec, Recorder, Recording,
@@ -34,8 +35,10 @@ const FIX: &str = "run PipeWire with pipewire-pulse (or PulseAudio), and install
 const CHUNK: usize = SAMPLE_RATE as usize / 100;
 /// Chunks the speaker's level is the peak of: 100 ms.
 const LEVEL_WINDOW: usize = 10;
-/// Module and node names start with this, then the device's serial (`AH<pid>-<id>`).
+/// Node names start with this, then the device's serial (`AH<hash>-<id>`).
 const PREFIX: &str = "agent-hardware.";
+/// The node property naming the daemon that loaded a module, by pid.
+const OWNER: &str = "agent_hardware.daemon";
 
 pub struct PulseBackend;
 
@@ -121,16 +124,28 @@ impl Backend for PulseBackend {
     }
 }
 
-/// Unload modules a daemon that is gone left behind: theirs is the pid in `AH<pid>-`.
+/// The pid in a module's arguments, if an agent-hardware daemon loaded it.
+fn owner(args: &str) -> Option<&str> {
+    let at = args.find(&format!("{OWNER}="))? + OWNER.len() + 1;
+    let digits = args[at..].find(|c: char| !c.is_ascii_digit()).map_or(&args[at..], |end| &args[at..at + end]);
+    (!digits.is_empty()).then_some(digits)
+}
+
+/// The properties of a node this daemon makes, for a module's `*_properties` argument.
+fn properties(description: &str) -> String {
+    format!("'device.description=\"{description}\" {OWNER}={}'", std::process::id())
+}
+
+/// Unload modules a daemon that is gone left behind.
 fn unload_orphans() {
     let Ok(modules) = pactl(&["list", "short", "modules"]) else { return };
     for line in modules.lines() {
         let mut cols = line.split('\t');
         let (Some(index), Some(_), Some(args)) = (cols.next(), cols.next(), cols.next()) else { continue };
-        let Some(at) = args.find(&format!("={PREFIX}AH")) else { continue };
-        let pid: String = args[at + PREFIX.len() + 3..].chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !pid.is_empty() && !std::path::Path::new(&format!("/proc/{pid}")).exists() {
-            let _ = pactl(&["unload-module", index]);
+        if let Some(pid) = owner(args) {
+            if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+                let _ = pactl(&["unload-module", index]);
+            }
         }
     }
 }
@@ -210,20 +225,19 @@ impl PulseDevice {
 
     fn start_microphone(&self, description: &str) -> Result<()> {
         let feed = format!("{}-feed", self.name);
-        let props = |d: &str, key: &str| format!("{key}='device.description=\"{d}\"'");
         self.load(&[
             "module-null-sink",
             &format!("sink_name={feed}"),
             "format=s16le",
             "rate=48000",
             "channels=1",
-            &props(&format!("{description} (feed)"), "sink_properties"),
+            &format!("sink_properties={}", properties(&format!("{description} (feed)"))),
         ])?;
         self.load(&[
             "module-remap-source",
             &format!("master={feed}.monitor"),
             &format!("source_name={}", self.name),
-            &props(description, "source_properties"),
+            &format!("source_properties={}", properties(description)),
         ])?;
         let source = index_of("sources", &self.name).ok_or_else(|| Error::internal(format!("the server made no source {}", self.name)))?;
 
@@ -276,7 +290,7 @@ impl PulseDevice {
             "format=s16le",
             "rate=48000",
             &format!("channels={SPEAKER_CHANNELS}"),
-            &format!("sink_properties='device.description=\"{description}\"'"),
+            &format!("sink_properties={}", properties(description)),
         ])?;
         let sink = index_of("sinks", &self.name).ok_or_else(|| Error::internal(format!("the server made no sink {}", self.name)))?;
         let mut parec = self.spawn(
@@ -458,5 +472,20 @@ impl Device for PulseDevice {
             pactl(&["unload-module", &index]).map_err(|e| Error::internal(format!("unloading module {index}: {e}")))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_module_says_whose_it_is() {
+        let args = "sink_name=agent-hardware.AH59A9BCFE-mic1-feed format=s16le rate=48000 channels=1 \
+                    sink_properties='device.description=\"agent-hardware Microphone (feed)\" agent_hardware.daemon=1178'";
+        assert_eq!(owner(args), Some("1178"));
+        // The serial's hash is no pid, though it may start with digits.
+        assert_eq!(owner("sink_name=agent-hardware.AH59A9BCFE-spk1"), None);
+        assert_eq!(owner("source_properties='agent_hardware.daemon='"), None);
     }
 }
