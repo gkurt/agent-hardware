@@ -19,6 +19,7 @@ hmac.workspace = true
 aes.workspace = true
 cbc.workspace = true
 rand_core.workspace = true
+rsa.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "sync", "macros", "rt", "rt-multi-thread", "time", "net"] }

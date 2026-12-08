@@ -43,9 +43,13 @@ pub enum Request {
         /// Smart card: a certificate for its authentication slot (PEM or DER, absolute path).
         #[serde(default)]
         cert: Option<String>,
-        /// Smart card: the certificate's P-256 private key (PEM or DER, absolute path).
+        /// Smart card: the certificate's private key, P-256 or RSA-2048 (PEM or DER, absolute
+        /// path).
         #[serde(default)]
         key: Option<String>,
+        /// Smart card: the key it makes, `p256` (default) or `rsa2048`.
+        #[serde(default)]
+        algorithm: Option<String>,
         /// Display: the native refresh rate, Hz.
         #[serde(default)]
         refresh: Option<u32>,

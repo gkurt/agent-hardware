@@ -5,7 +5,7 @@
 use crate::gesture::{self, FRAME};
 use crate::{capture, disk, feed, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, parse_bytes, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
+    check_card_pin, parse_bytes, CardAlgorithm, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
@@ -1053,7 +1053,7 @@ impl Hub {
     }
 
     async fn plug(&self, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, refresh, xinput } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1093,6 +1093,12 @@ impl Hub {
         if kind != DeviceKind::Smartcard && (cert.is_some() || key_file.is_some()) {
             return Err(Error::invalid("--cert and --key are for smart cards"));
         }
+        if kind != DeviceKind::Smartcard && algorithm.is_some() {
+            return Err(Error::invalid("--algorithm is for smart cards"));
+        }
+        if key_file.is_some() && algorithm.is_some() {
+            return Err(Error::invalid("--algorithm is for the key a card makes; an imported --key brings its own"));
+        }
         let (key, card) = if kind == DeviceKind::Smartcard {
             let pin = pin.unwrap_or_else(|| DEFAULT_CARD_PIN.to_string());
             check_card_pin(&pin)?;
@@ -1101,7 +1107,8 @@ impl Hub {
                 (None, None) => None,
                 _ => return Err(Error::invalid("give --cert and --key together")),
             };
-            (KeySpec::default(), CardSpec { pin, identity, ..CardSpec::default() })
+            let algorithm = algorithm.as_deref().map(CardAlgorithm::parse).transpose()?.unwrap_or_default();
+            (KeySpec::default(), CardSpec { pin, identity, algorithm, ..CardSpec::default() })
         } else {
             let key = KeySpec {
                 presence: presence.as_deref().map(PresenceMode::parse).transpose()?.unwrap_or_default(),
@@ -1725,7 +1732,7 @@ async fn card_identity(cert: &str, key: &str) -> Result<(Vec<u8>, Vec<u8>)> {
         })
     };
     let cert = pem_or_der(&read(cert)?, &["CERTIFICATE"])?;
-    let key = pem_or_der(&read(key)?, &["PRIVATE KEY", "EC PRIVATE KEY"])?;
+    let key = pem_or_der(&read(key)?, &["PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY"])?;
     Ok((cert, key))
 }
 

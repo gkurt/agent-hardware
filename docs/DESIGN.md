@@ -151,7 +151,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | usb | **done** |
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | — | **done** |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done** |
-| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; no key for CNG, which wants RSA) | usb | **done** |
+| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | usb | **done** |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | CGVirtualDisplay | **done** |
 
 Cameras add *streams* to the model: `feed <id> <source>` points a camera at a pattern, an
@@ -297,14 +297,16 @@ own host once hibernated it: the guard is the honest default.
 A smart card reader is CCID 1.1 (one slot, short APDU exchange, T=1), the class every OS
 has a driver for, with a PIV card (NIST SP 800-73-4) behind it: SELECT, GET DATA (CHUID,
 the authentication certificate, discovery and key history objects), VERIFY, CHANGE
-REFERENCE DATA and GENERAL AUTHENTICATE (ECDSA P-256 over a digest the host gives), with
-61xx/GET RESPONSE for long answers. Insertion and removal are NotifySlotChange messages on
+REFERENCE DATA and GENERAL AUTHENTICATE (ECDSA P-256 over a digest the host gives, or the
+RSA-2048 private-key operation on a block the host padded), with command chaining for
+long commands and 61xx/GET RESPONSE for long answers. Insertion and removal are NotifySlotChange messages on
 its interrupt endpoint; removing the card forgets a verified PIN. Card management (PUT DATA,
 key generation) is left to plug time, where `--cert` and `--key` put an identity on it.
 Windows' in-box PIV minidriver (msclmd.dll) binds the reader and card and reads the
 certificate, but it decodes a certificate's public key only as RSA (RSA_CSP_PUBLICKEYBLOB),
 so it maps no key container for a P-256 card: certutil says "Missing stored keyset" and
-CNG lists no key. An RSA-2048 key in slot 9A would be what Windows signs with.
+CNG lists no key. Hence `--algorithm rsa2048`: Windows files that key as a key-exchange
+key, signs and decrypts with it, and the certificate's key usage says both.
 On Linux, pcscd's libccid drives only readers its Info.plist lists by vendor and product
 id, class driver included, so `setup` adds 1209:000f there, as libccid documents for a new
 reader. pcsc-lite's polkit policy serves only active local sessions; `setup --pcsc` adds a

@@ -118,7 +118,8 @@ agent-hardware battery bat1 --plugged --charging false   # on the charger but he
 agent-hardware plug battery --vm vm1         # for a critical battery: the guest hibernates, not this computer
 
 agent-hardware plug smartcard                # a reader with a PIV card in it (PIN 123456)
-agent-hardware plug smartcard --pin 24681357 --cert ./me.pem --key ./me.key   # your certificate and P-256 key
+agent-hardware plug smartcard --algorithm rsa2048   # an RSA key: what Windows signs and logs in with
+agent-hardware plug smartcard --pin 24681357 --cert ./me.pem --key ./me.key   # your certificate and key (P-256 or RSA-2048)
 agent-hardware card card1 remove             # take the card out; insert puts it back
 
 agent-hardware plug display --vm vm1         # a monitor the OS extends its desktop onto (Windows host: --via idd); --size 2560x1440 --refresh 75 (default 1920x1080 at 60)
@@ -391,13 +392,15 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   On this computer `battery` refuses a state at which its OS would act (on battery at or
   under the power plan's critical level on Windows, UPower's on Linux) with `DISRUPTIVE`;
   `--allow-critical` goes ahead, and only the user can say this computer may go down.
-- A smart card reader holds a PIV card (NIST SP 800-73): one P-256 key in its
-  authentication slot (9A) with a self-signed certificate for `CN=agent-hardware`, or
-  your own with `--cert` and `--key` (PEM or DER; the key P-256). OpenSC, browsers' client
-  certificates, SSH (PKCS#11) and smart card logins on Linux use it. On Windows the
-  built-in PIV minidriver sees the reader, the card and its certificate, but offers no key:
-  it reads only RSA keys from a PIV certificate, so CNG, certutil and Windows logins find
-  no key on this card ("Missing stored keyset").
+- A smart card reader holds a PIV card (NIST SP 800-73): one key in its authentication
+  slot (9A), P-256 unless `--algorithm rsa2048`, with a self-signed certificate for
+  `CN=agent-hardware`, or your own with `--cert` and `--key` (PEM or DER; the key P-256
+  or RSA-2048, which brings its own algorithm). OpenSC, browsers' client certificates, SSH
+  (PKCS#11) and smart card logins on Linux take either. On Windows use `rsa2048`: the
+  built-in PIV minidriver reads only RSA keys from a PIV certificate, so with a P-256 card
+  CNG, certutil and Windows logins find no key ("Missing stored keyset"). An RSA card
+  signs (PKCS #1 v1.5 and PSS) and decrypts through the Smart Card Key Storage Provider;
+  `observed.certificate.algorithm` says which key the card holds.
   The PIN is 123456 unless `--pin` (6 to 8 digits); three wrong tries block it, as on a
   real card, until it is plugged again. The reader is CCID: Linux needs `pcscd` with
   `libccid` (`sudo apt install pcscd libccid opensc`), and then `sudo agent-hardware setup`

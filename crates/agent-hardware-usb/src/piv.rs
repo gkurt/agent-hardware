@@ -1,19 +1,28 @@
 //! A PIV card (NIST SP 800-73-4): the smart card application Windows, macOS and OpenSC
-//! support without a vendor driver. It holds one P-256 key and its certificate in the PIV
-//! Authentication slot (9A), signs with it once the PIN is verified, and answers ISO 7816-4
-//! short APDUs, sending responses longer than 256 bytes in parts (61xx, GET RESPONSE).
+//! support without a vendor driver. It holds one key, P-256 or RSA-2048, and its certificate
+//! in the PIV Authentication slot (9A), signs with it once the PIN is verified, and answers
+//! ISO 7816-4 short APDUs, taking longer commands chained and sending responses longer than
+//! 256 bytes in parts (61xx, GET RESPONSE).
 //!
 //! It implements what hosts use to log in and sign: SELECT, GET DATA (CHUID, the
 //! certificate, the discovery object, key history), VERIFY, CHANGE REFERENCE DATA and GENERAL
-//! AUTHENTICATE (ECDSA). Card management (PUT DATA, GENERATE ASYMMETRIC KEY PAIR, the
-//! management key) is refused: the agent sets the card up at plug time instead.
+//! AUTHENTICATE (ECDSA, or the RSA private-key operation). Card management (PUT DATA,
+//! GENERATE ASYMMETRIC KEY PAIR, the management key) is refused: the agent sets the card up
+//! at plug time instead.
+//!
+//! RSA is there for Windows: its in-box PIV minidriver decodes a certificate's public key
+//! only as RSA, so it maps no key container for a P-256 card.
 
-use agent_hardware_core::{CardSpec, Error, Result};
+use agent_hardware_core::{CardAlgorithm, CardSpec, Error, Result};
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::DecodePrivateKey;
 use rand_core::{OsRng, RngCore};
+use rsa::pkcs1::DecodeRsaPrivateKey;
+use rsa::pkcs8::EncodePublicKey;
+use rsa::traits::PublicKeyParts;
+use rsa::{BigUint, RsaPrivateKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
@@ -49,8 +58,11 @@ const SW_INS: u16 = 0x6D00;
 const SW_CLA: u16 = 0x6E00;
 
 const PIN_TRIES: u8 = 3;
-/// Algorithm identifier 0x11: ECC curve P-256 (SP 800-78-4 table 6-2).
+/// Algorithm identifiers (SP 800-78-4 table 6-2): 0x07 RSA 2048, 0x11 ECC curve P-256.
+const ALG_RSA2048: u8 = 0x07;
 const ALG_P256: u8 = 0x11;
+/// RSA-2048's modulus, and so its challenges and results, in bytes.
+const RSA_BYTES: usize = 256;
 const SLOT_AUTHENTICATION: u8 = 0x9A;
 const PIV_PIN: u8 = 0x80;
 
@@ -115,8 +127,66 @@ fn valid_padded(p: &[u8]) -> bool {
     p.len() == 8 && (6..=8).contains(&digits) && p[digits..].iter().all(|&b| b == 0xFF)
 }
 
+/// The key in slot 9A.
+enum CardKey {
+    P256(SigningKey),
+    Rsa(Box<RsaPrivateKey>),
+}
+
+impl CardKey {
+    fn generate(algorithm: CardAlgorithm) -> Result<CardKey> {
+        Ok(match algorithm {
+            CardAlgorithm::P256 => CardKey::P256(SigningKey::random(&mut OsRng)),
+            CardAlgorithm::Rsa2048 => CardKey::Rsa(Box::new(
+                RsaPrivateKey::new(&mut OsRng, RSA_BYTES * 8).map_err(|e| Error::internal(format!("making an RSA key: {e}")))?,
+            )),
+        })
+    }
+
+    /// A private key from its DER: P-256 as PKCS #8 or SEC1, RSA-2048 as PKCS #8 or PKCS #1.
+    fn import(der: &[u8]) -> Result<CardKey> {
+        if let Ok(secret) = p256::SecretKey::from_pkcs8_der(der).or_else(|_| p256::SecretKey::from_sec1_der(der)) {
+            return Ok(CardKey::P256(SigningKey::from(secret)));
+        }
+        let rsa: RsaPrivateKey = rsa::pkcs8::DecodePrivateKey::from_pkcs8_der(der)
+            .or_else(|_| RsaPrivateKey::from_pkcs1_der(der))
+            .map_err(|_| Error::invalid("the key is neither P-256 (PKCS #8 or SEC1) nor RSA (PKCS #8 or PKCS #1)"))?;
+        if rsa.size() != RSA_BYTES {
+            return Err(Error::invalid(format!("the RSA key is {} bits; the card holds RSA-2048", rsa.size() * 8)));
+        }
+        Ok(CardKey::Rsa(Box::new(rsa)))
+    }
+
+    fn algorithm(&self) -> CardAlgorithm {
+        match self {
+            CardKey::P256(_) => CardAlgorithm::P256,
+            CardKey::Rsa(_) => CardAlgorithm::Rsa2048,
+        }
+    }
+
+    /// Its PIV algorithm identifier, as P1 of GENERAL AUTHENTICATE names it.
+    fn id(&self) -> u8 {
+        match self {
+            CardKey::P256(_) => ALG_P256,
+            CardKey::Rsa(_) => ALG_RSA2048,
+        }
+    }
+
+    /// The SubjectPublicKeyInfo (RFC 5280 §4.1.2.7; RFC 5480 for P-256, RFC 3279 §2.3.1 for
+    /// RSA), DER.
+    fn spki(&self) -> Vec<u8> {
+        match self {
+            CardKey::P256(key) => {
+                let point = key.verifying_key().to_encoded_point(false);
+                seq(&[seq(&[der(0x06, OID_EC_PUBLIC_KEY), der(0x06, OID_P256)]), der(0x03, &[&[0u8][..], point.as_bytes()].concat())])
+            }
+            CardKey::Rsa(key) => key.to_public_key().to_public_key_der().expect("an RSA public key encodes").as_bytes().to_vec(),
+        }
+    }
+}
+
 pub struct PivCard {
-    key: SigningKey,
+    key: CardKey,
     cert: Vec<u8>,
     subject: String,
     chuid: Vec<u8>,
@@ -136,18 +206,14 @@ impl PivCard {
     pub fn new(spec: &CardSpec) -> Result<PivCard> {
         let (key, cert) = match &spec.identity {
             Some((cert, key)) => {
-                let secret = p256::SecretKey::from_pkcs8_der(key)
-                    .or_else(|_| p256::SecretKey::from_sec1_der(key))
-                    .map_err(|_| Error::invalid("the key is not a P-256 private key (PKCS #8 or SEC1); the card holds P-256 keys only"))?;
-                let key = SigningKey::from(secret);
-                let public = key.verifying_key().to_encoded_point(false);
-                if certificate_key(cert).as_deref() != Some(public.as_bytes()) {
-                    return Err(Error::invalid("the certificate's public key is not the key's (or not a P-256 key)"));
+                let key = CardKey::import(key)?;
+                if certificate_spki(cert).as_deref() != Some(key.spki().as_slice()) {
+                    return Err(Error::invalid("the certificate's public key is not the key's"));
                 }
                 (key, cert.clone())
             }
             None => {
-                let key = SigningKey::random(&mut OsRng);
+                let key = CardKey::generate(spec.algorithm)?;
                 let cert = self_signed(&key, &spec.subject, SystemTime::now());
                 (key, cert)
             }
@@ -195,6 +261,7 @@ impl PivCard {
             "pin": { "verified": self.verified, "tries_left": self.tries, "blocked": self.tries == 0 },
             "certificate": {
                 "slot": "9a",
+                "algorithm": self.key.algorithm().name(),
                 "subject": self.subject,
                 "sha256": fingerprint,
                 "pem": pem(&self.cert),
@@ -295,7 +362,7 @@ impl PivCard {
         let mut apt = tlv(&[0x4F], &PIV_AID[5..]);
         apt.extend(tlv(&[0x79], &tlv(&[0x4F], &PIV_AID[..5])));
         apt.extend(tlv(&[0x50], b"agent-hardware PIV"));
-        let mut algorithms = tlv(&[0x80], &[ALG_P256]);
+        let mut algorithms = tlv(&[0x80], &[self.key.id()]);
         algorithms.extend(tlv(&[0x06], &[0x00]));
         apt.extend(tlv(&[0xAC], &algorithms));
         ("select".into(), tlv(&[0x61], &apt), SW_OK)
@@ -392,15 +459,17 @@ impl PivCard {
         }
     }
 
-    /// GENERAL AUTHENTICATE with the 9A key: sign the challenge, a digest the host already
-    /// computed (Part 2 §3.2.4; SP 800-78-4: the input is the hash, truncated or padded to
-    /// the curve's size).
+    /// GENERAL AUTHENTICATE with the 9A key (Part 2 §3.2.4). For P-256 the challenge is a
+    /// digest the host already computed, truncated or padded to the curve's size, and the
+    /// response an ECDSA signature. For RSA it is a block the host already padded (PKCS #1
+    /// v1.5 or PSS), as long as the modulus, and the response the raw private-key operation
+    /// on it: a signature, or for a padded ciphertext its decryption (SP 800-78-4 §3.1).
     fn authenticate(&mut self, alg: u8, slot: u8, data: &[u8]) -> (String, Vec<u8>, u16) {
         let name = format!("authenticate {slot:02x}");
         if slot != SLOT_AUTHENTICATION {
             return (name, Vec::new(), SW_REF_NOT_FOUND);
         }
-        if alg != ALG_P256 {
+        if alg != self.key.id() {
             return (name, Vec::new(), SW_WRONG_P1P2);
         }
         // The dynamic authentication template: an empty response tag 82 (asking for it) and a
@@ -413,17 +482,32 @@ impl PivCard {
         let asks = items.iter().any(|(t, v)| t == &[0x82] && v.is_empty());
         let challenge = items.iter().find(|(t, _)| t == &[0x81]).map(|(_, v)| *v);
         let (true, Some(digest)) = (asks, challenge) else { return (name, Vec::new(), SW_WRONG_DATA) };
-        if digest.len() != 32 {
+        let size = match self.key {
+            CardKey::P256(_) => 32,
+            CardKey::Rsa(_) => RSA_BYTES,
+        };
+        if digest.len() != size {
             return (name, Vec::new(), SW_WRONG_DATA);
         }
         if !self.verified {
             return (name, Vec::new(), SW_SECURITY);
         }
-        let Ok(signature) = PrehashSigner::<Signature>::sign_prehash(&self.key, digest) else {
-            return (name, Vec::new(), SW_WRONG_DATA);
+        let result = match &self.key {
+            CardKey::P256(key) => match PrehashSigner::<Signature>::sign_prehash(key, digest) {
+                Ok(signature) => signature.to_der().as_bytes().to_vec(),
+                Err(_) => return (name, Vec::new(), SW_WRONG_DATA),
+            },
+            // A block at or over the modulus is no RSA input (RFC 8017 §5.1.2).
+            CardKey::Rsa(key) => match rsa::hazmat::rsa_decrypt_and_check(key.as_ref(), Some(&mut OsRng), &BigUint::from_bytes_be(digest)) {
+                Ok(m) => {
+                    let m = m.to_bytes_be();
+                    [vec![0; RSA_BYTES - m.len()], m].concat()
+                }
+                Err(_) => return (name, Vec::new(), SW_WRONG_DATA),
+            },
         };
         self.signatures += 1;
-        ("sign".into(), tlv(&[0x7C], &tlv(&[0x82], signature.to_der().as_bytes())), SW_OK)
+        ("sign".into(), tlv(&[0x7C], &tlv(&[0x82], &result)), SW_OK)
     }
 }
 
@@ -450,6 +534,7 @@ fn seq(parts: &[Vec<u8>]) -> Vec<u8> {
     der(0x30, &parts.concat())
 }
 const OID_ECDSA_SHA256: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02];
+const OID_RSA_SHA256: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0B];
 const OID_EC_PUBLIC_KEY: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01];
 const OID_P256: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
 const OID_COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
@@ -466,17 +551,24 @@ fn utc_time(t: SystemTime) -> Vec<u8> {
 }
 
 /// An X.509 v3 certificate for `key`, signed by itself: valid from a day before `now` to the
-/// end of 2049, for client authentication (TLS, SSH) with ECDSA and SHA-256.
-fn self_signed(key: &SigningKey, subject: &str, now: SystemTime) -> Vec<u8> {
+/// end of 2049, for client authentication (TLS, SSH, Windows logon), signed with SHA-256.
+fn self_signed(key: &CardKey, subject: &str, now: SystemTime) -> Vec<u8> {
     let mut serial = [0u8; 16];
     OsRng.fill_bytes(&mut serial);
     serial[0] = (serial[0] & 0x7F) | 0x40; // positive, and no leading zero to strip
     let name = seq(&[der(0x31, &seq(&[der(0x06, OID_COMMON_NAME), der(0x0C, subject.as_bytes())]))]);
-    let algorithm = seq(&[der(0x06, OID_ECDSA_SHA256)]);
-    let point = key.verifying_key().to_encoded_point(false);
-    let spki = seq(&[seq(&[der(0x06, OID_EC_PUBLIC_KEY), der(0x06, OID_P256)]), der(0x03, &[&[0u8][..], point.as_bytes()].concat())]);
-    // Key usage, critical: digital signature (bit 0).
-    let key_usage = seq(&[der(0x06, OID_KEY_USAGE), der(0x01, &[0xFF]), der(0x04, &der(0x03, &[0x07, 0x80]))]);
+    // RFC 5758 §3.2: ECDSA's parameters are absent; RFC 4055 §5: RSA's are NULL.
+    let algorithm = match key {
+        CardKey::P256(_) => seq(&[der(0x06, OID_ECDSA_SHA256)]),
+        CardKey::Rsa(_) => seq(&[der(0x06, OID_RSA_SHA256), der(0x05, &[])]),
+    };
+    // Key usage, critical (RFC 5280 §4.2.1.3): digital signature (bit 0), and for RSA key
+    // encipherment (bit 2) too, since Windows files the 9A RSA key as a key-exchange key.
+    let usage = match key {
+        CardKey::P256(_) => [0x07, 0x80],
+        CardKey::Rsa(_) => [0x05, 0xA0],
+    };
+    let key_usage = seq(&[der(0x06, OID_KEY_USAGE), der(0x01, &[0xFF]), der(0x04, &der(0x03, &usage))]);
     let ext_key_usage = seq(&[der(0x06, OID_EXT_KEY_USAGE), der(0x04, &seq(&[der(0x06, OID_CLIENT_AUTH)]))]);
     let tbs = seq(&[
         der(0xA0, &der(0x02, &[2])),
@@ -485,15 +577,21 @@ fn self_signed(key: &SigningKey, subject: &str, now: SystemTime) -> Vec<u8> {
         name.clone(),
         seq(&[utc_time(now - Duration::from_secs(86_400)), der(0x17, b"491231235959Z")]),
         name,
-        spki,
+        key.spki(),
         der(0xA3, &seq(&[key_usage, ext_key_usage])),
     ]);
-    let signature: Signature = key.sign(&tbs);
-    seq(&[tbs, algorithm, der(0x03, &[&[0u8][..], signature.to_der().as_bytes()].concat())])
+    let signature = match key {
+        CardKey::P256(key) => Signer::<Signature>::sign(key, &tbs).to_der().as_bytes().to_vec(),
+        CardKey::Rsa(key) => {
+            let signer = rsa::pkcs1v15::SigningKey::<Sha256>::new(key.as_ref().clone());
+            rsa::signature::SignatureEncoding::to_vec(&rsa::signature::Signer::sign(&signer, &tbs))
+        }
+    };
+    seq(&[tbs, algorithm, der(0x03, &[&[0u8][..], &signature].concat())])
 }
 
-/// The uncompressed P-256 point in a certificate's subject public key, if it has one.
-fn certificate_key(cert: &[u8]) -> Option<Vec<u8>> {
+/// A certificate's SubjectPublicKeyInfo, DER.
+fn certificate_spki(cert: &[u8]) -> Option<Vec<u8>> {
     let outer = parse_tlvs(cert)?;
     let [(t, certificate)] = outer.as_slice() else { return None };
     if t != &[0x30] {
@@ -504,12 +602,8 @@ fn certificate_key(cert: &[u8]) -> Option<Vec<u8>> {
     // version [0] is optional (v1 certificates leave it out); the key info follows serial,
     // signature, issuer, validity and subject.
     let skip = if fields.first()?.0 == [0xA0] { 6 } else { 5 };
-    let (_, spki) = fields.get(skip)?;
-    let parts = parse_tlvs(spki)?;
-    let [(_, algorithm), (bits_tag, bits)] = parts.as_slice() else { return None };
-    let ids = parse_tlvs(algorithm)?;
-    let is_p256 = ids.len() == 2 && ids[0].1 == OID_EC_PUBLIC_KEY && ids[1].1 == OID_P256;
-    (is_p256 && bits_tag == &[0x03] && bits.first() == Some(&0)).then(|| bits[1..].to_vec())
+    let (tag, spki) = fields.get(skip)?;
+    (tag == &[0x30]).then(|| tlv(tag, spki))
 }
 
 #[cfg(test)]
@@ -517,6 +611,9 @@ mod tests {
     use super::*;
     use p256::ecdsa::signature::Verifier;
     use p256::ecdsa::VerifyingKey;
+    use p256::pkcs8::DecodePublicKey;
+    use rsa::pkcs1::EncodeRsaPrivateKey;
+    use rsa::RsaPublicKey;
 
     fn card() -> PivCard {
         PivCard::new(&CardSpec::default()).unwrap()
@@ -560,8 +657,7 @@ mod tests {
         let inner = parse_tlvs(outer[0].1).unwrap();
         assert_eq!(inner[0].0, vec![0x70]);
         let cert = inner[0].1;
-        let point = certificate_key(cert).unwrap();
-        let public = VerifyingKey::from_sec1_bytes(&point).unwrap();
+        let public = VerifyingKey::from_public_key_der(&certificate_spki(cert).unwrap()).unwrap();
         // The certificate verifies with its own key.
         let top = parse_tlvs(cert).unwrap();
         let parts = parse_tlvs(top[0].1).unwrap();
@@ -611,12 +707,78 @@ mod tests {
     #[test]
     fn imports_a_matching_key_only() {
         let key = SigningKey::random(&mut OsRng);
-        let cert = self_signed(&key, "imported", SystemTime::now());
+        let cert = self_signed(&CardKey::P256(key.clone()), "imported", SystemTime::now());
         let sec1 = p256::SecretKey::from(&key).to_sec1_der().unwrap().to_vec();
         let spec = CardSpec { identity: Some((cert.clone(), sec1)), ..CardSpec::default() };
         assert!(PivCard::new(&spec).is_ok());
         let other = p256::SecretKey::random(&mut OsRng).to_sec1_der().unwrap().to_vec();
         let spec = CardSpec { identity: Some((cert, other)), ..CardSpec::default() };
         assert!(PivCard::new(&spec).is_err());
+    }
+
+    /// Send `data` to INS 87 as a host does when it is longer than a short APDU carries:
+    /// chained parts of at most 255 bytes, CLA 10 on all but the last (ISO 7816-4 §5.1.1.1).
+    fn authenticate_chained(card: &mut PivCard, alg: u8, data: &[u8]) -> (Vec<u8>, u16) {
+        let parts: Vec<&[u8]> = data.chunks(255).collect();
+        for part in &parts[..parts.len() - 1] {
+            let apdu = [&[0x10, 0x87, alg, 0x9A, part.len() as u8][..], part].concat();
+            assert_eq!(card.transmit(&apdu), vec![0x90, 0x00]);
+        }
+        let last = parts[parts.len() - 1];
+        exchange(card, &[&[0x00, 0x87, alg, 0x9A, last.len() as u8][..], last, &[0x00]].concat())
+    }
+
+    #[test]
+    fn rsa_card_signs_what_windows_sends() {
+        let mut c = PivCard::new(&CardSpec { algorithm: CardAlgorithm::Rsa2048, ..CardSpec::default() }).unwrap();
+        assert_eq!(c.view()["certificate"]["algorithm"], "rsa2048");
+        let (apt, _) = exchange(&mut c, &[0x00, 0xA4, 0x04, 0x00, 0x05, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00]);
+        assert!(apt.windows(3).any(|w| w == [0x80, 0x01, ALG_RSA2048]), "the APT lists RSA 2048");
+        let (object, _) = exchange(&mut c, &[0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C, 0x03, 0x5F, 0xC1, 0x05, 0x00]);
+        let outer = parse_tlvs(&object).unwrap();
+        let cert = parse_tlvs(outer[0].1).unwrap()[0].1.to_vec();
+        let public = RsaPublicKey::from_public_key_der(&certificate_spki(&cert).unwrap()).unwrap();
+        assert_eq!(public.size(), RSA_BYTES);
+        // The certificate verifies with its own key, PKCS #1 v1.5 and SHA-256.
+        let verifier = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(public.clone());
+        let top = parse_tlvs(&cert).unwrap();
+        let parts = parse_tlvs(top[0].1).unwrap();
+        let tbs = tlv(&parts[0].0, parts[0].1);
+        let sig = rsa::pkcs1v15::Signature::try_from(&parts[2].1[1..]).unwrap();
+        rsa::signature::Verifier::verify(&verifier, &tbs, &sig).unwrap();
+
+        // The host pads (EMSA-PKCS1-v1_5, RFC 8017 §9.2: 00 01 FF..FF 00 DigestInfo) and the
+        // card applies its private key: the result is the signature.
+        let digest_info = [&[0x30, 0x31, 0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20][..], &Sha256::digest(b"hello")].concat();
+        let block = [&[0x00, 0x01][..], &vec![0xFF; RSA_BYTES - 3 - digest_info.len()], &[0x00], &digest_info].concat();
+        let template = tlv(&[0x7C], &[tlv(&[0x82], &[]), tlv(&[0x81], &block)].concat());
+        assert_eq!(authenticate_chained(&mut c, ALG_RSA2048, &template).1, SW_SECURITY);
+        let right = [&[0x00, 0x20, 0x00, 0x80, 0x08][..], &padded("123456")].concat();
+        assert_eq!(exchange(&mut c, &right).1, SW_OK);
+        assert_eq!(authenticate_chained(&mut c, ALG_P256, &template).1, SW_WRONG_P1P2, "not this key's algorithm");
+        let (response, s) = authenticate_chained(&mut c, ALG_RSA2048, &template);
+        assert_eq!(s, SW_OK);
+        let t = parse_tlvs(&response).unwrap();
+        let r = parse_tlvs(t[0].1).unwrap();
+        assert_eq!(r[0].1.len(), RSA_BYTES);
+        let sig = rsa::pkcs1v15::Signature::try_from(r[0].1).unwrap();
+        rsa::signature::Verifier::verify(&verifier, b"hello", &sig).unwrap();
+        // A block over the modulus is refused, not reduced.
+        let over = tlv(&[0x7C], &[tlv(&[0x82], &[]), tlv(&[0x81], &[0xFF; RSA_BYTES])].concat());
+        assert_eq!(authenticate_chained(&mut c, ALG_RSA2048, &over).1, SW_WRONG_DATA);
+        assert_eq!(c.view()["signatures"], 1);
+    }
+
+    #[test]
+    fn imports_an_rsa_key() {
+        let key = CardKey::generate(CardAlgorithm::Rsa2048).unwrap();
+        let cert = self_signed(&key, "imported", SystemTime::now());
+        let CardKey::Rsa(rsa) = &key else { unreachable!() };
+        let pkcs1 = rsa.to_pkcs1_der().unwrap().as_bytes().to_vec();
+        let card = PivCard::new(&CardSpec { identity: Some((cert.clone(), pkcs1)), ..CardSpec::default() }).unwrap();
+        assert_eq!(card.view()["certificate"]["algorithm"], "rsa2048");
+        // A P-256 key with an RSA certificate does not match.
+        let other = p256::SecretKey::random(&mut OsRng).to_sec1_der().unwrap().to_vec();
+        assert!(PivCard::new(&CardSpec { identity: Some((cert, other)), ..CardSpec::default() }).is_err());
     }
 }

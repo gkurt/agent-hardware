@@ -2230,6 +2230,7 @@ impl Ccid {
 #[ignore = "needs `sudo agent-hardware setup`"]
 fn usb_smartcard() {
     use p256::ecdsa::signature::hazmat::PrehashVerifier;
+    use sha2::Digest;
     let s = Session::new();
     // A product id libccid does not list, so a running pcscd leaves the reader to this test
     // instead of claiming its interface (pcscd's path is the VM test's).
@@ -2288,11 +2289,42 @@ fn usb_smartcard() {
     ccid.apdu(&[0x00, 0xA4, 0x04, 0x00, 0x09, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x00]);
     assert_eq!(ccid.apdu(&sign).1, 0x6982, "the PIN is asked again after a reinsert");
 
+    // An RSA-2048 card, the kind Windows' PIV minidriver uses: its 256-byte challenge goes
+    // in chained APDUs (ISO 7816-4 §5.1.1.1) and its signature comes back with GET RESPONSE.
+    let data = s.ok(&["plug", "smartcard", "--algorithm", "rsa2048", "--product-id", "00fe"]);
+    assert_eq!(data["observed"]["certificate"]["algorithm"], "rsa2048", "{data:#}");
+    let mut rsa_ccid = Ccid::open(data["os"]["usb_node"].as_str().unwrap());
+    rsa_ccid.message(0x62, [0, 0, 0], &[]);
+    assert_eq!(rsa_ccid.apdu(&[0x00, 0xA4, 0x04, 0x00, 0x09, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x00]).1, 0x9000);
+    let (cert, sw) = rsa_ccid.apdu(&[0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C, 0x03, 0x5F, 0xC1, 0x05, 0x00]);
+    assert_eq!(sw, 0x9000);
+    // A 2048-bit rsaEncryption SubjectPublicKeyInfo (RFC 3279 §2.3.1) is 0x126 bytes.
+    let head = [0x30, 0x82, 0x01, 0x22, 0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05, 0x00];
+    let at = cert.windows(head.len()).position(|w| w == head).expect("an RSA-2048 key in the certificate");
+    let public = <rsa::RsaPublicKey as rsa::pkcs8::DecodePublicKey>::from_public_key_der(&cert[at..at + 4 + 0x122]).unwrap();
+    let mut verify = vec![0x00, 0x20, 0x00, 0x80, 0x08];
+    verify.extend_from_slice(b"123456\xFF\xFF");
+    assert_eq!(rsa_ccid.apdu(&verify).1, 0x9000);
+    // EMSA-PKCS1-v1_5 (RFC 8017 §9.2) of SHA-256("hello"), padded by the host.
+    let hashed: [u8; 32] = sha2::Sha256::digest(b"hello").into();
+    let info = [&[0x30, 0x31, 0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20][..], &hashed].concat();
+    let block = [&[0x00, 0x01][..], &vec![0xFF; 256 - 3 - info.len()], &[0x00], &info].concat();
+    let template = [&[0x7C, 0x82, 0x01, 0x06, 0x82, 0x00, 0x81, 0x82, 0x01, 0x00][..], &block].concat();
+    let (first, rest) = template.split_at(255);
+    assert_eq!(rsa_ccid.apdu(&[&[0x10, 0x87, 0x07, 0x9A, 255][..], first].concat()).1, 0x9000, "the first part, chained");
+    let (response, sw) = rsa_ccid.apdu(&[&[0x00, 0x87, 0x07, 0x9A, rest.len() as u8][..], rest, &[0x00]].concat());
+    assert_eq!((sw, &response[..1]), (0x9000, &[0x7C][..]));
+    let signature = &response[response.len() - 256..];
+    public.verify(rsa::Pkcs1v15Sign::new::<sha2::Sha256>(), &hashed, signature).expect("the RSA card's signature verifies");
+    assert_eq!(s.ok(&["get", "card2"])["observed"]["signatures"], 1);
+
     for (args, code) in [
         (vec!["card", "card1", "shuffle"], "INVALID_ARGS"),
         (vec!["plug", "smartcard", "--pin", "12ab56"], "INVALID_ARGS"),
         (vec!["plug", "smartcard", "--cert", "/nonexistent.pem", "--key", "/nonexistent.key"], "INVALID_ARGS"),
         (vec!["plug", "keyboard", "--cert", "/a", "--key", "/b"], "INVALID_ARGS"),
+        (vec!["plug", "smartcard", "--algorithm", "rsa4096"], "INVALID_ARGS"),
+        (vec!["plug", "keyboard", "--algorithm", "rsa2048"], "INVALID_ARGS"),
         (vec!["type", "card1", "hi"], "WRONG_KIND"),
     ] {
         assert_eq!(s.run(&args)["error"]["code"], code, "{args:?}");

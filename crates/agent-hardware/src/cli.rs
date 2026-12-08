@@ -91,9 +91,14 @@ pub enum Command {
         /// self-signed one. Goes with --key.
         #[arg(long, requires = "key")]
         cert: Option<String>,
-        /// Smart card: the certificate's P-256 private key (PEM or DER, PKCS #8 or SEC1).
+        /// Smart card: the certificate's private key, P-256 or RSA-2048 (PEM or DER: PKCS #8,
+        /// SEC1 or PKCS #1).
         #[arg(long, requires = "cert")]
         key: Option<String>,
+        /// Smart card: the key it makes, `p256` (default) or `rsa2048`. Windows' built-in PIV
+        /// driver uses only RSA keys, so CNG, certutil and Windows logins need rsa2048.
+        #[arg(long, conflicts_with = "key")]
+        algorithm: Option<String>,
         /// Gamepad: an Xbox 360 controller instead of a HID gamepad. Most Windows games read
         /// gamepads through XInput, which takes only this kind; Linux drives it with xpad.
         #[arg(long)]
@@ -641,7 +646,7 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, refresh, from, image, read_only, vm, pin, presence, cert, key, xinput } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, refresh, from, image, read_only, vm, pin, presence, cert, key, algorithm, xinput } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -658,6 +663,7 @@ impl Command {
                 presence: presence.clone(),
                 cert: cert.as_deref().map(absolute),
                 key: key.as_deref().map(absolute),
+                algorithm: algorithm.clone(),
                 refresh: *refresh,
                 xinput: *xinput,
             },

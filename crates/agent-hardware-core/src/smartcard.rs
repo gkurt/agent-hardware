@@ -6,21 +6,52 @@ use crate::{Error, Result};
 /// test cards and YubiKeys use this one).
 pub const DEFAULT_CARD_PIN: &str = "123456";
 
+/// The key a card makes for itself (SP 800-78-4 table 6-2 names both).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CardAlgorithm {
+    /// ECC curve P-256: what OpenSC, browsers and SSH take, and the smaller certificate.
+    #[default]
+    P256,
+    /// RSA with a 2048-bit modulus: Windows' in-box PIV minidriver reads only RSA keys from
+    /// a card's certificates, so CNG, certutil and Windows logins need this one.
+    Rsa2048,
+}
+
+impl CardAlgorithm {
+    pub fn parse(s: &str) -> Result<CardAlgorithm> {
+        match s.to_ascii_lowercase().as_str() {
+            "p256" | "p-256" | "ecc" => Ok(CardAlgorithm::P256),
+            "rsa2048" | "rsa-2048" | "rsa" => Ok(CardAlgorithm::Rsa2048),
+            other => Err(Error::invalid(format!("unknown card algorithm {other:?}: use p256 or rsa2048"))),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CardAlgorithm::P256 => "p256",
+            CardAlgorithm::Rsa2048 => "rsa2048",
+        }
+    }
+}
+
 /// A smart card's settings at plug time.
 #[derive(Debug, Clone)]
 pub struct CardSpec {
     /// The card's PIN: 6 to 8 digits (SP 800-73-4 §2.4.3).
     pub pin: String,
-    /// A certificate (DER) and its P-256 private key (PKCS #8 or SEC1 DER) for the card's
-    /// authentication slot; `None` makes a new key and a self-signed certificate.
+    /// A certificate (DER) and its private key (DER: PKCS #8, or SEC1 for P-256, or PKCS #1
+    /// for RSA-2048) for the card's authentication slot; `None` makes a new key and a
+    /// self-signed certificate.
     pub identity: Option<(Vec<u8>, Vec<u8>)>,
+    /// The key the card makes when `identity` is `None`; an imported key brings its own.
+    pub algorithm: CardAlgorithm,
     /// The certificate's common name when the card makes its own.
     pub subject: String,
 }
 
 impl Default for CardSpec {
     fn default() -> Self {
-        CardSpec { pin: DEFAULT_CARD_PIN.to_string(), identity: None, subject: "agent-hardware".into() }
+        CardSpec { pin: DEFAULT_CARD_PIN.to_string(), identity: None, algorithm: CardAlgorithm::default(), subject: "agent-hardware".into() }
     }
 }
 
@@ -89,5 +120,7 @@ mod tests {
         assert_eq!(pem_or_der(pem, &["CERTIFICATE"]).unwrap(), vec![0, 1, 2, 3]);
         assert_eq!(pem_or_der(&[0x30, 0x00], &["CERTIFICATE"]).unwrap(), vec![0x30, 0x00]);
         assert!(pem_or_der(pem, &["PRIVATE KEY"]).is_err());
+        assert_eq!(CardAlgorithm::parse("RSA2048").unwrap(), CardAlgorithm::Rsa2048);
+        assert!(CardAlgorithm::parse("rsa4096").is_err());
     }
 }
