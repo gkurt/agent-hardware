@@ -109,6 +109,10 @@ an environment, `{"wsl:usb": "why"}` one backend of it there.
   started, so the scenario brings the pen in range at two points and then restarts the
   browser. Its pointerdown has pressure 0 and tilt 0, as the driver posts the tip press
   without axes; the moves after it carry them.
+  The first motion after Chrome locks the pointer sometimes reports 0,0 (2 of 5 runs), likely
+  taken for Chrome's warp of the cursor to the window's center; the scenario moves once more.
+  A one-report pen move landed a quarter of the way, under libinput's smoothing: the daemon
+  now approaches the point over three more reports.
 - Native (2026-12-09): serial, GPS, storage, smart card and display pass on Windows (usb,
   com0com, idd); serial, GPS and smart card pass in WSL. Windows' smart card service sends
   its own APDUs to a new card, so a PIV read outside a transaction can lose its pending

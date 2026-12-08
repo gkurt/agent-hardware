@@ -17,7 +17,7 @@
     { "expect": { "$any": [
       { "type": "motion", "total_dx": 120, "total_dy": -40 },
       { "type": "motion", "total_dx": 240, "total_dy": -80, "raw": true }
-    ] } },
+    ] }, "timeout_ms": 2000, "tries": 2, "hint": "on X11 the first motion after Chrome locks the pointer sometimes reports nothing (2 of 5 CI runs, 2026-12-09), likely taken for Chrome's own warp of the cursor to the window's center" },
     { "run": ["click", "$mouse", "left"] },
     { "expect": { "type": "button", "phase": "up", "button": 0, "locked": true } },
     { "run": ["click", "$mouse", "right"] },
