@@ -1097,7 +1097,7 @@ impl Hub {
                 if !next.touching {
                     next.pressure = 0.0;
                 }
-                apply(&slot, InputEvent::Pen(next))?;
+                apply_pen(&slot, &now, next)?;
                 Ok(describe(&slot))
             }
             Request::Stop => Ok(json!({ "stopped": true, "unplugged": self.lock().keys().cloned().collect::<Vec<_>>() })),
@@ -2112,6 +2112,30 @@ async fn touch_path(slot: &Slot, fingers: &[usize], frames: &[Vec<Point>]) -> Re
     apply(slot, InputEvent::Touch { points: now })
 }
 
+/// One device unit of a pen coordinate, as a screen fraction: both backends report 0..32767.
+const PEN_UNIT: f32 = 1.0 / 32767.0;
+
+/// Apply `next` so that the pen lands where it says. libinput averages a pen's last four
+/// positions to steady a real pen's jitter (evdev-tablet.c, `tablet_smoothen_axes`), and a
+/// real pen reports hundreds of times a second; one report that jumps lands a quarter of the
+/// way. So a pen that stays in range with the same contact first reports three points
+/// approaching `next` from where it was, two units apart, and the average lands within three
+/// units, a ten-thousandth of the screen. A change of contact or range clears that history,
+/// and then one report is exact.
+fn apply_pen(slot: &Slot, now: &PenState, next: PenState) -> Result<()> {
+    if let (Some(from), Some(to)) = (now.at, next.at) {
+        if now.touching == next.touching && now.eraser == next.eraser && from != to {
+            let back = |a: f32, b: f32| if a > b { 1.0 } else if a < b { -1.0 } else { 0.0 };
+            for k in [3.0, 2.0, 1.0] {
+                let step = 2.0 * k * PEN_UNIT;
+                let at = [(to[0] + back(from[0], to[0]) * step).clamp(0.0, 1.0), (to[1] + back(from[1], to[1]) * step).clamp(0.0, 1.0)];
+                apply(slot, InputEvent::Pen(PenState { at: Some(at), ..next }))?;
+            }
+        }
+    }
+    apply(slot, InputEvent::Pen(next))
+}
+
 /// Bring the pen over the first point, put it down at `pressure`, draw through the rest, lift,
 /// and take it away again if it was away before.
 async fn pen_path(slot: &Slot, path: &[Point], pressure: f32, hold: Duration) -> Result<()> {
@@ -2123,7 +2147,7 @@ async fn pen_path(slot: &Slot, path: &[Point], pressure: f32, hold: Duration) ->
         if i > 0 {
             tokio::time::sleep(FRAME).await;
         }
-        apply(slot, InputEvent::Pen(PenState { at: Some(*at), touching: true, pressure, ..near }))?;
+        apply_pen(slot, &pen_state(slot)?, PenState { at: Some(*at), touching: true, pressure, ..near })?;
     }
     tokio::time::sleep(hold).await;
     let last = PenState { at: path.last().copied(), touching: false, pressure: 0.0, ..near };
