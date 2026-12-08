@@ -490,8 +490,16 @@ impl Reader {
 
     /// A stream that [`started`](Self::started) stopped.
     pub fn stopped(&self) {
+        // One less, never below zero. A compare-exchange loop rather than fetch_update, which
+        // newer Rust deprecates for try_update, a name the workspace's rust-version lacks.
         let running = &self.map.feedback().running;
-        let _ = running.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1));
+        let mut n = running.load(Ordering::Acquire);
+        while n > 0 {
+            match running.compare_exchange_weak(n, n - 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => break,
+                Err(now) => n = now,
+            }
+        }
     }
 
     /// A frame went to the pipeline.
