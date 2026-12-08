@@ -221,6 +221,9 @@ pub enum Request {
         charging: Option<bool>,
         #[serde(default)]
         minutes: Option<u32>,
+        /// Go ahead even though the host OS would take its critical battery action.
+        #[serde(default)]
+        allow_critical: bool,
     },
     /// Put the card into a smart card reader, or take it out: `insert` or `remove`.
     Card {

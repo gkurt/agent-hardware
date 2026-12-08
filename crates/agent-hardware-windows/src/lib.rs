@@ -24,7 +24,7 @@ mod mf;
 
 use agent_hardware_core::Backend;
 
-pub use sys::{elevated, platform, whpx};
+pub use sys::{critical_battery, elevated, platform, whpx};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {

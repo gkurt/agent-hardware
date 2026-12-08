@@ -115,6 +115,7 @@ agent-hardware sensor sensors1 light 5       # lux: a dark room (sunlight is 300
 agent-hardware plug battery                  # a battery (a UPS to the OS), full and charging
 agent-hardware battery bat1 15 --unplugged   # 15 %, on battery; time left follows unless --minutes
 agent-hardware battery bat1 --plugged --charging false   # on the charger but held, as battery care does
+agent-hardware plug battery --vm vm1         # for a critical battery: the guest hibernates, not this computer
 
 agent-hardware plug smartcard                # a reader with a PIV card in it (PIN 123456)
 agent-hardware plug smartcard --pin 24681357 --cert ./me.pem --key ./me.key   # your certificate and P-256 key
@@ -293,6 +294,7 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
 | `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
 | `UNSUPPORTED` | nothing on this OS can do that yet |
 | `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
+| `DISRUPTIVE` | the command would make this computer act on itself: a battery on battery power at or under the OS's critical level makes it sleep, hibernate or shut down; `details.policy` has the level, the action and where it is set. Use a VM, or pass the flag `fix` names only if the user agreed to this computer going down |
 | `INSTALL_FAILED` | a package manager command `install` or `uninstall` ran failed; `details.results` has each command and its output's last lines; `retry` is unsafe, since part may have run: check `install` or `uninstall` (no names) first |
 | `TIMEOUT` | `expect` saw no match in time (nothing consumed; `details.unread` shows what came), `approve` found no request waiting, `screenshot` found no mode set or no settled screen, or `wait --until` never saw its value (`details.value`: the last) |
 
@@ -386,6 +388,9 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   ac-present, below-limit, shutdown-imminent, ...) and the `warning_level` and `low_level`
   the OS set; under the low level the battery says it is below its limit, which is
   what makes an OS warn, hibernate or shut down: try that in a VM, not on this computer.
+  On this computer `battery` refuses a state at which its OS would act (on battery at or
+  under the power plan's critical level on Windows, UPower's on Linux) with `DISRUPTIVE`;
+  `--allow-critical` goes ahead, and only the user can say this computer may go down.
 - A smart card reader holds a PIV card (NIST SP 800-73): one P-256 key in its
   authentication slot (9A) with a self-signed certificate for `CN=agent-hardware`, or
   your own with `--cert` and `--key` (PEM or DER; the key P-256). OpenSC, Windows' built-in

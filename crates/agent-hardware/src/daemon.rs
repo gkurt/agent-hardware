@@ -5,7 +5,7 @@
 use crate::gesture::{self, FRAME};
 use crate::{capture, disk, feed, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, parse_bytes, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, CardSpec, Device, DeviceKind, DiskSpec, Envelope,
+    check_card_pin, parse_bytes, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
@@ -801,11 +801,19 @@ impl Hub {
                 report(&slot, State::Sensors(readings))?;
                 Ok(describe(&slot))
             }
-            Request::Battery { device, level, plugged, charging, minutes } => {
+            Request::Battery { device, level, plugged, charging, minutes, allow_critical } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
                 let State::Battery(now) = current(&slot) else { return Err(wrong_kind(&slot, "battery takes a battery")) };
-                report(&slot, State::Battery(now.with(level, plugged, charging, minutes)?))?;
+                let next = now.with(level, plugged, charging, minutes)?;
+                // In a VM the guest sleeps or shuts down, which is what testing that is for; on
+                // this computer it is the agent's own host going down.
+                if slot.vm.is_none() && !allow_critical {
+                    if let Some(policy) = critical_battery().filter(|p| p.trips(&next)) {
+                        return Err(critical(&next, &policy));
+                    }
+                }
+                report(&slot, State::Battery(next))?;
                 Ok(describe(&slot))
             }
             Request::Card { device, action } => {
@@ -1391,6 +1399,40 @@ impl Hub {
             }
         }
         slots.into_iter().map(|s| s.id.clone()).collect()
+    }
+}
+
+/// The refusal of a battery state at which this computer's OS would act on itself.
+fn critical(battery: &BatteryState, policy: &CriticalPolicy) -> Error {
+    let at = match policy.minutes {
+        Some(m) => format!("{} minutes left on battery is at or under this computer's critical time left ({m} minutes)", battery.minutes),
+        None => format!("{}% on battery is at or under this computer's critical battery level ({}%)", battery.level, policy.level),
+    };
+    let keep = match policy.minutes {
+        Some(m) => format!("more than {m} minutes left"),
+        None => format!("above {}%", policy.level),
+    };
+    Error::new(ErrorCode::Disruptive, format!("{at}, where its OS would {}: this computer, not a test machine", policy.action))
+        .with_fix(format!(
+            "try a critical battery in a VM (plug battery --vm <name>); here, keep it {keep} or on the charger, or pass --allow-critical if this computer should {}",
+            policy.action
+        ))
+        .with_details(json!({ "battery": battery, "policy": policy }))
+}
+
+/// What this computer's OS does at its critical battery level, if anything.
+fn critical_battery() -> Option<CriticalPolicy> {
+    #[cfg(target_os = "linux")]
+    {
+        agent_hardware_linux::critical_battery()
+    }
+    #[cfg(windows)]
+    {
+        agent_hardware_windows::critical_battery()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        None
     }
 }
 

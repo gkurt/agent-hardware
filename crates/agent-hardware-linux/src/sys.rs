@@ -19,6 +19,50 @@ pub fn platform() -> Value {
     json!({ "os": "linux", "kernel": release, "distro": distro, "wsl": wsl })
 }
 
+/// What UPower does on battery when it runs out, from `/etc/UPower/UPower.conf`: its
+/// critical action at `PercentageAction`, or at `TimeAction` seconds left when
+/// `UsePercentageForPolicy` is false, with UPower's defaults for what the file leaves out.
+/// None without UPower, which is what acts on a battery on Linux (setup tags agent-hardware's
+/// battery as a UPS for it).
+pub fn critical_battery() -> Option<agent_hardware_core::CriticalPolicy> {
+    const CONF: &str = "/etc/UPower/UPower.conf";
+    if !Path::new(CONF).exists() {
+        return None;
+    }
+    let text = std::fs::read_to_string(CONF).unwrap_or_default();
+    Some(upower_policy(&text))
+}
+
+fn upower_policy(conf: &str) -> agent_hardware_core::CriticalPolicy {
+    let value = |key: &str| {
+        conf.lines().map(str::trim).filter(|l| !l.starts_with('#')).find_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            (k.trim() == key).then(|| v.trim().to_string())
+        })
+    };
+    // UPower's defaults (etc/UPower.conf in its source).
+    let by_percent = value("UsePercentageForPolicy").as_deref() != Some("false");
+    let level = value("PercentageAction").and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0);
+    let seconds = value("TimeAction").and_then(|v| v.parse::<u32>().ok()).unwrap_or(120);
+    agent_hardware_core::CriticalPolicy {
+        level: level.clamp(0.0, 100.0) as u8,
+        minutes: (!by_percent).then_some(seconds / 60),
+        action: value("CriticalPowerAction").unwrap_or_else(|| "HybridSleep".into()),
+        source: "UPower's PercentageAction / TimeAction and CriticalPowerAction in /etc/UPower/UPower.conf".into(),
+    }
+}
+
+#[cfg(test)]
+mod upower_tests {
+    #[test]
+    fn reads_upower_policy_with_its_defaults() {
+        let p = super::upower_policy("[UPower]\n# PercentageAction=9\nCriticalPowerAction=PowerOff\n");
+        assert_eq!((p.level, p.minutes, p.action.as_str()), (2, None, "PowerOff"));
+        let p = super::upower_policy("[UPower]\nUsePercentageForPolicy=false\nTimeAction=300\nPercentageAction=4\n");
+        assert_eq!((p.level, p.minutes, p.action.as_str()), (4, Some(5), "HybridSleep"));
+    }
+}
+
 /// Whether the running kernel has a driver module, loaded, built in or loadable on demand.
 /// `name` as modprobe spells it (`hid-multitouch`).
 pub fn has_module(name: &str) -> bool {

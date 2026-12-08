@@ -286,6 +286,14 @@ the bit; and it moves the low limit to the level it next wants to hear about, wr
 report with only that field filled, so each limit has a report of its own. Capacities are
 percent (capacity mode 2), so Windows has a charge and AC state but no mWh figures.
 
+A battery plugged into this computer is its battery, so the OS acts on it: on battery power
+at its critical level Windows sleeps, hibernates or shuts down, as the power plan says, and
+UPower takes its critical action. The daemon reads that policy (the active plan's
+BATLEVELCRIT and BATACTIONCRIT; UPower.conf) and refuses a state that trips it with
+`DISRUPTIVE`, unless the request says `allow_critical`; in a VM it is the guest that goes
+down, which is the point, so nothing is refused there. An agent testing low batteries on its
+own host once hibernated it: the guard is the honest default.
+
 A smart card reader is CCID 1.1 (one slot, short APDU exchange, T=1), the class every OS
 has a driver for, with a PIV card (NIST SP 800-73-4) behind it: SELECT, GET DATA (CHUID,
 the authentication certificate, discovery and key history objects), VERIFY, CHANGE
@@ -568,7 +576,7 @@ record <id> [--fps] | record <id> --stop [--out <file.wav|.mp4|.mkv|.mov|.webm|.
 files <id> [--out <dir>]
 send <id> <text>|--hex <hex> | read <id> [--wait-ms] [--max] | expect <id> <pattern> [--regex] [--timeout-ms]
 position <id> [<lat,lon>...] [--alt] [--speed] [--heading] [--satellites] [--hdop] | position <id> --lost
-sensor <id> <accel|gyro|magnet|light> <values...> | battery <id> [<percent>] [--plugged|--unplugged] [--charging true|false] [--minutes <n>]
+sensor <id> <accel|gyro|magnet|light> <values...> | battery <id> [<percent>] [--plugged|--unplugged] [--charging true|false] [--minutes <n>] [--allow-critical]
 card <id> <insert|remove> | approve <id> [--deny]
 screenshot <id> --out <file.png> [--settle-ms] [--timeout-ms]
 vm start <image> [--name] [--memory] [--cpus] [--persist] [--user-data|--no-seed] [--cdrom] [--accel]

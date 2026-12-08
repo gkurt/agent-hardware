@@ -351,6 +351,10 @@ pub enum Command {
         /// Minutes of use left.
         #[arg(long)]
         minutes: Option<u32>,
+        /// Go ahead at or under this computer's critical battery level, where its OS sleeps,
+        /// hibernates or shuts down (refused otherwise, unless the battery is in a VM).
+        #[arg(long)]
+        allow_critical: bool,
     },
 
     /// Put the card into a smart card reader, or take it out.
@@ -670,7 +674,7 @@ impl Command {
             Command::Sensor { device, sensor, values } => {
                 Request::Sensor { device: device.clone(), sensor: sensor.clone(), values: values.clone() }
             }
-            Command::Battery { device, level, plugged, unplugged, charging, minutes } => Request::Battery {
+            Command::Battery { device, level, plugged, unplugged, charging, minutes, allow_critical } => Request::Battery {
                 device: device.clone(),
                 level: *level,
                 plugged: match (plugged, unplugged) {
@@ -680,6 +684,7 @@ impl Command {
                 },
                 charging: *charging,
                 minutes: *minutes,
+                allow_critical: *allow_critical,
             },
             Command::Card { device, action } => Request::Card { device: device.clone(), action: action.clone() },
             Command::Vm { action } => match action {

@@ -30,6 +30,9 @@ pub enum ErrorCode {
     /// A package manager command `install` or `uninstall` ran failed; `details` has its
     /// command and output.
     InstallFailed,
+    /// The command would make this computer act on itself: a battery at the OS's critical
+    /// level makes it sleep, hibernate or shut down. Refused unless asked for explicitly.
+    Disruptive,
     /// A bug or an unexpected OS answer.
     Internal,
 }

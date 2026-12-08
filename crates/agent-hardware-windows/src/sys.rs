@@ -55,6 +55,52 @@ pub fn whpx() -> bool {
     }
 }
 
+/// What Windows does on battery at its critical level, from the active power plan's battery
+/// settings (`powercfg /query SCHEME_CURRENT SUB_BATTERY`): none when the action is "do
+/// nothing" or the plan cannot be read. A USB battery is the system battery to Windows, so
+/// at that level Windows acts on this computer.
+pub fn critical_battery() -> Option<agent_hardware_core::CriticalPolicy> {
+    use windows::core::GUID;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::System::Power::{PowerGetActiveScheme, PowerReadDCValueIndex};
+    use windows::Win32::System::Registry::HKEY;
+    // SUB_BATTERY, BATLEVELCRIT and BATACTIONCRIT, as powercfg names them.
+    const BATTERY: GUID = GUID::from_u128(0xe73a048d_bf27_4f12_9731_8b2076e8891f);
+    const CRITICAL_LEVEL: GUID = GUID::from_u128(0x9a66d8d7_4ff7_4ef9_b5a2_5a326ca2a469);
+    const CRITICAL_ACTION: GUID = GUID::from_u128(0x637ea02f_bbcb_4015_8e2c_a1c7b9c0b546);
+    // SAFETY: the scheme GUID PowerGetActiveScheme allocates is read, then freed with
+    // LocalFree as its documentation says; the reads write one u32 each.
+    unsafe {
+        let mut scheme: *mut GUID = std::ptr::null_mut();
+        if PowerGetActiveScheme(HKEY::default(), &mut scheme).is_err() || scheme.is_null() {
+            return None;
+        }
+        let read = |setting: &GUID| {
+            let mut value = 0u32;
+            (PowerReadDCValueIndex(HKEY::default(), Some(scheme), Some(&BATTERY), Some(setting), &mut value) == 0).then_some(value)
+        };
+        let (level, action) = (read(&CRITICAL_LEVEL), read(&CRITICAL_ACTION));
+        let _ = LocalFree(HLOCAL(scheme.cast()));
+        let action = match action? {
+            0 => return None,
+            1 => "sleep",
+            2 => "hibernate",
+            3 => "shut down",
+            other => return Some(policy(level?, format!("action {other}"))),
+        };
+        Some(policy(level?, action.to_string()))
+    }
+}
+
+fn policy(level: u32, action: String) -> agent_hardware_core::CriticalPolicy {
+    agent_hardware_core::CriticalPolicy {
+        level: level.min(100) as u8,
+        minutes: None,
+        action,
+        source: "the power plan's critical battery level and action (Power Options, or powercfg /query SCHEME_CURRENT SUB_BATTERY)".into(),
+    }
+}
+
 /// Whether this process runs with an administrator's full token.
 pub fn elevated() -> bool {
     // SAFETY: plain token queries on our own process; the handle is closed before returning.

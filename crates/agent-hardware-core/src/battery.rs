@@ -53,9 +53,49 @@ impl BatteryState {
     }
 }
 
+/// What this computer's OS does to itself when its battery runs out, from its power
+/// settings: a battery the agent plugs into this computer is its battery too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CriticalPolicy {
+    /// On battery at or under this percent, the OS acts.
+    pub level: u8,
+    /// Or, when the OS goes by time left instead (UPower's `UsePercentageForPolicy=false`), at
+    /// or under this many minutes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+    /// What it does: `sleep`, `hibernate`, `hybrid-sleep`, `shut down`.
+    pub action: String,
+    /// Where the setting lives, so the user can find it.
+    pub source: String,
+}
+
+impl CriticalPolicy {
+    /// Whether the OS takes its action with the battery in `state`. On the charger it does
+    /// not: it acts only on battery power.
+    pub fn trips(&self, state: &BatteryState) -> bool {
+        !state.plugged
+            && match self.minutes {
+                Some(m) => state.minutes <= m,
+                None => state.level <= self.level,
+            }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_critical_level_trips_only_on_battery() {
+        let windows = CriticalPolicy { level: 5, minutes: None, action: "hibernate".into(), source: "power plan".into() };
+        let full = BatteryState::default();
+        assert!(!windows.trips(&full.with(Some(6.0), Some(false), None, None).unwrap()));
+        assert!(windows.trips(&full.with(Some(5.0), Some(false), None, None).unwrap()), "at the level");
+        assert!(!windows.trips(&full.with(Some(1.0), Some(true), None, None).unwrap()), "on the charger");
+        let by_time = CriticalPolicy { level: 0, minutes: Some(2), ..windows };
+        assert!(by_time.trips(&full.with(Some(40.0), Some(false), None, Some(2)).unwrap()));
+        assert!(!by_time.trips(&full.with(Some(1.0), Some(false), None, Some(3)).unwrap()), "time, not percent");
+    }
 
     #[test]
     fn derives_what_is_left_out() {
