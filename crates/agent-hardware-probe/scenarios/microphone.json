@@ -1,0 +1,15 @@
+{
+  "name": "microphone",
+  "about": "getUserMedia finds the microphone and hears what `feed` plays: a 440 Hz tone, then 1000 Hz, then silence.",
+  "kind": "microphone",
+  "steps": [
+    { "plug": "microphone", "as": "mic", "args": ["--name", "agent-hardware Microphone {run}"] },
+    { "run": ["feed", "$mic", "tone:440"] },
+    { "page": { "do": "microphone", "match": ["$mic.name", "$mic.os.select"] }, "timeout_ms": 30000 },
+    { "expect": { "type": "audio-level", "peak_hz": { "$near": [440, 15] }, "rms_db": { "$gt": -40 } }, "timeout_ms": 10000 },
+    { "run": ["feed", "$mic", "tone:1000"] },
+    { "expect": { "type": "audio-level", "peak_hz": { "$near": [1000, 15] }, "rms_db": { "$gt": -40 } } },
+    { "run": ["feed", "$mic", "silence"] },
+    { "expect": { "type": "audio-level", "rms_db": { "$lt": -60 } } }
+  ]
+}

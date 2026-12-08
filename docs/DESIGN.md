@@ -565,8 +565,8 @@ the daemon stops publishing, and writes back whether an app is streaming, in whi
 how many frames it delivered, which `get` reports. The two camera DLLs export their COM entry
 points under crate-unique symbol names (mfcam's build.rs maps them to `DllGetClassObject` and
 friends in its own link only), so both can be linked into one test binary or CLI. Tested
-in-process through Media Foundation's source reader; the Frame Server path is untested (it needs
-the registration). Another user on the same machine could create a virtual camera on your
+in-process through Media Foundation's source reader, and through the Frame Server by Chrome
+(agent-hardware-probe: getUserMedia shows the fed colours at 640x480). Another user on the same machine could create a virtual camera on your
 slot's CLSID; closing that needs `IMFActivate` to learn the client.
 
 **`idd`.**
@@ -682,6 +682,8 @@ crates/
   agent-hardware-mfcam   the Media Foundation camera source (a COM DLL) for the mf backend.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command);
                          QEMU guests (vm.rs).
+  agent-hardware-probe   end-to-end checks from an app's side: a web page reports what a
+                         browser sees, a runner drives the CLI through scenarios (JSON).
 drivers/idd/          the IddCx display driver (C++, UMDF), its INF and build/install scripts.
 skills/agent-hardware/SKILL.md   the agent guide, served by `skills get`.
 ```
@@ -734,5 +736,6 @@ words, so the two cannot drift apart.
   release needs product ids allocated by pid.codes; [release-ids.md](release-ids.md) has
   the request and what it unblocks. A display uses 1d50:614d, the id gud binds (OpenMoko's,
   for the protocol's reference device).
-- **XInput on a Windows guest.** The Xbox 360 controller is verified with Linux's xpad;
-  xusb22 binding it through XUSB10 needs a Windows guest to confirm.
+- **XInput on a Windows guest.** The Xbox 360 controller is verified with Linux's xpad, and on
+  a Windows host over usbip-win2: xusb22 binds it, XInputGetState reads it and Chrome maps it
+  as a standard gamepad. A Windows guest is still unconfirmed.

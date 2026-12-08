@@ -1,0 +1,14 @@
+{
+  "name": "keyboard-text",
+  "about": "Typed text arrives in a focused text field, shifted characters and punctuation included.",
+  "kind": "keyboard",
+  "steps": [
+    { "plug": "keyboard", "as": "kbd" },
+    { "page": { "do": "focus-text" } },
+    { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
+    { "run": ["press", "$kbd", "shift"] },
+    { "expect": { "type": "key", "phase": "up", "key": "Shift" }, "timeout_ms": 3000, "hint": "the probe window says it has focus but gets no keys: it is probably not the foreground window, so keys go to whichever is. Click the probe window and run again." },
+    { "run": ["type", "$kbd", "Hello, World! 123"] },
+    { "expect": { "type": "text", "value": "Hello, World! 123" } }
+  ]
+}

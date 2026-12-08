@@ -72,6 +72,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-hardware-probe"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "agent-hardware-usb"
 version = "0.1.0"
 dependencies = [

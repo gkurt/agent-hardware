@@ -1,0 +1,291 @@
+//! Runs scenarios: drives the agent-hardware CLI as an agent would and checks what the page
+//! reports. Each run gets its own daemon session, stopped afterwards, so a failed run never
+//! leaves devices plugged in for the next.
+
+use crate::scenario::{self, Scenario, Step};
+use crate::server::Shared;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// One scenario on one backend.
+pub struct Run<'a> {
+    pub scenario: &'a Scenario,
+    pub via: Option<String>,
+}
+
+pub struct Cli {
+    exe: PathBuf,
+    session: String,
+}
+
+impl Cli {
+    /// The CLI to drive: `explicit`, else `AGENT_HARDWARE`, else the one built beside this
+    /// binary, else `agent-hardware` on PATH.
+    pub fn find(explicit: Option<PathBuf>, session: String) -> Cli {
+        let name = format!("agent-hardware{}", std::env::consts::EXE_SUFFIX);
+        let exe = explicit
+            .or_else(|| std::env::var_os("AGENT_HARDWARE").map(PathBuf::from))
+            .or_else(|| {
+                let sibling = std::env::current_exe().ok()?.with_file_name(&name);
+                sibling.is_file().then_some(sibling)
+            })
+            .unwrap_or_else(|| PathBuf::from(name));
+        Cli { exe, session }
+    }
+
+    pub fn exe(&self) -> &Path {
+        &self.exe
+    }
+
+    pub fn with_session(&self, session: String) -> Cli {
+        Cli { exe: self.exe.clone(), session }
+    }
+
+    /// Run a command and return its envelope.
+    pub fn envelope(&self, args: &[String]) -> Result<Value, String> {
+        let out = Command::new(&self.exe)
+            .args(["--session", &self.session])
+            .args(args)
+            .output()
+            .map_err(|e| format!("cannot run {}: {e}", self.exe.display()))?;
+        serde_json::from_slice(&out.stdout).map_err(|e| {
+            format!("`{}` printed no envelope ({e}): {}{}", args.join(" "), String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+        })
+    }
+
+    /// Run a command; its `data` if it succeeded, its error otherwise.
+    pub fn ok(&self, args: &[String]) -> Result<Value, String> {
+        let env = self.envelope(args)?;
+        if env["ok"] == true {
+            Ok(env["data"].clone())
+        } else {
+            Err(format!("`{}` failed: {}", args.join(" "), env["error"]))
+        }
+    }
+}
+
+/// Tags naming this environment, matched against a scenario's `skip`.
+pub fn environment() -> Vec<&'static str> {
+    let mut tags = vec![std::env::consts::OS];
+    if cfg!(target_os = "linux") {
+        let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().to_lowercase();
+        if release.contains("microsoft") || release.contains("wsl") {
+            tags.push("wsl");
+        }
+    }
+    tags
+}
+
+/// Expand scenarios into runs, one per backend `status` reports for the kind under test.
+/// Returns the runs and the scenarios skipped, with why.
+pub fn plan<'a>(scenarios: &'a [Scenario], status: &Value, env: &[&str], only_via: &[String]) -> (Vec<Run<'a>>, Vec<(&'a Scenario, String)>) {
+    let mut runs = Vec::new();
+    let mut skipped = Vec::new();
+    let backends = status["backends"].as_array().cloned().unwrap_or_default();
+    'scenarios: for s in scenarios {
+        for tag in env {
+            if let Some(reason) = s.skip.get(*tag) {
+                skipped.push((s, format!("{tag}: {}", reason.as_str().unwrap_or("skipped here"))));
+                continue 'scenarios;
+            }
+        }
+        let mut unavailable = Vec::new();
+        let mut vias = Vec::new();
+        for b in &backends {
+            let serves = b["kinds"].as_array().is_some_and(|k| k.iter().any(|k| k == s.kind.as_str()));
+            let Some(via) = b["via"].as_str() else { continue };
+            if !serves || (!s.via.is_empty() && !s.via.iter().any(|v| v == via)) || (!only_via.is_empty() && !only_via.iter().any(|v| v == via)) {
+                continue;
+            }
+            if b["available"] == true {
+                vias.push(via.to_string());
+            } else {
+                unavailable.push(format!("{via}: {}", b.get("reason").or(b.get("fix")).unwrap_or(&Value::Null)));
+            }
+        }
+        if vias.is_empty() {
+            let why = if unavailable.is_empty() { "no backend here plugs it".to_string() } else { unavailable.join("; ") };
+            skipped.push((s, format!("no available backend for {}: {why}", s.kind)));
+        }
+        runs.extend(vias.into_iter().map(|via| Run { scenario: s, via: Some(via) }));
+    }
+    (runs, skipped)
+}
+
+fn arg_string(v: &Value) -> Result<String, String> {
+    match v {
+        Value::String(s) => Ok(s.clone()),
+        Value::Number(n) => Ok(n.to_string()),
+        Value::Bool(b) => Ok(b.to_string()),
+        other => Err(format!("argument {other} is not a word (a missing device field?)")),
+    }
+}
+
+/// Ask the page to do something and wait until it has.
+pub fn page(shared: &Shared, command: Value, timeout: Duration) -> Result<Value, String> {
+    let mark = shared.last_event();
+    let seq = shared.push_command(command.clone());
+    let done = shared
+        .wait_event(mark, timeout, |e| e["type"] == "done" && e["cmd"] == seq)
+        .ok_or_else(|| format!("the page did not finish {command} within {timeout:?}"))?;
+    if done["ok"] == true {
+        Ok(done)
+    } else {
+        Err(format!("the page failed {command}: {}", done["error"]))
+    }
+}
+
+/// Run one scenario on one backend. The page is reset and the session stopped afterwards,
+/// whatever happened.
+pub fn execute(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), String> {
+    let result = steps(run, cli, shared, verbose);
+    let _ = page(shared, json!({"do": "reset"}), PAGE_TIMEOUT);
+    let _ = cli.envelope(&["stop".to_string()]);
+    result
+}
+
+fn steps(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), String> {
+    page(shared, json!({"do": "reset"}), PAGE_TIMEOUT)?;
+    let mut devices = Map::new();
+    let mut mark = shared.last_event();
+    for (i, step) in run.scenario.steps.iter().enumerate() {
+        let n = i + 1;
+        let fail = |e: String| match &step.hint {
+            Some(hint) => format!("step {n}: {e}\n      hint: {hint}"),
+            None => format!("step {n}: {e}"),
+        };
+        let Step { plug, alias, args, run: command, page: page_cmd, expect, timeout_ms, hint: _ } = step;
+        if verbose {
+            eprintln!("    step {n}");
+        }
+        if let Some(kind) = plug {
+            mark = shared.last_event();
+            let mut words = vec!["plug".to_string(), kind.clone()];
+            if *kind == run.scenario.kind {
+                if let Some(via) = &run.via {
+                    words.extend(["--via".to_string(), via.clone()]);
+                }
+            }
+            // A name unique to the run, so the page cannot pick up a device an earlier run
+            // unplugged that the browser still lists.
+            words.extend(args.iter().map(|a| a.replace("{run}", &cli.session)));
+            let data = cli.ok(&words).map_err(fail)?;
+            devices.insert(alias.clone().unwrap_or_else(|| kind.clone()), data);
+        } else if let Some(command) = command {
+            mark = shared.last_event();
+            let words = scenario::substitute(&Value::Array(command.clone()), &devices);
+            let words = words.as_array().unwrap().iter().map(arg_string).collect::<Result<Vec<_>, _>>().map_err(fail)?;
+            cli.ok(&words).map_err(fail)?;
+        } else if let Some(cmd) = page_cmd {
+            mark = shared.last_event();
+            let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(PAGE_TIMEOUT);
+            page(shared, scenario::substitute(cmd, &devices), timeout).map_err(fail)?;
+        } else if let Some(pattern) = expect {
+            let pattern = scenario::substitute(pattern, &devices);
+            let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(DEFAULT_TIMEOUT);
+            if shared.wait_event(mark, timeout, |e| scenario::matches(&pattern, e)).is_none() {
+                return Err(fail(format!("no event matching {pattern} within {timeout:?}{}", recent(shared, mark, &pattern))));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What the page did report since `mark`, to say why an expectation failed: the last few
+/// events of the type expected, or of any type if there were none.
+fn recent(shared: &Shared, mark: u64, pattern: &Value) -> String {
+    let events = shared.events_since(mark);
+    let same: Vec<&Value> = match pattern.get("type") {
+        Some(t) => events.iter().filter(|e| e.get("type") == Some(t)).collect(),
+        None => Vec::new(),
+    };
+    let pick: Vec<&Value> = if same.is_empty() { events.iter().collect() } else { same };
+    if pick.is_empty() {
+        return "; the page reported nothing".to_string();
+    }
+    let tail: Vec<String> = pick.iter().rev().take(6).rev().map(|e| format!("\n      {e}")).collect();
+    format!("; last reported:{}", tail.concat())
+}
+
+/// Wait for a page to connect: a `ready` event newer than `mark`.
+pub fn wait_ready(shared: &Shared, mark: u64, timeout: Duration) -> Option<Value> {
+    shared.wait_event(mark, timeout, |e| e["type"] == "ready")
+}
+
+pub struct Report {
+    pub results: Vec<Value>,
+    pub failed: usize,
+}
+
+/// Run every planned run, printing a line per run on stderr. `restart` relaunches the
+/// browser, for scenarios that need a fresh one.
+pub fn run_all(runs: &[Run], skipped: &[(&Scenario, String)], cli: &Cli, shared: &Arc<Shared>, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Report {
+    let mut results = Vec::new();
+    let mut failed = 0;
+    for (s, why) in skipped {
+        eprintln!("SKIP {} : {why}", s.name);
+        results.push(json!({"scenario": s.name, "via": null, "result": "skip", "reason": why}));
+    }
+    for (n, run) in runs.iter().enumerate() {
+        let label = format!("{} [{}]", run.scenario.name, run.via.as_deref().unwrap_or("default"));
+        let session = cli.with_session(format!("probe-{}-{n}", std::process::id()));
+        let start = Instant::now();
+        let outcome = match &run.scenario.fresh_browser {
+            Some(why) => {
+                if verbose {
+                    eprintln!("    fresh browser: {why}");
+                }
+                restart().and_then(|()| execute(run, &session, shared, verbose))
+            }
+            None => execute(run, &session, shared, verbose),
+        };
+        let ms = start.elapsed().as_millis() as u64;
+        let (result, reason) = match outcome {
+            Ok(()) => ("pass", None),
+            Err(e) => ("fail", Some(e)),
+        };
+        match &reason {
+            Some(r) => {
+                failed += 1;
+                eprintln!("FAIL {label} ({ms} ms): {r}");
+            }
+            None => eprintln!("PASS {label} ({ms} ms)"),
+        }
+        results.push(json!({"scenario": run.scenario.name, "via": run.via, "result": result, "reason": reason, "ms": ms}));
+    }
+    Report { results, failed }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_expands_per_available_backend_and_says_why_not() {
+        let scenarios: Vec<Scenario> = serde_json::from_value(json!([
+            {"name": "cam", "about": "", "kind": "camera", "steps": []},
+            {"name": "pad", "about": "", "kind": "gamepad", "steps": [], "skip": {"wsl": "no"}},
+            {"name": "mic", "about": "", "kind": "microphone", "steps": []},
+        ]))
+        .unwrap();
+        let status = json!({"backends": [
+            {"via": "usb", "available": true, "kinds": ["camera", "gamepad"]},
+            {"via": "mf", "available": true, "kinds": ["camera"]},
+            {"via": "cable", "available": false, "kinds": ["microphone"], "reason": "no cable"},
+        ]});
+        let (runs, skipped) = plan(&scenarios, &status, &["linux", "wsl"], &[]);
+        let runs: Vec<_> = runs.iter().map(|r| (r.scenario.name.as_str(), r.via.as_deref().unwrap())).collect();
+        assert_eq!(runs, [("cam", "usb"), ("cam", "mf")]);
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped[1].1.contains("no cable"), "{}", skipped[1].1);
+
+        let (runs, _) = plan(&scenarios, &status, &["windows"], &["mf".to_string()]);
+        assert_eq!(runs.len(), 1);
+    }
+}

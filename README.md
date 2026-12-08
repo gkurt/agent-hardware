@@ -172,6 +172,10 @@ filesystem (much faster than building on the mounted drive):
 CARGO_TARGET_DIR=~/.cache/agent-hardware-target cargo build
 ```
 
+To check devices from an app's side, `agent-hardware-probe run` drives the CLI and checks what
+a browser page sees: key events, pointer motion, gamepads, camera frames and microphone
+levels. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
+
 ## License
 
 MIT; see [LICENSE](LICENSE).

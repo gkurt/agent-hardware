@@ -1,0 +1,13 @@
+{
+  "name": "camera",
+  "about": "getUserMedia finds the camera by its name and the pictures it shows follow `feed`: solid red, then solid blue, at the plugged size.",
+  "kind": "camera",
+  "steps": [
+    { "plug": "camera", "as": "cam", "args": ["--name", "agent-hardware Camera {run}"] },
+    { "run": ["feed", "$cam", "color:red"] },
+    { "page": { "do": "camera", "match": ["$cam.name"] }, "timeout_ms": 30000 },
+    { "expect": { "type": "camera-frame", "width": 640, "height": 480, "r": { "$gt": 180 }, "g": { "$lt": 60 }, "b": { "$lt": 60 } }, "timeout_ms": 10000 },
+    { "run": ["feed", "$cam", "color:blue"] },
+    { "expect": { "type": "camera-frame", "r": { "$lt": 60 }, "g": { "$lt": 60 }, "b": { "$gt": 180 } } }
+  ]
+}

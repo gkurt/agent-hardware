@@ -1,0 +1,18 @@
+[package]
+name = "agent-hardware-probe"
+description = "End-to-end checks for agent-hardware from an app's side: a web page reports what a browser sees of each virtual device, and a runner drives the CLI through scenarios and checks those reports."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "agent-hardware-probe"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true

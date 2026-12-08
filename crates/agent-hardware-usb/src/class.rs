@@ -26,6 +26,31 @@ pub enum UsbFunction {
     Xbox(Arc<XboxPad>),
 }
 
+/// The iProduct string. Linux names a HID device "<iManufacturer> <iProduct>", so a HID
+/// device's product drops the "agent-hardware " the manufacturer already says. Video and
+/// audio devices are named from iProduct alone, by Windows (the camera's and the audio
+/// endpoint's names) and by Linux (uvcvideo, snd-usb-audio), so theirs keeps it: without
+/// it Chrome lists a plain "Camera (1209:0004)" and "Microphone (Microphone)".
+fn product_string(spec: &PlugSpec) -> String {
+    let short = || spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string();
+    match spec.kind {
+        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker => spec.name.clone(),
+        DeviceKind::Keyboard
+        | DeviceKind::Mouse
+        | DeviceKind::Gamepad
+        | DeviceKind::Touchscreen
+        | DeviceKind::Pen
+        | DeviceKind::SecurityKey
+        | DeviceKind::Sensors
+        | DeviceKind::Battery
+        | DeviceKind::Storage
+        | DeviceKind::Serial
+        | DeviceKind::Gps
+        | DeviceKind::Smartcard
+        | DeviceKind::Display => short(),
+    }
+}
+
 impl UsbFunction {
     /// The function for `spec`, and the bus speed it needs.
     pub fn new(spec: &PlugSpec) -> Result<(UsbFunction, Speed)> {
@@ -34,8 +59,7 @@ impl UsbFunction {
             product_id: spec.product_id,
             bcd_device: 0x0100,
             manufacturer: "agent-hardware".into(),
-            // Linux names a HID device "<manufacturer> <product>"; don't say it twice.
-            product: spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string(),
+            product: product_string(spec),
             serial: spec.serial.clone(),
         };
         Ok(match spec.kind {

@@ -1,0 +1,21 @@
+{
+  "name": "keyboard-modifiers",
+  "about": "A combination and a held modifier reach the page as key events with their modifier flags.",
+  "kind": "keyboard",
+  "steps": [
+    { "plug": "keyboard", "as": "kbd" },
+    { "page": { "do": "focus-text" } },
+    { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
+    { "run": ["press", "$kbd", "shift"] },
+    { "expect": { "type": "key", "phase": "up", "key": "Shift" }, "timeout_ms": 3000, "hint": "the probe window says it has focus but gets no keys: it is probably not the foreground window, so keys go to whichever is. Click the probe window and run again." },
+    { "run": ["press", "$kbd", "ctrl+b"] },
+    { "expect": { "type": "key", "phase": "down", "code": "KeyB", "ctrl": true } },
+    { "expect": { "type": "key", "phase": "up", "key": "Control" } },
+    { "run": ["hold", "$kbd", "shift"] },
+    { "expect": { "type": "key", "phase": "down", "key": "Shift" } },
+    { "run": ["press", "$kbd", "a"] },
+    { "expect": { "type": "key", "phase": "down", "key": "A", "shift": true } },
+    { "run": ["release", "$kbd"] },
+    { "expect": { "type": "key", "phase": "up", "key": "Shift" } }
+  ]
+}

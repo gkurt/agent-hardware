@@ -1,0 +1,181 @@
+//! Scenarios: what to plug and drive, and what the page must then report. They are data
+//! (`scenarios/*.json`, built into the binary) so every platform runs the same ones.
+
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub name: String,
+    pub about: String,
+    /// The device kind under test. The scenario runs once per available backend (`--via`)
+    /// for this kind, unless `via` narrows them.
+    pub kind: String,
+    #[serde(default)]
+    pub via: Vec<String>,
+    /// Environments where the scenario cannot work, with why: `windows`, `linux`, `macos`, `wsl`.
+    #[serde(default)]
+    pub skip: Map<String, Value>,
+    /// Why the scenario needs a browser launched just for it, if it does: state an earlier
+    /// scenario left in the browser would hide what this one checks.
+    pub fresh_browser: Option<String>,
+    pub steps: Vec<Step>,
+}
+
+/// One step: exactly one of `plug`, `run`, `page` or `expect`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    /// Plug a device of this kind; the kind under test gets the run's `--via`.
+    pub plug: Option<String>,
+    /// The name later steps use for the plugged device: `$name` is its id, `$name.a.b` a
+    /// field of what `plug` returned.
+    #[serde(rename = "as")]
+    pub alias: Option<String>,
+    /// More arguments for `plug`; `{run}` in one becomes a word unique to the run.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// An agent-hardware command, without `--session`.
+    pub run: Option<Vec<Value>>,
+    /// A command for the page (`{"do": ...}`); the step waits for the page to finish it.
+    pub page: Option<Value>,
+    /// A pattern an event from the page must match, after the last plug, run or page step.
+    pub expect: Option<Value>,
+    pub timeout_ms: Option<u64>,
+    /// What a failure of this step most likely means, added to its message.
+    pub hint: Option<String>,
+}
+
+macro_rules! scenarios {
+    ($($file:literal),* $(,)?) => {
+        &[$(($file, include_str!(concat!("../scenarios/", $file)))),*]
+    };
+}
+
+const FILES: &[(&str, &str)] = scenarios![
+    "keyboard-text.json",
+    "keyboard-modifiers.json",
+    "mouse.json",
+    "gamepad.json",
+    "gamepad-xinput.json",
+    "camera.json",
+    "microphone.json",
+];
+
+/// The built-in scenarios.
+pub fn all() -> Result<Vec<Scenario>, String> {
+    FILES.iter().map(|(file, text)| parse(file, text)).collect()
+}
+
+/// A scenario from a file, for writing a new one without rebuilding.
+pub fn load(path: &std::path::Path) -> Result<Scenario, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse(&path.display().to_string(), &text)
+}
+
+fn parse(file: &str, text: &str) -> Result<Scenario, String> {
+    let s: Scenario = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
+    for (i, step) in s.steps.iter().enumerate() {
+        let set = [step.plug.is_some(), step.run.is_some(), step.page.is_some(), step.expect.is_some()];
+        if set.iter().filter(|b| **b).count() != 1 {
+            return Err(format!("{file}: step {} must have exactly one of plug, run, page, expect", i + 1));
+        }
+    }
+    Ok(s)
+}
+
+/// Replace `$alias` and `$alias.path` strings with the plugged device's id or field.
+/// A missing field becomes null; a string naming no alias stays as it is.
+pub fn substitute(value: &Value, devices: &Map<String, Value>) -> Value {
+    match value {
+        Value::String(s) => {
+            let Some(rest) = s.strip_prefix('$') else { return value.clone() };
+            let mut path = rest.split('.');
+            let Some(device) = path.next().and_then(|alias| devices.get(alias)) else {
+                return value.clone();
+            };
+            let mut at = device;
+            let mut any = false;
+            for key in path {
+                any = true;
+                at = at.get(key).unwrap_or(&Value::Null);
+            }
+            if any { at.clone() } else { device["id"].clone() }
+        }
+        Value::Array(items) => Value::Array(items.iter().map(|v| substitute(v, devices)).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), substitute(v, devices))).collect()),
+        _ => value.clone(),
+    }
+}
+
+/// Whether `value` matches `pattern`. An object matches when every key of the pattern
+/// matches (other keys are ignored); an array element-wise. Operators, as a one-key object:
+/// `$gt`/`$lt` (numbers), `$near: [target, tolerance]`, `$contains` (a substring, or an
+/// array element matching), `$any: [patterns]`.
+pub fn matches(pattern: &Value, value: &Value) -> bool {
+    if let Value::Object(p) = pattern {
+        if p.len() == 1 {
+            let (op, arg) = p.iter().next().unwrap();
+            let num = value.as_f64();
+            match op.as_str() {
+                "$gt" => return matches!((num, arg.as_f64()), (Some(v), Some(a)) if v > a),
+                "$lt" => return matches!((num, arg.as_f64()), (Some(v), Some(a)) if v < a),
+                "$near" => {
+                    let (t, tol) = (arg.get(0).and_then(Value::as_f64), arg.get(1).and_then(Value::as_f64));
+                    return matches!((num, t, tol), (Some(v), Some(t), Some(tol)) if (v - t).abs() <= tol);
+                }
+                "$contains" => {
+                    return match (value, arg) {
+                        (Value::String(v), Value::String(a)) => v.to_lowercase().contains(&a.to_lowercase()),
+                        (Value::Array(items), _) => items.iter().any(|item| matches(arg, item)),
+                        _ => false,
+                    };
+                }
+                "$any" => return arg.as_array().is_some_and(|alts| alts.iter().any(|alt| matches(alt, value))),
+                _ => {}
+            }
+        }
+        let Value::Object(v) = value else { return false };
+        return p.iter().all(|(k, pv)| v.get(k).is_some_and(|vv| matches(pv, vv)));
+    }
+    match (pattern, value) {
+        (Value::Array(p), Value::Array(v)) => p.len() == v.len() && p.iter().zip(v).all(|(p, v)| matches(p, v)),
+        (Value::Number(p), Value::Number(v)) => p.as_f64() == v.as_f64(),
+        _ => pattern == value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_scenario_parses() {
+        let all = all().unwrap();
+        assert_eq!(all.len(), FILES.len());
+    }
+
+    #[test]
+    fn patterns() {
+        let ev = json!({"type": "gamepad", "id": "agent-hardware (Vendor: 1209)", "pressed": [0, 3], "axes": [0.99, -1.0], "n": 5});
+        assert!(matches(&json!({"type": "gamepad"}), &ev));
+        assert!(matches(&json!({"id": {"$contains": "VENDOR: 1209"}}), &ev));
+        assert!(matches(&json!({"pressed": {"$contains": 3}}), &ev));
+        assert!(matches(&json!({"axes": [{"$near": [1, 0.05]}, {"$lt": -0.9}]}), &ev));
+        assert!(matches(&json!({"n": 5.0}), &ev));
+        assert!(matches(&json!({"n": {"$any": [1, {"$gt": 4}]}}), &ev));
+        assert!(!matches(&json!({"pressed": [0]}), &ev));
+        assert!(!matches(&json!({"missing": null}), &ev));
+        assert!(!matches(&json!({"n": {"$gt": 5}}), &ev));
+    }
+
+    #[test]
+    fn substitution() {
+        let mut devices = Map::new();
+        devices.insert("kbd".into(), json!({"id": "kbd1", "name": "agent-hardware Keyboard", "os": {"serial": "AH1"}}));
+        let step = json!(["type", "$kbd", "$kbd.os.serial", "$kbd.os.none", "$other", "plain"]);
+        assert_eq!(substitute(&step, &devices), json!(["type", "kbd1", "AH1", null, "$other", "plain"]));
+    }
+}

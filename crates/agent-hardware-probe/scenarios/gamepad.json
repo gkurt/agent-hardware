@@ -1,0 +1,21 @@
+{
+  "name": "gamepad",
+  "about": "The Gamepad API sees the pad with its USB ids, a held button, both sticks and a trigger.",
+  "kind": "gamepad",
+  "steps": [
+    { "plug": "gamepad", "as": "pad" },
+    { "run": ["hold", "$pad", "a"] },
+    { "expect": { "type": "gamepad", "id": { "$contains": "$pad.os.vendor_id" }, "pressed": [0] }, "timeout_ms": 10000 },
+    { "run": ["release", "$pad"] },
+    { "expect": { "type": "gamepad", "pressed": [] } },
+    { "run": ["stick", "$pad", "left", "1", "0"] },
+    { "expect": { "type": "gamepad", "axes": { "$contains": { "$near": [1, 0.05] } } } },
+    { "run": ["stick", "$pad", "left", "0", "1"] },
+    { "expect": { "type": "gamepad", "axes": { "$contains": { "$near": [-1, 0.05] } } } },
+    { "run": ["trigger", "$pad", "rt", "1"] },
+    { "expect": { "$any": [
+      { "type": "gamepad", "buttons": { "$contains": { "$near": [1, 0.05] } } },
+      { "type": "gamepad", "axes": { "$contains": { "$near": [1, 0.05] } } }
+    ] } }
+  ]
+}

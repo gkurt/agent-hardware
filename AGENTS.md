@@ -14,6 +14,9 @@ are settled.
 - Device tests need the one-time `sudo agent-hardware setup` in WSL. Verify a device
   end-to-end through the kernel (`/proc/bus/input/devices`, `lsusb`, reading the
   `event_nodes` that `get` reports), not just through the envelope.
+- Check what apps see with `agent-hardware-probe run` (see its README): it drives the CLI
+  and checks a browser page's reports, the same scenarios on every OS. Keyboard and mouse
+  scenarios send real input to the foreground window, so say so before running them.
 - The Windows backends (`agent-hardware-windows`, with the camera DLLs `agent-hardware-vcam`
   and `agent-hardware-mfcam`) build natively on Windows: `cargo test -p
   agent-hardware-windows`. Tests that need ffmpeg or a virtual audio cable skip, saying so,

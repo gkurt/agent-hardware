@@ -1,0 +1,22 @@
+{
+  "name": "gamepad-xinput",
+  "about": "An Xbox 360 controller (--xinput) gets the browser's standard mapping: A is button 0, the left stick axes 0 and 1 (+y down), the right trigger button 7.",
+  "kind": "gamepad",
+  "via": ["usb"],
+  "fresh_browser": "Chrome 158 on Windows exposes no XInput pad plugged after a HID gamepad has come and gone in the same browser, though XInputGetState reads it (seen 2026-12-08); Windows.Gaming.Input also wants the window focused.",
+  "steps": [
+    { "plug": "gamepad", "as": "pad", "args": ["--xinput"] },
+    { "page": { "do": "focus-text" } },
+    { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
+    { "run": ["hold", "$pad", "a"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [0] }, "timeout_ms": 10000 },
+    { "run": ["release", "$pad"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [] } },
+    { "run": ["stick", "$pad", "left", "1", "0"] },
+    { "expect": { "type": "gamepad", "axes": [{ "$near": [1, 0.05] }, { "$near": [0, 0.05] }, { "$near": [0, 0.05] }, { "$near": [0, 0.05] }] } },
+    { "run": ["stick", "$pad", "left", "0", "1"] },
+    { "expect": { "type": "gamepad", "axes": [{ "$near": [0, 0.05] }, { "$near": [-1, 0.05] }, { "$near": [0, 0.05] }, { "$near": [0, 0.05] }] } },
+    { "run": ["trigger", "$pad", "rt", "1"] },
+    { "expect": { "type": "gamepad", "buttons": { "$contains": { "$near": [1, 0.02] } }, "pressed": [7] } }
+  ]
+}

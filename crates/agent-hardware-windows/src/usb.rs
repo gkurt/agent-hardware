@@ -282,9 +282,11 @@ struct UsbDevice {
 fn bound(kind: DeviceKind, tree: &Node) -> bool {
     let has = |service: &str| tree.walk().iter().any(|n| n.started && n.service.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(service)));
     match kind {
-        DeviceKind::Keyboard
-        | DeviceKind::Mouse
-        | DeviceKind::Touchscreen
+        // HidUsb binds the device first and the input class driver its collection about
+        // 300 ms later; keys and motion sent in between reach no app.
+        DeviceKind::Keyboard => has("kbdhid"),
+        DeviceKind::Mouse => has("mouhid"),
+        DeviceKind::Touchscreen
         | DeviceKind::Pen
         | DeviceKind::SecurityKey
         | DeviceKind::Sensors
