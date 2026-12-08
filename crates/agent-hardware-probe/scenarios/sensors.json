@@ -1,0 +1,17 @@
+{
+  "name": "sensors",
+  "about": "The Generic Sensor API reads the sensor hub: acceleration, rotation and light follow `sensor`. Chrome rounds light to 50 lux, so 1000 is used. The accelerometer's sign is not checked: the hub reports gravity as HID does (flat is z -9.8) and Chrome as the spec does (z +9.8). The magnetometer is not checked: Windows shows this hub's 3D compass as a Compass with no raw Magnetometer (WinRT Magnetometer.GetDefault() is null), so Chrome cannot connect to one (seen 2026-12-09).",
+  "kind": "sensors",
+  "skip": { "wsl:usb": "WSL's kernel is built without HID_SENSOR_HUB, so nothing binds the hub and no iio device appears." },
+  "steps": [
+    { "plug": "sensors", "as": "hub" },
+    { "restart_browser": "Chrome 158 on Windows finds sensors only when it starts, and reads the default one of each type: so only one hub, plugged before the browser opens (seen 2026-12-09)." },
+    { "page": { "do": "sensors" } },
+    { "run": ["sensor", "$hub", "accel", "0", "-9.8", "0"] },
+    { "expect": { "type": "sensor", "name": "Accelerometer", "y": { "$any": [{ "$near": [-9.8, 0.3] }, { "$near": [9.8, 0.3] }] } }, "timeout_ms": 15000 },
+    { "run": ["sensor", "$hub", "gyro", "0", "0", "30"] },
+    { "expect": { "type": "sensor", "name": "Gyroscope", "z": { "$any": [{ "$near": [0.524, 0.03] }, { "$near": [-0.524, 0.03] }] } }, "timeout_ms": 10000 },
+    { "run": ["sensor", "$hub", "light", "1000"] },
+    { "expect": { "type": "sensor", "name": "AmbientLightSensor", "illuminance": 1000 }, "timeout_ms": 10000 }
+  ]
+}

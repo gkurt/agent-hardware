@@ -286,11 +286,13 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         // 300 ms later; keys and motion sent in between reach no app.
         DeviceKind::Keyboard => has("kbdhid"),
         DeviceKind::Mouse => has("mouhid"),
-        DeviceKind::Touchscreen
-        | DeviceKind::Pen
-        | DeviceKind::SecurityKey
-        | DeviceKind::Sensors
-        | DeviceKind::Battery => has("HidUsb"),
+        // Their collections are raw PDOs, started as soon as HidUsb is.
+        DeviceKind::Touchscreen | DeviceKind::Pen | DeviceKind::SecurityKey => has("HidUsb"),
+        // The sensor collection's driver is UMDF (the reflector's service) and starts
+        // seconds after HidUsb; until it does, the Sensor API cannot connect to the sensors.
+        DeviceKind::Sensors => has("WUDFRd"),
+        // HidBatt makes the collection a battery that Windows adds to its power status.
+        DeviceKind::Battery => has("HidBatt"),
         // xusb22 for an Xbox 360 controller, HidUsb for a HID gamepad.
         DeviceKind::Gamepad => has("HidUsb") || has("xusb22"),
         DeviceKind::Camera => has("usbvideo"),

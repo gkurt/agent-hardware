@@ -1,0 +1,12 @@
+{
+  "name": "speaker",
+  "about": "A page picks the speaker as its output (setSinkId) and plays a tone; `record` hears it.",
+  "kind": "speaker",
+  "skip": { "wsl:usb": "WSLg's PulseAudio server shows only its RDP sink, not the USB speaker (as for the USB microphone)." },
+  "steps": [
+    { "plug": "speaker", "as": "spk", "args": ["--name", "agent-hardware Speaker {run}"] },
+    { "run": ["record", "$spk"] },
+    { "page": { "do": "play", "match": ["$spk.name", "$spk.os.select"], "hz": 440, "ms": 1500 }, "timeout_ms": 30000 },
+    { "run": ["record", "$spk", "--stop"], "check": { "recording": { "silent": false, "peak_dbfs": { "$gt": -20 }, "duration_ms": { "$gt": 1000 } } } }
+  ]
+}

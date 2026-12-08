@@ -59,6 +59,11 @@ impl Browser {
                 "--use-fake-ui-for-media-stream",
                 // An AudioContext runs without a click.
                 "--autoplay-policy=no-user-gesture-required",
+                // Magnetometer and AmbientLightSensor (chrome://flags "Generic Sensor
+                // Extra Classes"): Blink's switch makes the classes, the browser's feature
+                // lets them connect.
+                "--enable-blink-features=SensorExtraClasses",
+                "--enable-features=GenericSensorExtraClasses",
                 // Keep polling the gamepad and sampling frames when another window covers it.
                 "--disable-background-timer-throttling",
                 "--disable-renderer-backgrounding",

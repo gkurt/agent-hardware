@@ -1,0 +1,10 @@
+{
+  "name": "security-key",
+  "about": "WebAuthn registers a credential on the key and signs in with it, the key approving presence by itself.",
+  "kind": "security-key",
+  "steps": [
+    { "plug": "security-key", "as": "key" },
+    { "page": { "do": "webauthn-create" }, "as": "made", "timeout_ms": 40000 },
+    { "page": { "do": "webauthn-get", "id": "$made.result.id" }, "timeout_ms": 40000 }
+  ]
+}

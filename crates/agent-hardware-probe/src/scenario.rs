@@ -14,23 +14,23 @@ pub struct Scenario {
     pub kind: String,
     #[serde(default)]
     pub via: Vec<String>,
-    /// Environments where the scenario cannot work, with why: `windows`, `linux`, `macos`, `wsl`.
+    /// Environments where the scenario cannot work, with why: `windows`, `linux`, `macos`,
+    /// `wsl`, or one of those and a backend (`wsl:usb`) where only that backend cannot.
     #[serde(default)]
     pub skip: Map<String, Value>,
-    /// Why the scenario needs a browser launched just for it, if it does: state an earlier
-    /// scenario left in the browser would hide what this one checks.
-    pub fresh_browser: Option<String>,
     pub steps: Vec<Step>,
 }
 
-/// One step: exactly one of `plug`, `run`, `page` or `expect`.
+/// One step: exactly one of `plug`, `run`, `page`, `expect` or `restart_browser`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     /// Plug a device of this kind; the kind under test gets the run's `--via`.
     pub plug: Option<String>,
-    /// The name later steps use for the plugged device: `$name` is its id, `$name.a.b` a
-    /// field of what `plug` returned.
+    /// The name later steps use for what this step returned: for `plug`, `$name` is the
+    /// device's id and `$name.a.b` a field of what `plug` returned; for `run`, `$name.a.b`
+    /// is a field of the command's data; for `page`, of the page's `done` event
+    /// (`$name.result.x`).
     #[serde(rename = "as")]
     pub alias: Option<String>,
     /// More arguments for `plug`; `{run}` in one becomes a word unique to the run.
@@ -38,10 +38,15 @@ pub struct Step {
     pub args: Vec<String>,
     /// An agent-hardware command, without `--session`.
     pub run: Option<Vec<Value>>,
+    /// For a `run`: a pattern the command's data must match.
+    pub check: Option<Value>,
     /// A command for the page (`{"do": ...}`); the step waits for the page to finish it.
     pub page: Option<Value>,
     /// A pattern an event from the page must match, after the last plug, run or page step.
     pub expect: Option<Value>,
+    /// Close the browser and open a new one, saying why: for state a browser takes in once
+    /// (devices it found at start) or keeps from an earlier scenario.
+    pub restart_browser: Option<String>,
     pub timeout_ms: Option<u64>,
     /// What a failure of this step most likely means, added to its message.
     pub hint: Option<String>,
@@ -64,6 +69,12 @@ const FILES: &[(&str, &str)] = scenarios![
     "gamepad-xinput.json",
     "camera.json",
     "microphone.json",
+    "speaker.json",
+    "touchscreen.json",
+    "pen.json",
+    "sensors.json",
+    "battery.json",
+    "security-key.json",
 ];
 
 /// The built-in scenarios.
@@ -80,9 +91,9 @@ pub fn load(path: &std::path::Path) -> Result<Scenario, String> {
 fn parse(file: &str, text: &str) -> Result<Scenario, String> {
     let s: Scenario = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
     for (i, step) in s.steps.iter().enumerate() {
-        let set = [step.plug.is_some(), step.run.is_some(), step.page.is_some(), step.expect.is_some()];
+        let set = [step.plug.is_some(), step.run.is_some(), step.page.is_some(), step.expect.is_some(), step.restart_browser.is_some()];
         if set.iter().filter(|b| **b).count() != 1 {
-            return Err(format!("{file}: step {} must have exactly one of plug, run, page, expect", i + 1));
+            return Err(format!("{file}: step {} must have exactly one of plug, run, page, expect, restart_browser", i + 1));
         }
     }
     Ok(s)

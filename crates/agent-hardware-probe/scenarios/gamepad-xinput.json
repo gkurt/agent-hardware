@@ -3,8 +3,9 @@
   "about": "An Xbox 360 controller (--xinput) gets the browser's standard mapping: A is button 0, the left stick axes 0 and 1 (+y down), the right trigger button 7.",
   "kind": "gamepad",
   "via": ["usb"],
-  "fresh_browser": "Chrome 158 on Windows exposes no XInput pad plugged after a HID gamepad has come and gone in the same browser, though XInputGetState reads it (seen 2026-12-08); Windows.Gaming.Input also wants the window focused.",
+  "skip": { "wsl:usb": "WSL's kernel has no xpad driver, so nothing binds the controller and no input device appears (plug still succeeds, with no event_nodes)." },
   "steps": [
+    { "restart_browser": "Chrome 158 on Windows exposes no XInput pad plugged after a HID gamepad has come and gone in the same browser, though XInputGetState reads it (seen 2026-12-08); Windows.Gaming.Input also wants the window focused." },
     { "plug": "gamepad", "as": "pad", "args": ["--xinput"] },
     { "page": { "do": "focus-text" } },
     { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },

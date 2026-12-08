@@ -96,7 +96,9 @@ fn list() -> i32 {
 
 fn listen(port: u16) -> Result<(Arc<server::Shared>, String, TcpListener), String> {
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
-    let url = format!("http://127.0.0.1:{}/", listener.local_addr().map_err(|e| e.to_string())?.port());
+    // localhost, not 127.0.0.1: WebAuthn takes no IP address as a site's id. Chrome resolves
+    // localhost to loopback itself, trying 127.0.0.1 when ::1 refuses.
+    let url = format!("http://localhost:{}/", listener.local_addr().map_err(|e| e.to_string())?.port());
     Ok((Arc::new(server::Shared::default()), url, listener))
 }
 

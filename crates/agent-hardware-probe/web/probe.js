@@ -9,7 +9,7 @@ const round = (x, places = 2) => Math.round(x * 10 ** places) / 10 ** places;
 
 // Events go out in order: each POST starts after the previous one finished.
 let sending = Promise.resolve();
-const QUIET = new Set(["camera-frame", "audio-level", "motion", "wheel"]);
+const QUIET = new Set(["camera-frame", "audio-level", "motion", "wheel", "sensor", "pointer"]);
 function emit(event) {
   event.t = Math.round(performance.now());
   const body = JSON.stringify(event);
@@ -180,7 +180,10 @@ async function findInput(kind, match, timeoutMs = 15000) {
       unlocked = true;
       continue;
     }
-    const found = list.find((d) => d.kind === kind && wanted.some((w) => d.label.toLowerCase().includes(w)));
+    // Linux cuts a camera's name to 31 bytes (V4L2's `v4l2_capability.card` is 32 with its
+    // NUL), so a label may be the start of the name asked for.
+    const like = (label, w) => label.includes(w) || (label.length >= 24 && w.startsWith(label));
+    const found = list.find((d) => d.kind === kind && wanted.some((w) => like(d.label.toLowerCase(), w)));
     if (found) return found;
     if (performance.now() > deadline) {
       const seen = list.filter((d) => d.kind === kind).map((d) => d.label);
@@ -244,6 +247,159 @@ async function openMicrophone(cmd) {
   return { label: dev.label, sample_rate: ctx.sampleRate, settings: stream.getAudioTracks()[0].getSettings() };
 }
 
+// ---- touch and pen: pointer events, positioned as fractions of the screen ----
+
+// Where the viewport's top left is on the screen, in CSS pixels. Chrome has no direct
+// property for it; the window's frame is taken as even on the left, right and bottom, with
+// the rest at the top (an --app window has no toolbar).
+function viewportOrigin() {
+  const side = Math.max(0, (outerWidth - innerWidth) / 2);
+  return { x: screenX + side, y: screenY + Math.max(0, outerHeight - innerHeight - side) };
+}
+// A touchscreen or pen maps 0..1 onto the whole screen it is on; screen.availLeft and
+// availTop place this window's screen on the desktop.
+const screenLeft = () => screen.availLeft ?? 0;
+const screenTop = () => screen.availTop ?? 0;
+function toScreen(clientX, clientY) {
+  const o = viewportOrigin();
+  return { sx: round((o.x + clientX - screenLeft()) / screen.width, 3), sy: round((o.y + clientY - screenTop()) / screen.height, 3) };
+}
+document.body.style.touchAction = "none"; // no panning or zooming by the browser
+for (const phase of ["down", "move", "up", "cancel"]) {
+  document.addEventListener("pointer" + phase, (e) => {
+    if (e.pointerType === "mouse") return; // the mouse has its own events
+    emit({ type: "pointer", phase, pointer_type: e.pointerType, id: e.pointerId, ...toScreen(e.clientX, e.clientY), pressure: round(e.pressure), tilt_x: e.tiltX, tilt_y: e.tiltY, buttons: e.buttons });
+    $("pointer").textContent = `${e.pointerType} ${phase} ${JSON.stringify(toScreen(e.clientX, e.clientY))} pressure ${round(e.pressure)}`;
+  });
+}
+
+// Points inside the page, as a touchscreen's x,y, for the runner to tap and draw on.
+function where() {
+  const at = (fx, fy) => toScreen(innerWidth * fx, innerHeight * fy);
+  const c = at(0.5, 0.5), l = at(0.3, 0.5), r = at(0.7, 0.5);
+  // The points as `x,y` for the CLI, and as numbers for $near checks.
+  return {
+    center: `${c.sx},${c.sy}`, left: `${l.sx},${l.sy}`, right: `${r.sx},${r.sy}`,
+    cx: c.sx, cy: c.sy, lx: l.sx, rx: r.sx,
+    screen: { width: screen.width, height: screen.height },
+  };
+}
+
+// ---- speaker: play a tone into one output ----
+
+async function play(cmd) {
+  let list = await navigator.mediaDevices.enumerateDevices();
+  // Output labels stay empty until the page has been granted audio input once.
+  if (list.some((d) => d.kind === "audiooutput" && !d.label)) {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    s.getTracks().forEach((t) => t.stop());
+  }
+  // A speaker plugged a moment ago can take a while to reach the list.
+  const wantedNow = (cmd.match || []).filter((m) => typeof m === "string" && m).map((m) => m.toLowerCase());
+  for (let i = 0; i < 60; i++) {
+    list = await navigator.mediaDevices.enumerateDevices();
+    if (list.some((d) => d.kind === "audiooutput" && wantedNow.some((w) => d.label.toLowerCase().includes(w)))) break;
+    await sleep(250);
+  }
+  const wanted = (cmd.match || []).filter((m) => typeof m === "string" && m).map((m) => m.toLowerCase());
+  const out = list.find((d) => d.kind === "audiooutput" && wanted.some((w) => d.label.toLowerCase().includes(w)));
+  if (!out) throw new Error(`no audiooutput labelled like ${JSON.stringify(wanted)}; the browser lists ${JSON.stringify(list.filter((d) => d.kind === "audiooutput").map((d) => d.label))}`);
+  const ctx = new AudioContext({ sinkId: out.deviceId });
+  await ctx.resume();
+  // The output device drives the context's clock: until it runs, the device is not open
+  // and what plays is lost (Chrome 158 on WSLg takes 2 s to open a PulseAudio stream).
+  const opening = performance.now();
+  while (ctx.currentTime < 0.05 && performance.now() - opening < 10000) await sleep(20);
+  const openMs = Math.round(performance.now() - opening);
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.frequency.value = cmd.hz || 440;
+  gain.gain.value = 0.5;
+  osc.connect(gain).connect(ctx.destination);
+  osc.start();
+  await sleep(cmd.ms || 1000);
+  osc.stop();
+  await ctx.close();
+  return { label: out.label, open_ms: openMs };
+}
+
+// ---- battery and sensors ----
+
+async function watchBattery() {
+  if (!navigator.getBattery) throw new Error("no Battery Status API here");
+  const b = await navigator.getBattery();
+  const report = () => {
+    const ev = { type: "battery", level: round(b.level), charging: b.charging, charging_time: b.chargingTime, discharging_time: b.dischargingTime };
+    emit(ev);
+    $("battery").textContent = JSON.stringify(ev);
+  };
+  for (const name of ["levelchange", "chargingchange", "chargingtimechange", "dischargingtimechange"]) b.addEventListener(name, report);
+  report();
+  media.push({ stop: () => { for (const name of ["levelchange", "chargingchange", "chargingtimechange", "dischargingtimechange"]) b.removeEventListener(name, report); } });
+  return {};
+}
+
+// The Generic Sensor API's sensors, each reporting at 4 Hz; one the browser lacks or
+// refuses is reported once as a `sensor-error`.
+function watchSensors() {
+  const kinds = { Accelerometer: ["x", "y", "z"], Gyroscope: ["x", "y", "z"], Magnetometer: ["x", "y", "z"], AmbientLightSensor: ["illuminance"], AbsoluteOrientationSensor: ["quaternion"] };
+  const started = [];
+  for (const [name, fields] of Object.entries(kinds)) {
+    const Ctor = window[name];
+    if (!Ctor) {
+      emit({ type: "sensor-error", name, error: "not in this browser" });
+      continue;
+    }
+    try {
+      const s = new Ctor({ frequency: 4 });
+      s.addEventListener("reading", () => {
+        const ev = { type: "sensor", name };
+        for (const f of fields) ev[f] = Array.isArray(s[f]) ? s[f].map((v) => round(v, 3)) : round(s[f], 2);
+        emit(ev);
+        $("sensors").textContent = JSON.stringify(ev);
+      });
+      s.addEventListener("error", (e) => emit({ type: "sensor-error", name, error: String(e.error && e.error.name) + ": " + String(e.error && e.error.message) }));
+      s.start();
+      started.push(s);
+    } catch (e) {
+      emit({ type: "sensor-error", name, error: String((e && e.message) || e) });
+    }
+  }
+  media.push({ stop: () => started.forEach((s) => s.stop()) });
+  return { started: started.length };
+}
+
+// ---- security key: WebAuthn against this page's own origin ----
+
+const bytes = (n) => crypto.getRandomValues(new Uint8Array(n));
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+async function webauthnCreate() {
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      rp: { name: "agent-hardware probe", id: location.hostname },
+      user: { id: bytes(16), name: "probe", displayName: "agent-hardware probe" },
+      challenge: bytes(32),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "cross-platform", residentKey: "discouraged", userVerification: "discouraged" },
+      attestation: "none",
+      // Without a hint, Windows asks whether to use a phone or a security key and waits
+      // for a click; WebAuthn Level 3 hints name the security key.
+      hints: ["security-key"],
+      timeout: 30000,
+    },
+  });
+  return { id: b64(cred.rawId), type: cred.type, attachment: cred.authenticatorAttachment };
+}
+
+async function webauthnGet(cmd) {
+  const cred = await navigator.credentials.get({
+    publicKey: { challenge: bytes(32), rpId: location.hostname, allowCredentials: [{ type: "public-key", id: unb64(cmd.id), transports: ["usb"] }], userVerification: "discouraged", hints: ["security-key"], timeout: 30000 },
+  });
+  return { id: b64(cred.rawId), signature_bytes: cred.response.signature.byteLength };
+}
+
 // ---- commands ----
 
 function reset() {
@@ -278,6 +434,23 @@ async function handle(cmd) {
       return openCamera(cmd);
     case "microphone":
       return openMicrophone(cmd);
+    case "resend-gamepads":
+      // Report every pad's state afresh at the next poll, even unchanged: a state already
+      // reported before a step's mark would otherwise never be seen after it.
+      lastPad = {};
+      return {};
+    case "where":
+      return where();
+    case "play":
+      return play(cmd);
+    case "battery":
+      return watchBattery();
+    case "sensors":
+      return watchSensors();
+    case "webauthn-create":
+      return webauthnCreate();
+    case "webauthn-get":
+      return webauthnGet(cmd);
     case "devices":
       return { devices: (await listDevices()).map((d) => ({ kind: d.kind, label: d.label })) };
     default:

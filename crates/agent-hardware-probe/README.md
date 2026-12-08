@@ -1,10 +1,11 @@
 # agent-hardware-probe
 
 End-to-end checks from an app's side. A web page reports what a browser sees of each virtual
-device (key events, pointer motion, the Gamepad API, camera frames, microphone levels). The
-runner plugs and drives devices through the `agent-hardware` CLI, as an agent would, and
-checks those reports. The page is plain HTML and JavaScript and the runner is std Rust, so
-the same scenarios run on Linux, Windows and macOS.
+device (key events, pointer motion, touch and pen pointer events, the Gamepad API, camera
+frames, microphone levels, what plays to a speaker, the Generic Sensor and Battery Status
+APIs, WebAuthn). The runner plugs and drives devices through the `agent-hardware` CLI, as an
+agent would, and checks those reports. The page is plain HTML and JavaScript and the runner
+is std Rust, so the same scenarios run on Linux, Windows and macOS.
 
 ```sh
 cargo build                                    # the CLI and the probe, side by side
@@ -21,11 +22,14 @@ auto-granted, never Chrome's fake devices. Each run gets its own daemon session,
 afterwards. Lines go to stderr; a JSON report goes to stdout; the exit code is 1 if a run
 failed.
 
-**Keyboard and mouse input is real input.** It goes to the foreground window. Windows keeps a
-newly opened window behind the one you are using, so click the probe window when it opens and
-leave the keyboard alone until it closes. Each scenario first presses Shift alone (up to four
-times, saying so) and types only once the page has seen it, so input meant for the probe never
-reaches another window. An `expect` step's `tries` re-runs the `run` step before it.
+**Keyboard, mouse, touch and pen input is real input.** Keys and motion go to the foreground
+window; taps and pen strokes go to whatever window is on top at their point (the touch and
+pen scenarios wait until the probe window has focus, reminding you every 5 s). Windows keeps
+a newly opened window behind the one you are using, so click the probe window when it opens
+and leave the keyboard alone until it closes. Each scenario first presses Shift alone (up to
+four times, saying so) and types only once the page has seen it, so input meant for the
+probe never reaches another window. An `expect` step's `tries` re-runs the `run` step before
+it.
 
 ## Scenarios
 
@@ -36,14 +40,15 @@ of:
 | step | does |
 |---|---|
 | `{"plug": "<kind>", "as": "<alias>", "args": [...]}` | plugs a device; `{run}` in an argument becomes a word unique to the run |
-| `{"run": ["<command>", "$alias", ...]}` | runs a CLI command; `$alias` is the device's id, `$alias.a.b` a field of what `plug` returned |
-| `{"page": {"do": "<command>", ...}}` | asks the page to do something (`focus-text`, `arm-pointer-lock`, `camera`, `microphone`, `reset`) and waits for it |
+| `{"run": ["<command>", "$alias", ...], "check": <pattern>, "as": "<alias>"}` | runs a CLI command; `$alias` is the device's id, `$alias.a.b` a field of what that step returned; `check` matches the command's data |
+| `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | asks the page to do something and waits for it (`focus-text`, `arm-pointer-lock`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `reset`); `$alias.result.x` is its result |
 | `{"expect": <pattern>, "timeout_ms": n}` | waits for a page event matching the pattern, after the last plug, run or page step |
+| `{"restart_browser": "why"}` | closes the browser and opens a new one, for what a browser takes in only once |
 
 A pattern matches an event when each of its keys matches. Operators: `$gt`, `$lt`,
 `$near: [target, tolerance]`, `$contains` (substring, or array element), `$any: [patterns]`.
 A step's `hint` is added to its failure message. `skip: {"wsl": "why"}` skips a scenario in
-an environment; `fresh_browser: "why"` gives it a newly launched browser.
+an environment, `{"wsl:usb": "why"}` one backend of it there.
 
 ## What it found (2026-12-08, Windows 11, Chrome 158)
 
@@ -56,3 +61,22 @@ an environment; `fresh_browser: "why"` gives it a newly launched browser.
   character by character in Chrome.
 - Chrome reports raw pointer-lock motion at twice the counts that Raw Input reads.
 - Chrome ignores an XInput pad that is plugged in after a HID gamepad left the same browser.
+
+## What it found (2026-12-09, Windows 11 and WSL2 Ubuntu, Chrome 158)
+
+- `plug sensors` and `plug battery` on Windows returned when HidUsb started, seconds before
+  the sensor driver (UMDF) or HidBatt; they now wait for those.
+- Chrome on Windows finds sensors only when it starts, and reads the default one of each
+  type; the scenario plugs the hub, then restarts the browser. Magnetometer and
+  AmbientLightSensor need both `--enable-blink-features=SensorExtraClasses` and
+  `--enable-features=GenericSensorExtraClasses`. Light is rounded to 50 lux.
+- Windows shows the hub's 3D compass as a Compass with no raw Magnetometer, so Chrome cannot
+  connect to a magnetometer; not checked.
+- Without WebAuthn `hints: ["security-key"]` Windows asks whether to use a phone or a
+  security key and waits for a click.
+- WSLg: keyboard, mouse, touch and pen input come from Windows over RDP, not from the kernel's
+  input devices; its PulseAudio shows no USB microphone or speaker; its kernel has no xpad,
+  HID_SENSOR_HUB or HID_BATTERY_STRENGTH. Chrome takes about 2 s to open a PulseAudio output,
+  so the page waits for the AudioContext's clock before it plays.
+- Chrome on Linux misses a gamepad button already held when it opens the pad, and reports no
+  change of the uinput pad's ABS_Z/ABS_RZ triggers, though joydev does.

@@ -1,0 +1,15 @@
+{
+  "name": "battery",
+  "about": "The Battery Status API follows the battery: level and charging. A computer's own battery, if it has one, is combined with it by the OS, so the level is only checked to move.",
+  "kind": "battery",
+  "skip": { "wsl:usb": "WSL's kernel is built without HID_BATTERY_STRENGTH and runs no UPower, so nothing reports the battery to apps." },
+  "steps": [
+    { "plug": "battery", "as": "bat" },
+    { "page": { "do": "battery" } },
+    { "expect": { "type": "battery" } },
+    { "run": ["battery", "$bat", "60", "--unplugged"] },
+    { "expect": { "type": "battery", "charging": false, "level": { "$lt": 1 } }, "timeout_ms": 30000 },
+    { "run": ["battery", "$bat", "80", "--plugged"] },
+    { "expect": { "type": "battery", "charging": true }, "timeout_ms": 30000 }
+  ]
+}

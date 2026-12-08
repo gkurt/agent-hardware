@@ -103,13 +103,15 @@ pub fn plan<'a>(scenarios: &'a [Scenario], status: &Value, env: &[&str], only_vi
             if !serves || (!s.via.is_empty() && !s.via.iter().any(|v| v == via)) || (!only_via.is_empty() && !only_via.iter().any(|v| v == via)) {
                 continue;
             }
-            if b["available"] == true {
+            if let Some((tag, reason)) = env.iter().find_map(|t| s.skip.get(&format!("{t}:{via}")).map(|r| (t, r))) {
+                skipped.push((s, format!("{tag}:{via}: {}", reason.as_str().unwrap_or("skipped here"))));
+            } else if b["available"] == true {
                 vias.push(via.to_string());
             } else {
                 unavailable.push(format!("{via}: {}", b.get("reason").or(b.get("fix")).unwrap_or(&Value::Null)));
             }
         }
-        if vias.is_empty() {
+        if vias.is_empty() && !skipped.last().is_some_and(|(last, _)| std::ptr::eq(*last, s)) {
             let why = if unavailable.is_empty() { "no backend here plugs it".to_string() } else { unavailable.join("; ") };
             skipped.push((s, format!("no available backend for {}: {why}", s.kind)));
         }
@@ -143,14 +145,14 @@ pub fn page(shared: &Shared, command: Value, timeout: Duration) -> Result<Value,
 
 /// Run one scenario on one backend. The page is reset and the session stopped afterwards,
 /// whatever happened.
-pub fn execute(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), String> {
-    let result = steps(run, cli, shared, verbose);
+pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
+    let result = steps(run, cli, shared, restart, verbose);
     let _ = page(shared, json!({"do": "reset"}), PAGE_TIMEOUT);
     let _ = cli.envelope(&["stop".to_string()]);
     result
 }
 
-fn steps(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), String> {
+fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
     page(shared, json!({"do": "reset"}), PAGE_TIMEOUT)?;
     let mut devices = Map::new();
     let mut mark = shared.last_event();
@@ -161,11 +163,17 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), Str
             Some(hint) => format!("step {n}: {e}\n      hint: {hint}"),
             None => format!("step {n}: {e}"),
         };
-        let Step { plug, alias, args, run: command, page: page_cmd, expect, timeout_ms, hint, tries } = step;
+        let Step { plug, alias, args, run: command, check, page: page_cmd, expect, restart_browser, timeout_ms, hint, tries } = step;
         if verbose {
             eprintln!("    step {n}");
         }
-        if let Some(kind) = plug {
+        if let Some(why) = restart_browser {
+            if verbose {
+                eprintln!("    restart browser: {why}");
+            }
+            restart().map_err(fail)?;
+            mark = shared.last_event();
+        } else if let Some(kind) = plug {
             mark = shared.last_event();
             let mut words = vec!["plug".to_string(), kind.clone()];
             if *kind == run.scenario.kind {
@@ -182,12 +190,24 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, verbose: bool) -> Result<(), Str
             mark = shared.last_event();
             let words = scenario::substitute(&Value::Array(command.clone()), &devices);
             let words = words.as_array().unwrap().iter().map(arg_string).collect::<Result<Vec<_>, _>>().map_err(fail)?;
-            cli.ok(&words).map_err(fail)?;
+            let data = cli.ok(&words).map_err(fail)?;
+            if let Some(pattern) = check {
+                let pattern = scenario::substitute(pattern, &devices);
+                if !scenario::matches(&pattern, &data) {
+                    return Err(fail(format!("`{}` returned {data}, which does not match {pattern}", words.join(" "))));
+                }
+            }
+            if let Some(name) = alias {
+                devices.insert(name.clone(), data);
+            }
             last_run = Some(words);
         } else if let Some(cmd) = page_cmd {
             mark = shared.last_event();
             let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(PAGE_TIMEOUT);
-            page(shared, scenario::substitute(cmd, &devices), timeout).map_err(fail)?;
+            let done = page(shared, scenario::substitute(cmd, &devices), timeout).map_err(fail)?;
+            if let Some(name) = alias {
+                devices.insert(name.clone(), done);
+            }
         } else if let Some(pattern) = expect {
             let pattern = scenario::substitute(pattern, &devices);
             let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(DEFAULT_TIMEOUT);
@@ -243,7 +263,7 @@ pub struct Report {
 }
 
 /// Run every planned run, printing a line per run on stderr. `restart` relaunches the
-/// browser, for scenarios that need a fresh one.
+/// browser, for `restart_browser` steps.
 pub fn run_all(runs: &[Run], skipped: &[(&Scenario, String)], cli: &Cli, shared: &Arc<Shared>, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Report {
     let mut results = Vec::new();
     let mut failed = 0;
@@ -255,15 +275,7 @@ pub fn run_all(runs: &[Run], skipped: &[(&Scenario, String)], cli: &Cli, shared:
         let label = format!("{} [{}]", run.scenario.name, run.via.as_deref().unwrap_or("default"));
         let session = cli.with_session(format!("probe-{}-{n}", std::process::id()));
         let start = Instant::now();
-        let outcome = match &run.scenario.fresh_browser {
-            Some(why) => {
-                if verbose {
-                    eprintln!("    fresh browser: {why}");
-                }
-                restart().and_then(|()| execute(run, &session, shared, verbose))
-            }
-            None => execute(run, &session, shared, verbose),
-        };
+        let outcome = execute(run, &session, shared, restart, verbose);
         let ms = start.elapsed().as_millis() as u64;
         let (result, reason) = match outcome {
             Ok(()) => ("pass", None),
@@ -306,5 +318,14 @@ mod tests {
 
         let (runs, _) = plan(&scenarios, &status, &["windows"], &["mf".to_string()]);
         assert_eq!(runs.len(), 1);
+
+        let only_cam: Vec<Scenario> = serde_json::from_value(json!([
+            {"name": "cam", "about": "", "kind": "camera", "steps": [], "skip": {"windows:mf": "no frame server"}},
+        ]))
+        .unwrap();
+        let (runs, skipped) = plan(&only_cam, &status, &["windows"], &[]);
+        assert_eq!(runs.iter().map(|r| r.via.as_deref().unwrap()).collect::<Vec<_>>(), ["usb"]);
+        assert_eq!(skipped.len(), 1, "one line for the skipped backend, none for the scenario");
+        assert!(skipped[0].1.starts_with("windows:mf: no frame server"), "{}", skipped[0].1);
     }
 }
