@@ -359,7 +359,8 @@ pub fn drive_letters(number: u32) -> Vec<String> {
         .filter(|i| mask & (1 << i) != 0)
         .map(|i| format!("{}:", (b'A' + i) as char))
         .filter(|letter| {
-            let path = wide(&format!(r"\.\{letter}"));
+            // The volume's device path, `\\.\E:`.
+            let path = wide(&format!(r"\\.\{letter}"));
             // FILE_DEVICE_DISK: a CD-ROM's volume shares numbers with CD-ROM devices, not disks.
             device_number(&path).is_some_and(|(kind, n)| kind == 7 && n == number)
         })

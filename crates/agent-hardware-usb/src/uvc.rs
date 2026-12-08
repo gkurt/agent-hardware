@@ -232,12 +232,15 @@ impl Function for UvcDevice {
                 *self.configured.lock().unwrap_or_else(|e| e.into_inner()) = setup.value == 1;
                 ControlReply::Ack
             }
-            // Alternate setting 0 or a cleared halt on the streaming endpoint: the host
-            // stopped streaming (Linux stops a bulk stream with CLEAR_FEATURE(ENDPOINT_HALT)).
+            // A bulk streaming interface has only alternate setting 0, so selecting it says
+            // nothing about streaming: Linux selects it before probing, Windows' usbvideo right
+            // after VS_COMMIT, to start. It restarts the frame; the commit stands.
             (0, 1, SET_INTERFACE) if setup.index == VS_INTERFACE => {
-                self.stop();
+                self.lock().sending = None;
                 ControlReply::Ack
             }
+            // A cleared halt on the streaming endpoint is how a host stops a bulk stream (UVC
+            // 1.1 §2.4.3.2.3; Linux and Windows both send it).
             (0, 2, CLEAR_FEATURE) => {
                 if setup.index as u8 & 0x0F == STREAM_EP {
                     self.stop();

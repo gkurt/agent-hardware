@@ -283,9 +283,11 @@ fn one_cable_carries_one_device() {
 
 /// Not a check: plays 1.5 s of 1 kHz into the cable's render half from its own process, for
 /// trying a speaker through the CLI (`cargo test -p agent-hardware-windows --test cable --
-/// --ignored tone_into_the_cable`).
+/// --ignored tone_into_the_cable`). `AGENT_HARDWARE_RENDER` names another output endpoint
+/// instead, such as a USB speaker's ("Speakers (Speaker)").
 #[test]
 #[ignore]
 fn tone_into_the_cable() {
-    play_into_cable(RENDER, 1000.0, Duration::from_millis(1500));
+    let endpoint = std::env::var("AGENT_HARDWARE_RENDER").unwrap_or_else(|_| RENDER.to_string());
+    play_into_cable(&endpoint, 1000.0, Duration::from_millis(1500));
 }
