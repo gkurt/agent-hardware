@@ -136,7 +136,8 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Position { device, .. }
         | Request::Sensor { device, .. }
         | Request::Battery { device, .. }
-        | Request::Card { device, .. } => Some(device),
+        | Request::Card { device, .. }
+        | Request::Configure { device, .. } => Some(device),
         Request::Status
         | Request::Plug { .. }
         | Request::List
@@ -153,6 +154,7 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::VmWait { .. }
         | Request::VmExec { .. }
         | Request::VmScreenshot { .. }
+        | Request::HostAudio
         | Request::Stop => None,
     }
 }

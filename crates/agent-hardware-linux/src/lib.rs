@@ -14,6 +14,7 @@
 //! `usb` and `uinput` need a one-time grant from root; [`setup_script`] is that grant.
 #![cfg(target_os = "linux")]
 
+mod host;
 mod pty;
 mod pulse;
 mod requirements;
@@ -21,7 +22,7 @@ mod sys;
 mod uinput;
 mod usb;
 
-use agent_hardware_core::Backend;
+use agent_hardware_core::{Backend, HostSettings};
 
 pub use requirements::requirements;
 pub use sys::{critical_battery, platform, setup_script, teardown_found, teardown_script};
@@ -29,4 +30,9 @@ pub use sys::{critical_battery, platform, setup_script, teardown_found, teardown
 /// Every backend this OS has, most faithful first.
 pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
     vec![Box::new(usb::UsbBackend::new(rt)), Box::new(pty::PtyBackend), Box::new(pulse::PulseBackend), Box::new(uinput::UinputBackend)]
+}
+
+/// This OS's host settings: the sound server's defaults.
+pub fn host_settings() -> Box<dyn HostSettings> {
+    Box::new(host::PulseSettings)
 }

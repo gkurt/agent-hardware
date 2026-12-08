@@ -19,11 +19,13 @@ mod sys;
 mod usb;
 mod cable;
 mod dshow;
+mod host;
 mod idd;
 mod mf;
 
-use agent_hardware_core::Backend;
+use agent_hardware_core::{Backend, HostSettings};
 
+pub use agent_hardware_vcam::registry::process_started;
 pub use sys::{critical_battery, elevated, platform, whpx};
 
 /// Every backend this OS has, most faithful first.
@@ -36,4 +38,9 @@ pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
     all.push(Box::new(idd::IddBackend::new()));
     let _ = rt;
     all
+}
+
+/// This OS's host settings: the default audio endpoints.
+pub fn host_settings() -> Box<dyn HostSettings> {
+    Box::new(host::PolicySettings)
 }

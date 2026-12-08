@@ -460,6 +460,12 @@ impl Device for PulseDevice {
         (self.kind == DeviceKind::Speaker).then_some(self as &dyn Recorder)
     }
 
+    /// The source (microphone) or sink (speaker) apps pick. A microphone's feed sink is not
+    /// it: that one only carries what the agent plays in.
+    fn audio_endpoint(&self) -> Option<String> {
+        Some(self.name.clone())
+    }
+
     fn unplug(&self) -> Result<()> {
         self.shared.stop.store(true, Ordering::Relaxed);
         for mut child in self.children.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {

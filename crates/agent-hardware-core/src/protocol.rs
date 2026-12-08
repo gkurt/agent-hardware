@@ -7,6 +7,9 @@
 use crate::Point;
 use serde::{Deserialize, Serialize};
 
+// One request is parsed per connection and handled once, so `Plug`'s size costs nothing
+// worth boxing it for.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "kebab-case")]
 pub enum Request {
@@ -56,6 +59,13 @@ pub enum Request {
         /// Gamepad: an Xbox 360 controller, for XInput.
         #[serde(default)]
         xinput: bool,
+        /// Microphone or speaker: make it the OS's default once plugged (see `Configure`).
+        #[serde(default)]
+        default: bool,
+        /// With `default`: `all` (or `None`), `console`, `multimedia`, `communications`,
+        /// `alerts`.
+        #[serde(default)]
+        role: Option<String>,
     },
     Unplug {
         device: Option<String>,
@@ -329,6 +339,20 @@ pub enum Request {
         name: String,
         out: String,
     },
+    /// Change a host setting about a device this daemon plugged: make a microphone or
+    /// speaker the OS's default (`default`, for `role`), or put back what this daemon changed
+    /// about it (`reset`).
+    Configure {
+        device: String,
+        #[serde(default)]
+        default: bool,
+        #[serde(default)]
+        role: Option<String>,
+        #[serde(default)]
+        reset: bool,
+    },
+    /// The OS's sound devices and its defaults, ours and the user's. Changes nothing.
+    HostAudio,
     /// Unplug everything and exit the daemon.
     Stop,
     /// What the OS and the agent did, in order: entries after seq `since`, for one device or all.
@@ -382,6 +406,8 @@ impl Request {
             Request::VmWait { .. } => "vm wait",
             Request::VmExec { .. } => "vm exec",
             Request::VmScreenshot { .. } => "vm screenshot",
+            Request::Configure { .. } => "configure",
+            Request::HostAudio => "host audio",
             Request::Stop => "stop",
             Request::Timeline { .. } => "timeline",
         }

@@ -346,7 +346,12 @@ Windows has no GUD driver; there a display is a monitor on agent-hardware's own 
 
 ## Host settings
 
-Status: **planned**. Nothing below is built yet.
+Status: default audio devices are **done** on Linux (`pulse`) and Windows
+(`policy-config`): `plug --default`, `configure --default|--reset` and `host audio`. Verified
+on WSLg's PulseAudio (setting, stacking two microphones and putting back past the first,
+`--reset`, and a daemon killed with SIGKILL whose successor put the default back) and, read
+only, on Windows 11 (`host audio` and `status` against the real endpoints). Display layout,
+`host displays` and macOS are **planned**.
 
 A plugged device is often only half useful until the OS is told about it. Many apps record
 only from the default microphone, and a new display lands wherever the OS puts it, while an
@@ -360,13 +365,18 @@ cover the settings that belong to a device agent-hardware plugged, and no others
   placing ours (a layout is one whole), and only as far as that placement needs.
 - **Undone with the device.** Principle 7 says devices never outlive the daemon, and a
   setting must not either. Before the first change to a setting, the daemon saves the OS's
-  value in the device's `State`. It puts the value back on `unplug`, on `stop`, and at the
-  next daemon start after a crash: the saved values are also written to a file in the
-  daemon's state directory, with its pid and start time, as the vcam registrations are.
+  value beside the device's state (`get` shows it under `host.defaults`). It puts the value
+  back on `unplug`, on `stop`, and at the next daemon start after a crash: the saved values
+  are also written to `host-<session>.json` in the state directory
+  (`$XDG_STATE_HOME/agent-hardware`, `%LOCALAPPDATA%\agent-hardware\state`), with the
+  daemon's pid and start time, as the vcam registrations are. The state directory, not the
+  runtime one, because the settings themselves outlive a reboot.
 - **The user wins.** A setting is restored only while it still holds what we set. If the
   user, or another daemon, changed it since, it stays as they left it, and `unplug`
-  reports `restored: false` with the reason. If the value we saved names a device that is
-  gone, the OS's own choice stands.
+  reports `restored: false` with the reason. If the value we saved is another device of
+  ours that is gone, the daemon looks past it to what that one replaced (core's
+  `plan_restore`, over every change the daemon made); if it is someone else's device that
+  is gone, the OS's own choice stands.
 - **Reading the host is free.** `host displays` and `host audio` report the OS's whole
   layout and defaults, ours and the user's, and change nothing, so an agent can check the
   result as principle 3 asks.
@@ -392,7 +402,13 @@ It is never silently skipped. So the flags stay the same everywhere and only the
 differ, which `status` lists in advance under `host_settings`. No new error code is needed.
 
 `--default` works on any microphone or speaker the OS's sound system sees, whatever its
-`--via`: a `usb` microphone is set through the same call as a `pulse` or `cable` one.
+`--via`: a `usb` microphone is set through the same call as a `pulse` or `cable` one. A
+backend that makes the endpoint itself names it (`Device::audio_endpoint`: the pulse node,
+the cable's capture or render half); a USB device's endpoint is the OS's to name, so
+`HostSettings::endpoint_of_usb` finds it by the device's serial: PulseAudio and PipeWire
+name a card after udev's `ID_SERIAL` (`device.serial`), and Windows puts the endpoint's
+`SWD\MMDEVAPI\<id>` devnode under the USB device's instance, `USB\VID_…&PID_…\<serial>`.
+`plug --default` waits up to 10 s for that endpoint, then plugs nothing if it is not there.
 `--role` is Windows' three endpoint roles (default `all`, which sets all three) plus
 macOS's alert sound device (`alerts`). Linux has one default per direction, so any role
 other than `all` is UNSUPPORTED there.

@@ -3,9 +3,9 @@
 //! open.
 
 use crate::gesture::{self, FRAME};
-use crate::{capture, disk, feed, paths, serial, timeline, vm};
+use crate::{capture, disk, feed, host, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, parse_bytes, CardAlgorithm, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
+    check_card_pin, chosen_roles, plan_restore, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
@@ -25,6 +25,9 @@ const DEFAULT_VENDOR_ID: u16 = 0x1209;
 /// The id the Linux gud driver binds in every kernel since 5.13 (gud_drv.c's id table).
 const GUD_VENDOR_ID: u16 = 0x1d50;
 const GUD_PRODUCT_ID: u16 = 0x614d;
+/// How long `plug --default` waits for the OS's sound system to list a new USB microphone or
+/// speaker: Windows installs its endpoint a few seconds after enumeration.
+const USB_ENDPOINT_WAIT: Duration = Duration::from_secs(10);
 
 pub fn run(session: &str) -> i32 {
     if let Err(e) = paths::validate_session(session) {
@@ -66,6 +69,11 @@ struct Slot {
     vm: Option<String>,
     /// Why the device may not work as expected here (its backend's caveat).
     warning: Option<String>,
+    /// The USB serial it was plugged with, by which the OS's sound system names a USB
+    /// microphone or speaker.
+    serial: String,
+    /// The defaults this daemon made it, with what they replaced, until put back.
+    defaults: Mutex<Vec<AudioDefaultChange>>,
 }
 
 impl feed::AsVideo for Slot {
@@ -92,6 +100,11 @@ struct Hub {
     last_activity: Mutex<Instant>,
     shutdown: Notify,
     timeline: Mutex<timeline::Timeline>,
+    /// This OS's host settings, if it has any.
+    host: Option<Arc<dyn HostSettings>>,
+    /// Every default this daemon set, put back or not, so putting one back can see past
+    /// endpoints of ours that are gone.
+    audio_history: Mutex<Vec<AudioDefaultChange>>,
 }
 
 /// Sample every device's `observed` into the timeline until the daemon goes.
@@ -121,7 +134,16 @@ async fn serve(session: String) -> std::io::Result<()> {
         last_activity: Mutex::new(Instant::now()),
         shutdown: Notify::new(),
         timeline: Mutex::new(timeline::Timeline::default()),
+        host: host::settings(),
+        audio_history: Mutex::new(Vec::new()),
     });
+    // Before any request: put back what a daemon that died left changed.
+    if let Some(settings) = hub.host.clone() {
+        let recovered = tokio::task::spawn_blocking(move || host::recover(settings.as_ref())).await.unwrap_or_default();
+        for line in recovered {
+            eprintln!("host settings left by a daemon that is gone: {line}");
+        }
+    }
     let weak = Arc::downgrade(&hub);
     std::thread::Builder::new().name("timeline".into()).spawn(move || sample_forever(weak))?;
 
@@ -146,9 +168,12 @@ async fn serve(session: String) -> std::io::Result<()> {
             }
         }
     }
-    let unplugged = hub.unplug_all();
+    let (unplugged, restored) = hub.unplug_all();
     let vms = hub.stop_vms(None);
     eprintln!("stopped; unplugged {unplugged:?}; powered off {vms:?}");
+    for r in restored {
+        eprintln!("host setting: {r}");
+    }
     listener.close();
     Ok(())
 }
@@ -577,16 +602,45 @@ impl Hub {
                 self.record(slot, stop, out).await
             }
             Request::Unplug { device, all } => {
-                let ids = if all {
+                let (ids, restored) = if all {
                     self.unplug_all()
                 } else {
                     let id = device.ok_or_else(|| Error::invalid("name a device to unplug, or pass --all"))?;
                     let slot = self.slot(&id)?;
                     self.lock().remove(&id);
+                    // While the device is still there, so the default goes where we say,
+                    // not where the OS falls back to.
+                    let restored = self.restore(&slot);
                     slot.unplug()?;
-                    vec![id]
+                    (vec![id], restored)
                 };
-                Ok(json!({ "unplugged": ids }))
+                let mut v = json!({ "unplugged": ids });
+                if !restored.is_empty() {
+                    v["restored"] = json!(restored);
+                }
+                Ok(v)
+            }
+            Request::Configure { device, default, role, reset } => {
+                let slot = self.slot(&device)?;
+                let hub = Arc::clone(self);
+                let s = Arc::clone(&slot);
+                let restored = tokio::task::spawn_blocking(move || match (default, reset) {
+                    (true, false) => hub.make_default(&s, role.as_deref(), Duration::ZERO).map(|()| None),
+                    (false, true) => Ok(Some(hub.restore(&s))),
+                    _ => Err(Error::invalid(format!("say what to change: agent-hardware configure {} --default, or --reset", s.id))),
+                })
+                .await
+                .map_err(|e| Error::internal(format!("configure task failed: {e}")))??;
+                Ok(match restored {
+                    Some(r) => json!({ "restored": r, "device": describe(&slot) }),
+                    None => describe(&slot),
+                })
+            }
+            Request::HostAudio => {
+                let hub = Arc::clone(self);
+                tokio::task::spawn_blocking(move || hub.host_audio())
+                    .await
+                    .map_err(|e| Error::internal(format!("host task failed: {e}")))?
             }
             Request::List => {
                 let slots: Vec<_> = self.lock().values().cloned().collect();
@@ -1048,12 +1102,18 @@ impl Hub {
             "socket": paths::endpoint(&self.session),
             "platform": platform(),
             "backends": self.backends.iter().map(|b| b.status()).collect::<Vec<_>>(),
+            "host_settings": {
+                "audio": match &self.host {
+                    Some(h) => json!(h.audio_status()),
+                    None => json!({ "available": false, "reason": "agent-hardware has no host settings for this OS yet" }),
+                },
+            },
             "devices": self.lock().keys().collect::<Vec<_>>(),
         })
     }
 
-    async fn plug(&self, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput } = request
+    async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, default, role } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1072,6 +1132,15 @@ impl Hub {
             _ if refresh.is_some() => return Err(Error::invalid("--refresh is for displays")),
             _ => DisplayMode::default(),
         };
+        if default && AudioDirection::of(kind).is_none() {
+            return Err(Error::invalid("--default is for microphones and speakers"));
+        }
+        if !default && role.is_some() {
+            return Err(Error::invalid("--role goes with --default"));
+        }
+        if default && vm.is_some() {
+            return Err(Error::new(ErrorCode::Unsupported, "--default sets this computer's default; a device in a VM is the guest's"));
+        }
         if kind != DeviceKind::Gamepad && xinput {
             return Err(Error::invalid("--xinput is for gamepads"));
         }
@@ -1244,15 +1313,37 @@ impl Hub {
             image: disk_image,
             vm,
             warning,
+            serial: spec.serial.clone(),
+            defaults: Mutex::new(Vec::new()),
         });
-        let mut devices = self.lock();
-        if devices.contains_key(&id) {
-            drop(devices);
+        // In a block of its own, so the guard is gone before the await below.
+        let taken = {
+            let mut devices = self.lock();
+            let taken = devices.contains_key(&id);
+            if !taken {
+                devices.insert(id.clone(), slot.clone());
+            }
+            taken
+        };
+        if taken {
             let _ = slot.device.unplug();
             return Err(Error::invalid(format!("a device '{id}' was plugged concurrently")));
         }
-        devices.insert(id, slot.clone());
-        drop(devices);
+        if default {
+            let hub = Arc::clone(self);
+            let s = Arc::clone(&slot);
+            // A USB device's endpoint appears only once the OS's sound system has bound it.
+            let made = tokio::task::spawn_blocking(move || hub.make_default(&s, role.as_deref(), USB_ENDPOINT_WAIT))
+                .await
+                .map_err(|e| Error::internal(format!("configure task failed: {e}")))?;
+            if let Err(e) = made {
+                // One envelope: the device with its default, or neither.
+                self.lock().remove(&id);
+                let _ = self.restore(&slot);
+                let _ = slot.unplug();
+                return Err(e);
+            }
+        }
         Ok(describe(&slot))
     }
 
@@ -1397,15 +1488,188 @@ impl Hub {
         Err(err)
     }
 
-    /// Unplug everything; returns the ids.
-    fn unplug_all(&self) -> Vec<String> {
+    /// Unplug everything, putting back what this daemon changed about each device first;
+    /// returns the ids and what was put back.
+    fn unplug_all(&self) -> (Vec<String>, Vec<Value>) {
         let slots: Vec<_> = std::mem::take(&mut *self.lock()).into_values().collect();
+        // Last plugged first, so each default goes back past the ones set after it.
+        let mut restored = Vec::new();
+        for slot in slots.iter().rev() {
+            restored.extend(self.restore(slot));
+        }
         for slot in &slots {
             if let Err(e) = slot.unplug() {
                 eprintln!("unplugging {}: {e}", slot.id);
             }
         }
-        slots.into_iter().map(|s| s.id.clone()).collect()
+        (slots.into_iter().map(|s| s.id.clone()).collect(), restored)
+    }
+
+    fn host(&self) -> Result<&dyn HostSettings> {
+        let host = self
+            .host
+            .as_deref()
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, "agent-hardware has no host settings for this OS yet").with_details(json!({ "platform": platform() })))?;
+        let status = host.audio_status();
+        if !status.available {
+            let mut err = Error::new(ErrorCode::BackendUnavailable, status.reason.clone().unwrap_or_else(|| "the sound system does not answer".into()))
+                .with_details(json!({ "host_settings": status }));
+            if let Some(fix) = status.fix {
+                err = err.with_fix(fix);
+            }
+            return Err(err);
+        }
+        Ok(host)
+    }
+
+    /// The OS's id for a device's sound endpoint: the one its backend made, or, for a USB
+    /// device, the one the sound system made of it, waiting up to `wait` for it to appear.
+    fn endpoint(&self, host: &dyn HostSettings, slot: &Slot, direction: AudioDirection, wait: Duration) -> Result<String> {
+        if let Some(e) = slot.device.audio_endpoint() {
+            return Ok(e);
+        }
+        if slot.via != Via::Usb {
+            return Err(Error::new(ErrorCode::Unsupported, format!("the {} backend names no sound endpoint for {}", slot.via.name(), slot.id)));
+        }
+        let until = Instant::now() + wait;
+        loop {
+            if let Some(e) = host.endpoint_of_usb(direction, &slot.serial) {
+                return Ok(e);
+            }
+            if Instant::now() >= until {
+                return Err(Error::new(
+                    ErrorCode::BackendUnavailable,
+                    format!("the sound system lists no {} endpoint for {} (USB serial {}) yet", direction.name(), slot.id, slot.serial),
+                )
+                .with_details(json!({ "hint": "see `agent-hardware host audio` for what it lists; a sound server in another machine or distro (WSLg's) cannot see this computer's USB devices" })));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// Make a microphone or speaker the OS's default for `role` (all roles for `None`),
+    /// recording what each change replaced. Blocking.
+    fn make_default(&self, slot: &Slot, role: Option<&str>, wait: Duration) -> Result<()> {
+        let direction = AudioDirection::of(slot.kind).ok_or_else(|| wrong_kind(slot, "only microphones and speakers have a default sound device"))?;
+        if slot.vm.is_some() {
+            return Err(Error::new(ErrorCode::Unsupported, format!("{} is in a VM: its default sound device is the guest's to set", slot.id)));
+        }
+        let host = self.host()?;
+        let roles = chosen_roles(direction, AudioRole::parse_choice(role.unwrap_or("all"))?, host.roles(direction))?;
+        let ours = self.endpoint(host, slot, direction, wait)?;
+        let mut defaults = slot.defaults.lock().unwrap_or_else(|e| e.into_inner());
+        let mut result = Ok(());
+        for role in roles {
+            let current = match host.default_endpoint(direction, role) {
+                Ok(c) => c,
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            };
+            let recorded = defaults.iter().position(|c| c.role == role && c.direction == direction);
+            if current.as_deref() == Some(ours.as_str()) {
+                // Already ours, by our doing or the OS's (a new device can become the
+                // default by itself); there is nothing of ours to put back in the second case.
+                continue;
+            }
+            if let Err(e) = host.set_default_endpoint(direction, role, &ours) {
+                result = Err(e);
+                break;
+            }
+            let change = AudioDefaultChange { direction, role, ours: ours.clone(), previous: current };
+            // Set again after someone else changed it: what it replaces now is theirs.
+            if let Some(i) = recorded {
+                defaults.remove(i);
+            }
+            defaults.push(change.clone());
+            self.audio_history.lock().unwrap_or_else(|e| e.into_inner()).push(change);
+            drop(defaults);
+            self.save_host();
+            defaults = slot.defaults.lock().unwrap_or_else(|e| e.into_inner());
+            match host.default_endpoint(direction, role) {
+                Ok(Some(now)) if now == ours => {}
+                now => {
+                    result = Err(Error::internal(format!(
+                        "the OS took {ours} as the default {} {} but reports {:?}",
+                        direction.name(),
+                        role.name(),
+                        now.ok().flatten()
+                    )));
+                    break;
+                }
+            }
+        }
+        result
+    }
+
+    /// Put back the defaults this daemon set for a device, as [`plan_restore`] decides; what
+    /// was done, one entry a role. Blocking.
+    fn restore(&self, slot: &Slot) -> Vec<Value> {
+        let changes: Vec<AudioDefaultChange> = std::mem::take(&mut *slot.defaults.lock().unwrap_or_else(|e| e.into_inner()));
+        if changes.is_empty() {
+            return Vec::new();
+        }
+        let mut done = Vec::new();
+        let history = self.audio_history.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for change in changes.iter().rev() {
+            let mut entry = json!({ "device": slot.id, "direction": change.direction, "role": change.role });
+            let Some(host) = self.host.as_deref() else { break };
+            let current = host.default_endpoint(change.direction, change.role).ok().flatten();
+            match plan_restore(change, current.as_deref(), &history, |e| host.exists(change.direction, e)) {
+                Restore::Put(to) => match host.set_default_endpoint(change.direction, change.role, &to) {
+                    Ok(()) => {
+                        entry["restored"] = json!(true);
+                        entry["to"] = json!(to);
+                    }
+                    Err(e) => {
+                        entry["restored"] = json!(false);
+                        entry["reason"] = json!(format!("putting back {to} failed: {}", e.message));
+                    }
+                },
+                Restore::Leave(reason) => {
+                    entry["restored"] = json!(false);
+                    entry["reason"] = json!(reason);
+                }
+            }
+            done.push(entry);
+        }
+        self.save_host();
+        done
+    }
+
+    /// Record every change not yet put back, for the next daemon if this one dies.
+    fn save_host(&self) {
+        let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
+        let changes: Vec<AudioDefaultChange> =
+            slots.iter().flat_map(|s| s.defaults.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect();
+        host::save(&self.session, &changes);
+    }
+
+    /// The OS's sound endpoints and defaults, each of ours named by its device id. Blocking.
+    fn host_audio(&self) -> Result<Value> {
+        let host = self.host()?;
+        let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
+        let ours: Vec<(String, String)> = slots
+            .iter()
+            .filter_map(|s| {
+                let direction = AudioDirection::of(s.kind)?;
+                let endpoint = s.device.audio_endpoint().or_else(|| (s.via == Via::Usb && s.vm.is_none()).then(|| host.endpoint_of_usb(direction, &s.serial)).flatten())?;
+                Some((endpoint, s.id.clone()))
+            })
+            .collect();
+        let endpoints: Vec<Value> = host
+            .endpoints()?
+            .into_iter()
+            .map(|e| {
+                let mut v = json!(e);
+                if let Some((_, id)) = ours.iter().find(|(endpoint, _)| *endpoint == e.id) {
+                    v["device"] = json!(id);
+                }
+                v
+            })
+            .collect();
+        Ok(json!({ "via": host.audio_status().via, "endpoints": endpoints }))
     }
 }
 
@@ -1532,6 +1796,7 @@ fn serial_port(slot: &Slot) -> Result<&dyn agent_hardware_core::SerialPort> {
 
 fn describe(slot: &Slot) -> Value {
     let state = slot.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let defaults = slot.defaults.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut v = json!({
         "id": slot.id,
         "kind": slot.kind,
@@ -1543,6 +1808,9 @@ fn describe(slot: &Slot) -> Value {
     });
     if let Some(w) = &slot.warning {
         v["warning"] = json!(w);
+    }
+    if !defaults.is_empty() {
+        v["host"] = json!({ "defaults": defaults });
     }
     let observed = slot.device.observed();
     if !observed.is_null() {

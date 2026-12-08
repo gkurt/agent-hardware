@@ -24,7 +24,7 @@
 //! sound server does for `--via pulse`. The daemon reports them and never changes them, nor
 //! the system's default devices.
 
-mod wasapi;
+pub(crate) mod wasapi;
 
 use agent_hardware_core::{
     dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Player, PlugSpec, Recorder, Recording, Result,
@@ -589,6 +589,15 @@ impl Device for CableDevice {
 
     fn audio(&self) -> Option<&dyn AudioSink> {
         (self.kind == DeviceKind::Microphone).then_some(self as &dyn AudioSink)
+    }
+
+    /// The endpoint apps pick: the capture half for a microphone, the render half for a
+    /// speaker, as `select` in `details` says.
+    fn audio_endpoint(&self) -> Option<String> {
+        Some(match self.kind {
+            DeviceKind::Speaker => self.cable.render[0].id.clone(),
+            _ => self.cable.capture.id.clone(),
+        })
     }
 
     fn recorder(&self) -> Option<&dyn Recorder> {

@@ -12,6 +12,7 @@ mod display;
 mod envelope;
 mod error;
 mod gps;
+mod host;
 #[macro_use]
 mod input;
 mod layout;
@@ -30,6 +31,7 @@ pub use display::*;
 pub use envelope::*;
 pub use error::*;
 pub use gps::*;
+pub use host::*;
 pub use input::*;
 pub use layout::*;
 pub use protocol::*;

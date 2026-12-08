@@ -21,6 +21,27 @@ pub fn runtime_dir() -> PathBuf {
     }
 }
 
+/// Per-user directory for what must outlive a logout or a reboot: the host settings a daemon
+/// changed and has not put back. Unix: `$XDG_STATE_HOME/agent-hardware`, else
+/// `~/.local/state/agent-hardware`. Windows: `%LOCALAPPDATA%\agent-hardware\state`.
+pub fn state_dir() -> PathBuf {
+    #[cfg(unix)]
+    {
+        match std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+            Some(dir) => PathBuf::from(dir).join("agent-hardware"),
+            None => match std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+                Some(home) => PathBuf::from(home).join(".local/state/agent-hardware"),
+                None => runtime_dir().join("state"),
+            },
+        }
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        base.join("agent-hardware").join("state")
+    }
+}
+
 pub fn validate_session(session: &str) -> Result<()> {
     let ok = !session.is_empty()
         && session.len() <= 64

@@ -343,6 +343,13 @@ pub trait Device: Send + Sync {
         None
     }
 
+    /// The OS's id for the sound endpoint a microphone or speaker is, when the backend made
+    /// that endpoint itself (a PulseAudio node, a cable's endpoint). A USB device's endpoint
+    /// is the OS's to name; [`crate::HostSettings::endpoint_of_usb`] finds it.
+    fn audio_endpoint(&self) -> Option<String> {
+        None
+    }
+
     /// Report `state` from now on: a GPS fix and route, sensor readings, a battery's charge,
     /// whether a card is in the reader. Kinds the daemon sets as a whole rather than by events.
     fn report(&self, state: &State) -> Result<()> {

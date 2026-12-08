@@ -103,6 +103,13 @@ pub enum Command {
         /// gamepads through XInput, which takes only this kind; Linux drives it with xpad.
         #[arg(long)]
         xinput: bool,
+        /// Microphone or speaker: make it this computer's default once plugged, as
+        /// `configure --default` does. If that fails, the device is unplugged again.
+        #[arg(long)]
+        default: bool,
+        /// With --default: all (default) | console | multimedia | communications | alerts.
+        #[arg(long, requires = "default")]
+        role: Option<String>,
     },
 
     /// Unplug a device, or every device in the session.
@@ -484,6 +491,30 @@ pub enum Command {
     /// (JSON-RPC, one message a line), for agents that take MCP servers.
     Mcp,
 
+    /// Change a setting of this computer's about a device this session plugged, until it is
+    /// unplugged: make a microphone or speaker the default sound device. Unplug, stop, or the
+    /// next daemon after a crash puts back what it replaced, unless the setting was changed
+    /// since.
+    Configure {
+        device: String,
+        /// Make the microphone or speaker this computer's default input or output.
+        #[arg(long)]
+        default: bool,
+        /// With --default: all (default: every role this OS has) | console | multimedia |
+        /// communications (Windows) | alerts (macOS).
+        #[arg(long, requires = "default")]
+        role: Option<String>,
+        /// Put back now what this session changed about the device.
+        #[arg(long, conflicts_with_all = ["default", "role"])]
+        reset: bool,
+    },
+
+    /// This computer's settings for hardware, as the OS has them now. Changes nothing.
+    Host {
+        #[command(subcommand)]
+        what: HostWhat,
+    },
+
     /// QEMU guests with agent-hardware devices plugged into them (`plug <kind> --vm <name>`).
     Vm {
         #[command(subcommand)]
@@ -548,6 +579,12 @@ pub enum Command {
     /// daemons. Started by Windows, never by hand; `setup` installs it.
     #[command(hide = true)]
     Broker,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HostWhat {
+    /// Every sound device the OS lists, ours and the user's, and what each is the default for.
+    Audio,
 }
 
 #[derive(Debug, Subcommand)]
@@ -646,7 +683,7 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, refresh, from, image, read_only, vm, pin, presence, cert, key, algorithm, xinput } => Request::Plug {
+            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, refresh, from, image, read_only, vm, pin, presence, cert, key, algorithm, xinput, default, role } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -666,6 +703,14 @@ impl Command {
                 algorithm: algorithm.clone(),
                 refresh: *refresh,
                 xinput: *xinput,
+                default: *default,
+                role: role.clone(),
+            },
+            Command::Configure { device, default, role, reset } => {
+                Request::Configure { device: device.clone(), default: *default, role: role.clone(), reset: *reset }
+            }
+            Command::Host { what } => match what {
+                HostWhat::Audio => Request::HostAudio,
             },
             Command::Position { device, points, alt, speed, heading, satellites, hdop, lost } => Request::Position {
                 device: device.clone(),

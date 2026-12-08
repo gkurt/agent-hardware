@@ -78,6 +78,10 @@ agent-hardware plug speaker                  # 48 kHz stereo; apps can pick it a
 agent-hardware record spk1                   # start recording what plays
 agent-hardware record spk1 --stop            # length, peak and RMS level, silent or not
 agent-hardware record spk1 --stop --out ./played.wav   # ...and keep it as a WAV
+agent-hardware plug microphone --default     # ...and make it this computer's default input until it is unplugged
+agent-hardware configure spk1 --default      # make a plugged one the default; Windows: --role console|multimedia|communications
+agent-hardware configure spk1 --reset        # put back the default it replaced, now
+agent-hardware host audio                    # every input and output the OS lists, what each is the default for, which are yours
 
 agent-hardware plug storage --from ./fixtures  # a USB stick holding a copy of these files
 agent-hardware plug storage --size 1G        # blank (default 64M), FAT formatted
@@ -326,9 +330,21 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   check that an app made a sound, start a recording, trigger it, then stop: `silent: false`
   and `duration_ms` say whether and how long. `get spk1` shows `observed.streaming` (an app
   has the speaker open) and `level_dbfs` (the last 100 ms, `null` when quiet) without
-  recording. Most apps play to the OS's *default* output: make the speaker the default, or
-  pick it in the app, or nothing reaches it. Its `observed.volume_db` and `muted` are the
+  recording. Most apps play to the OS's *default* output: make the speaker the default
+  (`configure spk1 --default`), or pick it in the app, or nothing reaches it. Its `observed.volume_db` and `muted` are the
   OS's volume, applied to what it records, as a speaker's amplifier would.
+- `--default` (on `plug` or `configure`) changes this computer's setting, not the device,
+  and only for as long as the device is plugged: `unplug`, `stop`, and the next daemon after
+  a crash put back what it replaced, and `unplug` reports each role in `data.restored`
+  (`restored`, and `to` or `reason`). If the default was changed since (by the user, or by
+  another device made the default after), it is left as it is: the user's choice wins.
+  `get` shows what is in effect under `host.defaults`, `status` what this OS supports under
+  `host_settings` (Linux: one default per direction; Windows: three roles each, all set
+  unless `--role` names one). `plug --default` either plugs the device and makes it the
+  default or does neither. A USB microphone or speaker is found in the OS's sound system by
+  its serial, waiting up to 10 s for it to appear; a sound server that cannot see this
+  machine's USB devices (WSLg's) never lists it, so use `--via pulse` there. A device in a
+  VM has no default here (`UNSUPPORTED`): the guest sets its own.
 - A USB stick is one FAT filesystem labelled `AGENT HW`; `--from` copies the directory, so
   the original is never touched. `files` reads the disk as the host left it, and hosts
   cache writes: a file an app saved shows up once the OS flushes it (seconds on Linux, at

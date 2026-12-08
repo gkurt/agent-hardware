@@ -25,6 +25,8 @@ mod serial;
 mod timeline;
 #[cfg(any(unix, windows))]
 mod vm;
+#[cfg(any(unix, windows))]
+mod host;
 mod download;
 mod install;
 mod ledger;
