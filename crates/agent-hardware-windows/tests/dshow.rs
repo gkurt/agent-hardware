@@ -57,6 +57,10 @@ fn split(top: [u8; 3], bottom: [u8; 3]) -> Vec<u8> {
     out
 }
 
+fn has_ffmpeg() -> bool {
+    Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
+}
+
 fn listed() -> String {
     let out = Command::new("ffmpeg").args(["-hide_banner", "-f", "dshow", "-list_devices", "true", "-i", "dummy"]).output().expect("ffmpeg on PATH");
     String::from_utf8_lossy(&out.stderr).into_owned()
@@ -102,7 +106,7 @@ fn assert_split(frame: &[u8], top: [u8; 3], bottom: [u8; 3], what: &str) {
 
 #[test]
 fn ffmpeg_lists_streams_and_loses_two_cameras() {
-    if Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
+    if !has_ffmpeg() {
         eprintln!("skipped: ffmpeg is not on PATH");
         return;
     }
@@ -183,5 +187,10 @@ fn a_dead_daemons_camera_is_swept() {
     assert!(registry::config(&clsid).is_some());
     let _backend = backend();
     assert!(registry::config(&clsid).is_none(), "the stale registration survived");
-    assert!(!is_listed(&name));
+    // That DirectShow apps no longer list it, where ffmpeg is here to ask.
+    if has_ffmpeg() {
+        assert!(!is_listed(&name));
+    } else {
+        eprintln!("not checked: ffmpeg is not on PATH to list DirectShow devices");
+    }
 }

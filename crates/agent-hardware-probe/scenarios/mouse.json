@@ -25,9 +25,9 @@
     { "run": ["click", "$mouse", "middle"] },
     { "expect": { "type": "button", "phase": "up", "button": 1 } },
     { "run": ["scroll", "$mouse", "3"] },
-    { "expect": { "type": "wheel", "sum_dy": { "$gt": 0 } } },
+    { "expect": { "type": "wheel", "sum_dy": { "$gt": 0 } }, "timeout_ms": 1500, "tries": 3, "hint": "Chrome on X11 takes the first wheel event after a mouse appears, or after the pointer enters its window, as where the wheel starts, and scrolls nothing" },
     { "run": ["scroll", "$mouse", "0", "--dx", "-2"] },
-    { "expect": { "type": "wheel", "sum_dx": { "$lt": 0 } } },
+    { "expect": { "type": "wheel", "sum_dx": { "$lt": 0 } }, "timeout_ms": 1500, "tries": 3, "hint": "Chrome on X11 takes the first wheel event after a mouse appears, or after the pointer enters its window, as where the wheel starts, and scrolls nothing" },
     { "page": { "do": "unlock-pointer" } }
   ]
 }

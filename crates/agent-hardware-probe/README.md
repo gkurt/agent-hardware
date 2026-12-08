@@ -101,7 +101,11 @@ an environment, `{"wsl:usb": "why"}` one backend of it there.
   battery as a UPS and polls it every 30 s, but Chrome reads only UPower's DisplayDevice and
   only when its type is Battery, which a UPS makes type UPS, so the page always sees a full,
   charging battery. An X server that loads only the dummy driver crashes when the display's
-  gud card appears, unless `AutoAddGPU` is off.
+  gud card appears, unless `AutoAddGPU` is off. X delivers the wheel as smooth-scroll
+  valuators, and Chrome takes the first value after a mouse appears as its starting point,
+  so the first wheel report scrolls nothing. xf86-input-libinput makes a pen's tool device
+  when the pen first comes in range and loses that event, so the scenario brings the pen in
+  range once before the hover it checks.
 - Native (2026-12-09): serial, GPS, storage, smart card and display pass on Windows (usb,
   com0com, idd); serial, GPS and smart card pass in WSL. Windows' smart card service sends
   its own APDUs to a new card, so a PIV read outside a transaction can lose its pending
