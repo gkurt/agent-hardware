@@ -1,6 +1,6 @@
 {
   "name": "battery-native",
-  "about": "The battery as the OS reports it to apps, on its own (not combined with a computer's battery): Windows' battery class device that HidBatt makes of it, or UPower's UPS device on Linux. UPower reads a UPS every 30 s, so a change is waited for up to 40 s.",
+  "about": "The battery as the OS reports it to apps, on its own (not combined with a computer's battery): Windows' battery class device that HidBatt makes of it, UPower's UPS device on Linux, or the UPS macOS's power sources list (pmset -g ps). UPower reads a UPS every 30 s, so a change is waited for up to 40 s.",
   "kind": "battery",
   "skip": { "wsl:usb": "WSL's kernel is built without HID_BATTERY_STRENGTH and runs no UPower, so nothing reports the battery to apps." },
   "steps": [

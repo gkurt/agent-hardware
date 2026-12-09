@@ -800,8 +800,16 @@ step of `setup`.
   (`packaging/macos/build-app.sh --identity … --profile …` builds `AgentHardware.app`, whose
   `Contents/MacOS/agent-hardware` is the CLI). Without it `IOHIDUserDeviceCreateWithProperties`
   returns NULL (verified unsigned): `status` lists `iohid` unavailable with that reason, the
-  keyboard and mouse fall back to `cgevent`, and the other kinds are refused with it. Not
-  yet run entitled.
+  keyboard and mouse fall back to `cgevent`, and the other kinds are refused with it.
+  Verified entitled (a development profile grants the entitlement with no request to Apple):
+  the probe's keyboard-text, keyboard-modifiers, mouse, gamepad and security-key scenarios
+  pass in Chrome, and battery-native reads the battery where macOS lists it, as a UPS
+  (`pmset -g ps`). What macOS does not do with the rest, which `plug` says (`caveat`) and the
+  probe skips: it has no touchscreen support (a HID touchscreen moves nothing), no API apps
+  read a sensor hub through (Chrome connects to none of its sensors), and Chrome's Battery
+  Status API does not follow a UPS. The pen points on the main display as an absolute
+  pointer (seen through the cursor); whether Chrome reports it as a pen is not yet seen, the
+  probe's window having been on another display.
 - **`cmio`**: cameras of agent-hardware's camera extension (`drivers/macos-camera`), a
   CoreMediaIO camera extension, which every app that lists cameras sees. macOS has no API for
   a process to make a camera, and has loaded no DAL plug-ins since macOS 14; a camera

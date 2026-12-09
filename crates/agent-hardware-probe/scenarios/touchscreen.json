@@ -2,7 +2,7 @@
   "name": "touchscreen",
   "about": "Taps and a swipe land on the page as touch pointer events where they were aimed: the touchscreen maps 0..1 onto the screen the page is on, so the page says where it is and the fingers aim inside it.",
   "kind": "touchscreen",
-  "skip": { "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)." },
+  "skip": { "macos:iohid": "macOS has no touchscreen support: a HID touchscreen moves no pointer and Chrome gets no touches (seen 2026-12-09).", "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)." },
   "steps": [
     { "page": { "do": "focus-text" } },
     { "expect": { "$any": [{ "type": "done", "has_focus": true }, { "type": "focus", "has_focus": true }] }, "timeout_ms": 5000, "tries": 12, "hint": "click the probe window: taps go to whatever window is on top under the point, so it must be in front" },

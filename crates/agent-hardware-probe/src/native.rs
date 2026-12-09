@@ -982,7 +982,44 @@ mod battery {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+mod battery {
+    use serde_json::{json, Value};
+    use std::process::Command;
+
+    /// The battery as macOS's power sources report it, which apps read through IOKit's
+    /// IOPSCopyPowerSourcesInfo and pmset prints: powerd takes a HID power device for a UPS.
+    /// It is the one power source that is not the computer's own (InternalBattery-N).
+    pub fn status(os: &Value) -> Result<Value, String> {
+        let out = Command::new("pmset").args(["-g", "ps"]).output().map_err(|e| format!("pmset: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let ups: Vec<(String, String)> = text
+            .lines()
+            .filter_map(|l| {
+                // " -Battery (id=562888704)\t60%; discharging; 6:00 remaining present: true"
+                let (name, rest) = l.trim().strip_prefix('-')?.split_once(" (id=")?;
+                let (_, fields) = rest.split_once('\t')?;
+                (!name.starts_with("InternalBattery")).then(|| (name.to_string(), fields.to_string()))
+            })
+            .collect();
+        let [(name, fields)] = ups.as_slice() else {
+            return Err(format!("{} power sources besides the computer's own, not one (for {os}): {}", ups.len(), text.trim()));
+        };
+        let parts: Vec<&str> = fields.split(';').map(str::trim).collect();
+        let level = parts.first().and_then(|p| p.trim_end_matches('%').parse::<f64>().ok()).map(|p| p / 100.0);
+        let state = parts.get(1).copied().unwrap_or_default().to_string();
+        Ok(json!({
+            "device": name,
+            "level": level,
+            "state": state,
+            "charging": state == "charging",
+            "plugged": state != "discharging",
+            "drawing_from": text.lines().next().unwrap_or_default(),
+        }))
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 mod battery {
     use serde_json::{json, Value};
     use std::process::Command;

@@ -280,6 +280,10 @@ history stays after it is unplugged.
   (`packaging/macos/build-app.sh`); otherwise `status` lists it unavailable, saying why, a
   keyboard or mouse goes through `cgevent`, and the other kinds fail with
   BACKEND_UNAVAILABLE. `observed.reports_sent` counts the input reports IOKit took.
+  macOS itself has no touchscreen support and no sensor API, so a touchscreen or sensor hub
+  reaches only apps that read HID devices; a battery is taken for a UPS (`pmset -g ps`),
+  which Chrome's Battery Status API does not follow; a pen points on the main display.
+  `plug` says so in its warning.
 - `cmio` (macOS): a camera of agent-hardware's camera extension, which apps list as
   "agent-hardware Camera 1" or "2" (`os.name`; `--name` cannot rename it). Only once the
   extension is active: an `AgentHardware.app` built by `packaging/macos/build-app.sh` with a

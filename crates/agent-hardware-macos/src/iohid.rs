@@ -129,6 +129,38 @@ impl Backend for IoHidBackend {
         }
     }
 
+    /// What macOS makes of each kind, as seen on macOS 27 (2026-12-09): the device always
+    /// appears to apps that read HID devices, but macOS itself acts on some kinds only.
+    fn caveat(&self, kind: DeviceKind) -> Option<String> {
+        match kind {
+            DeviceKind::Touchscreen => Some(
+                "macOS has no touchscreen support: the touchscreen moves no pointer and apps get no touches; only apps that read HID \
+                 devices see it"
+                    .into(),
+            ),
+            DeviceKind::Pen => Some("the pen points on the main display (the one with the menu bar), as an absolute pointer".into()),
+            DeviceKind::Sensors => Some(
+                "macOS gives apps no API for a HID sensor hub (Chrome's Generic Sensor API connects to none of its sensors); only apps \
+                 that read HID devices see it"
+                    .into(),
+            ),
+            DeviceKind::Battery => Some(
+                "macOS takes the battery for a UPS (pmset -g ps lists it; unplugged, the computer is shown drawing from UPS power), \
+                 and Chrome's Battery Status API does not follow it"
+                    .into(),
+            ),
+            DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::SecurityKey => None,
+            DeviceKind::Camera
+            | DeviceKind::Microphone
+            | DeviceKind::Speaker
+            | DeviceKind::Storage
+            | DeviceKind::Serial
+            | DeviceKind::Gps
+            | DeviceKind::Smartcard
+            | DeviceKind::Display => None,
+        }
+    }
+
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let (function, _) = UsbFunction::new(spec)?;
         if matches!(function, UsbFunction::Xbox(_)) {
