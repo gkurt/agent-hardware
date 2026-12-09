@@ -83,6 +83,11 @@ agent-hardware configure spk1 --default      # make a plugged one the default; W
 agent-hardware configure spk1 --reset        # put back the default it replaced, now
 agent-hardware host audio                    # every input and output the OS lists, what each is the default for, which are yours
 
+agent-hardware plug display --position right-of:primary --mode 1280x720   # macOS: placed once plugged
+agent-hardware configure display1 --position above:display2   # or left-of|below:<id|primary|display id>, or x,y
+agent-hardware configure display1 --primary  # the menu bar's display; the user's go back on unplug
+agent-hardware host displays                 # every display: where, its mode, which is primary, which are yours
+
 agent-hardware plug storage --from ./fixtures  # a USB stick holding a copy of these files
 agent-hardware plug storage --size 1G        # blank (default 64M), FAT formatted
 agent-hardware plug storage --image ./stick.img --read-only   # an existing disk image
@@ -493,9 +498,16 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   seatd`, then `seatd -g root` and `XDG_RUNTIME_DIR=/run/w LIBSEAT_BACKEND=seatd weston
   --backend=drm` (both detached, as `vm exec` needs); keyboards and mice plugged into the
   same guest drive its windows.
-- Several displays are several monitors: where each sits, its rotation, scale and which one
-  is primary are the OS's settings, not the device's, so lay them out with the desktop's own
-  tool from `vm exec`. GNOME (mutter): `org.gnome.Mutter.DisplayConfig` over D-Bus
+- Where a display sits, its mode and whether it is primary are this computer's settings, not
+  the device's. On macOS, `--mode WxH[@Hz]`, `--position right-of|left-of|above|below:<device
+  id|primary|display id>` or `x,y` (points), `--scale` (a HiDPI mode, if the display offers
+  one) and `--primary` on `plug display` or `configure` set them; `--rotate` other than 0 is
+  UNSUPPORTED there, a mode the display does not offer is INVALID_ARGS listing those it does
+  (`get` shows them under `os.modes`), and an overlap with another display is INVALID_ARGS.
+  Moving the user's displays (making ours primary) is undone on unplug, after a crash by the
+  next daemon, unless they were arranged since. `host displays` lists them all. Elsewhere
+  `status` says `host_settings.displays` is unavailable for now, so in a guest lay several
+  displays out with the desktop's own tool from `vm exec`. GNOME (mutter): `org.gnome.Mutter.DisplayConfig` over D-Bus
   (`GetCurrentState`, then `ApplyMonitorsConfig` with each monitor's x, y, scale, rotation
   and primary flag); KDE: `kscreen-doctor output.HDMI-A-2.position.1920,0`; sway:
   `swaymsg output HDMI-A-2 pos 1920 0 transform 90`; X11: `xrandr --output HDMI-2 --pos

@@ -8,7 +8,7 @@
 //! orphan.
 
 use crate::paths;
-use agent_hardware_core::{plan_restore, AudioDefaultChange, HostSettings, Restore};
+use agent_hardware_core::{plan_layout_restore, plan_restore, AudioDefaultChange, DisplayChange, HostSettings, Restore};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,6 +40,9 @@ struct Record {
     started: String,
     session: String,
     audio_defaults: Vec<AudioDefaultChange>,
+    /// Where placing displays put the user's, and where they were.
+    #[serde(default)]
+    display_layouts: Vec<DisplayChange>,
 }
 
 fn record_path(session: &str) -> PathBuf {
@@ -49,9 +52,9 @@ fn record_path(session: &str) -> PathBuf {
 /// Write the session's record, or remove it when nothing is left to put back. Written to a
 /// temporary file and renamed over the old one, so a crash mid-write leaves the old record
 /// whole rather than half a new one.
-pub fn save(session: &str, changes: &[AudioDefaultChange]) {
+pub fn save(session: &str, changes: &[AudioDefaultChange], layouts: &[DisplayChange]) {
     let path = record_path(session);
-    if changes.is_empty() {
+    if changes.is_empty() && layouts.is_empty() {
         let _ = std::fs::remove_file(&path);
         return;
     }
@@ -59,7 +62,13 @@ pub fn save(session: &str, changes: &[AudioDefaultChange]) {
         eprintln!("cannot read this process's start time; host settings are not recorded for a crash");
         return;
     };
-    let record = Record { pid: std::process::id(), started, session: session.to_string(), audio_defaults: changes.to_vec() };
+    let record = Record {
+        pid: std::process::id(),
+        started,
+        session: session.to_string(),
+        audio_defaults: changes.to_vec(),
+        display_layouts: layouts.to_vec(),
+    };
     let result = (|| -> std::io::Result<()> {
         paths::private_dir(&paths::state_dir(), true)?;
         let tmp = path.with_extension("json.tmp");
@@ -104,6 +113,25 @@ pub fn recover(settings: &dyn HostSettings) -> Vec<String> {
                     Ok(()) => done.push(format!("{what}: back to {to}")),
                     Err(e) => done.push(format!("{what}: putting back {to} failed: {}", e.message)),
                 },
+                Restore::Leave(reason) => done.push(format!("{what}: {reason}")),
+            }
+        }
+        // The dead daemon's displays went with it; the user's go back where they were.
+        for change in record.display_layouts.iter().rev() {
+            let what = format!("session {}'s display {}", record.session, change.display);
+            let displays = match settings.displays(&[]) {
+                Ok(d) => d,
+                Err(e) => {
+                    done.push(format!("{what}: reading the displays failed: {}", e.message));
+                    continue;
+                }
+            };
+            match plan_layout_restore(change, &displays, &settings.display_status()) {
+                Restore::Put(arrangement) => match settings.arrange(&arrangement) {
+                    Ok(()) => done.push(format!("{what}: the other displays are back where they were")),
+                    Err(e) => done.push(format!("{what}: putting the displays back failed: {}", e.message)),
+                },
+                Restore::Leave(reason) if reason.is_empty() => {}
                 Restore::Leave(reason) => done.push(format!("{what}: {reason}")),
             }
         }

@@ -66,6 +66,9 @@ pub enum Request {
         /// `alerts`.
         #[serde(default)]
         role: Option<String>,
+        /// Display: where it goes, its mode, and whether it is the primary (see `Configure`).
+        #[serde(default)]
+        placement: crate::PlacementArgs,
     },
     Unplug {
         device: Option<String>,
@@ -340,8 +343,8 @@ pub enum Request {
         out: String,
     },
     /// Change a host setting about a device this daemon plugged: make a microphone or
-    /// speaker the OS's default (`default`, for `role`), or put back what this daemon changed
-    /// about it (`reset`).
+    /// speaker the OS's default (`default`, for `role`), place a display (`placement`), or
+    /// put back what this daemon changed about it (`reset`).
     Configure {
         device: String,
         #[serde(default)]
@@ -350,9 +353,14 @@ pub enum Request {
         role: Option<String>,
         #[serde(default)]
         reset: bool,
+        #[serde(default)]
+        placement: crate::PlacementArgs,
     },
     /// The OS's sound devices and its defaults, ours and the user's. Changes nothing.
     HostAudio,
+    /// The OS's displays, where they are and in which mode, ours and the user's. Changes
+    /// nothing.
+    HostDisplays,
     /// Unplug everything and exit the daemon.
     Stop,
     /// What the OS and the agent did, in order: entries after seq `since`, for one device or all.
@@ -408,6 +416,7 @@ impl Request {
             Request::VmScreenshot { .. } => "vm screenshot",
             Request::Configure { .. } => "configure",
             Request::HostAudio => "host audio",
+            Request::HostDisplays => "host displays",
             Request::Stop => "stop",
             Request::Timeline { .. } => "timeline",
         }

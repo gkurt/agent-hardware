@@ -65,6 +65,96 @@ pub fn keyboard_layout() -> Option<String> {
     }
 }
 
+type CFRunLoopTimerRef = *mut std::ffi::c_void;
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFRunLoopDefaultMode: *const std::ffi::c_void;
+    static kCFRunLoopCommonModes: *const std::ffi::c_void;
+    fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, return_after_source_handled: u8) -> i32;
+    fn CFRunLoopGetCurrent() -> *mut std::ffi::c_void;
+    fn CFRunLoopAddTimer(rl: *mut std::ffi::c_void, timer: CFRunLoopTimerRef, mode: *const std::ffi::c_void);
+    fn CFRunLoopTimerCreate(
+        alloc: *const std::ffi::c_void,
+        fire: f64,
+        interval: f64,
+        flags: u64,
+        order: isize,
+        callout: extern "C" fn(CFRunLoopTimerRef, *mut std::ffi::c_void),
+        context: *mut std::ffi::c_void,
+    ) -> CFRunLoopTimerRef;
+    fn CFAbsoluteTimeGetCurrent() -> f64;
+}
+
+#[link(name = "System", kind = "dylib")]
+extern "C" {
+    static _dispatch_main_q: std::ffi::c_void;
+    fn dispatch_sync_f(queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+}
+
+/// Whether the main thread runs its run loop for [`on_main`]: only in the daemon.
+static MAIN_LOOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn never(_: CFRunLoopTimerRef, _: *mut std::ffi::c_void) {}
+
+/// Run `work` on a thread of its own while this thread, the process's main one, runs its
+/// CFRunLoop, and with it the main dispatch queue. A CGVirtualDisplay made or released off
+/// the main thread leaves the process's display list as it was (seen on macOS 27: a removed
+/// display stayed listed, and new ones never were), so the daemon makes and releases them on
+/// it ([`on_main`]); and it makes display configurations in a helper process
+/// ([`crate::cg::configure_out_of_process`]). Returns what `work` returns.
+pub fn with_main_run_loop<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    // SAFETY: a timer that never fires, so the run loop has a source and waits rather than
+    // returning at once; it lives as long as the process.
+    unsafe {
+        let timer = CFRunLoopTimerCreate(std::ptr::null(), CFAbsoluteTimeGetCurrent() + 1e10, 0.0, 0, 0, never, std::ptr::null_mut());
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopCommonModes);
+    }
+    MAIN_LOOP.store(true, std::sync::atomic::Ordering::Release);
+    crate::cg::configure_out_of_process();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = done.clone();
+    let worker = std::thread::spawn(move || {
+        let out = work();
+        flag.store(true, std::sync::atomic::Ordering::Release);
+        out
+    });
+    while !done.load(std::sync::atomic::Ordering::Acquire) {
+        // SAFETY: runs this thread's run loop, notifications and main-queue work included,
+        // for at most a tenth of a second at a time, so `done` is seen soon after it is set.
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, 0) };
+    }
+    MAIN_LOOP.store(false, std::sync::atomic::Ordering::Release);
+    match worker.join() {
+        Ok(out) => out,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// Run `work` on the main thread and wait for it, when the main thread runs its run loop
+/// ([`with_main_run_loop`]); right here otherwise (a test, a command that is not the daemon).
+pub fn on_main<T, F: FnOnce() -> T>(work: F) -> T {
+    if !MAIN_LOOP.load(std::sync::atomic::Ordering::Acquire) {
+        return work();
+    }
+    struct Job<F, T> {
+        work: Option<F>,
+        out: Option<T>,
+    }
+    extern "C" fn run<F: FnOnce() -> T, T>(ctx: *mut std::ffi::c_void) {
+        // SAFETY: `ctx` is the Job below, which outlives this synchronous call.
+        let job = unsafe { &mut *(ctx as *mut Job<F, T>) };
+        if let Some(f) = job.work.take() {
+            job.out = Some(f());
+        }
+    }
+    let mut job = Job { work: Some(work), out: None };
+    // SAFETY: dispatch_sync_f returns only once `run` has, so `job` is alive throughout; the
+    // daemon never calls this from the main thread itself, which would deadlock.
+    unsafe { dispatch_sync_f(&_dispatch_main_q, (&mut job as *mut Job<F, T>).cast(), run::<F, T>) };
+    job.out.expect("the main queue ran the job")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

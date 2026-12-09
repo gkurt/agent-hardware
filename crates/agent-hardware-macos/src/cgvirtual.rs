@@ -10,7 +10,8 @@
 //! A new display is set apart from the others, never mirrored onto one, and placed right of
 //! the desktop without taking the menu bar, so the user's own screens stay as they were: macOS
 //! may mirror a new display, or give it the origin, which moves the menu bar onto it. Each
-//! change is made for this login session only.
+//! change is made for this login session only, by a helper process (see
+//! `cg::configure_out_of_process`).
 //!
 //! The picture is what the WindowServer composed for the display, read with
 //! `CGDisplayCreateImage`, which needs this process's (its terminal's) permission to record
@@ -127,14 +128,15 @@ impl Backend for CgVirtualBackend {
         if let Some(why) = missing() {
             return Err(Error::new(ErrorCode::BackendUnavailable, why));
         }
-        let main_before = cg::main_display();
-        let display = autoreleasepool(|_| create(spec)).ok_or_else(|| {
+        let before: Vec<_> = cg::online().into_iter().filter(|o| cg::mirrors(*o).is_none()).map(|o| (o, cg::bounds(o))).collect();
+        // On the main thread, as every WindowServer call that changes the displays is made.
+        let display = crate::sys::on_main(|| autoreleasepool(|_| create(spec))).ok_or_else(|| {
             Error::new(ErrorCode::BackendUnavailable, "the WindowServer refused the virtual display")
                 .with_details(json!({ "mode": spec.display.name() }))
         })?;
         let id = display.id;
         let device = VirtualDisplay { display: Mutex::new(Some(display)), id, native: spec.display, seen: Mutex::new(Seen::default()) };
-        let placed = settle(id, main_before);
+        let placed = settle(id, spec.display, &before);
         Ok(Box::new(VirtualDisplayDevice { device, placed }))
     }
 }
@@ -153,7 +155,8 @@ unsafe impl Send for Held {}
 
 impl Drop for Held {
     fn drop(&mut self) {
-        autoreleasepool(|_| drop(self.object.take()));
+        let object = self.object.take();
+        crate::sys::on_main(move || autoreleasepool(|_| drop(object)));
         // SAFETY: the queue's reference this struct took at create.
         unsafe { dispatch_release(self.queue) };
     }
@@ -243,25 +246,30 @@ fn beside(others: &[(DisplayId, [f64; 4])]) -> Option<(i32, i32)> {
     Some((right, top))
 }
 
-/// Every display's new origin when ours took the origin (and so the menu bar): `anchor` back
-/// on 0,0, the user's displays translated with it, so none of them moves relative to another,
-/// and ours after them. Empty when `anchor` is not among `others`.
-fn reanchored(ours: DisplayId, others: &[(DisplayId, [f64; 4])], anchor: DisplayId) -> Vec<(DisplayId, (i32, i32))> {
-    let Some((_, a)) = others.iter().find(|(id, _)| *id == anchor) else {
-        return Vec::new();
-    };
-    let Some((right, top)) = beside(others) else {
-        return Vec::new();
-    };
-    let (dx, dy) = (-a[0].round() as i32, -a[1].round() as i32);
-    let mut moves: Vec<_> = others.iter().map(|(id, r)| (*id, (r[0].round() as i32 + dx, r[1].round() as i32 + dy))).collect();
-    moves.push((ours, (right + dx, top + dy)));
-    moves
+/// Every move that puts the displays back where `before` had them (those still there) and
+/// ours right of them. Empty when nothing needs to move.
+fn moves_back(ours: DisplayId, now: &[(DisplayId, [f64; 4])], before: &[(DisplayId, [f64; 4])]) -> Vec<(DisplayId, (i32, i32))> {
+    let at = |r: &[f64; 4]| (r[0].round() as i32, r[1].round() as i32);
+    let kept: Vec<(DisplayId, [f64; 4])> = before.iter().filter(|(id, _)| now.iter().any(|(n, _)| n == id)).copied().collect();
+    let mut wanted: Vec<(DisplayId, (i32, i32))> = kept.iter().map(|(id, r)| (*id, at(r))).collect();
+    if let Some(spot) = beside(&kept) {
+        wanted.push((ours, spot));
+    }
+    let moved = wanted.iter().any(|(id, o)| now.iter().find(|(n, _)| n == id).is_none_or(|(_, r)| at(r) != *o));
+    if moved {
+        wanted
+    } else {
+        Vec::new()
+    }
 }
 
-/// Set the new display apart and in its place; returns whether it got there. macOS settles a
-/// new display's arrangement after the display appears, so this looks again until it holds.
-fn settle(id: DisplayId, main_before: DisplayId) -> bool {
+/// Set the new display apart, in its native mode, and in its place, with every other display
+/// where `before` had it; returns whether that held. A new display changes the set of
+/// displays, and macOS gives a set the arrangement it remembers for it: it may mirror one of
+/// the user's displays onto the new one, move the menu bar to it, put other displays of ours
+/// back where an earlier session had them, and drive it in a mode set then. macOS settles all
+/// that after the display appears, so this looks again until it holds.
+fn settle(id: DisplayId, native: DisplayMode, before: &[(DisplayId, [f64; 4])]) -> bool {
     for attempt in 0..SETTLE_ATTEMPTS {
         if attempt > 0 {
             std::thread::sleep(SETTLE_INTERVAL);
@@ -269,25 +277,27 @@ fn settle(id: DisplayId, main_before: DisplayId) -> bool {
         if !cg::is_online(id) {
             continue;
         }
-        if cg::unmirror(id).is_err() || cg::mirrors(id).is_some() {
+        // Both ways: macOS may mirror the new display onto one of the user's, or one of
+        // theirs (the built-in one, at the new display's mode) onto the new one.
+        if cg::unmirror(id).is_err() || cg::mirrors(id).is_some() || cg::online().into_iter().any(|o| cg::mirrors(o) == Some(id)) {
             continue;
         }
-        let others: Vec<_> =
-            cg::online().into_iter().filter(|o| *o != id && cg::mirrors(*o).is_none()).map(|o| (o, cg::bounds(o))).collect();
-        let Some((x, y)) = beside(&others) else {
-            return true;
+        let now: Vec<_> = cg::online().into_iter().filter(|o| cg::mirrors(*o).is_none()).map(|o| (o, cg::bounds(o))).collect();
+        let is_native = |m: &cg::Mode| {
+            m.pixel_width == native.width as usize
+                && m.pixel_height == native.height as usize
+                && m.width == m.pixel_width
+                && (m.refresh - native.refresh as f64).abs() < 1.0
         };
-        let at = cg::bounds(id);
-        if !cg::is_main(id) && at[0].round() as i32 == x && at[1].round() as i32 == y {
+        let mode = match cg::mode(id) {
+            Some(m) if is_native(&m) => None,
+            _ => cg::modes(id).into_iter().find(is_native).map(|m| (id, m)),
+        };
+        let moves = moves_back(id, &now, before);
+        if moves.is_empty() && mode.is_none() && !cg::is_main(id) {
             return true;
         }
-        let moves = if cg::is_main(id) {
-            let anchor = if others.iter().any(|(o, _)| *o == main_before) { main_before } else { others[0].0 };
-            reanchored(id, &others, anchor)
-        } else {
-            vec![(id, (x, y))]
-        };
-        let _ = cg::place(&moves);
+        let _ = cg::arrange(&moves, mode);
     }
     false
 }
@@ -364,7 +374,22 @@ impl Device for VirtualDisplayDevice {
     }
 
     fn details(&self) -> Value {
-        json!({ "display_id": self.device.id, "bounds": cg::is_online(self.device.id).then(|| cg::bounds(self.device.id)) })
+        let modes: Vec<String> = cg::modes(self.device.id)
+            .into_iter()
+            .map(|m| {
+                let base = format!("{}x{}@{}", m.pixel_width, m.pixel_height, m.refresh.round());
+                if m.pixel_width == m.width {
+                    base
+                } else {
+                    format!("{base} scale {}", m.pixel_width / m.width.max(1))
+                }
+            })
+            .collect();
+        json!({ "display_id": self.device.id, "bounds": cg::is_online(self.device.id).then(|| cg::bounds(self.device.id)), "modes": modes })
+    }
+
+    fn display_id(&self) -> Option<String> {
+        Some(self.device.id.to_string())
     }
 
     fn observed(&self) -> Value {
@@ -415,10 +440,14 @@ mod tests {
     }
 
     #[test]
-    fn taking_the_origin_back_moves_only_ours() {
-        let others = vec![(1, [-1512.0, 0.0, 1512.0, 982.0]), (2, [-3432.0, 0.0, 1920.0, 1080.0])];
-        assert_eq!(reanchored(9, &others, 1), vec![(1, (0, 0)), (2, (-1920, 0)), (9, (1512, 0))]);
-        assert!(reanchored(9, &desk(), 7).is_empty());
+    fn the_others_go_back_and_ours_beside_them() {
+        let before = desk();
+        // macOS moved display 2 and gave ours (9) the origin.
+        let now = vec![(9, [0.0, 0.0, 1920.0, 1080.0]), (1, [1920.0, 0.0, 1512.0, 982.0]), (2, [3432.0, 0.0, 1920.0, 1080.0])];
+        assert_eq!(moves_back(9, &now, &before), vec![(1, (0, 0)), (2, (1512, 0)), (9, (3432, 0))]);
+        // All where they belong: nothing to do.
+        let settled = vec![(1, [0.0, 0.0, 1512.0, 982.0]), (2, [1512.0, 0.0, 1920.0, 1080.0]), (9, [3432.0, 0.0, 1920.0, 1080.0])];
+        assert!(moves_back(9, &settled, &before).is_empty());
     }
 
     #[test]

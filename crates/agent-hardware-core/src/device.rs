@@ -370,6 +370,12 @@ pub trait Device: Send + Sync {
         None
     }
 
+    /// The OS's id for the display a monitor is, when the backend made the display itself
+    /// (a CGVirtualDisplay's CGDirectDisplayID), by which host settings place it.
+    fn display_id(&self) -> Option<String> {
+        None
+    }
+
     /// Report `state` from now on: a GPS fix and route, sensor readings, a battery's charge,
     /// whether a card is in the reader. Kinds the daemon sets as a whole rather than by events.
     fn report(&self, state: &State) -> Result<()> {

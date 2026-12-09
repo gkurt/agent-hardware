@@ -155,6 +155,7 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::VmExec { .. }
         | Request::VmScreenshot { .. }
         | Request::HostAudio
+        | Request::HostDisplays
         | Request::Stop => None,
     }
 }

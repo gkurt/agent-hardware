@@ -357,7 +357,12 @@ endpoint is not yet run on either OS. On macOS the defaults go through CoreAudio
 (`coreaudio`), with the `hal` backend's devices as the endpoints; verified on macOS 27 (a
 `hal` microphone and speaker the default input, output and alert device, the built-in ones
 back on unplug, and after SIGKILL, when the plug-in removed the devices). Display layout and `host
-displays` are **planned**.
+displays` are **done on macOS** (`coregraphics`), verified on macOS 27 with a 4K monitor and
+the built-in display: placing beside the primary and beside another of ours, a mode and with
+it the size placed with, the primary (the user's displays move with it and come back on
+unplug), refusing an overlap, a mode not offered and a rotation, the user's own move winning
+over the put-back, and after SIGKILL. Windows and Linux are **planned**: their
+`HostSettings` report displays as unavailable until then.
 
 A plugged device is often only half useful until the OS is told about it. Many apps record
 only from the default microphone, and a new display lands wherever the OS puts it, while an
@@ -435,10 +440,35 @@ principle 10), never by connector name or index, which change from run to run.
 | | default audio | display layout |
 |---|---|---|
 | Windows | `IPolicyConfig::SetDefaultEndpoint`, per role. Undocumented COM, but unchanged since Vista and what every tool that switches endpoints calls. | `SetDisplayConfig` with `SDC_APPLY` and without `SDC_SAVE_TO_DATABASE`, so nothing is persisted. The primary is the display at 0,0. Scale needs undocumented `DisplayConfigSetDeviceInfo` types, so it is UNSUPPORTED at first. |
-| macOS | CoreAudio's `kAudioHardwarePropertyDefaultInputDevice`, `…DefaultOutputDevice` and `…DefaultSystemOutputDevice` (documented). | `CGBeginDisplayConfiguration`, `CGConfigureDisplayOrigin` and `CGConfigureDisplayWithDisplayMode`, completed with `kCGConfigureForSession`, which the system undoes when our process exits. Main display is the one at 0,0; scale is choosing a HiDPI mode. Rotation has no public API, so it is UNSUPPORTED. |
+| macOS | CoreAudio's `kAudioHardwarePropertyDefaultInputDevice`, `…DefaultOutputDevice` and `…DefaultSystemOutputDevice` (documented). | `CGBeginDisplayConfiguration`, `CGConfigureDisplayOrigin` and `CGConfigureDisplayWithDisplayMode`, completed with `kCGConfigureForSession` in a helper process (below), so it lasts the login session and the daemon records it for putting back. Main display is the one at 0,0; scale is choosing a HiDPI mode. Rotation has no public API, so it is UNSUPPORTED. |
 | Linux | `pactl set-default-sink` / `set-default-source`, as the `pulse` backend already runs `pactl`. WirePlumber takes these as the user's choice, so PipeWire works as PulseAudio does. | One implementation per compositor family; see below. |
 
-On macOS, default audio is implemented as above; display layout is planned.
+On macOS both are implemented, with these findings from macOS 27:
+
+- The core plans every change ([`plan_arrangement`] in `placement.rs`: the whole
+  arrangement, every display's origin, the mode of ours and the primary), so an OS crate only
+  applies one; it is unit-tested without a desktop. A position beside another display is
+  computed from that display's bounds and ours' size in the new mode; a new size alone
+  keeps the edge that touches a neighbour; an overlap is refused, as macOS would otherwise
+  shove displays apart. `--scale` is choosing a mode with that many pixels a point, and the
+  virtual display offers no HiDPI modes, so its answer lists the modes it does offer.
+- The configuration is made by a helper process (`agent-hardware __cg-apply`), for the
+  login session (`kCGConfigureForSession`), not by the daemon with `kCGConfigureForAppOnly`
+  as first planned: a process that makes a display configuration while it has a
+  CGVirtualDisplay stops hearing of display changes (the WindowServer begins a
+  reconfiguration of its virtual display and never ends it), so it went on listing removed
+  displays and never listed new ones. An app-only configuration would end with the helper,
+  so the session's is used, and the daemon records the change in `host-<session>.json`: the
+  next daemon puts the user's displays back after a crash. A display's modes are asked of a
+  helper too (`__cg-modes`), as a process knows the modes of only the virtual displays that
+  existed when it first asked; and the daemon makes and releases its virtual displays on the
+  main thread, with the main run loop running, or its display list stops changing.
+- macOS gives each set of displays the arrangement it remembers for it: plugging a display
+  moved the others back to where an earlier set had them, and brought it up in a mode set
+  then. So `cgvirtual` puts every display back where it was before the plug, and ours in its
+  native mode, beside them. The same memory restores the user's arrangement once our
+  displays are gone, so the put-back on unplug and after a crash often finds them already
+  back, which counts as restored.
 
 ### Linux compositors
 
@@ -705,8 +735,9 @@ step of `setup`.
   after the daemon's pid, so the next daemon detaches and deletes what a dead one left.
 - **`cgvirtual`**: a monitor as a `CGVirtualDisplay`, the private but stable class Apple's
   own Sidecar and screen-sharing use: no entitlement, no driver. It is placed to the right of
-  the others and never made main or mirrored (`kCGConfigureForSession`, undone when the
-  process exits). `screenshot` and `record` read the WindowServer's picture of it
+  the others in its native mode, never made main or mirrored, and the others stay where they
+  were (macOS would otherwise apply what it remembers for the new set of displays); `--mode`,
+  `--position` and `--primary` place it elsewhere (Host settings). `screenshot` and `record` read the WindowServer's picture of it
   (`CGDisplayCreateImage`, which needs the Screen Recording permission; `status` warns
   without it).
 - **`cgevent`**: a keyboard or mouse as input posted into the WindowServer's HID event
@@ -752,7 +783,8 @@ crates/
   agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
   agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd; setup
                          requirements; platform probe.
-  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent; CoreAudio default devices;
+  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent; host settings (CoreAudio
+                         default devices, CoreGraphics display layout);
                          setup (the audio plug-in, compiled in by build.rs); platform probe.
   agent-hardware-vcam    the DirectShow camera filter (a COM DLL) and its shared-memory
                          contract with the dshow backend.

@@ -72,7 +72,7 @@ jobs:
       - name: Probe
         run: |
           target/debug/agent-hardware-probe run --cli target/debug/agent-hardware --no-browser \
-            --only serial --only gps --only storage --verbose > "$RUNNER_TEMP/probe-report.json"
+            --only serial --only gps --only storage --only display --verbose > "$RUNNER_TEMP/probe-report.json"
       # The runner has a desktop session and Chrome, so the audio plug-in's devices are
       # checked as a page sees them.
       - name: Probe audio in Chrome
@@ -97,6 +97,19 @@ jobs:
           grep "Default Input Device: Yes" "$RUNNER_TEMP/mic.txt"
           test "$($A get mic1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["os"]["uid"])')" = "$uid"
           $A unplug mic1
+      # A display placed above the primary in a smaller mode, then made the primary: the
+      # runner's own display moves with it, and comes back on unplug.
+      - name: Display placement
+        run: |
+          A=target/debug/agent-hardware
+          $A host displays
+          $A plug display --position above:primary --mode 1280x720
+          $A get display1 | python3 -c 'import json,sys; o=json.load(sys.stdin)["data"]["observed"]; print(o); assert o["mode"] == "1280x720@60" and o["bounds"][1] == -720, o'
+          $A configure display1 --primary
+          $A host displays | python3 -c 'import json,sys; d=json.load(sys.stdin)["data"]["displays"]; print(d); assert [x.get("device") for x in d if x["primary"]] == ["display1"]'
+          $A unplug display1 | tee "$RUNNER_TEMP/unplug.json"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["data"]["restored"]; assert r[0]["restored"] is True, r' "$RUNNER_TEMP/unplug.json"
+          $A host displays
       - name: Report
         if: always()
         run: cat "$RUNNER_TEMP/probe-report.json" "$RUNNER_TEMP/probe-audio.json" || true

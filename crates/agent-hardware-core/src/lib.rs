@@ -16,6 +16,7 @@ mod host;
 #[macro_use]
 mod input;
 mod layout;
+mod placement;
 mod protocol;
 mod requirement;
 mod sensor;
@@ -34,6 +35,7 @@ pub use gps::*;
 pub use host::*;
 pub use input::*;
 pub use layout::*;
+pub use placement::*;
 pub use protocol::*;
 pub use requirement::*;
 pub use sensor::*;

@@ -5,7 +5,7 @@
 use crate::gesture::{self, FRAME};
 use crate::{capture, disk, feed, host, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, chosen_roles, plan_restore, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
+    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
@@ -41,7 +41,15 @@ pub fn run(session: &str) -> i32 {
             return 1;
         }
     };
-    match rt.block_on(serve(session.to_string())) {
+    let session = session.to_string();
+    let served = move || rt.block_on(serve(session));
+    // macOS: the main thread runs the CFRunLoop that keeps CoreGraphics' view of the displays
+    // current, so the server runs beside it.
+    #[cfg(target_os = "macos")]
+    let served = agent_hardware_macos::with_main_run_loop(served);
+    #[cfg(not(target_os = "macos"))]
+    let served = served();
+    match served {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("daemon: {e}");
@@ -74,6 +82,8 @@ struct Slot {
     serial: String,
     /// The defaults this daemon made it, with what they replaced, until put back.
     defaults: Mutex<Vec<AudioDefaultChange>>,
+    /// Where placing a display put the user's displays, and where they were, until put back.
+    layout: Mutex<Option<DisplayChange>>,
 }
 
 impl feed::AsVideo for Slot {
@@ -624,14 +634,25 @@ impl Hub {
                 }
                 Ok(v)
             }
-            Request::Configure { device, default, role, reset } => {
+            Request::Configure { device, default, role, reset, placement } => {
                 let slot = self.slot(&device)?;
                 let hub = Arc::clone(self);
                 let s = Arc::clone(&slot);
-                let restored = tokio::task::spawn_blocking(move || match (default, reset) {
-                    (true, false) => hub.make_default(&s, role.as_deref(), Duration::ZERO).map(|()| None),
-                    (false, true) => Ok(Some(hub.restore(&s))),
-                    _ => Err(Error::invalid(format!("say what to change: agent-hardware configure {} --default, or --reset", s.id))),
+                let restored = tokio::task::spawn_blocking(move || match (default, reset, placement.is_empty()) {
+                    (false, true, true) => Ok(Some(hub.restore(&s))),
+                    (true, false, _) | (false, false, false) => {
+                        if default {
+                            hub.make_default(&s, role.as_deref(), Duration::ZERO)?;
+                        }
+                        if !placement.is_empty() {
+                            hub.place(&s, &placement)?;
+                        }
+                        Ok(None)
+                    }
+                    _ => Err(Error::invalid(format!(
+                        "say what to change: agent-hardware configure {} --default, --mode/--position/--scale/--rotate/--primary, or --reset",
+                        s.id
+                    ))),
                 })
                 .await
                 .map_err(|e| Error::internal(format!("configure task failed: {e}")))??;
@@ -643,6 +664,12 @@ impl Hub {
             Request::HostAudio => {
                 let hub = Arc::clone(self);
                 tokio::task::spawn_blocking(move || hub.host_audio())
+                    .await
+                    .map_err(|e| Error::internal(format!("host task failed: {e}")))?
+            }
+            Request::HostDisplays => {
+                let hub = Arc::clone(self);
+                tokio::task::spawn_blocking(move || hub.host_displays())
                     .await
                     .map_err(|e| Error::internal(format!("host task failed: {e}")))?
             }
@@ -1128,18 +1155,28 @@ impl Hub {
                     Some(h) => json!(h.audio_status()),
                     None => json!({ "available": false, "reason": "agent-hardware has no host settings for this OS yet" }),
                 },
+                "displays": match &self.host {
+                    Some(h) => json!(h.display_status()),
+                    None => json!({ "available": false, "reason": "agent-hardware has no host settings for this OS yet" }),
+                },
             },
             "devices": self.lock().keys().collect::<Vec<_>>(),
         })
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, default, role } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, default, role, placement } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
         let kind = DeviceKind::parse(&kind)?;
         let via = Via::parse_choice(&via)?;
+        if !placement.is_empty() {
+            if kind != DeviceKind::Display {
+                return Err(Error::invalid("--mode, --position, --scale, --rotate and --primary are for a display"));
+            }
+            placement.parse()?;
+        }
         // Options that belong to one kind are refused on the others, not ignored.
         let video = match kind {
             DeviceKind::Camera => VideoFormat::parse(size.as_deref(), fps)?,
@@ -1336,6 +1373,7 @@ impl Hub {
             warning,
             serial: spec.serial.clone(),
             defaults: Mutex::new(Vec::new()),
+            layout: Mutex::new(None),
         });
         // In a block of its own, so the guard is gone before the await below.
         let taken = {
@@ -1359,6 +1397,20 @@ impl Hub {
                 .map_err(|e| Error::internal(format!("configure task failed: {e}")))?;
             if let Err(e) = made {
                 // One envelope: the device with its default, or neither.
+                self.lock().remove(&id);
+                let _ = self.restore(&slot);
+                let _ = slot.unplug();
+                return Err(e);
+            }
+        }
+        if !placement.is_empty() {
+            let hub = Arc::clone(self);
+            let s = Arc::clone(&slot);
+            let placed = tokio::task::spawn_blocking(move || hub.place(&s, &placement))
+                .await
+                .map_err(|e| Error::internal(format!("configure task failed: {e}")))?;
+            if let Err(e) = placed {
+                // As with --default: the display where it was asked to go, or no display.
                 self.lock().remove(&id);
                 let _ = self.restore(&slot);
                 let _ = slot.unplug();
@@ -1631,11 +1683,19 @@ impl Hub {
     /// Put back the defaults this daemon set for a device, as [`plan_restore`] decides; what
     /// was done, one entry a role. Blocking.
     fn restore(&self, slot: &Slot) -> Vec<Value> {
+        let mut done = Vec::new();
+        if let Some(entry) = self.restore_layout(slot) {
+            done.push(entry);
+        }
+        // Put back or not, the change is done with; the record forgets it only now, so a
+        // crash in the middle leaves it for the next daemon.
+        if slot.layout.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+            self.save_host();
+        }
         let changes: Vec<AudioDefaultChange> = std::mem::take(&mut *slot.defaults.lock().unwrap_or_else(|e| e.into_inner()));
         if changes.is_empty() {
-            return Vec::new();
+            return done;
         }
-        let mut done = Vec::new();
         let history = self.audio_history.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for change in changes.iter().rev() {
             let mut entry = json!({ "device": slot.id, "direction": change.direction, "role": change.role });
@@ -1663,12 +1723,138 @@ impl Hub {
         done
     }
 
+    /// Put the user's displays back where they were before a display of ours moved them, as
+    /// [`plan_layout_restore`] decides. Blocking.
+    fn restore_layout(&self, slot: &Slot) -> Option<Value> {
+        let change = slot.layout.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let host = self.host.as_deref()?;
+        let mut entry = json!({ "device": slot.id, "setting": "displays" });
+        let displays = match host.displays(&[]) {
+            Ok(d) => d,
+            Err(e) => {
+                entry["restored"] = json!(false);
+                entry["reason"] = json!(format!("reading the displays failed: {}", e.message));
+                return Some(entry);
+            }
+        };
+        match plan_layout_restore(&change, &displays, &host.display_status()) {
+            Restore::Put(arrangement) => match host.arrange(&arrangement) {
+                Ok(()) => {
+                    entry["restored"] = json!(true);
+                    entry["to"] = json!(change.before);
+                }
+                Err(e) => {
+                    entry["restored"] = json!(false);
+                    entry["reason"] = json!(format!("arranging the displays failed: {}", e.message));
+                }
+            },
+            // Placing ours moved none of the user's displays: nothing to say.
+            Restore::Leave(reason) if reason.is_empty() => return None,
+            Restore::Leave(reason) => {
+                entry["restored"] = json!(false);
+                entry["reason"] = json!(reason);
+            }
+        }
+        Some(entry)
+    }
+
+    fn display_host(&self) -> Result<&dyn HostSettings> {
+        let host = self
+            .host
+            .as_deref()
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, "agent-hardware has no host settings for this OS yet").with_details(json!({ "platform": platform() })))?;
+        let status = host.display_status();
+        if !status.available {
+            return Err(Error::new(ErrorCode::Unsupported, status.reason.clone().unwrap_or_else(|| "displays cannot be placed here".into()))
+                .with_details(json!({ "platform": platform(), "host_settings": { "displays": status } })));
+        }
+        Ok(host)
+    }
+
+    /// The OS's id for the display a slot is.
+    fn display_of(&self, slot: &Slot) -> Result<String> {
+        if slot.device.monitor().is_none() {
+            return Err(wrong_kind(slot, "only a display has a place on the desktop"));
+        }
+        if slot.vm.is_some() {
+            return Err(Error::new(ErrorCode::Unsupported, format!("{} is in a VM: its place is the guest's to set", slot.id)));
+        }
+        slot.device
+            .display_id()
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, format!("the {} backend names no display the OS lists for {}", slot.via.name(), slot.id)))
+    }
+
+    /// Put a display where `args` says, recording where the user's displays were first.
+    /// Blocking.
+    fn place(&self, slot: &Slot, args: &PlacementArgs) -> Result<()> {
+        let placement = args.parse()?;
+        let host = self.display_host()?;
+        let ours = self.display_of(slot)?;
+        let status = host.display_status();
+        // A display just plugged may not be online yet, or offer its modes: the OS takes it
+        // into use on its own time.
+        let until = Instant::now() + Duration::from_secs(3);
+        let displays = loop {
+            let displays = host.displays(std::slice::from_ref(&ours))?;
+            if displays.iter().any(|d| d.id == ours && d.mirrors.is_none() && !d.modes.is_empty()) || Instant::now() >= until {
+                break displays;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
+        let named = |name: &str| slots.iter().find(|s| s.id == name).and_then(|s| s.device.display_id());
+        let arrangement = plan_arrangement(&displays, &ours, &placement, &status, named)?;
+        let before = DisplayLayout::of(&displays, &ours);
+        host.arrange(&arrangement)?;
+        let after = host.displays(std::slice::from_ref(&ours))?;
+        {
+            let mut layout = slot.layout.lock().unwrap_or_else(|e| e.into_inner());
+            let before = layout.take().map_or(before, |c| c.before);
+            *layout = Some(DisplayChange { display: ours.clone(), before, left: DisplayLayout::of(&after, &ours) });
+        }
+        self.save_host();
+        // Say so if the OS put it elsewhere than asked (it keeps the desktop in one piece).
+        let me = after.iter().find(|d| d.id == ours);
+        let want = arrangement.origins.iter().find(|(id, _)| *id == ours).map(|(_, o)| *o);
+        let got = me.map(|d| [d.bounds[0], d.bounds[1]]);
+        let primary_ok = me.is_some_and(|d| d.primary == (arrangement.primary == ours));
+        let mode_ok = arrangement.mode.as_ref().is_none_or(|(_, m)| me.and_then(|d| d.mode).is_some_and(|now| now.width == m.width && now.height == m.height));
+        if want != got || !primary_ok || !mode_ok {
+            return Err(Error::internal(format!("the OS did not take the arrangement for {}", slot.id)).with_details(json!({
+                "asked": { "origin": want, "primary": arrangement.primary == ours, "mode": arrangement.mode.as_ref().map(|(_, m)| m.name()) },
+                "now": me.map(|d| json!({ "bounds": d.bounds, "primary": d.primary, "mode": d.mode.map(|m| m.name()) })),
+            })));
+        }
+        Ok(())
+    }
+
+    /// The OS's displays and which is the primary, each of ours named by its device id.
+    /// Blocking.
+    fn host_displays(&self) -> Result<Value> {
+        let host = self.display_host()?;
+        let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
+        let ours: Vec<(String, String)> = slots.iter().filter_map(|s| Some((s.device.display_id()?, s.id.clone()))).collect();
+        let displays: Vec<Value> = host
+            .displays(&[])?
+            .into_iter()
+            .map(|d| {
+                let mut v = json!(d);
+                if let Some((_, id)) = ours.iter().find(|(os, _)| *os == d.id) {
+                    v["device"] = json!(id);
+                }
+                v
+            })
+            .collect();
+        Ok(json!({ "via": host.display_status().via, "displays": displays }))
+    }
+
     /// Record every change not yet put back, for the next daemon if this one dies.
     fn save_host(&self) {
         let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
         let changes: Vec<AudioDefaultChange> =
             slots.iter().flat_map(|s| s.defaults.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect();
-        host::save(&self.session, &changes);
+        let layouts: Vec<DisplayChange> = slots.iter().filter_map(|s| s.layout.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect();
+        host::save(&self.session, &changes, &layouts);
     }
 
     /// The OS's sound endpoints and defaults, each of ours named by its device id. Blocking.
@@ -1861,6 +2047,9 @@ fn describe(slot: &Slot) -> Value {
     }
     if !defaults.is_empty() {
         v["host"] = json!({ "defaults": defaults });
+    }
+    if let Some(layout) = slot.layout.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        v["host"]["displays"] = json!(layout);
     }
     let observed = slot.device.observed();
     if !observed.is_null() {

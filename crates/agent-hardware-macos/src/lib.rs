@@ -15,19 +15,20 @@
 #![cfg(target_os = "macos")]
 
 mod cf;
-mod cg;
+pub mod cg;
 mod cgevent;
 mod cgvirtual;
 mod coreaudio;
 mod diskimage;
 mod hal;
+mod host;
 mod pty;
 pub mod setup;
 mod sys;
 
 use agent_hardware_core::{Backend, HostSettings};
 
-pub use sys::{keyboard_layout, platform, process_started};
+pub use sys::{keyboard_layout, platform, process_started, with_main_run_loop};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends() -> Vec<Box<dyn Backend>> {
@@ -42,5 +43,5 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
 
 /// The default microphone and speaker, through CoreAudio.
 pub fn host_settings() -> Box<dyn HostSettings> {
-    Box::new(coreaudio::CoreAudioSettings)
+    Box::new(host::MacHost)
 }

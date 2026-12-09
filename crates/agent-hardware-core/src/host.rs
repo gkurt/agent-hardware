@@ -1,13 +1,13 @@
 //! Host settings: what the OS does with a device agent-hardware plugged, beyond the device
-//! itself. For now that is the default microphone and speaker; the display layout comes
-//! next (docs/DESIGN.md, "Host settings").
+//! itself: the default microphone and speaker, and where a display goes (its planning is in
+//! [`crate::placement`]; docs/DESIGN.md, "Host settings").
 //!
 //! A setting lives as long as the device it is about, as the device lives as long as the
 //! daemon (principle 7): the daemon records what each change replaced and puts it back on
 //! unplug. [`plan_restore`] decides what putting it back means when the user, or another
 //! device, changed the setting in the meantime.
 
-use crate::{DeviceKind, Error, ErrorCode, Result};
+use crate::{Arrangement, DeviceKind, DisplaySettingStatus, Error, ErrorCode, HostDisplay, Result};
 use serde::{Deserialize, Serialize};
 
 /// Which way sound goes through an endpoint: into the computer (a microphone) or out of it
@@ -118,8 +118,9 @@ pub struct HostSettingStatus {
     pub fix: Option<String>,
 }
 
-/// The OS's default sound devices, as one OS crate changes them. Every call may block on
-/// the sound system, so the daemon makes them off its async threads.
+/// The OS's default sound devices and display layout, as one OS crate changes them. Every
+/// call may block on the sound system or the window server, so the daemon makes them off its
+/// async threads.
 pub trait HostSettings: Send + Sync {
     fn audio_status(&self) -> HostSettingStatus;
 
@@ -145,6 +146,22 @@ pub trait HostSettings: Send + Sync {
     /// Whether an endpoint is still there to be made the default.
     fn exists(&self, direction: AudioDirection, endpoint: &str) -> bool {
         self.endpoints().is_ok_and(|all| all.iter().any(|e| e.direction == direction && e.id == endpoint))
+    }
+
+    /// What this machine can change about where displays go.
+    fn display_status(&self) -> DisplaySettingStatus {
+        DisplaySettingStatus::none("agent-hardware places no displays on this OS yet")
+    }
+
+    /// Every display the OS has online, with its place and mode; the modes each offers are
+    /// listed for those in `with_modes` (ours).
+    fn displays(&self, _with_modes: &[String]) -> Result<Vec<HostDisplay>> {
+        Err(Error::new(ErrorCode::Unsupported, "agent-hardware places no displays on this OS yet"))
+    }
+
+    /// Apply an arrangement in one transaction, for as long as this process runs at most.
+    fn arrange(&self, _arrangement: &Arrangement) -> Result<()> {
+        Err(Error::new(ErrorCode::Unsupported, "agent-hardware places no displays on this OS yet"))
     }
 }
 
@@ -178,9 +195,9 @@ pub struct AudioDefaultChange {
 
 /// What putting a change back comes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Restore {
-    /// Make this endpoint the default again.
-    Put(String),
+pub enum Restore<T = String> {
+    /// Make this endpoint the default again; apply this arrangement.
+    Put(T),
     /// Change nothing, for this reason.
     Leave(String),
 }

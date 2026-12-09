@@ -1,4 +1,4 @@
-use agent_hardware_core::{Point, Request};
+use agent_hardware_core::{PlacementArgs, Point, Request};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -22,6 +22,8 @@ pub struct Cli {
     pub command: Command,
 }
 
+// One Command is parsed a run, so `plug`'s many options cost nothing worth boxing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Platform, available backends (and how to enable the rest), and the session's devices.
@@ -114,6 +116,8 @@ pub enum Command {
         /// With --default: all (default) | console | multimedia | communications | alerts.
         #[arg(long, requires = "default")]
         role: Option<String>,
+        #[command(flatten)]
+        placement: PlacementFlags,
     },
 
     /// Unplug a device, or every device in the session.
@@ -509,8 +513,10 @@ pub enum Command {
         #[arg(long, requires = "default")]
         role: Option<String>,
         /// Put back now what this session changed about the device.
-        #[arg(long, conflicts_with_all = ["default", "role"])]
+        #[arg(long, conflicts_with_all = ["default", "role", "mode", "position", "scale", "rotate", "primary"])]
         reset: bool,
+        #[command(flatten)]
+        placement: PlacementFlags,
     },
 
     /// This computer's settings for hardware, as the OS has them now. Changes nothing.
@@ -589,6 +595,39 @@ pub enum Command {
 pub enum HostWhat {
     /// Every sound device the OS lists, ours and the user's, and what each is the default for.
     Audio,
+    /// Every display the OS has online, ours and the user's: where it is, its mode, and which
+    /// is the primary.
+    Displays,
+}
+
+/// Where a display goes. On `plug`, applied once it is plugged (or it is unplugged again);
+/// on `configure`, applied to one plugged before. Undone on unplug.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct PlacementFlags {
+    /// Display: the mode to drive it in, WIDTHxHEIGHT[@HZ]: one it offers (`get` lists them
+    /// under os.modes).
+    #[arg(long)]
+    mode: Option<String>,
+    /// Display: where it goes: right-of|left-of|above|below:<device id|primary|display id>,
+    /// or x,y in the desktop's coordinates (points on macOS).
+    #[arg(long, allow_hyphen_values = true)]
+    position: Option<String>,
+    /// Display: pixels a point, 1 or 2 (HiDPI), from the modes it offers.
+    #[arg(long)]
+    scale: Option<f64>,
+    /// Display: degrees clockwise, 0 | 90 | 180 | 270.
+    #[arg(long)]
+    rotate: Option<u32>,
+    /// Display: make it the primary display (the menu bar's, the taskbar's). The user's go
+    /// back to being primary on unplug.
+    #[arg(long)]
+    primary: bool,
+}
+
+impl PlacementFlags {
+    fn args(&self) -> PlacementArgs {
+        PlacementArgs { mode: self.mode.clone(), position: self.position.clone(), scale: self.scale, rotate: self.rotate, primary: self.primary }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -687,7 +726,30 @@ impl Command {
     pub fn request(&self, stdin_text: Option<String>) -> Option<Request> {
         Some(match self {
             Command::Status => Request::Status,
-            Command::Plug { kind, via, id, name, vendor_id, product_id, size, fps, refresh, from, image, read_only, vm, pin, presence, cert, key, algorithm, xinput, default, role } => Request::Plug {
+            Command::Plug {
+                kind,
+                via,
+                id,
+                name,
+                vendor_id,
+                product_id,
+                size,
+                fps,
+                refresh,
+                from,
+                image,
+                read_only,
+                vm,
+                pin,
+                presence,
+                cert,
+                key,
+                algorithm,
+                xinput,
+                default,
+                role,
+                placement,
+            } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
                 id: id.clone(),
@@ -709,12 +771,18 @@ impl Command {
                 xinput: *xinput,
                 default: *default,
                 role: role.clone(),
+                placement: placement.args(),
             },
-            Command::Configure { device, default, role, reset } => {
-                Request::Configure { device: device.clone(), default: *default, role: role.clone(), reset: *reset }
-            }
+            Command::Configure { device, default, role, reset, placement } => Request::Configure {
+                device: device.clone(),
+                default: *default,
+                role: role.clone(),
+                reset: *reset,
+                placement: placement.args(),
+            },
             Command::Host { what } => match what {
                 HostWhat::Audio => Request::HostAudio,
+                HostWhat::Displays => Request::HostDisplays,
             },
             Command::Position { device, points, alt, speed, heading, satellites, hdop, lost } => Request::Position {
                 device: device.clone(),

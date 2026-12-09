@@ -36,7 +36,8 @@ pub struct CGRect {
 }
 
 /// `kCGConfigureForSession`: the change lasts until this login session ends, and is not
-/// written to the user's display preferences.
+/// written to the user's display preferences. (`kCGConfigureForAppOnly` would end with the
+/// process that makes it, which is a helper; see [`configure_out_of_process`].)
 const kCGConfigureForSession: u32 = 1;
 /// `kCGNullDirectDisplay`: as a mirroring master, "mirror nothing".
 const kCGNullDirectDisplay: DisplayId = 0;
@@ -46,14 +47,12 @@ const kCGImageAlphaNoneSkipLast: u32 = 5;
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGGetOnlineDisplayList(max: u32, displays: *mut DisplayId, count: *mut u32) -> CGError;
-    fn CGMainDisplayID() -> DisplayId;
     fn CGDisplayBounds(display: DisplayId) -> CGRect;
     fn CGDisplayIsMain(display: DisplayId) -> u32;
     fn CGDisplayIsActive(display: DisplayId) -> u32;
     fn CGDisplayIsAsleep(display: DisplayId) -> u32;
     fn CGDisplayIsOnline(display: DisplayId) -> u32;
     fn CGDisplayMirrorsDisplay(display: DisplayId) -> DisplayId;
-    fn CGDisplayIsInHWMirrorSet(display: DisplayId) -> u32;
     fn CGDisplayCopyDisplayMode(display: DisplayId) -> CGDisplayModeRef;
     fn CGDisplayModeGetWidth(mode: CGDisplayModeRef) -> usize;
     fn CGDisplayModeGetHeight(mode: CGDisplayModeRef) -> usize;
@@ -67,6 +66,18 @@ extern "C" {
     fn CGCompleteDisplayConfiguration(config: CGDisplayConfigRef, option: u32) -> CGError;
     fn CGCancelDisplayConfiguration(config: CGDisplayConfigRef) -> CGError;
     fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGDisplayCopyAllDisplayModes(display: DisplayId, options: *const c_void) -> *const c_void;
+    fn CGDisplayModeIsUsableForDesktopGUI(mode: CGDisplayModeRef) -> bool;
+    fn CGConfigureDisplayWithDisplayMode(
+        config: CGDisplayConfigRef,
+        display: DisplayId,
+        mode: CGDisplayModeRef,
+        options: *const c_void,
+    ) -> CGError;
+    fn CGDisplayRotation(display: DisplayId) -> f64;
+    fn CGDisplayIsBuiltin(display: DisplayId) -> u32;
+    fn CGDisplayVendorNumber(display: DisplayId) -> u32;
+    fn CGDisplayModelNumber(display: DisplayId) -> u32;
     fn CGImageGetWidth(image: CGImageRef) -> usize;
     fn CGImageGetHeight(image: CGImageRef) -> usize;
     fn CGImageRelease(image: CGImageRef);
@@ -82,6 +93,12 @@ extern "C" {
     ) -> CGContextRef;
     fn CGContextDrawImage(ctx: CGContextRef, rect: CGRect, image: CGImageRef);
     fn CGContextRelease(ctx: CGContextRef);
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
 }
 
 /// Displays that are online: active, mirroring or asleep (`CGGetActiveDisplayList` leaves
@@ -109,11 +126,6 @@ pub fn bounds(id: DisplayId) -> [f64; 4] {
     [b.origin.x, b.origin.y, b.size.width, b.size.height]
 }
 
-pub fn main_display() -> DisplayId {
-    // SAFETY: no preconditions.
-    unsafe { CGMainDisplayID() }
-}
-
 pub fn is_main(id: DisplayId) -> bool {
     // SAFETY: no preconditions.
     unsafe { CGDisplayIsMain(id) != 0 }
@@ -137,13 +149,8 @@ pub fn mirrors(id: DisplayId) -> Option<DisplayId> {
     (m != kCGNullDirectDisplay).then_some(m)
 }
 
-fn in_hardware_mirror(id: DisplayId) -> bool {
-    // SAFETY: no preconditions.
-    unsafe { CGDisplayIsInHWMirrorSet(id) != 0 }
-}
-
 /// The mode a display is driven in: its size in points and in pixels, and its refresh rate.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Mode {
     pub width: usize,
     pub height: usize,
@@ -152,36 +159,213 @@ pub struct Mode {
     pub refresh: f64,
 }
 
+/// SAFETY: `m` is a live display mode.
+unsafe fn read_mode(m: CGDisplayModeRef) -> Mode {
+    Mode {
+        width: CGDisplayModeGetWidth(m),
+        height: CGDisplayModeGetHeight(m),
+        pixel_width: CGDisplayModeGetPixelWidth(m),
+        pixel_height: CGDisplayModeGetPixelHeight(m),
+        refresh: CGDisplayModeGetRefreshRate(m),
+    }
+}
+
+/// The mode a display is driven in. In the daemon, asked of a helper process: a process
+/// knows the modes only of the virtual displays that existed when it first asked (seen on
+/// macOS 27: the second display a daemon made had none, and no current mode, though another
+/// process saw both).
 pub fn mode(id: DisplayId) -> Option<Mode> {
+    if out_of_process() {
+        return query(id).0;
+    }
+    mode_here(id)
+}
+
+fn mode_here(id: DisplayId) -> Option<Mode> {
     // SAFETY: the copied mode is released after reading it.
     unsafe {
         let m = CGDisplayCopyDisplayMode(id);
         if m.is_null() {
             return None;
         }
-        let mode = Mode {
-            width: CGDisplayModeGetWidth(m),
-            height: CGDisplayModeGetHeight(m),
-            pixel_width: CGDisplayModeGetPixelWidth(m),
-            pixel_height: CGDisplayModeGetPixelHeight(m),
-            refresh: CGDisplayModeGetRefreshRate(m),
-        };
+        let mode = read_mode(m);
         CGDisplayModeRelease(m);
         Some(mode)
     }
 }
 
-/// One display configuration transaction, applied for this login session only: the user's
-/// saved arrangement is not ours to rewrite.
-fn configure(apply: impl FnOnce(CGDisplayConfigRef) -> CGError) -> Result<(), CGError> {
-    // SAFETY: a transaction begun here is completed or cancelled here.
+fn out_of_process() -> bool {
+    OUT_OF_PROCESS.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// A display's modes, HiDPI ones included (System Settings shows those as "looks like"
+/// sizes), as a CFArray of CGDisplayModeRefs.
+fn all_modes(id: DisplayId) -> Option<crate::cf::Owned> {
+    let options = crate::cf::Owned::dictionary(&[("kCGDisplayShowDuplicateLowResolutionModes", &crate::cf::Owned::boolean(true))]);
+    // SAFETY: a +1 array or null, owned by the returned value.
+    unsafe { crate::cf::Owned::from_create(CGDisplayCopyAllDisplayModes(id, options.as_ptr())) }
+}
+
+/// Each mode in a CFArray of modes, borrowed from it.
+fn each_mode(array: &crate::cf::Owned) -> Vec<CGDisplayModeRef> {
+    // SAFETY: the array outlives the borrowed values, which the caller uses before dropping it.
+    unsafe { (0..CFArrayGetCount(array.as_ptr())).map(|i| CFArrayGetValueAtIndex(array.as_ptr(), i)).collect() }
+}
+
+/// The modes a display offers for the desktop, most pixels first; in the daemon, asked of a
+/// helper process, as [`mode`] is.
+pub fn modes(id: DisplayId) -> Vec<Mode> {
+    if out_of_process() {
+        return query(id).1;
+    }
+    modes_here(id)
+}
+
+/// The argument the mode helper is run with: `agent-hardware __cg-modes <display id>`.
+pub const MODES_ARG: &str = "__cg-modes";
+
+/// A display's mode and modes, from the helper.
+fn query(id: DisplayId) -> (Option<Mode>, Vec<Mode>) {
+    let out = std::env::current_exe().ok().and_then(|exe| std::process::Command::new(exe).arg(MODES_ARG).arg(id.to_string()).output().ok());
+    out.and_then(|o| serde_json::from_slice::<(Option<Mode>, Vec<Mode>)>(&o.stdout).ok()).unwrap_or_default()
+}
+
+/// The mode helper: print a display's mode and modes as JSON.
+pub fn modes_main(id: &str) -> i32 {
+    let Ok(id) = id.parse::<DisplayId>() else { return 2 };
+    println!("{}", serde_json::to_string(&(mode_here(id), modes_here(id))).unwrap_or_default());
+    0
+}
+
+fn modes_here(id: DisplayId) -> Vec<Mode> {
+    let Some(array) = all_modes(id) else { return Vec::new() };
+    // SAFETY: modes borrowed from the live array.
+    let mut out: Vec<Mode> = each_mode(&array)
+        .into_iter()
+        .filter(|m| unsafe { CGDisplayModeIsUsableForDesktopGUI(*m) })
+        .map(|m| unsafe { read_mode(m) })
+        .collect();
+    out.sort_by(|a, b| {
+        (b.pixel_width * b.pixel_height, b.width).cmp(&(a.pixel_width * a.pixel_height, a.width)).then(b.refresh.total_cmp(&a.refresh))
+    });
+    out.dedup();
+    out
+}
+
+/// Degrees clockwise.
+pub fn rotation(id: DisplayId) -> u32 {
+    // SAFETY: no preconditions.
+    (unsafe { CGDisplayRotation(id) }).round() as u32 % 360
+}
+
+/// What to call a display: CoreGraphics has no names, so the built-in one is called that and
+/// others by their EDID vendor and model.
+pub fn name(id: DisplayId) -> String {
+    // SAFETY: no preconditions.
+    unsafe {
+        if CGDisplayIsBuiltin(id) != 0 {
+            "Built-in display".into()
+        } else {
+            format!("Display {:04x}:{:04x}", CGDisplayVendorNumber(id), CGDisplayModelNumber(id))
+        }
+    }
+}
+
+/// One step of a display configuration transaction.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Op {
+    /// Mirror nothing.
+    Unmirror(DisplayId),
+    Origin(DisplayId, i32, i32),
+    /// Drive the display in the mode with these sizes and refresh rate.
+    Mode(DisplayId, Mode),
+}
+
+/// Whether this process makes its display configurations in a helper ([`apply`]).
+static OUT_OF_PROCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Make display configurations in a helper process from now on: the daemon does, because a
+/// configuration a process makes while it has a CGVirtualDisplay stops that process hearing of
+/// display changes for good (seen on macOS 27: the WindowServer tells it a reconfiguration of
+/// its virtual display begins, and never that it ends; from then on the process lists the
+/// displays as they were, a removed display included and new ones never). Configurations made
+/// by another process do not do this.
+pub fn configure_out_of_process() {
+    OUT_OF_PROCESS.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// The argument the helper is run with: `agent-hardware __cg-apply <ops as JSON>`.
+pub const HELPER_ARG: &str = "__cg-apply";
+
+/// Apply `ops` in one transaction, for this login session: in a helper process when the daemon
+/// runs ([`configure_out_of_process`]), here otherwise. The session lasts past the helper and
+/// the daemon, so the daemon records what it changed and puts it back, after a crash too.
+pub fn apply(ops: &[Op]) -> Result<(), CGError> {
+    if ops.is_empty() {
+        return Ok(());
+    }
+    if !out_of_process() {
+        return apply_here(ops);
+    }
+    let exe = std::env::current_exe().map_err(|_| kCGErrorFailure)?;
+    let json = serde_json::to_string(ops).map_err(|_| kCGErrorFailure)?;
+    let out = std::process::Command::new(exe).arg(HELPER_ARG).arg(json).output().map_err(|_| kCGErrorFailure)?;
+    let code = String::from_utf8_lossy(&out.stdout).trim().parse::<CGError>().unwrap_or(kCGErrorFailure);
+    match (out.status.success(), code) {
+        (true, 0) => Ok(()),
+        (_, 0) => Err(kCGErrorFailure),
+        (_, e) => Err(e),
+    }
+}
+
+/// The helper: apply the ops in argument `json`, print the CGError (0 for success).
+pub fn helper_main(json: &str) -> i32 {
+    let code = match serde_json::from_str::<Vec<Op>>(json) {
+        Ok(ops) => apply_here(&ops).err().unwrap_or(0),
+        Err(_) => kCGErrorIllegalArgument,
+    };
+    println!("{code}");
+    if code == 0 {
+        0
+    } else {
+        1
+    }
+}
+
+/// Apply `ops` in one transaction made by this process. A mode is found among the display's
+/// own, as the WindowServer takes only those.
+fn apply_here(ops: &[Op]) -> Result<(), CGError> {
+    let arrays: Vec<(DisplayId, Mode, Option<crate::cf::Owned>)> =
+        ops.iter().filter_map(|op| if let Op::Mode(id, m) = op { Some((*id, *m, all_modes(*id))) } else { None }).collect();
+    let mut chosen: Vec<(DisplayId, CGDisplayModeRef)> = Vec::new();
+    for (id, want, array) in &arrays {
+        let array = array.as_ref().ok_or(kCGErrorIllegalArgument)?;
+        // SAFETY: modes borrowed from the live array, which `arrays` holds until the end.
+        let found = each_mode(array).into_iter().find(|m| unsafe { read_mode(*m) } == *want).ok_or(kCGErrorIllegalArgument)?;
+        chosen.push((*id, found));
+    }
+    // SAFETY: a transaction begun here is completed or cancelled here; display ids, and modes
+    // borrowed from arrays that outlive it.
     unsafe {
         let mut config: CGDisplayConfigRef = std::ptr::null_mut();
         let e = CGBeginDisplayConfiguration(&mut config);
         if e != 0 {
             return Err(e);
         }
-        let e = apply(config);
+        let mut e = 0;
+        for op in ops {
+            e = match op {
+                Op::Unmirror(id) => CGConfigureDisplayMirrorOfDisplay(config, *id, kCGNullDirectDisplay),
+                Op::Origin(id, x, y) => CGConfigureDisplayOrigin(config, *id, *x, *y),
+                Op::Mode(id, _) => match chosen.iter().find(|(c, _)| c == id) {
+                    Some((_, m)) => CGConfigureDisplayWithDisplayMode(config, *id, *m, std::ptr::null()),
+                    None => kCGErrorIllegalArgument,
+                },
+            };
+            if e != 0 {
+                break;
+            }
+        }
         if e != 0 {
             CGCancelDisplayConfiguration(config);
             return Err(e);
@@ -194,31 +378,35 @@ fn configure(apply: impl FnOnce(CGDisplayConfigRef) -> CGError) -> Result<(), CG
 }
 
 /// Take `id` out of any mirror set, both ways: macOS may mirror a new display onto an
-/// existing one, or make the new one the master of a real one. Hardware mirror sets cannot
-/// be broken in software and hold no virtual display.
+/// existing one, or make the new one the master of a real one. macOS 27 reports a virtual
+/// display and the built-in one mirroring it as a hardware mirror set
+/// (`CGDisplayIsInHWMirrorSet`), yet breaks it as any other, so that is not checked.
 pub fn unmirror(id: DisplayId) -> Result<(), CGError> {
     let mut members: Vec<DisplayId> = Vec::new();
-    if mirrors(id).is_some() && !in_hardware_mirror(id) {
+    if mirrors(id).is_some() {
         members.push(id);
     }
-    members.extend(online().into_iter().filter(|o| *o != id && mirrors(*o) == Some(id) && !in_hardware_mirror(*o)));
-    if members.is_empty() {
-        return Ok(());
-    }
-    // SAFETY: a configuration this transaction owns, and display ids.
-    configure(|c| {
-        members.iter().map(|m| unsafe { CGConfigureDisplayMirrorOfDisplay(c, *m, kCGNullDirectDisplay) }).find(|e| *e != 0).unwrap_or(0)
-    })
+    members.extend(online().into_iter().filter(|o| *o != id && mirrors(*o) == Some(id)));
+    apply(&members.into_iter().map(Op::Unmirror).collect::<Vec<_>>())
 }
 
 /// Move displays to new origins, in one transaction.
 pub fn place(moves: &[(DisplayId, (i32, i32))]) -> Result<(), CGError> {
-    if moves.is_empty() {
-        return Ok(());
-    }
-    // SAFETY: a configuration this transaction owns, and display ids.
-    configure(|c| moves.iter().map(|(id, (x, y))| unsafe { CGConfigureDisplayOrigin(c, *id, *x, *y) }).find(|e| *e != 0).unwrap_or(0))
+    apply(&moves.iter().map(|(id, (x, y))| Op::Origin(*id, *x, *y)).collect::<Vec<_>>())
 }
+
+/// Set one display's mode and move displays to new origins, in one transaction: a new mode
+/// changes the display's size, so its neighbours' origins are only right with it.
+pub fn arrange(moves: &[(DisplayId, (i32, i32))], mode: Option<(DisplayId, Mode)>) -> Result<(), CGError> {
+    let mut ops: Vec<Op> = mode.map(|(id, m)| Op::Mode(id, m)).into_iter().collect();
+    ops.extend(moves.iter().map(|(id, (x, y))| Op::Origin(*id, *x, *y)));
+    apply(&ops)
+}
+
+/// `kCGErrorFailure`.
+const kCGErrorFailure: CGError = 1000;
+/// `kCGErrorIllegalArgument`.
+const kCGErrorIllegalArgument: CGError = 1001;
 
 /// Whether this process may read the screen (System Settings, Privacy & Security, Screen &
 /// System Audio Recording), which a display's picture needs. Asks nothing of the user.
