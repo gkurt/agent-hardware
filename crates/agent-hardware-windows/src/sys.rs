@@ -459,3 +459,25 @@ pub fn keyboard_layout() -> Option<u32> {
     let id = hkl.0 as usize as u32;
     (id != 0).then_some(id)
 }
+
+/// Why input injected from this process would reach no app, if it would not: the session is
+/// locked, or the secure desktop (UAC's prompt, Ctrl+Alt+Del) has the input, or this process
+/// has no interactive desktop at all (a service). Only the desktop that has the input
+/// takes injected input, and a user's process can open it only when it is their own.
+pub fn input_desktop_blocked() -> Option<String> {
+    use windows::Win32::System::StationsAndDesktops::{CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, UOI_NAME};
+    // SAFETY: the handle is closed below; the name is read into a buffer of the size passed.
+    unsafe {
+        let Ok(desk) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) else {
+            return Some("this process cannot reach the desktop that has the input: the session is locked, the secure desktop is up, or there is no interactive session".into());
+        };
+        let mut name = [0u16; 64];
+        let read = GetUserObjectInformationW(HANDLE(desk.0), UOI_NAME, Some(name.as_mut_ptr().cast()), (name.len() * 2) as u32, None);
+        let _ = CloseDesktop(desk);
+        if read.is_err() {
+            return None;
+        }
+        let name = String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(name.len())]);
+        (!name.eq_ignore_ascii_case("Default")).then(|| format!("the input desktop is {name}, not the user's (the session is locked or the secure desktop is up)"))
+    }
+}

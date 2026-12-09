@@ -67,7 +67,11 @@ On Windows, `--via usb` does the same through usbip-win2's virtual host controll
 Windows binds its in-box class drivers. Lighter ones need nothing signed: `--via dshow` (a
 DirectShow camera registered for this user), `--via mf` (a Windows 11 virtual camera every
 app sees), `--via cable` (a microphone or speaker on an installed virtual audio cable such as
-VB-CABLE) and `--via com0com` (a serial port or GPS receiver on a com0com null-modem pair).
+VB-CABLE), `--via com0com` (a serial port or GPS receiver on a com0com null-modem pair),
+`--via sendinput` (a keyboard or mouse as input injected with `SendInput`) and `--via
+pointer` (a touchscreen or pen as a synthetic pointer device, Windows 10 1809+); the last two
+are what keyboards, mice, touchscreens and pens fall back to without usbip-win2, as Linux
+falls back to uinput, and no device appears for them.
 `--via idd` is a monitor on agent-hardware's own Indirect Display driver, which needs test
 signing. QEMU guests run under WHPX.
 

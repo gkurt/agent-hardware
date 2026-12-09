@@ -35,13 +35,15 @@ pub enum Command {
     Plug {
         /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard | display
         kind: String,
-        /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | diskimage |
-        /// cgvirtual | hal | cgevent | vm. `usb` is an emulated USB device the OS's own driver binds to;
+        /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | sendinput |
+        /// pointer | diskimage | cgvirtual | hal | cgevent | vm. `usb` is an emulated USB device the OS's own driver binds to;
         /// Linux: `uinput` is a lighter, visibly virtual input device, `pty` a serial port as a
         /// pseudo-terminal, `pulse` a microphone or speaker in the sound server (PipeWire or
         /// PulseAudio); Windows: `dshow` a DirectShow camera, `mf` a Media Foundation virtual
         /// camera, `cable` a microphone or speaker on a virtual audio cable, `com0com` a serial
-        /// port or GPS on a com0com pair, `idd` a monitor on agent-hardware's display driver;
+        /// port or GPS on a com0com pair, `idd` a monitor on agent-hardware's display driver,
+        /// `sendinput` a keyboard or mouse as injected input and `pointer` a touchscreen or pen
+        /// as injected pointer input (no device appears for either);
         /// macOS: `pty` a serial port or GPS, `diskimage` a USB stick as an attached disk
         /// image, `cgvirtual` a monitor as a CoreGraphics virtual display, `hal` a microphone
         /// or speaker from agent-hardware's audio plug-in, `cgevent` a keyboard or mouse as

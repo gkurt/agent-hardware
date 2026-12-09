@@ -10,6 +10,10 @@
 //!   (VB-CABLE, Virtual Audio Cable).
 //! - [`com0com`]: a serial port as one end of a com0com null-modem pair.
 //! - [`idd`]: a monitor on agent-hardware's Indirect Display driver (test-signed).
+//! - [`sendinput`]: a keyboard or mouse as input injected with `SendInput`. No driver and no
+//!   administrator, but no device either: Windows marks the input as injected.
+//! - [`pointer`]: a touchscreen or pen as a synthetic pointer device (Windows 10 1809+),
+//!   likewise driver-free and visibly injected.
 #![cfg(windows)]
 
 pub mod broker;
@@ -23,6 +27,8 @@ mod dshow;
 mod host;
 mod idd;
 mod mf;
+mod pointer;
+mod sendinput;
 
 use agent_hardware_core::{Backend, HostSettings};
 
@@ -37,6 +43,9 @@ pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
     all.push(Box::new(cable::CableBackend::new()));
     all.push(Box::new(com0com::Com0comBackend::new()));
     all.push(Box::new(idd::IddBackend::new()));
+    // After usb, so a machine with usbip-win2 keeps real USB input devices.
+    all.push(Box::new(sendinput::SendInputBackend));
+    all.push(Box::new(pointer::PointerBackend));
     let _ = rt;
     all
 }

@@ -55,7 +55,7 @@ hardware and work for more OSes, but need more setup.
 
 | tier | `--via` | what the OS sees | where |
 |---|---|---|---|
-| 1. native virtual device | `uinput`, `pty`, `pulse` (Linux); `dshow`, `mf`, `cable`, `com0com`, `idd` (Windows) | a kernel or OS-API virtual device | the OS itself |
+| 1. native virtual device | `uinput`, `pty`, `pulse` (Linux); `dshow`, `mf`, `cable`, `com0com`, `idd`, `sendinput`, `pointer` (Windows) | a kernel or OS-API virtual device, or injected input | the OS itself |
 | 2. **standard USB device** | `usb` | a USB device on a (virtual) host controller, bound to the OS's own class driver | any OS with a USB/IP client |
 | 3. VM | `vm` (`--vm <name>`) | our USB device on the guest's xHCI controller, through QEMU's USB redirection | QEMU guests: Linux (verified), Windows (untested) |
 
@@ -138,11 +138,11 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 
 | kind | Linux | Windows | macOS | status |
 |---|---|---|---|---|
-| keyboard | usb, uinput | usb (usbip-win2) | cgevent (posted input, no device); iohid (a device; entitled builds only) | **done** |
-| mouse | usb, uinput | usb | cgevent; iohid (entitled) | **done** |
+| keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) | **done** |
+| mouse | usb, uinput | usb, sendinput | cgevent; iohid (entitled) | **done** |
 | gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) | **done** |
-| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | iohid (entitled) | **done** |
-| pen | usb (HID digitizer), uinput | usb | iohid (entitled) | **done** |
+| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) | **done** |
+| pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) | **done** |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) | **done** |
 | microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) | **done** |
 | speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal | **done** |
@@ -580,6 +580,27 @@ COM port and the disk number with its drive letters. `unplug` detaches the port 
 the socket, because usbip-win2 retries a dropped connection. Attaching needs an administrator,
 so an unelevated daemon has the broker attach and detach for it.
 
+**`sendinput` and `pointer`.** Where usbip-win2 is missing, or the daemon can neither elevate
+nor reach the broker, input comes without a driver, as `uinput` and `cgevent` give it on Linux
+and macOS; `usb` stays first in `backends()`, so `auto` takes it whenever it can. `sendinput`
+injects a keyboard's keys and a mouse's motion, buttons and wheels with `SendInput`. Keys go as
+set 1 scan codes (`KEYEVENTF_SCANCODE`, E0 keys flagged extended), which Windows maps through
+the foreground window's layout as it does a real keyboard's, so `type` and AltGr (the right
+Alt) work as over USB; Pause, whose E1 prefix `SendInput` cannot say, goes as `VK_PAUSE`.
+Motion is relative, so the user's pointer speed applies and Raw Input readers get the counts.
+`pointer` is a synthetic pointer device (`CreateSyntheticPointerDevice`, Windows 10 1809+,
+looked up at run time so older Windows still starts the program): `PT_TOUCH` with ten contacts,
+or `PT_PEN`, fed `InjectSyntheticPointerInput` frames that follow core's touch and pen state
+(down, update, up per finger; hover, contact, pressure 0..1024, tilt, barrel as the second
+button, the eraser end as `PEN_FLAG_INVERTED`) on the primary display in physical pixels. A
+thread repeats the last frame every 50 ms while a contact stays put, as a digitizer keeps
+reporting, so Windows does not cancel it. What both give up, which `plug`'s warning says: no
+device appears (Raw Input's `hDevice` is NULL, hooks see `LLKHF_INJECTED`), UIPI keeps the
+input from elevated windows unless the daemon is elevated, nothing reaches the secure desktop
+or a locked session (`status` lists them unavailable then), and several plugged keyboards or
+mice are one input stream. `unplug` releases what the device held. Gamepads stay USB-only:
+no driver-free API feeds XInput or the browser's Gamepad API.
+
 **`com0com`.** A serial port or GPS receiver is the B end (CNCB<n>) of a com0com pair; apps
 open the A end, which has the COM name. com0com's default wiring ties DCD and DSR to the
 other end's DTR, so the daemon could not raise DCD alone; `setup` rewires the pair it creates
@@ -909,7 +930,8 @@ crates/
                          servers.
                          OS-independent, unit-tested on every OS.
   agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
-  agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd; setup
+  agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd, sendinput,
+                         pointer; setup
                          requirements; platform probe.
   agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio; host settings (CoreAudio
                          default devices, CoreGraphics display layout);

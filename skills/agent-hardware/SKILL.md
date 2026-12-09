@@ -30,7 +30,7 @@ them or stop the session.
 ## Commands
 
 ```sh
-agent-hardware plug keyboard                 # --via usb|uinput, --id, --name
+agent-hardware plug keyboard                 # --via usb|uinput|sendinput|cgevent, --id, --name
 agent-hardware press kbd1 ctrl+shift+t       # tap a combination
 agent-hardware type kbd1 "hello, world"      # through this computer's layout; --layout us|gb|de|fr|es|it|tr; --stdin for secrets
 agent-hardware hold kbd1 shift               # stays down...
@@ -215,6 +215,22 @@ history stays after it is unplugged.
   the `gud` driver (Linux 5.13+, Ubuntu's `linux-modules-extra`); WSL's kernel has none, so
   there a display enumerates but nothing draws on it, and `plug` warns: plug it `--vm`.
 
+- `sendinput` (Windows): a keyboard or mouse as input injected with `SendInput`. No driver
+  and no administrator, so `plug keyboard` and `plug mouse` get it where usbip-win2 is
+  missing (or neither elevation nor the broker can attach), as Linux falls back to
+  `uinput`. Apps get its keys, clicks, wheel and motion, but it is not a device: `plug` warns
+  that Windows marks the input injected (Raw Input shows no device behind it), that windows
+  of elevated apps ignore it unless agent-hardware runs elevated, and that several plugged
+  keyboards or mice are one stream (one's held Shift is all of theirs). `type` works through
+  the foreground window's layout, AltGr included. Unavailable while the session is locked or
+  the secure desktop is up; a `send` then fails `PERMISSION_DENIED`. `observed.injected`
+  counts inputs; a keyboard's `observed.leds` are the system's lock states, a mouse's
+  `observed.cursor` where the pointer is (physical pixels).
+- `pointer` (Windows 10 1809+): a touchscreen or pen as a synthetic pointer device, the
+  driver-free fallback for those kinds as `sendinput` is for keyboards and mice. Apps get
+  touch and pen pointer input (ten fingers; pen pressure, tilt, hover, barrel button and
+  eraser end), mapped onto the primary display, with the same warning and limits as
+  `sendinput`. `observed.screen` is the display it maps onto, in physical pixels.
 - `com0com` (Windows): a serial port or GPS receiver as one end of a com0com null-modem
   pair; apps open the other end, named in `os.com_ports`. Bytes, breaks and the app's DTR
   and RTS (`observed.dtr`, `observed.rts`) cross the pair, but not the app's baud rate or

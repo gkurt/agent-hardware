@@ -153,6 +153,13 @@ pub enum Via {
     Com0com,
     /// Windows: a monitor on an Indirect Display (IddCx) driver.
     Idd,
+    /// Windows: keyboard and mouse input injected with `SendInput`. Apps get the input, but no
+    /// device appears, and Windows marks the input as injected.
+    SendInput,
+    /// Windows 10 1809 and later: a touchscreen or pen made with
+    /// `CreateSyntheticPointerDevice` and driven with `InjectSyntheticPointerInput`. Apps get
+    /// touch and pen pointer input, but no HID device appears.
+    Pointer,
     /// macOS: a disk image attached as a removable disk (DiskImages), which the OS mounts as
     /// it mounts a USB stick.
     DiskImage,
@@ -191,6 +198,8 @@ impl Via {
             Via::Cable => "cable",
             Via::Com0com => "com0com",
             Via::Idd => "idd",
+            Via::SendInput => "sendinput",
+            Via::Pointer => "pointer",
             Via::DiskImage => "diskimage",
             Via::CgVirtual => "cgvirtual",
             Via::Hal => "hal",
@@ -215,6 +224,8 @@ impl Via {
             "cable" | "vb-cable" | "vbcable" => Ok(Some(Via::Cable)),
             "com0com" => Ok(Some(Via::Com0com)),
             "idd" | "iddcx" => Ok(Some(Via::Idd)),
+            "sendinput" | "send-input" => Ok(Some(Via::SendInput)),
+            "pointer" | "synthetic-pointer" => Ok(Some(Via::Pointer)),
             "diskimage" | "disk-image" | "dmg" | "hdiutil" => Ok(Some(Via::DiskImage)),
             "cgvirtual" | "cgvirtualdisplay" => Ok(Some(Via::CgVirtual)),
             "hal" | "coreaudio" => Ok(Some(Via::Hal)),
@@ -223,7 +234,7 @@ impl Via {
             "iohid" | "iohiduserdevice" | "hid" => Ok(Some(Via::IoHid)),
             "cmio" | "camera-extension" | "coremediaio" => Ok(Some(Via::Cmio)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio or vm)"
             ))),
         }
     }
