@@ -183,11 +183,20 @@ impl Pump {
     fn run(self) {
         let mut next = Instant::now();
         let mut lost_since: Option<Instant> = None;
+        // The system defaults the device is, looked at every second: coreaudiod starts again
+        // without the device and picks other defaults, so the device claims these back once
+        // it is re-added, as it had them (the user's choice, or `default`'s).
+        let mut defaults: Vec<u32> = Vec::new();
+        let mut ticks: u32 = 0;
         while !self.stop.load(Ordering::Relaxed) {
             let device = self.object.load(Ordering::Relaxed);
             match coreaudio::status(device) {
                 Ok(status) => {
                     lost_since = None;
+                    if ticks % 50 == 0 {
+                        defaults = coreaudio::defaults_of(device);
+                    }
+                    ticks = ticks.wrapping_add(1);
                     self.tick(device, status);
                 }
                 Err(code) => {
@@ -204,6 +213,9 @@ impl Pump {
                         if let Some(plugin) = coreaudio::plugin() {
                             if let Ok(id) = add(plugin, &self.uid, &self.name, self.input) {
                                 self.object.store(id, Ordering::Relaxed);
+                                for selector in &defaults {
+                                    let _ = coreaudio::make_default(*selector, id);
+                                }
                                 let mut s = self.lock();
                                 s.error = None;
                                 s.readded += 1;

@@ -728,7 +728,9 @@ step of `setup`.
   removed when that daemon stops calling for five seconds, so a crashed daemon's devices
   do not outlive it (principle 7). The device UID names the daemon and the device's serial,
   and is the endpoint id `host audio` and the default-device settings use. A coreaudiod
-  restart empties the plug-in; the daemon adds its devices again under the same UIDs.
+  restart empties the plug-in, and coreaudiod picks other defaults; the daemon adds its
+  devices again under the same UIDs and makes each the default it was (it looks once a
+  second), so `unplug` still puts back what the defaults were before.
 - **Not yet**: cameras need a CoreMedia I/O camera extension, a system extension macOS
   activates only for an app signed with a provisioning profile that grants it; HID kinds
   (a keyboard or mouse that is a device, gamepad, touchscreen, pen, security key, sensors,

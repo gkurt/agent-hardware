@@ -80,16 +80,21 @@ jobs:
           target/debug/agent-hardware-probe run --cli target/debug/agent-hardware \
             --only microphone --only speaker --verbose > "$RUNNER_TEMP/probe-audio.json"
       # coreaudiod restarting (a crash, an update) takes the plug-in's devices with it; the
-      # daemon adds them again under the same UID, so apps that chose one find it again.
+      # daemon adds them again under the same UID, so apps that chose one find it again, and
+      # makes the device the default again where it was.
       - name: Audio devices come back after coreaudiod restarts
         run: |
           A=target/debug/agent-hardware
-          $A plug microphone --name "agent-hardware CI Microphone"
+          $A plug microphone --name "agent-hardware CI Microphone" --default
+          sleep 1.5 # the daemon looks at which defaults its device is once a second
           uid=$($A get mic1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["os"]["uid"])')
           sudo killall coreaudiod
           $A wait mic1 --until observed.readded --timeout-ms 20000
           for i in $(seq 1 50); do system_profiler SPAudioDataType | grep -q "agent-hardware CI Microphone" && break; sleep 0.2; done
-          system_profiler SPAudioDataType | grep -A6 "agent-hardware CI Microphone"
+          system_profiler SPAudioDataType | grep -A6 "agent-hardware CI Microphone" | tee "$RUNNER_TEMP/mic.txt"
+          for i in $(seq 1 25); do grep -q "Default Input Device: Yes" "$RUNNER_TEMP/mic.txt" && break; sleep 0.2
+            system_profiler SPAudioDataType | grep -A6 "agent-hardware CI Microphone" > "$RUNNER_TEMP/mic.txt"; done
+          grep "Default Input Device: Yes" "$RUNNER_TEMP/mic.txt"
           test "$($A get mic1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["os"]["uid"])')" = "$uid"
           $A unplug mic1
       - name: Report

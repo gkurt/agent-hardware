@@ -298,6 +298,19 @@ pub fn mic_samples(device: AudioObjectID, samples: &[f32]) -> std::result::Resul
 pub struct CoreAudioSettings;
 
 /// The system object's selector for a default, or `None` for a role macOS does not have.
+/// The system defaults (`kAudioHardwarePropertyDefault*Device` selectors) a device is now.
+pub fn defaults_of(device: AudioObjectID) -> Vec<u32> {
+    [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice]
+        .into_iter()
+        .filter(|s| get_u32(kAudioObjectSystemObject, *s, SCOPE_GLOBAL) == Ok(device))
+        .collect()
+}
+
+/// Make a device the system default a selector from [`defaults_of`] names.
+pub fn make_default(selector: u32, device: AudioObjectID) -> std::result::Result<(), i32> {
+    set_u32(kAudioObjectSystemObject, selector, SCOPE_GLOBAL, device)
+}
+
 fn default_selector(direction: AudioDirection, role: AudioRole) -> Option<u32> {
     match (direction, role) {
         (AudioDirection::Input, AudioRole::Console) => Some(kAudioHardwarePropertyDefaultInputDevice),

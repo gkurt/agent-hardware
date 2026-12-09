@@ -266,7 +266,8 @@ history stays after it is unplugged.
   for `host audio` and `--default`. `feed`, `record` and `observed` work as over USB: a clip
   plays only while an app records (`observed.ms_starved` counts what the reader got no sound
   for), a recording holds only what apps played. A device lives as long as its daemon: one
-  killed takes its devices with it within five seconds. Cameras, gamepads, touchscreens,
+  killed takes its devices with it within five seconds. After coreaudiod restarts, the
+  daemon adds them again (`observed.readded` counts it), still the defaults they were. Cameras, gamepads, touchscreens,
   pens, security keys, sensors, batteries and smart cards are not available on macOS.
 - `idd` (Windows): a display as a monitor on agent-hardware's Indirect Display driver,
   which must be installed (`drivers/idd`, by setup; test signing stays off); plugging needs an elevated
