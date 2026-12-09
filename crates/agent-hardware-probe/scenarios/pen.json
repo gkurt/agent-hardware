@@ -2,7 +2,7 @@
   "name": "pen",
   "about": "A pen hovers, touches down with pressure and tilt, draws and lifts, as pen pointer events where it was aimed.",
   "kind": "pen",
-  "skip": { "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)." },
+  "skip": { "macos:iohid": "macOS delivers the pen's hover (Chrome reports pen pointer moves where it was aimed) but neither its tip nor its pressure, so it never touches down; and the first report after a pause only brings it into range (seen 2026-12-09).", "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)." },
   "steps": [
     { "plug": "pen", "as": "pen" },
     { "run": ["pen", "$pen", "hover", "0.1,0.1"] },

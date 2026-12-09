@@ -138,7 +138,12 @@ impl Backend for IoHidBackend {
                  devices see it"
                     .into(),
             ),
-            DeviceKind::Pen => Some("the pen points on the main display (the one with the menu bar), as an absolute pointer".into()),
+            DeviceKind::Pen => Some(
+                "the pen points on the main display (the one with the menu bar) and apps see it hover as a pen, but macOS delivers \
+                 neither its tip nor its pressure, so it never touches down; and the first report after a pause only brings it into \
+                 range, moving nothing"
+                    .into(),
+            ),
             DeviceKind::Sensors => Some(
                 "macOS gives apps no API for a HID sensor hub (Chrome's Generic Sensor API connects to none of its sensors); only apps \
                  that read HID devices see it"

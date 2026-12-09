@@ -809,9 +809,11 @@ step of `setup`.
   read a sensor hub through (Chrome connects to none of its sensors), and Chrome's Battery
   Status API does not follow a UPS. An unplugged UPS is the computer's power source to macOS: it
   alerts, applies its UPS Power settings (sleep after a minute idle, here) and any UPS
-  shutdown setting (all off here). The pen points on the main display as an absolute
-  pointer (seen through the cursor); whether Chrome reports it as a pen is not yet seen, the
-  probe's window having been on another display.
+  shutdown setting (all off here). The pen points on the main display, and Chrome
+  sees it hover as a pen (`pointerType` pen, where it was aimed), but macOS delivers neither
+  its tip switch nor its pressure, so it never touches down; the first report after a pause
+  only brings it into range. The *Digitizer* application in place of *Pen* gets no events at
+  all. Not yet found: what macOS's HID event driver wants of a pen's tip.
 - **`cmio`**: cameras of agent-hardware's camera extension (`drivers/macos-camera`), a
   CoreMediaIO camera extension, which every app that lists cameras sees. macOS has no API for
   a process to make a camera, and has loaded no DAL plug-ins since macOS 14; a camera
