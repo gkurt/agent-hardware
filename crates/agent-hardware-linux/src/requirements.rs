@@ -78,6 +78,14 @@ pub fn requirements() -> Vec<Requirement> {
             note: None,
         },
         Requirement {
+            name: "busctl",
+            purpose: "placing displays on GNOME: Mutter's DisplayConfig on the session bus",
+            needs: "systemd's busctl".into(),
+            installed: Some(on_path("busctl")),
+            install: package([&["systemd"], &["systemd"], &["systemd"]]),
+            note: Some("only GNOME (Mutter) needs it; X11, KDE and wlroots compositors are spoken to directly".into()),
+        },
+        Requirement {
             name: "pcscd",
             purpose: "plug smartcard: apps reach the reader through pcsc-lite",
             needs: "pcscd and its CCID driver".into(),

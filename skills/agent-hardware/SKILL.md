@@ -83,7 +83,7 @@ agent-hardware configure spk1 --default      # make a plugged one the default; W
 agent-hardware configure spk1 --reset        # put back the default it replaced, now
 agent-hardware host audio                    # every input and output the OS lists, what each is the default for, which are yours
 
-agent-hardware plug display --position right-of:primary --mode 1280x720   # macOS: placed once plugged
+agent-hardware plug display --position right-of:primary --mode 1280x720   # placed once plugged
 agent-hardware configure display1 --position above:display2   # or left-of|below:<id|primary|display id>, or x,y
 agent-hardware configure display1 --primary  # the menu bar's display; the user's go back on unplug
 agent-hardware host displays                 # every display: where, its mode, which is primary, which are yours
@@ -536,9 +536,14 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   UNSUPPORTED there, a mode the display does not offer is INVALID_ARGS listing those it does
   (`get` shows them under `os.modes`), and an overlap with another display is INVALID_ARGS.
   Moving the user's displays (making ours primary) is undone on unplug, after a crash by the
-  next daemon, unless they were arranged since. `host displays` lists them all. Elsewhere
-  `status` says `host_settings.displays` is unavailable for now, so in a guest lay several
-  displays out with the desktop's own tool from `vm exec`. GNOME (mutter): `org.gnome.Mutter.DisplayConfig` over D-Bus
+  next daemon, unless they were arranged since. `host displays` lists them all. On Windows
+  (`displayconfig`) the same flags work in pixels, with `--rotate`; `--scale` is UNSUPPORTED,
+  and ids are `<adapter luid>-<target id>`. On Linux `status` names the compositor family under
+  `host_settings.displays.via`: `randr` (X11: no `--scale`), `mutter`, `kwin`, or
+  `wlr-output-management` (sway, Hyprland, niri: no `--primary`, nor `right-of:primary`);
+  ids are connector names (`HDMI-A-1`), and WSLg (Weston) is unavailable. Placing a display
+  left of or above the others on X11, GNOME and KDE moves them all, as their desktop starts at
+  0,0. A display in a VM is the guest's, so in a guest lay several displays out with the desktop's own tool from `vm exec`. GNOME (mutter): `org.gnome.Mutter.DisplayConfig` over D-Bus
   (`GetCurrentState`, then `ApplyMonitorsConfig` with each monitor's x, y, scale, rotation
   and primary flag); KDE: `kscreen-doctor output.HDMI-A-2.position.1920,0`; sway:
   `swaymsg output HDMI-A-2 pos 1920 0 transform 90`; X11: `xrandr --output HDMI-2 --pos

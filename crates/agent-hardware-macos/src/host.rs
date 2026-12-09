@@ -60,6 +60,7 @@ impl HostSettings for MacHost {
             rotate: false,
             primary: true,
             primary_at_origin: true,
+            top_left_at_origin: false,
             reason: None,
         }
     }
@@ -85,6 +86,9 @@ impl HostSettings for MacHost {
     }
 
     fn arrange(&self, arrangement: &Arrangement) -> Result<()> {
+        if arrangement.rotation.is_some() {
+            return Err(Error::new(ErrorCode::Unsupported, "coregraphics cannot rotate a display: macOS has no public call for it"));
+        }
         let moves: Vec<(DisplayId, (i32, i32))> =
             arrangement.origins.iter().map(|(id, [x, y])| Ok((display_id(id)?, (*x, *y)))).collect::<Result<_>>()?;
         let mode = match &arrangement.mode {

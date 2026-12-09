@@ -159,6 +159,13 @@ pub trait HostSettings: Send + Sync {
         Err(Error::new(ErrorCode::Unsupported, "agent-hardware places no displays on this OS yet"))
     }
 
+    /// The OS's id for the display a USB device with this serial became, found by the serial
+    /// in its EDID (principle 10). Backends that make the display themselves say so through
+    /// [`crate::Device::display_id`] instead.
+    fn display_of_usb(&self, _serial: &str) -> Option<String> {
+        None
+    }
+
     /// Apply an arrangement in one transaction, for as long as this process runs at most.
     fn arrange(&self, _arrangement: &Arrangement) -> Result<()> {
         Err(Error::new(ErrorCode::Unsupported, "agent-hardware places no displays on this OS yet"))

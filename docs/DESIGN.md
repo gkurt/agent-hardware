@@ -361,8 +361,13 @@ displays` are **done on macOS** (`coregraphics`), verified on macOS 27 with a 4K
 the built-in display: placing beside the primary and beside another of ours, a mode and with
 it the size placed with, the primary (the user's displays move with it and come back on
 unplug), refusing an overlap, a mode not offered and a rotation, the user's own move winning
-over the put-back, and after SIGKILL. Windows and Linux are **planned**: their
-`HostSettings` report displays as unavailable until then.
+over the put-back, and after SIGKILL. **Windows** (`displayconfig`) is done, verified on
+Windows 11 26300 with an `idd` display beside two 4K monitors: beside the primary, below
+another display, a mode, a rotation, the primary and its put-back on unplug, and refusing an
+overlap. After that unplug Windows once left one of the user's monitors out of the topology it
+chose for the remaining set (its database's choice, not an arrangement of ours); not yet
+understood. **Linux** is done for X11 (`randr`, verified against Xvfb), and written and
+unit-tested for Mutter, KWin and wlr-output-management, not yet run against those compositors.
 
 A plugged device is often only half useful until the OS is told about it. Many apps record
 only from the default microphone, and a new display lands wherever the OS puts it, while an
@@ -439,7 +444,7 @@ principle 10), never by connector name or index, which change from run to run.
 
 | | default audio | display layout |
 |---|---|---|
-| Windows | `IPolicyConfig::SetDefaultEndpoint`, per role. Undocumented COM, but unchanged since Vista and what every tool that switches endpoints calls. | `SetDisplayConfig` with `SDC_APPLY` and without `SDC_SAVE_TO_DATABASE`, so nothing is persisted. The primary is the display at 0,0. Scale needs undocumented `DisplayConfigSetDeviceInfo` types, so it is UNSUPPORTED at first. |
+| Windows | `IPolicyConfig::SetDefaultEndpoint`, per role. Undocumented COM, but unchanged since Vista and what every tool that switches endpoints calls. | `SetDisplayConfig` with `SDC_APPLY` and without `SDC_SAVE_TO_DATABASE`, so nothing is persisted. The primary is the display at 0,0. A path's source mode keeps the monitor's unrotated size and its target the rotation; a new mode clears the target mode (`SDC_ALLOW_CHANGES`) with the refresh on the path. Modes offered come from `EnumDisplaySettingsW`. Scale needs undocumented `DisplayConfigSetDeviceInfo` types, so it is UNSUPPORTED. |
 | macOS | CoreAudio's `kAudioHardwarePropertyDefaultInputDevice`, `…DefaultOutputDevice` and `…DefaultSystemOutputDevice` (documented). | `CGBeginDisplayConfiguration`, `CGConfigureDisplayOrigin` and `CGConfigureDisplayWithDisplayMode`, completed with `kCGConfigureForSession` in a helper process (below), so it lasts the login session and the daemon records it for putting back. Main display is the one at 0,0; scale is choosing a HiDPI mode. Rotation has no public API, so it is UNSUPPORTED. |
 | Linux | `pactl set-default-sink` / `set-default-source`, as the `pulse` backend already runs `pactl`. WirePlumber takes these as the user's choice, so PipeWire works as PulseAudio does. | One implementation per compositor family; see below. |
 
@@ -486,7 +491,13 @@ On macOS both are implemented, with these findings from macOS 27:
 
 Mutter, KWin and wlr-output-management each apply a whole layout, not one output, so each
 implementation reads the current layout, changes our display's part of it, and applies all
-of it.
+of it. X11, Mutter and KWin want the layout's top-left corner at 0,0, so the core's planner
+moves every display with one placed left of or above them (`top_left_at_origin`). Mutter is
+called through `busctl --user --json=short` rather than a D-Bus crate (zbus would add some 85
+crates and a newer rustc). RandR connects to X's abstract socket first, as libxcb does: under
+WSLg the socket file is missing and x11rb's TCP fallback hangs. Our USB display is found by the
+serial in its EDID (`HostSettings::display_of_usb`). The `--compositor` override is not
+implemented yet.
 
 The probe asks the compositor which Wayland globals it advertises, rather than trusting
 `XDG_CURRENT_DESKTOP`; Mutter is the D-Bus name being owned. Under Wayland RandR is never

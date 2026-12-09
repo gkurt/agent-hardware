@@ -1779,9 +1779,17 @@ impl Hub {
         if slot.vm.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, format!("{} is in a VM: its place is the guest's to set", slot.id)));
         }
-        slot.device
-            .display_id()
+        self.os_display(slot)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, format!("the {} backend names no display the OS lists for {}", slot.via.name(), slot.id)))
+    }
+
+    /// The OS's id for a slot's display: the backend's, or for a USB display the one whose
+    /// EDID carries its serial. `None` for any other device, or one in a VM.
+    fn os_display(&self, slot: &Slot) -> Option<String> {
+        if slot.vm.is_some() {
+            return None;
+        }
+        slot.device.display_id().or_else(|| (slot.via == Via::Usb && slot.kind == DeviceKind::Display).then(|| self.host.as_deref()?.display_of_usb(&slot.serial)).flatten())
     }
 
     /// Put a display where `args` says, recording where the user's displays were first.
@@ -1802,7 +1810,7 @@ impl Hub {
             std::thread::sleep(Duration::from_millis(100));
         };
         let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
-        let named = |name: &str| slots.iter().find(|s| s.id == name).and_then(|s| s.device.display_id());
+        let named = |name: &str| slots.iter().find(|s| s.id == name).and_then(|s| self.os_display(s));
         let arrangement = plan_arrangement(&displays, &ours, &placement, &status, named)?;
         let before = DisplayLayout::of(&displays, &ours);
         host.arrange(&arrangement)?;
@@ -1817,12 +1825,19 @@ impl Hub {
         let me = after.iter().find(|d| d.id == ours);
         let want = arrangement.origins.iter().find(|(id, _)| *id == ours).map(|(_, o)| *o);
         let got = me.map(|d| [d.bounds[0], d.bounds[1]]);
-        let primary_ok = me.is_some_and(|d| d.primary == (arrangement.primary == ours));
+        // A platform with no primary (wlroots) reports none, so there is nothing to compare.
+        let primary_ok = !status.primary || me.is_some_and(|d| d.primary == (arrangement.primary == ours));
         let mode_ok = arrangement.mode.as_ref().is_none_or(|(_, m)| me.and_then(|d| d.mode).is_some_and(|now| now.width == m.width && now.height == m.height));
-        if want != got || !primary_ok || !mode_ok {
+        let rotation_ok = arrangement.rotation.as_ref().is_none_or(|(_, r)| me.is_some_and(|d| d.rotation == *r));
+        if want != got || !primary_ok || !mode_ok || !rotation_ok {
             return Err(Error::internal(format!("the OS did not take the arrangement for {}", slot.id)).with_details(json!({
-                "asked": { "origin": want, "primary": arrangement.primary == ours, "mode": arrangement.mode.as_ref().map(|(_, m)| m.name()) },
-                "now": me.map(|d| json!({ "bounds": d.bounds, "primary": d.primary, "mode": d.mode.map(|m| m.name()) })),
+                "asked": {
+                    "origin": want,
+                    "primary": arrangement.primary == ours,
+                    "mode": arrangement.mode.as_ref().map(|(_, m)| m.name()),
+                    "rotation": arrangement.rotation.as_ref().map(|(_, r)| r),
+                },
+                "now": me.map(|d| json!({ "bounds": d.bounds, "primary": d.primary, "mode": d.mode.map(|m| m.name()), "rotation": d.rotation })),
             })));
         }
         Ok(())
@@ -1833,7 +1848,7 @@ impl Hub {
     fn host_displays(&self) -> Result<Value> {
         let host = self.display_host()?;
         let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
-        let ours: Vec<(String, String)> = slots.iter().filter_map(|s| Some((s.device.display_id()?, s.id.clone()))).collect();
+        let ours: Vec<(String, String)> = slots.iter().filter_map(|s| Some((self.os_display(s)?, s.id.clone()))).collect();
         let displays: Vec<Value> = host
             .displays(&[])?
             .into_iter()

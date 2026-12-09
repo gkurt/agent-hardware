@@ -1,13 +1,72 @@
-//! Host settings on Linux: the sound server's default sink and source, through `pactl`, as
-//! the `pulse` backend already speaks to it. PipeWire (through pipewire-pulse) takes
-//! `set-default-sink` as the user's own choice, which WirePlumber keeps, so it behaves as
-//! PulseAudio does.
+//! Host settings on Linux ([`LinuxHost`]): the sound server's default sink and source
+//! ([`PulseSettings`]), and where displays go, through whichever compositor family the session
+//! has ([`crate::displays`]).
 //!
-//! The sound server has one default per direction, the [`AudioRole::Console`] role here.
-//! `pactl` translates its labels, so it runs in the C locale for the lines parsed here.
+//! The defaults go through `pactl`, as the `pulse` backend already speaks to the sound server.
+//! PipeWire (through pipewire-pulse) takes `set-default-sink` as the user's own choice, which
+//! WirePlumber keeps, so it behaves as PulseAudio does. The sound server has one default per
+//! direction, the [`AudioRole::Console`] role here. `pactl` translates its labels, so it runs
+//! in the C locale for the lines parsed here.
 
-use agent_hardware_core::{AudioDirection, AudioEndpoint, AudioRole, Error, ErrorCode, HostSettingStatus, HostSettings, Result};
+use crate::displays;
+use agent_hardware_core::{
+    Arrangement, AudioDirection, AudioEndpoint, AudioRole, DisplaySettingStatus, Error, ErrorCode, HostDisplay, HostSettingStatus,
+    HostSettings, Result,
+};
 use std::process::{Command, Stdio};
+
+/// This machine's host settings: audio defaults through the sound server, displays through
+/// the compositor.
+pub struct LinuxHost;
+
+impl HostSettings for LinuxHost {
+    fn audio_status(&self) -> HostSettingStatus {
+        PulseSettings.audio_status()
+    }
+
+    fn roles(&self, direction: AudioDirection) -> &'static [AudioRole] {
+        PulseSettings.roles(direction)
+    }
+
+    fn endpoints(&self) -> Result<Vec<AudioEndpoint>> {
+        PulseSettings.endpoints()
+    }
+
+    fn default_endpoint(&self, direction: AudioDirection, role: AudioRole) -> Result<Option<String>> {
+        PulseSettings.default_endpoint(direction, role)
+    }
+
+    fn set_default_endpoint(&self, direction: AudioDirection, role: AudioRole, endpoint: &str) -> Result<()> {
+        PulseSettings.set_default_endpoint(direction, role, endpoint)
+    }
+
+    fn endpoint_of_usb(&self, direction: AudioDirection, serial: &str) -> Option<String> {
+        PulseSettings.endpoint_of_usb(direction, serial)
+    }
+
+    fn exists(&self, direction: AudioDirection, endpoint: &str) -> bool {
+        PulseSettings.exists(direction, endpoint)
+    }
+
+    fn display_status(&self) -> DisplaySettingStatus {
+        match displays::probe() {
+            Ok(family) => displays::status(family),
+            Err(reason) => DisplaySettingStatus::none(&reason),
+        }
+    }
+
+    fn displays(&self, with_modes: &[String]) -> Result<Vec<HostDisplay>> {
+        displays::displays(with_modes)
+    }
+
+    fn display_of_usb(&self, serial: &str) -> Option<String> {
+        displays::display_of_usb(serial)
+    }
+
+    fn arrange(&self, arrangement: &Arrangement) -> Result<()> {
+        displays::arrange(arrangement)
+    }
+}
 
 const FIX: &str = "run PipeWire with pipewire-pulse (or PulseAudio), and install pactl: \
                    `sudo agent-hardware install pulse` (pulseaudio-utils, or your distribution's equivalent)";

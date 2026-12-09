@@ -87,6 +87,12 @@ windows = { version = "0.58", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.58"
+# Linux display layout (host settings): RandR over X11's own protocol, wlr-output-management
+# and KWin's output protocols over Wayland's. Both pure Rust, so nothing is installed for them.
+x11rb = { version = "0.14", default-features = false, features = ["randr"] }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 
 # RSA key generation runs for tens of seconds unoptimized; a card is plugged in tests too.
 [profile.dev.package.num-bigint-dig]

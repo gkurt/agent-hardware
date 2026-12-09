@@ -14,6 +14,7 @@
 //! `usb` and `uinput` need a one-time grant from root; [`setup_script`] is that grant.
 #![cfg(target_os = "linux")]
 
+mod displays;
 mod host;
 mod pty;
 mod pulse;
@@ -32,7 +33,7 @@ pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
     vec![Box::new(usb::UsbBackend::new(rt)), Box::new(pty::PtyBackend), Box::new(pulse::PulseBackend), Box::new(uinput::UinputBackend)]
 }
 
-/// This OS's host settings: the sound server's defaults.
+/// This OS's host settings: the sound server's defaults, and the compositor's display layout.
 pub fn host_settings() -> Box<dyn HostSettings> {
-    Box::new(host::PulseSettings)
+    Box::new(host::LinuxHost)
 }

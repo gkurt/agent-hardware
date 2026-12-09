@@ -18,6 +18,7 @@ pub mod setup;
 mod sys;
 mod usb;
 mod cable;
+mod displays;
 mod dshow;
 mod host;
 mod idd;
@@ -40,7 +41,7 @@ pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
     all
 }
 
-/// This OS's host settings: the default audio endpoints.
+/// This OS's host settings: the default audio endpoints, and where displays go.
 pub fn host_settings() -> Box<dyn HostSettings> {
     Box::new(host::PolicySettings)
 }

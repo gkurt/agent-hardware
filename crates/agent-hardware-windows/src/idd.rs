@@ -506,6 +506,12 @@ impl Device for IddDevice {
         Some(self)
     }
 
+    /// The monitor's path in the display topology, by the adapter and target the driver got at
+    /// arrival; `None` until the driver has written them.
+    fn display_id(&self) -> Option<String> {
+        self.header().filter(|h| h.adapter_luid != 0).map(|h| crate::displays::id(h.adapter_luid, h.target_id))
+    }
+
     fn unplug(&self) -> Result<()> {
         // Our view first, so the driver's teardown is the last reference to the section.
         self.mapping.lock().unwrap_or_else(|e| e.into_inner()).take();

@@ -138,7 +138,8 @@ pub struct Placement {
     pub primary: bool,
 }
 
-/// One mode a display offers, or is in.
+/// One mode a display offers, or is in. Its sizes are the display's own, unrotated: a 1920x1080
+/// monitor turned 90 degrees is still in 1920x1080, and takes 1080x1920 on the desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct HostMode {
     /// Pixels.
@@ -206,6 +207,10 @@ pub struct DisplaySettingStatus {
     /// every display by the same amount.
     #[serde(skip)]
     pub primary_at_origin: bool,
+    /// The desktop's top-left corner is 0,0 (X11, Mutter, KWin, which refuse a layout
+    /// starting elsewhere), so a display placed left of or above the others moves them all.
+    #[serde(skip)]
+    pub top_left_at_origin: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -222,19 +227,27 @@ impl DisplaySettingStatus {
             rotate: false,
             primary: false,
             primary_at_origin: false,
+            top_left_at_origin: false,
             reason: Some(reason.to_string()),
         }
     }
 }
 
 /// What the OS is to apply, in one transaction: where every display goes, which is the
-/// primary, and the mode of ours if it changes.
+/// primary, and the mode and rotation of ours if they change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrangement {
     pub origins: Vec<(String, [i32; 2])>,
     pub primary: String,
     /// Ours, and the mode it goes to.
     pub mode: Option<(String, HostMode)>,
+    /// Ours, and its rotation in degrees clockwise; only where the status says `rotate`.
+    pub rotation: Option<(String, u32)>,
+}
+
+/// Whether a rotation turns a display on its side, so it takes its mode's height as its width.
+fn sideways(degrees: u32) -> bool {
+    degrees % 180 == 90
 }
 
 /// Where the user's displays are: everything but one of ours.
@@ -331,7 +344,15 @@ pub fn plan_arrangement(
     } else {
         None
     };
-    let size = mode.map_or([me.bounds[2], me.bounds[3]], |m| [m.points[0] as i32, m.points[1] as i32]);
+    // Its size on the desktop: the mode's, turned with the rotation it ends up in.
+    let rotation = placement.rotate.filter(|r| *r != me.rotation);
+    let turned = sideways(rotation.unwrap_or(me.rotation));
+    let size = match mode {
+        Some(m) if turned => [m.points[1] as i32, m.points[0] as i32],
+        Some(m) => [m.points[0] as i32, m.points[1] as i32],
+        None if turned != sideways(me.rotation) => [me.bounds[3], me.bounds[2]],
+        None => [me.bounds[2], me.bounds[3]],
+    };
 
     // Its origin: beside another display, at a point, or where it is.
     let placed: Vec<&HostDisplay> = displays.iter().filter(|d| d.mirrors.is_none()).collect();
@@ -347,6 +368,9 @@ pub fn plan_arrangement(
         }
         Some(Position::At { x, y }) => [*x, *y],
         Some(Position::Beside { side, of }) => {
+            if matches!(of, Anchor::Primary) && !status.primary {
+                return Err(unsupported("name a primary display to go beside", status));
+            }
             let anchor = match of {
                 Anchor::Primary => placed.iter().find(|d| d.primary).copied(),
                 Anchor::Named(name) => {
@@ -395,7 +419,15 @@ pub fn plan_arrangement(
     if status.primary_at_origin {
         to_origin(&mut origins, &primary);
     }
-    Ok(Arrangement { origins, primary, mode: mode.map(|m| (ours.to_string(), m)) })
+    if status.top_left_at_origin {
+        top_left_to_origin(&mut origins);
+    }
+    Ok(Arrangement {
+        origins,
+        primary,
+        mode: mode.map(|m| (ours.to_string(), m)),
+        rotation: rotation.map(|r| (ours.to_string(), r)),
+    })
 }
 
 /// Move every display by the same amount, so `primary` is at 0,0.
@@ -404,6 +436,15 @@ fn to_origin(origins: &mut [(String, [i32; 2])], primary: &str) {
         for (_, o) in origins.iter_mut() {
             *o = [o[0] - px, o[1] - py];
         }
+    }
+}
+
+/// Move every display by the same amount, so the top-left corner of them all is at 0,0.
+fn top_left_to_origin(origins: &mut [(String, [i32; 2])]) {
+    let x = origins.iter().map(|(_, o)| o[0]).min().unwrap_or(0);
+    let y = origins.iter().map(|(_, o)| o[1]).min().unwrap_or(0);
+    for (_, o) in origins.iter_mut() {
+        *o = [o[0] - x, o[1] - y];
     }
 }
 
@@ -447,7 +488,10 @@ pub fn plan_layout_restore(change: &DisplayChange, displays: &[HostDisplay], sta
     if status.primary_at_origin {
         to_origin(&mut origins, &primary);
     }
-    Restore::Put(Arrangement { origins, primary, mode: None })
+    if status.top_left_at_origin {
+        top_left_to_origin(&mut origins);
+    }
+    Restore::Put(Arrangement { origins, primary, mode: None, rotation: None })
 }
 
 #[cfg(test)]
@@ -481,6 +525,7 @@ mod tests {
             rotate: false,
             primary: true,
             primary_at_origin: true,
+            top_left_at_origin: false,
             reason: None,
         }
     }
@@ -575,6 +620,36 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e.code, ErrorCode::Unsupported);
+    }
+
+    #[test]
+    fn a_rotation_turns_the_size_it_is_placed_with() {
+        let windows = DisplaySettingStatus { via: "displayconfig", rotate: true, scale: false, ..mac() };
+        let rotate = |args: PlacementArgs, displays: &[HostDisplay]| plan_arrangement(displays, "9", &args.parse().unwrap(), &windows, |_| None);
+        let a = rotate(PlacementArgs { rotate: Some(90), position: Some("left-of:primary".into()), ..Default::default() }, &desk()).unwrap();
+        assert_eq!((a.rotation.clone(), at(&a, "9")), (Some(("9".into(), 90)), [-1080, 0]));
+        // A new mode on a display already on its side: the mode's height is its width.
+        let mut turned = desk();
+        turned[1].bounds = [1512, 0, 1080, 1920];
+        turned[1].rotation = 270;
+        let m = rotate(PlacementArgs { mode: Some("1280x720".into()), position: Some("left-of:primary".into()), ..Default::default() }, &turned).unwrap();
+        assert_eq!((m.rotation.clone(), at(&m, "9")), (None, [-720, 0]));
+        // Back to landscape: 1920 wide again.
+        let back = rotate(PlacementArgs { rotate: Some(0), position: Some("left-of:primary".into()), ..Default::default() }, &turned).unwrap();
+        assert_eq!((back.rotation.clone(), at(&back, "9")), (Some(("9".into(), 0)), [-1920, 0]));
+        // A half turn keeps its size, and its place.
+        assert!(rotate(PlacementArgs { rotate: Some(180), ..Default::default() }, &desk()).unwrap().rotation.is_some());
+    }
+
+    #[test]
+    fn a_desktop_starting_at_the_origin_moves_with_one_placed_left_or_above() {
+        let x11 = DisplaySettingStatus { via: "randr", primary_at_origin: false, top_left_at_origin: true, ..mac() };
+        let args = PlacementArgs { position: Some("left-of:primary".into()), ..Default::default() }.parse().unwrap();
+        let a = plan_arrangement(&desk(), "9", &args, &x11, |_| None).unwrap();
+        assert_eq!((at(&a, "9"), at(&a, "1"), a.primary.as_str()), ([0, 0], [1920, 0], "1"));
+        // No primary to go beside where the platform has none (wlroots).
+        let wlr = DisplaySettingStatus { via: "wlr-output-management", primary: false, primary_at_origin: false, ..mac() };
+        assert_eq!(plan_arrangement(&desk(), "9", &args, &wlr, |_| None).unwrap_err().code, ErrorCode::Unsupported);
     }
 
     #[test]

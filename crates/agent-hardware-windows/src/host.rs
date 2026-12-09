@@ -1,5 +1,5 @@
 //! Host settings on Windows: the default audio endpoints, one per role (`ERole`: console,
-//! multimedia, communications) in each direction.
+//! multimedia, communications) in each direction, and where displays go ([`crate::displays`]).
 //!
 //! Reading them is documented (`IMMDeviceEnumerator::GetDefaultAudioEndpoint`); setting them
 //! is not: Windows has no public API for it, and the Sound control panel, the Settings app
@@ -9,7 +9,9 @@
 
 use crate::cable::wasapi::{self, Apartment};
 use crate::sys;
-use agent_hardware_core::{AudioDirection, AudioEndpoint, AudioRole, Error, ErrorCode, HostSettingStatus, HostSettings, Result};
+use agent_hardware_core::{
+    Arrangement, AudioDirection, AudioEndpoint, AudioRole, DisplaySettingStatus, Error, ErrorCode, HostDisplay, HostSettingStatus, HostSettings, Result,
+};
 use windows::core::{GUID, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Media::Audio::{eCapture, eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
@@ -197,6 +199,18 @@ impl HostSettings for PolicySettings {
     fn exists(&self, direction: AudioDirection, endpoint: &str) -> bool {
         let _com = Apartment::enter();
         wasapi::endpoints(flow(direction)).iter().any(|e| e.id == endpoint)
+    }
+
+    fn display_status(&self) -> DisplaySettingStatus {
+        crate::displays::status()
+    }
+
+    fn displays(&self, with_modes: &[String]) -> Result<Vec<HostDisplay>> {
+        crate::displays::list(with_modes)
+    }
+
+    fn arrange(&self, arrangement: &Arrangement) -> Result<()> {
+        crate::displays::arrange(arrangement)
     }
 }
 
