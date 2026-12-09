@@ -70,14 +70,15 @@ jobs:
           "$app/Contents/MacOS/agent-hardware" stop
 
   # AgentHardware.app for any Mac: Developer ID signed, notarized and stapled, as
-  # AgentHardware-VERSION.zip. On pushes to main and tags, once the repository has the secrets
+  # AgentHardware-VERSION.zip. On pushes to main and tags, and runs started by hand on them
+  # (`gh workflow run CI --ref main`), once the repository has the secrets
   # (see packaging/macos/build-app.sh): the two Developer ID profiles, the Developer ID
   # Application certificate with its key (.p12), and an App Store Connect API key for
   # notarytool. Without them the job says which are missing and skips the build.
   macos-signed:
     name: macOS app, signed and notarized
     needs: macos
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: macos-latest
     env:
       PROFILE_APP: ${{ secrets.MACOS_PROFILE_APP }}
