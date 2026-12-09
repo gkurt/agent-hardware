@@ -310,6 +310,13 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     if print_only || !root {
         let script = setup::setup_script("<a directory setup writes the drivers to>");
         let mut data = json!({ "ran": false, "script": script, "requirements": setup::requirements() });
+        if let (Some(id), Some(app)) = (agent_hardware_macos::sysext::embedded(), agent_hardware_macos::sysext::app_bundle()) {
+            data["camera_extension"] = json!(format!(
+                "then copies {} to {} and, from that copy, asks macOS to activate {id} as the user who ran sudo",
+                app.display(),
+                agent_hardware_macos::sysext::APPLICATIONS
+            ));
+        }
         if !root && !print_only {
             data["run"] = json!("sudo agent-hardware setup");
             return Envelope::err(
@@ -358,11 +365,14 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
 }
 
 /// macOS: activate or deactivate the camera extension this app bundle carries, as the user
-/// who ran sudo (agent_hardware_macos::sysext says why). What happened, for the envelope.
+/// who ran sudo (agent_hardware_macos::sysext says why). macOS activates it only from
+/// /Applications, so activating first copies the app there, wherever it was built or unpacked;
+/// deactivating asks from that copy and then removes it. What happened, for the envelope.
 #[cfg(target_os = "macos")]
 fn camera_extension(action: &str) -> serde_json::Value {
     use agent_hardware_macos::sysext;
-    let Some(id) = sysext::embedded() else {
+    use std::path::Path;
+    let (Some(id), Some(bundle)) = (sysext::embedded(), sysext::app_bundle()) else {
         return json!({
             "outcome": "not_in_this_build",
             "message": "this agent-hardware is not in AgentHardware.app, which carries the camera extension: cameras need packaging/macos/build-app.sh's signed app",
@@ -371,9 +381,33 @@ fn camera_extension(action: &str) -> serde_json::Value {
     let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| u != "root") else {
         return json!({ "extension": id, "outcome": "skipped", "message": "run setup with sudo from the logged-in user: macOS activates the extension for that user's app" });
     };
-    let mut v = serde_json::to_value(sysext::run_as(&user, action)).unwrap_or_default();
+    let applications = Path::new(sysext::APPLICATIONS);
+    if action == "activate" {
+        let installed = match sysext::install_app(&bundle, applications) {
+            Ok(i) => i,
+            Err(e) => return json!({ "extension": id, "outcome": "failed", "message": e }),
+        };
+        let mut v = serde_json::to_value(sysext::run_as(&installed.executable(), &user, action)).unwrap_or_default();
+        v["extension"] = json!(id);
+        v["app"] = json!(installed.app);
+        v["copied_from"] = json!(installed.copied.then_some(&bundle));
+        return v;
+    }
+    let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let installed = sysext::installed_app(applications, &name, &id);
+    let exe = installed.as_ref().map_or_else(|| bundle.join("Contents/MacOS/agent-hardware"), |i| i.executable());
+    let outcome = sysext::run_as(&exe, &user, action);
+    let failed = matches!(outcome, sysext::Outcome::Failed(_));
+    let mut v = serde_json::to_value(outcome).unwrap_or_default();
     v["extension"] = json!(id);
-    v["app"] = json!(sysext::app_bundle());
+    // The copy goes once macOS has let go of its extension; kept, a failed deactivation can be
+    // retried from it.
+    if let Some(i) = installed.filter(|_| !failed) {
+        v["removed_app"] = match std::fs::remove_dir_all(&i.app) {
+            Ok(()) => json!(i.app),
+            Err(e) => json!(format!("{} stays: {e}", i.app.display())),
+        };
+    }
     v
 }
 

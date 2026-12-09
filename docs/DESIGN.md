@@ -822,8 +822,10 @@ step of `setup`.
   Activation: macOS activates a system extension only at the request of the app that carries
   it, signed with a provisioning profile granting `com.apple.developer.system-extension.install`,
   from /Applications. `packaging/macos/build-app.sh` builds `AgentHardware.app` with the
-  extension inside, and its `setup` asks, as the user who ran sudo (`__sysext activate`,
-  through `OSSystemExtensionRequest`); the user allows it in System Settings. Verified
+  extension inside, and its `setup` copies the app to /Applications (with ditto, swapped in by
+  rename over an earlier copy) and asks from that copy, as the user who ran sudo (`__sysext activate`,
+  through `OSSystemExtensionRequest`); the user allows it in System Settings. `teardown`
+  deactivates from the copy and removes it. Verified
   without a profile: CoreMediaIO enumeration and the sample buffers the helper makes, the
   extension compiling and the bundle's layout and seal, and macOS refusing the activation
   ("Missing entitlement com.apple.developer.system-extension.install"), which `status`

@@ -4,7 +4,8 @@
 //! (`Contents/Library/SystemExtensions/<id>.systemextension`), signed with a provisioning
 //! profile that grants `com.apple.developer.system-extension.install`, and run from
 //! /Applications. The CLI is that app's executable when built into `AgentHardware.app`
-//! (packaging/macos/build-app.sh), so `setup` asks from it: through a helper,
+//! (packaging/macos/build-app.sh), so `setup` copies the app it runs from into /Applications
+//! ([`install_app`]), wherever it was built or unpacked, and asks from that copy: through a helper,
 //! `agent-hardware __sysext activate`, run as the user who ran sudo, as the request is the
 //! logged-in user's app's (sysextd asks that user to allow it in System Settings).
 //!
@@ -70,6 +71,74 @@ pub fn app_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let app = exe.parent()?.parent()?.parent()?;
     app.extension().is_some_and(|e| e == "app").then(|| app.to_path_buf())
+}
+
+/// Where macOS activates system extensions from.
+pub const APPLICATIONS: &str = "/Applications";
+
+/// The app bundle `install_app` put in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    /// The bundle in /Applications.
+    pub app: PathBuf,
+    /// Whether it was copied there (false: setup already ran from it).
+    pub copied: bool,
+}
+
+impl Installed {
+    /// The CLI inside it, which asks for activation.
+    pub fn executable(&self) -> PathBuf {
+        self.app.join("Contents/MacOS/agent-hardware")
+    }
+}
+
+/// Copy the app bundle `from` into `applications` under its own name, replacing an earlier
+/// copy. ditto keeps the code signature and extended attributes the copy is checked with; the
+/// copy is made beside the old one and swapped in by rename, so the old one stays whole until
+/// the new one is.
+pub fn install_app(from: &Path, applications: &Path) -> Result<Installed, String> {
+    let name = from.file_name().ok_or_else(|| format!("{} has no name", from.display()))?.to_string_lossy().into_owned();
+    let app = applications.join(&name);
+    if app.canonicalize().ok().as_deref() == Some(from) {
+        return Ok(Installed { app, copied: false });
+    }
+    let pid = std::process::id();
+    let staging = applications.join(format!(".{name}.new-{pid}"));
+    let old = applications.join(format!(".{name}.old-{pid}"));
+    let _ = std::fs::remove_dir_all(&staging);
+    let copied = std::process::Command::new("/usr/bin/ditto").arg(from).arg(&staging).output();
+    match copied {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(format!("copying {} to {}: {}", from.display(), applications.display(), String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        Err(e) => return Err(format!("running ditto: {e}")),
+    }
+    let had_one = app.exists();
+    if had_one {
+        if let Err(e) = std::fs::rename(&app, &old) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(format!("moving the earlier {} aside: {e}", app.display()));
+        }
+    }
+    if let Err(e) = std::fs::rename(&staging, &app) {
+        if had_one {
+            let _ = std::fs::rename(&old, &app);
+        }
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("putting {} in place: {e}", app.display()));
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(Installed { app, copied: true })
+}
+
+/// The app bundle in `applications` that carries the extension `id`, as setup installed it:
+/// what teardown deactivates from and removes. Another app of the same name is not ours.
+pub fn installed_app(applications: &Path, name: &str, id: &str) -> Option<Installed> {
+    let app = applications.join(name);
+    let ours = embedded_in(&app.join("Contents/MacOS/agent-hardware")).is_some_and(|e| e == id);
+    ours.then_some(Installed { app, copied: false })
 }
 
 struct Ivars {
@@ -200,9 +269,9 @@ pub fn helper_main(action: &str) -> i32 {
     }
 }
 
-/// Run the helper as `user` (the one who ran sudo), and read its outcome.
-pub fn run_as(user: &str, action: &str) -> Outcome {
-    let Ok(exe) = std::env::current_exe() else { return Outcome::Failed("finding agent-hardware's own path".into()) };
+/// Run the helper in the app executable `exe` as `user` (the one who ran sudo), and read its
+/// outcome.
+pub fn run_as(exe: &Path, user: &str, action: &str) -> Outcome {
     let out = std::process::Command::new("/usr/bin/sudo").args(["-u", user, "--"]).arg(exe).args([HELPER_ARG, action]).output();
     match out {
         Ok(o) => serde_json::from_slice(String::from_utf8_lossy(&o.stdout).trim().as_bytes())
@@ -223,6 +292,35 @@ mod tests {
         assert_eq!(embedded_in(&app.join("MacOS/agent-hardware")), None);
         std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.camera.systemextension")).unwrap();
         assert_eq!(embedded_in(&app.join("MacOS/agent-hardware")).as_deref(), Some("dev.example.cli.camera"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_app_is_copied_into_place_and_replaces_an_earlier_copy() {
+        let dir = std::env::temp_dir().join(format!("ah-install-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let build = dir.join("build/AgentHardware.app/Contents");
+        let ext = "Library/SystemExtensions/dev.example.cli.camera.systemextension";
+        std::fs::create_dir_all(build.join("MacOS")).unwrap();
+        std::fs::create_dir_all(build.join(ext)).unwrap();
+        std::fs::write(build.join("MacOS/agent-hardware"), "new").unwrap();
+        let applications = dir.join("Applications");
+        std::fs::create_dir_all(applications.join("AgentHardware.app/Contents/MacOS")).unwrap();
+        std::fs::write(applications.join("AgentHardware.app/Contents/MacOS/stale"), "old").unwrap();
+
+        let from = dir.join("build/AgentHardware.app").canonicalize().unwrap();
+        let installed = install_app(&from, &applications).unwrap();
+        assert!(installed.copied);
+        assert_eq!(std::fs::read_to_string(installed.executable()).unwrap(), "new");
+        assert!(!installed.app.join("Contents/MacOS/stale").exists(), "the earlier copy is replaced, not merged into");
+        let left: Vec<_> = std::fs::read_dir(&applications).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["AgentHardware.app"], "no staging or old copy is left behind");
+
+        // Run from the copy, it is not copied onto itself.
+        let again = install_app(&installed.app.canonicalize().unwrap(), &applications).unwrap();
+        assert!(!again.copied);
+        assert!(installed_app(&applications, "AgentHardware.app", "dev.example.cli.camera").is_some());
+        assert!(installed_app(&applications, "AgentHardware.app", "dev.other.camera").is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -23,7 +23,7 @@
 //! The extension is activated from the app bundle that carries it (`AgentHardware.app`, built
 //! by packaging/macos/build-app.sh): macOS activates system extensions only for an app signed
 //! with a provisioning profile that grants them, from /Applications. [`crate::sysext`] does
-//! it, from `setup`. Until then `status` says the backend is unavailable and why.
+//! it from `setup`, which copies the app there first. Until then `status` says the backend is unavailable and why.
 
 use crate::cf::{CFTypeRef, Owned};
 use agent_hardware_core::{
@@ -71,7 +71,7 @@ const FRAME_MAGIC: &[u8; 4] = b"AHF1";
 const NOT_ACTIVE: &str = "agent-hardware's camera extension is not active, so macOS has no agent-hardware cameras: macOS activates a \
      camera extension only for an app signed with a provisioning profile that grants System Extensions";
 const FIX_ACTIVATE: &str = "build AgentHardware.app with packaging/macos/build-app.sh (a signing identity, and a provisioning profile \
-     granting System Extensions), move it to /Applications, run `sudo /Applications/AgentHardware.app/Contents/MacOS/agent-hardware setup`, \
+     granting System Extensions), run its `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup` (which copies it to /Applications), \
      and allow the extension in System Settings > General > Login Items & Extensions";
 
 // MARK: - CoreMediaIO, CoreMedia and CoreVideo

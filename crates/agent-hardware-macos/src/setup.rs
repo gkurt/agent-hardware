@@ -62,11 +62,11 @@ pub fn requirements() -> Vec<Requirement> {
         Requirement {
             name: "camera-extension",
             purpose: "--via cmio: cameras",
-            needs: "agent-hardware's camera extension, active: AgentHardware.app (packaging/macos/build-app.sh), signed with a provisioning profile granting System Extensions, in /Applications".into(),
+            needs: "agent-hardware's camera extension, active: AgentHardware.app (packaging/macos/build-app.sh), signed with a provisioning profile granting System Extensions, its setup run (which copies it to /Applications)".into(),
             installed: Some(crate::cmio::probe().is_ok_and(|p| p.slots.iter().any(|s| s.sink))),
             install: Install::Manual {
                 url: "https://developer.apple.com/account/resources/profiles/list",
-                steps: "make a provisioning profile with the System Extension capability, build AgentHardware.app with                         `packaging/macos/build-app.sh --identity ... --profile ...`, move it to /Applications, run                         `sudo /Applications/AgentHardware.app/Contents/MacOS/agent-hardware setup`, and allow the extension in                         System Settings > General > Login Items & Extensions",
+                steps: "make a provisioning profile with the System Extension capability, build AgentHardware.app with                         `packaging/macos/build-app.sh --identity ... --profile ...`, run its                         `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup` (which copies it to /Applications), and allow the extension in                         System Settings > General > Login Items & Extensions",
             },
             note: Some(format!("adds {} cameras, black until a camera is plugged", crate::cmio::SLOT_UIDS.len())),
         },

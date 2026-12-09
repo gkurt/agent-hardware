@@ -12,9 +12,9 @@
 #   com.apple.developer.hid.virtual.device         virtual HID devices (`--via iohid`)
 #
 # The app is signed with each the profile grants (one is enough); the bundle id and team come
-# from the profile, and the extension's id is the app's + ".camera". Move the app to
-# /Applications (macOS activates system extensions only from there) and run its
-# `sudo /Applications/AgentHardware.app/Contents/MacOS/agent-hardware setup`.
+# from the profile, and the extension's id is the app's + ".camera". Run the app's
+# `sudo .../AgentHardware.app/Contents/MacOS/agent-hardware setup`: it copies the app to
+# /Applications (macOS activates system extensions only from there) and activates from that copy.
 #
 # Ad hoc (no identity), the bundle is built and signed without them: macOS kills a process
 # that claims a restricted entitlement no profile grants. Such an app shows the layout, and

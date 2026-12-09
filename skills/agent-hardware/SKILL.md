@@ -283,8 +283,8 @@ history stays after it is unplugged.
 - `cmio` (macOS): a camera of agent-hardware's camera extension, which apps list as
   "agent-hardware Camera 1" or "2" (`os.name`; `--name` cannot rename it). Only once the
   extension is active: an `AgentHardware.app` built by `packaging/macos/build-app.sh` with a
-  provisioning profile granting System Extensions, in /Applications, its `sudo ... setup`
-  run, and the extension allowed in System Settings; otherwise `status` lists it
+  provisioning profile granting System Extensions, its `sudo ... setup` run (which copies
+  it to /Applications), and the extension allowed in System Settings; otherwise `status` lists it
   unavailable, saying how. `feed` works as for any camera; apps pick 640x480, 1280x720 or
   1920x1080 at 30 fps and frames are fitted to it (`observed.format`, `observed.viewers`).
   Two cameras at once; a third finds both taken (BACKEND_UNAVAILABLE).
