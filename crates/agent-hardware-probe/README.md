@@ -47,7 +47,7 @@ of:
 | `{"plug": "<kind>", "as": "<alias>", "args": [...]}` | plugs a device; `{run}` in an argument becomes a word unique to the run |
 | `{"run": ["<command>", "$alias", ...], "check": <pattern>, "as": "<alias>"}` | runs a CLI command; `$alias` is the device's id, `$alias.a.b` a field of what that step returned; `check` matches the command's data |
 | `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | asks the page to do something and waits for it (`focus-text`, `arm-pointer-lock`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `reset`); `$alias.result.x` is its result |
-| `{"native": {"do": "<command>", "os": "$alias.os", ...}, "check": <pattern>, "as": "<alias>", "tries": n}` | does what a native app does (below), in this process; `tries` runs it again, 300 ms apart, until `check` matches |
+| `{"native": {"do": "<command>", "os": "$alias.os", ...}, "check": <pattern>, "as": "<alias>", "tries": n}` | does what a native app does (below), in this process; `tries` runs it again, 300 ms apart, while it fails or until `check` matches |
 | `{"expect": <pattern>, "timeout_ms": n}` | waits for a page event matching the pattern, after the last plug, run or page step |
 | `{"restart_browser": "why"}` | closes the browser and opens a new one, for what a browser takes in only once |
 | `"only": ["linux", "windows:usb"]` on any step | does the step only where one of these environment tags (or tag and backend) applies, and passes over it elsewhere |
@@ -61,6 +61,8 @@ step finds a COM port on Windows and a tty on Linux:
 | `nmea` (`status` A or V, `timeout_ms`) | reads NMEA 0183 until an RMC with that status, and the rest of its epoch: `lat`, `lon`, `fix_quality`, `satellites`, the sentences seen, bad checksums |
 | `file-write` (`name`, `text`), `file-read` (`name`), `dir-list` | files where the OS mounted the stick (its drive letter, or its mount in /proc/mounts); writes are flushed to the device |
 | `card-readers`, `card-present` (`reader`), `piv-certificate` (`reader`) | PC/SC (winscard, pcsclite, or macOS' PCSC framework): the readers, whether a card is in, and the SHA-256 of the certificate in PIV slot 9A, read in one transaction |
+| `storage-mount` | where the stick is mounted; with no desktop session to mount it (a CI runner), mounts it through udisks as a file manager would, or else with `sudo -n mount` owned by this user, and unmounts it when the run ends |
+| `battery` | the battery on its own as the OS reports it to apps: Windows' battery class device (IOCTL_BATTERY_QUERY_STATUS) that HidBatt made of it, or UPower's `ups_hiddevN` on Linux; `level` 0..1, `charging`, `plugged` |
 | `display-mode` | the mode the OS drives the display in: Windows' current display settings for its GDI name, or the DRM connector's modes on Linux |
 
 A pattern matches an event when each of its keys matches. Operators: `$gt`, `$lt`,
@@ -114,6 +116,9 @@ an environment, `{"wsl:usb": "why"}` one backend of it there.
   taken for Chrome's warp of the cursor to the window's center; the scenario moves once more.
   A one-report pen move landed a quarter of the way, under libinput's smoothing: the daemon
   now approaches the point over three more reports.
+- Native battery and storage (2026-12-09): Windows' battery class device follows the battery
+  at once; UPower reads a UPS every 30 s. WSL has neither UPower nor udisks, and its sudo
+  asks for a password, so both stay skipped there.
 - Native (2026-12-09): serial, GPS, storage, smart card and display pass on Windows (usb,
   com0com, idd); serial, GPS and smart card pass in WSL. Windows' smart card service sends
   its own APDUs to a new card, so a PIV read outside a transaction can lose its pending

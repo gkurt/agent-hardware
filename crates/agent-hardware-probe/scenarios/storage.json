@@ -1,13 +1,13 @@
 {
   "name": "storage",
-  "about": "An app saves a file on the stick where the OS mounted it and reads it back; the disk itself holds it, as `files` shows.",
+  "about": "An app saves a file on the stick where the OS mounted it (or, with no desktop session to mount it, where udisks or sudo mount does) and reads it back; the disk itself holds it, as `files` shows.",
   "kind": "storage",
   "skip": {
-    "wsl": "nothing mounts a USB stick in WSL: there is no desktop session and its udisks.",
-    "ci": "nothing mounts a USB stick on a CI runner: there is no desktop session and its udisks."
+    "wsl": "nothing mounts a USB stick in WSL: there is no desktop session and its udisks, and mounting it needs sudo's password."
   },
   "steps": [
     { "plug": "storage", "as": "disk" },
+    { "native": { "do": "storage-mount", "os": "$disk.os" }, "tries": 10 },
     { "native": { "do": "file-write", "os": "$disk.os", "name": "probe.txt", "text": "saved by a native app" } },
     { "native": { "do": "dir-list", "os": "$disk.os" }, "check": { "names": { "$contains": "probe.txt" } } },
     { "native": { "do": "file-read", "os": "$disk.os", "name": "probe.txt" }, "check": { "text": "saved by a native app" } },

@@ -237,12 +237,20 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
         } else if let Some(cmd) = native_cmd {
             mark = shared.last_event();
             let cmd = scenario::substitute(cmd, &devices);
-            // `tries`: run it again while what it returns does not match `check`, for state
-            // that takes a moment to reach the OS (a GPS's next epoch).
+            // `tries`: run it again while it fails or what it returns does not match `check`,
+            // for state that takes a moment to reach the OS (a GPS's next epoch, a device
+            // UPower has yet to add).
             let tries = tries.unwrap_or(1).max(1);
             let mut data = Value::Null;
             for attempt in 1..=tries {
-                data = native.run(&cmd).map_err(fail)?;
+                data = match native.run(&cmd) {
+                    Ok(data) => data,
+                    Err(e) if attempt == tries => return Err(fail(e)),
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(300));
+                        continue;
+                    }
+                };
                 let Some(pattern) = check else { break };
                 let pattern = scenario::substitute(pattern, &devices);
                 if scenario::matches(&pattern, &data) {

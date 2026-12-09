@@ -9,10 +9,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// Open serial ports, by path, for the rest of a run; closed when the run ends.
+/// Open serial ports, by path, and sticks this run mounted, for the rest of a run; ports
+/// close and sticks are unmounted when the run ends, before the session unplugs the devices.
 #[derive(Default)]
 pub struct Native {
     ports: HashMap<String, serial::Port>,
+    mounts: Vec<mount::Mounted>,
 }
 
 fn text<'a>(cmd: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -87,6 +89,12 @@ impl Native {
                 names.sort();
                 Ok(json!({ "root": root.display().to_string(), "names": names }))
             }
+            "storage-mount" => {
+                let (found, mounted) = mount::mount(&cmd["os"])?;
+                self.mounts.extend(mounted);
+                Ok(found)
+            }
+            "battery" => battery::status(&cmd["os"]),
             "card-readers" => pcsc::readers().map(|r| json!({ "readers": r })),
             "card-present" => pcsc::present(text(cmd, "reader")?).map(|p| json!({ "present": p })),
             "piv-certificate" => pcsc::piv_certificate(text(cmd, "reader")?),
@@ -725,6 +733,245 @@ mod pcsc {
             inner = rest;
         }
         Err("the certificate object has no certificate (tag 70)".into())
+    }
+}
+
+// ---- a USB stick where nothing mounts it ----
+
+#[cfg(windows)]
+mod mount {
+    use serde_json::{json, Value};
+
+    /// Windows mounts a stick itself, as a drive letter; nothing to undo.
+    pub struct Mounted;
+
+    pub fn mount(os: &Value) -> Result<(Value, Option<Mounted>), String> {
+        let root = super::storage_root(os)?;
+        Ok((json!({ "root": root.display().to_string(), "by": "windows" }), None))
+    }
+}
+
+#[cfg(unix)]
+mod mount {
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    /// A stick this run mounted, unmounted again when the run ends.
+    pub struct Mounted {
+        node: String,
+        /// Where `sudo mount` put it; `None` when udisks mounted it.
+        dir: Option<PathBuf>,
+    }
+
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            // Best effort: the session's unplug follows, and the kernel then drops the mount.
+            match &self.dir {
+                Some(dir) => {
+                    let _ = Command::new("sudo").args(["-n", "umount"]).arg(dir).output();
+                    let _ = std::fs::remove_dir(dir);
+                }
+                None => {
+                    let _ = Command::new("udisksctl").args(["unmount", "--no-user-interaction", "-b", &self.node]).output();
+                }
+            }
+        }
+    }
+
+    fn found(by: &str, os: &Value) -> Result<Value, String> {
+        let root = super::storage_root(os)?;
+        Ok(json!({ "root": root.display().to_string(), "by": by }))
+    }
+
+    /// Where the stick is mounted. A desktop session's udisks mounts it on its own; where
+    /// none runs (a CI runner, WSL) it is mounted as a file manager would, through udisks,
+    /// or failing that with `sudo -n mount`, owned by this user as udisks would make it.
+    pub fn mount(os: &Value) -> Result<(Value, Option<Mounted>), String> {
+        if let Ok(v) = found("already", os) {
+            return Ok((v, None));
+        }
+        let node = os["block_nodes"][0].as_str().ok_or_else(|| format!("the device has no block node: {os}"))?.to_string();
+        let udisks = Command::new("udisksctl").args(["mount", "--no-user-interaction", "-b", &node]).output();
+        let udisks_said = match udisks {
+            Ok(out) if out.status.success() => return Ok((found("udisks", os)?, Some(Mounted { node, dir: None }))),
+            Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            Err(e) => format!("udisksctl: {e}"),
+        };
+        // A desktop's own automount may have won the race.
+        if let Ok(v) = found("already", os) {
+            return Ok((v, None));
+        }
+        let dir = std::env::temp_dir().join(format!("agent-hardware-probe-{}-{}", std::process::id(), node.trim_start_matches("/dev/")));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // SAFETY: getuid and getgid cannot fail.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let out = Command::new("sudo")
+            .args(["-n", "mount", "-o", &format!("uid={uid},gid={gid}"), &node])
+            .arg(&dir)
+            .output()
+            .map_err(|e| format!("sudo: {e}"))?;
+        if !out.status.success() {
+            let _ = std::fs::remove_dir(&dir);
+            return Err(format!(
+                "{node} is not mounted and could not be: udisks said {udisks_said:?}; `sudo -n mount` said {:?}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok((found("sudo mount", os)?, Some(Mounted { node, dir: Some(dir) })))
+    }
+}
+
+// ---- batteries ----
+
+#[cfg(windows)]
+mod battery {
+    use serde_json::{json, Value};
+    use windows::core::PCWSTR;
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceInterfaceDetailW,
+        DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA,
+    };
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows::Win32::System::Power::{
+        BatteryInformation, BATTERY_CAPACITY_RELATIVE, BATTERY_CHARGING, BATTERY_DISCHARGING, BATTERY_INFORMATION, BATTERY_POWER_ON_LINE,
+        BATTERY_QUERY_INFORMATION, BATTERY_STATUS, BATTERY_WAIT_STATUS, GUID_DEVICE_BATTERY, IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_STATUS,
+        IOCTL_BATTERY_QUERY_TAG,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+
+    /// Every PnP instance id in the device's tree, as `plug` reported it.
+    fn instance_ids(v: &Value, out: &mut Vec<String>) {
+        if let Some(id) = v["instance_id"].as_str() {
+            out.push(id.to_ascii_uppercase());
+        }
+        for c in v["children"].as_array().into_iter().flatten() {
+            instance_ids(c, out);
+        }
+    }
+
+    /// One battery IOCTL (Windows battery class, poclass.h): `input` in, an `O` out.
+    fn ioctl<I, O: Default>(h: HANDLE, code: u32, input: &I) -> Result<O, String> {
+        let mut out = O::default();
+        let mut got = 0u32;
+        unsafe {
+            DeviceIoControl(
+                h,
+                code,
+                Some(input as *const I as *const _),
+                std::mem::size_of::<I>() as u32,
+                Some(&mut out as *mut O as *mut _),
+                std::mem::size_of::<O>() as u32,
+                Some(&mut got),
+                None,
+            )
+        }
+        .map_err(|e| format!("battery IOCTL {code:#x}: {e}"))?;
+        Ok(out)
+    }
+
+    /// The battery as Windows' battery class reports it to apps and the battery flyout:
+    /// IOCTL_BATTERY_QUERY_STATUS on the battery device HidBatt made of ours, found among
+    /// the battery interfaces by its place in the device's PnP tree. Not the system's
+    /// combined figure, which a computer's own battery would be part of.
+    pub fn status(os: &Value) -> Result<Value, String> {
+        let mut ours = Vec::new();
+        instance_ids(&os["pnp"], &mut ours);
+        let set = unsafe { SetupDiGetClassDevsW(Some(&GUID_DEVICE_BATTERY), PCWSTR::null(), None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE) }
+            .map_err(|e| format!("battery devices: {e}"))?;
+        let mut result = Err(format!("no Windows battery device is in this device's tree (HidBatt has not made one?): {ours:?}"));
+        for index in 0.. {
+            let mut iface = SP_DEVICE_INTERFACE_DATA { cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32, ..Default::default() };
+            if unsafe { SetupDiEnumDeviceInterfaces(set, None, &GUID_DEVICE_BATTERY, index, &mut iface) }.is_err() {
+                break;
+            }
+            // The detail is a cbSize header then the path; a u64 buffer keeps it aligned.
+            let mut need = 0u32;
+            let _ = unsafe { SetupDiGetDeviceInterfaceDetailW(set, &iface, None, 0, Some(&mut need), None) };
+            let mut buf = vec![0u64; (need as usize).div_ceil(8) + 1];
+            let detail = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
+            unsafe { (*detail).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32 };
+            let mut info = SP_DEVINFO_DATA { cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+            if unsafe { SetupDiGetDeviceInterfaceDetailW(set, &iface, Some(detail), need, None, Some(&mut info)) }.is_err() {
+                continue;
+            }
+            let mut id = [0u16; 512];
+            if unsafe { SetupDiGetDeviceInstanceIdW(set, &info, Some(&mut id), None) }.is_err() {
+                continue;
+            }
+            let id = String::from_utf16_lossy(&id[..id.iter().position(|&c| c == 0).unwrap_or(id.len())]).to_ascii_uppercase();
+            if !ours.contains(&id) {
+                continue;
+            }
+            let path = unsafe { PCWSTR((*detail).DevicePath.as_ptr()) };
+            result = unsafe { CreateFileW(path, (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None) }
+                .map_err(|e| format!("open battery {id}: {e}"))
+                .and_then(|h| {
+                    let read = query(h, &id);
+                    unsafe {
+                        let _ = CloseHandle(h);
+                    }
+                    read
+                });
+            break;
+        }
+        unsafe {
+            let _ = SetupDiDestroyDeviceInfoList(set);
+        }
+        result
+    }
+
+    fn query(h: HANDLE, id: &str) -> Result<Value, String> {
+        // A wait of 0: the tag now, or an error if no battery is in place.
+        let tag: u32 = ioctl(h, IOCTL_BATTERY_QUERY_TAG, &0u32)?;
+        let info: BATTERY_INFORMATION =
+            ioctl(h, IOCTL_BATTERY_QUERY_INFORMATION, &BATTERY_QUERY_INFORMATION { BatteryTag: tag, InformationLevel: BatteryInformation, AtRate: 0 })?;
+        let status: BATTERY_STATUS = ioctl(h, IOCTL_BATTERY_QUERY_STATUS, &BATTERY_WAIT_STATUS { BatteryTag: tag, ..Default::default() })?;
+        let level = (info.FullChargedCapacity > 0).then(|| (status.Capacity as f64 / info.FullChargedCapacity as f64 * 1000.0).round() / 1000.0);
+        Ok(json!({
+            "device": id,
+            "level": level,
+            "charging": status.PowerState & BATTERY_CHARGING != 0,
+            "discharging": status.PowerState & BATTERY_DISCHARGING != 0,
+            "plugged": status.PowerState & BATTERY_POWER_ON_LINE != 0,
+            "relative": info.Capabilities & BATTERY_CAPACITY_RELATIVE != 0,
+            "capacity": status.Capacity,
+            "full": info.FullChargedCapacity,
+        }))
+    }
+}
+
+#[cfg(unix)]
+mod battery {
+    use serde_json::{json, Value};
+    use std::process::Command;
+
+    /// The battery as UPower, which desktops and apps read it through, reports it. UPower
+    /// names a USB power device after its hiddev node (`ups_hiddev0`) and reads it every
+    /// 30 s, so a step that waits for a change tries for longer than that.
+    pub fn status(os: &Value) -> Result<Value, String> {
+        let node = os["hiddev_nodes"][0].as_str().ok_or_else(|| format!("the battery has no hiddev node (usbhid has not bound it?): {os}"))?;
+        let name = node.rsplit('/').next().unwrap_or(node);
+        let path = format!("/org/freedesktop/UPower/devices/ups_{name}");
+        let out = Command::new("upower").args(["-i", &path]).output().map_err(|e| format!("upower: {e} (is UPower installed?)"))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let field = |key: &str| {
+            text.lines().find_map(|l| {
+                let (k, v) = l.trim().split_once(':')?;
+                (k.trim() == key).then(|| v.trim().to_string())
+            })
+        };
+        let state = field("state").ok_or_else(|| format!("UPower has no device {path}: {}", text.trim()))?;
+        let level = field("percentage").and_then(|p| p.trim_end_matches('%').trim().replace(',', ".").parse::<f64>().ok()).map(|p| p / 100.0);
+        Ok(json!({
+            "device": path,
+            "level": level,
+            "state": state,
+            "charging": state == "charging",
+            "plugged": state != "discharging",
+            "updated": field("updated"),
+        }))
     }
 }
 
