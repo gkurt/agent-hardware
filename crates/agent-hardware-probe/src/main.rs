@@ -72,6 +72,7 @@ struct RunArgs {
 }
 
 fn main() {
+    browser::close_on_signals();
     let code = match Cli::parse().command {
         Cmd::List => list(),
         Cmd::Serve { port, open, browser } => serve(port, open, browser),

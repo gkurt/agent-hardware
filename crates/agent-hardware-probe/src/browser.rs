@@ -4,6 +4,77 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+
+/// The browser running now, for closing it when the probe is stopped by a signal, which
+/// skips `Drop`: its process id and profile.
+static RUNNING: Mutex<Option<(u32, PathBuf)>> = Mutex::new(None);
+
+/// Close the running browser and remove its profile when the probe is interrupted (Ctrl-C),
+/// terminated or hung up, then exit as the signal would have: a stopped `serve` otherwise
+/// leaves its browser open on a throwaway profile. The handler only wakes a thread, through
+/// a pipe (a handler may do little else); blocking the signals instead would leave them
+/// blocked in every process the probe starts.
+#[cfg(unix)]
+pub fn close_on_signals() {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static WAKE: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn on_signal(sig: libc::c_int) {
+        let byte = sig as u8;
+        // SAFETY: write(2) is async-signal-safe; the fd is the pipe's write end.
+        unsafe { libc::write(WAKE.load(Ordering::Relaxed), (&byte as *const u8).cast(), 1) };
+    }
+    let mut fds = [0; 2];
+    // SAFETY: an array of two fds for pipe(2) to fill.
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return;
+    }
+    WAKE.store(fds[1], Ordering::Relaxed);
+    // SAFETY: the read end is ours alone from here.
+    let mut read = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+    let _ = std::thread::Builder::new().name("signals".into()).spawn(move || {
+        let mut sig = [0u8];
+        if read.read_exact(&mut sig).is_ok() {
+            close_running();
+            std::process::exit(128 + i32::from(sig[0]));
+        }
+    });
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: installing a handler that only writes a byte.
+        unsafe { libc::signal(sig, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+}
+
+#[cfg(not(unix))]
+pub fn close_on_signals() {}
+
+/// Kill the running browser, if any, and remove its profile.
+fn close_running() {
+    let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((pid, profile)) = running {
+        #[cfg(unix)]
+        // SAFETY: signalling a process the probe started.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+        #[cfg(not(unix))]
+        let _ = pid;
+        remove_profile(&profile);
+    }
+}
+
+/// Remove a profile, waiting for the renderers, which outlive the browser process for a
+/// moment and hold its files.
+fn remove_profile(profile: &Path) {
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(profile).is_ok() || !profile.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
 
 /// The browser to use: `explicit`, else `AGENT_HARDWARE_PROBE_BROWSER`, else the first
 /// Chrome, Chromium or Edge found where this OS installs them.
@@ -76,20 +147,20 @@ impl Browser {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
+        *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some((child.id(), profile.clone()));
         Ok(Browser { child, profile })
     }
 }
 
 impl Drop for Browser {
     fn drop(&mut self) {
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        if running.as_ref().is_some_and(|(pid, _)| *pid == self.child.id()) {
+            *running = None;
+        }
+        drop(running);
         let _ = self.child.kill();
         let _ = self.child.wait();
-        // The renderers outlive the browser process for a moment and hold profile files.
-        for _ in 0..20 {
-            if std::fs::remove_dir_all(&self.profile).is_ok() || !self.profile.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        }
+        remove_profile(&self.profile);
     }
 }
