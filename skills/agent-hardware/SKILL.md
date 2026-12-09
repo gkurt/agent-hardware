@@ -272,8 +272,14 @@ history stays after it is unplugged.
   plays only while an app records (`observed.ms_starved` counts what the reader got no sound
   for), a recording holds only what apps played. A device lives as long as its daemon: one
   killed takes its devices with it within five seconds. After coreaudiod restarts, the
-  daemon adds them again (`observed.readded` counts it), still the defaults they were. Cameras, gamepads, touchscreens,
-  pens, security keys, sensors and batteries are not available on macOS.
+  daemon adds them again (`observed.readded` counts it), still the defaults they were. Cameras are not available on macOS.
+- `iohid` (macOS): keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and
+  batteries as HID devices, the same devices and reports as over USB (`--xinput` is
+  refused: not HID). Only for an agent-hardware built into `AgentHardware.app` and signed
+  with a provisioning profile that grants `com.apple.developer.hid.virtual.device`
+  (`packaging/macos/build-app.sh`); otherwise `status` lists it unavailable, saying why, a
+  keyboard or mouse goes through `cgevent`, and the other kinds fail with
+  BACKEND_UNAVAILABLE. `observed.reports_sent` counts the input reports IOKit took.
 - `ifd` (macOS): a smart card in one of the two readers ("agent-hardware Reader 1" and 2)
   of agent-hardware's reader driver, which `sudo agent-hardware setup` installs and lists in
   /etc/reader.conf; the readers stay, empty, while nothing is plugged. The card is the same

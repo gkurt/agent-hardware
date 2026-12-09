@@ -11,6 +11,9 @@
 //!   `agent-hardware setup` installs into coreaudiod.
 //! - [`ifd`]: smart cards in the readers of agent-hardware's reader driver, which `setup`
 //!   installs for macOS's reader service.
+//! - [`iohid`]: HID devices (keyboards and mice that are devices, gamepads, touchscreens,
+//!   pens, security keys, sensors, batteries) as `IOHIDUserDevice`s, for a build signed with
+//!   the entitlement Apple grants for them; unavailable, saying so, without it.
 //!
 //! Cameras need a CoreMedia I/O system extension, which macOS activates only for an app
 //! signed with a provisioning profile that grants it; there is none here yet.
@@ -25,6 +28,7 @@ mod diskimage;
 mod hal;
 mod host;
 mod ifd;
+mod iohid;
 mod pty;
 pub mod setup;
 mod sys;
@@ -40,6 +44,8 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(diskimage::DiskImageBackend),
         Box::new(cgvirtual::CgVirtualBackend),
         Box::new(hal::HalBackend),
+        // Before cgevent: a keyboard or mouse that is a device, where the build is entitled.
+        Box::new(iohid::IoHidBackend),
         Box::new(cgevent::CgEventBackend),
         Box::new(ifd::IfdBackend),
     ]

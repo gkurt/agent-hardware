@@ -9,7 +9,9 @@ use std::process::Command;
 
 fn main() {
     build("macos-audio", "AgentHardwareAudio", &["-bundle", "-framework", "CoreAudio", "-framework", "CoreFoundation"], "the audio HAL plug-in", "hal");
-    build("macos-smartcard", "AgentHardwareCard", &["-dynamiclib"], "the smart card reader driver", "ifd");
+    // A fixed install name: -dynamiclib would record the output path, which differs per
+    // build directory, so builds of the same source would not match setup's stamp.
+    build("macos-smartcard", "AgentHardwareCard", &["-dynamiclib", "-install_name", "@rpath/AgentHardwareCard"], "the smart card reader driver", "ifd");
 }
 
 fn build(dir: &str, name: &str, link: &[&str], what: &str, via: &str) {

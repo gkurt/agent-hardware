@@ -138,20 +138,20 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 
 | kind | Linux | Windows | macOS | status |
 |---|---|---|---|---|
-| keyboard | usb, uinput | usb (usbip-win2) | cgevent (posted input, no device) | **done** |
-| mouse | usb, uinput | usb | cgevent | **done** |
-| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | — (HID entitlement) | **done** |
-| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | — | **done** |
-| pen | usb (HID digitizer), uinput | usb | — | **done** |
+| keyboard | usb, uinput | usb (usbip-win2) | cgevent (posted input, no device); iohid (a device; entitled builds only) | **done** |
+| mouse | usb, uinput | usb | cgevent; iohid (entitled) | **done** |
+| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) | **done** |
+| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | iohid (entitled) | **done** |
+| pen | usb (HID digitizer), uinput | usb | iohid (entitled) | **done** |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | — (CMIO extension, needs a provisioning profile) | **done** |
 | microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) | **done** |
 | speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal | **done** |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) | **done** |
 | serial | usb (CDC-ACM), pty | usb, com0com | pty | **done** |
-| security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done** |
+| security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) | **done** |
 | GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty | **done** |
-| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | — | **done** |
-| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | — | **done** |
+| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid (entitled) | **done** |
+| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) | **done** |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) | **done** |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) | **done** |
 
@@ -786,11 +786,24 @@ step of `setup`.
   macOS's dialog) that verifies against the card's certificate, two cards at once, remove
   and insert, and
   a daemon killed with SIGKILL emptying both readers.
+- **`iohid`**: the HID kinds (a keyboard or mouse that is a device, gamepad, touchscreen,
+  pen, security key, sensors, battery) as `IOHIDUserDevice`s, which IOKit lists as any other
+  HID device. The device is the same USB class function the usb backends serve, carried by
+  `agent-hardware-usb`'s `HidBridge` instead of USB: the bridge enumerates the function as a
+  host does (configuration, endpoints, report descriptor), and the backend hands IOKit the
+  report descriptor, each input report the function makes, and IOKit's set and get report
+  calls back as an OUT endpoint write (a security key's CTAPHID packets) or a SET_REPORT /
+  GET_REPORT, so reports are byte for byte what they are over USB. The Xbox 360 pad is not
+  HID and is refused. macOS makes the device only for a process signed with
+  `com.apple.developer.hid.virtual.device`, a restricted entitlement Apple grants per app in
+  a provisioning profile, so the binary must be in an app bundle signed with one
+  (`packaging/macos/build-app.sh --identity … --profile …` builds `AgentHardware.app`, whose
+  `Contents/MacOS/agent-hardware` is the CLI). Without it `IOHIDUserDeviceCreateWithProperties`
+  returns NULL (verified unsigned): `status` lists `iohid` unavailable with that reason, the
+  keyboard and mouse fall back to `cgevent`, and the other kinds are refused with it. Not
+  yet run entitled.
 - **Not yet**: cameras need a CoreMedia I/O camera extension, a system extension macOS
-  activates only for an app signed with a provisioning profile that grants it; HID kinds
-  (a keyboard or mouse that is a device, gamepad, touchscreen, pen, security key, sensors,
-  battery) need
-  `com.apple.developer.hid.virtual.device`, which Apple grants per app.
+  activates only for an app signed with a provisioning profile that grants it.
 
 ## Layout
 
@@ -806,7 +819,7 @@ crates/
   agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
   agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd; setup
                          requirements; platform probe.
-  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent, ifd; host settings (CoreAudio
+  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent, ifd, iohid; host settings (CoreAudio
                          default devices, CoreGraphics display layout);
                          setup (the audio plug-in and the reader driver, compiled in by build.rs);
                          platform probe.

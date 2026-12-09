@@ -168,6 +168,10 @@ pub enum Via {
     /// macOS: a smart card in a reader of agent-hardware's reader driver (an IFD handler),
     /// which macOS's reader service loads for the readers /etc/reader.conf lists.
     Ifd,
+    /// macOS: a HID device made with `IOHIDUserDevice`, which IOKit lists as any other HID
+    /// device. Needs the `com.apple.developer.hid.virtual.device` entitlement, which Apple
+    /// grants per app.
+    IoHid,
 }
 
 impl Via {
@@ -188,6 +192,7 @@ impl Via {
             Via::Hal => "hal",
             Via::CgEvent => "cgevent",
             Via::Ifd => "ifd",
+            Via::IoHid => "iohid",
         }
     }
 
@@ -210,8 +215,9 @@ impl Via {
             "hal" | "coreaudio" => Ok(Some(Via::Hal)),
             "cgevent" | "cgeventpost" => Ok(Some(Via::CgEvent)),
             "ifd" | "ifdhandler" | "reader-driver" => Ok(Some(Via::Ifd)),
+            "iohid" | "iohiduserdevice" | "hid" => Ok(Some(Via::IoHid)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal, cgevent, ifd or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal, cgevent, ifd, iohid or vm)"
             ))),
         }
     }

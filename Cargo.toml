@@ -42,6 +42,7 @@ rsa = { version = "0.9", features = ["sha2", "hazmat"] }
 png = "0.17"
 # The macOS display backend: CoreGraphics' CGVirtualDisplay classes, found at run time.
 objc2 = "0.6"
+block2 = "0.6"
 # The Windows backends: SetupAPI, named pipes, WASAPI, DirectShow, Media Foundation.
 windows = { version = "0.58", features = [
   "implement",

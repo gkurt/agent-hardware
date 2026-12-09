@@ -16,3 +16,5 @@ serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
 objc2.workspace = true
+block2.workspace = true
+tokio.workspace = true

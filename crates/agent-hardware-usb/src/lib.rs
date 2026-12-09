@@ -36,6 +36,7 @@ pub mod gps;
 pub mod gud;
 pub mod xbox;
 pub mod hid;
+pub mod hid_bridge;
 pub mod hid_reports;
 pub mod msc;
 pub mod piv;

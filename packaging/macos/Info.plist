@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  AgentHardware.app: the agent-hardware CLI in an app bundle, so it can carry a provisioning
+  profile. macOS grants restricted entitlements (com.apple.developer.hid.virtual.device for
+  `--via iohid`) only to code signed with a profile that lists them, and finds the profile in
+  the bundle of the executable (Contents/embedded.provisionprofile). The CLI is run from
+  Contents/MacOS as before; it has no window. build-app.sh fills in the bundle id and version.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>AgentHardware</string>
+  <key>CFBundleDisplayName</key>
+  <string>agent-hardware</string>
+  <key>CFBundleIdentifier</key>
+  <string>__BUNDLE_ID__</string>
+  <key>CFBundleExecutable</key>
+  <string>agent-hardware</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleVersion</key>
+  <string>__VERSION__</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>LSBackgroundOnly</key>
+  <true/>
+</dict>
+</plist>

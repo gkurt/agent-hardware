@@ -80,8 +80,10 @@ DirectShow camera and the audio cable are verified there, the others await their
 being installed on a test machine. macOS: keyboards and mice (posted input), serial ports and GPS receivers (pseudo-terminals),
 USB sticks (disk images), monitors (CoreGraphics virtual displays), microphones and
 speakers (an Audio Server Plug-in `sudo agent-hardware setup` installs), and smart cards
-(in readers of a reader driver setup installs too); its cameras and other input devices
-need entitlements Apple grants per app.
+(in readers of a reader driver setup installs too). Gamepads, touchscreens, pens, security
+keys, sensors and batteries (and keyboards and mice that are devices) are ready for a build
+signed with the HID entitlement Apple grants per app (`packaging/macos/build-app.sh`);
+cameras need a camera extension, not yet written.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and

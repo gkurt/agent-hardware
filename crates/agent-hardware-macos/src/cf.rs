@@ -18,6 +18,7 @@ pub type Boolean = u8;
 
 const kCFStringEncodingUTF8: u32 = 0x0800_0100;
 const kCFNumberFloat64Type: CFIndex = 6;
+const kCFNumberSInt64Type: CFIndex = 4;
 
 #[repr(C)]
 pub struct CFDictionaryCallBacks {
@@ -47,6 +48,7 @@ extern "C" {
     fn CFDataGetLength(d: CFDataRef) -> CFIndex;
     fn CFDataGetBytePtr(d: CFDataRef) -> *const u8;
     fn CFNumberGetValue(n: CFNumberRef, kind: CFIndex, value: *mut c_void) -> Boolean;
+    fn CFNumberCreate(alloc: CFAllocatorRef, kind: CFIndex, value: *const c_void) -> CFNumberRef;
     fn CFDictionaryCreate(
         alloc: CFAllocatorRef,
         keys: *const CFTypeRef,
@@ -102,6 +104,12 @@ impl Owned {
     pub fn data(bytes: &[u8]) -> Owned {
         // SAFETY: bytes of the length given; CFDataCreate copies them.
         unsafe { Owned::from_create(CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as CFIndex)) }.expect("CFDataCreate failed")
+    }
+
+    pub fn int(n: i64) -> Owned {
+        // SAFETY: a pointer to an i64, of the type named; CFNumberCreate copies it.
+        unsafe { Owned::from_create(CFNumberCreate(std::ptr::null(), kCFNumberSInt64Type, (&n as *const i64).cast())) }
+            .expect("CFNumberCreate failed")
     }
 
     pub fn boolean(b: bool) -> Owned {
