@@ -37,6 +37,8 @@ const REPORT_FEATURE: u8 = 3;
 /// which pushes reports, and [`crate::serve`], which delivers them.
 pub struct HidDevice {
     kind: DeviceKind,
+    /// Its report descriptor: the kind's, or an absolute mouse's.
+    descriptor: &'static [u8],
     identity: Identity,
     interface: descriptors::HidInterface,
     device_descriptor: Vec<u8>,
@@ -53,10 +55,22 @@ const MAX_QUEUED: usize = 4096;
 impl HidDevice {
     /// A HID device of `kind`; `None` if the kind is not HID (a camera).
     pub fn new(kind: DeviceKind, identity: Identity) -> Option<Arc<Self>> {
-        let interface = hid::interface(kind)?;
-        let idle = hid::report(&agent_hardware_core::State::new(kind));
+        Self::with(kind, hid::report_descriptor(kind)?, agent_hardware_core::State::new(kind), identity)
+    }
+
+    /// A mouse that reports absolute positions (`plug mouse --absolute`).
+    pub fn absolute_mouse(identity: Identity) -> Arc<Self> {
+        let idle = agent_hardware_core::State::Mouse { held: Default::default(), absolute: true, at: None };
+        Self::with(DeviceKind::Mouse, hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR, idle, identity).expect("a mouse is HID")
+    }
+
+    fn with(kind: DeviceKind, descriptor: &'static [u8], idle: agent_hardware_core::State, identity: Identity) -> Option<Arc<Self>> {
+        let mut interface = hid::interface(kind)?;
+        interface.report_descriptor_len = descriptor.len() as u16;
+        let idle = hid::report(&idle);
         Some(Arc::new(HidDevice {
             kind,
+            descriptor,
             device_descriptor: descriptors::device(&identity, 64, 0x00, 0x00, 0x00),
             configuration: descriptors::hid_configuration(&interface),
             identity,
@@ -131,7 +145,7 @@ impl Function for HidDevice {
             }
             // HID class descriptors are requested from the interface.
             (0, 1, GET_DESCRIPTOR) => match setup.value.to_le_bytes()[1] {
-                descriptors::DT_HID_REPORT => ControlReply::Data(hid::report_descriptor(self.kind).unwrap_or_default().to_vec()),
+                descriptors::DT_HID_REPORT => ControlReply::Data(self.descriptor.to_vec()),
                 descriptors::DT_HID => {
                     ControlReply::Data(descriptors::hid_descriptor(self.interface.report_descriptor_len).to_vec())
                 }

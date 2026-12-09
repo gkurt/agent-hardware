@@ -111,6 +111,10 @@ pub enum Command {
         /// gamepads through XInput, which takes only this kind; Linux drives it with xpad.
         #[arg(long)]
         xinput: bool,
+        /// Mouse: one that reports absolute positions (a USB tablet, as QEMU calls it), so
+        /// `move --to x,y` puts the pointer at a point of the screen; it no longer moves by counts.
+        #[arg(long)]
+        absolute: bool,
         /// Microphone or speaker: make it this computer's default once plugged, as
         /// `configure --default` does. If that fails, the device is unplugged again.
         #[arg(long)]
@@ -180,9 +184,19 @@ pub enum Command {
         delay_ms: u64,
     },
 
-    /// Move a mouse by a relative amount (+x right, +y down).
+    /// Move a mouse by a relative amount (+x right, +y down), or an absolute one (`plug mouse
+    /// --absolute`) to a point with --to.
     #[command(allow_negative_numbers = true)]
-    Move { device: String, dx: i32, dy: i32 },
+    Move {
+        device: String,
+        #[arg(required_unless_present = "to")]
+        dx: Option<i32>,
+        #[arg(required_unless_present = "to")]
+        dy: Option<i32>,
+        /// x,y, each 0..1 of the screen (0,0 top left): where an absolute mouse puts the pointer.
+        #[arg(long, value_parser = parse_point, conflicts_with_all = ["dx", "dy"])]
+        to: Option<Point>,
+    },
 
     /// Scroll a mouse wheel by notches (+dy down, +dx right).
     #[command(allow_negative_numbers = true)]
@@ -759,6 +773,7 @@ impl Command {
                 key,
                 algorithm,
                 xinput,
+                absolute: absolute_mouse,
                 default,
                 role,
                 placement,
@@ -782,6 +797,7 @@ impl Command {
                 algorithm: algorithm.clone(),
                 refresh: *refresh,
                 xinput: *xinput,
+                absolute: *absolute_mouse,
                 default: *default,
                 role: role.clone(),
                 placement: placement.args(),
@@ -916,7 +932,9 @@ impl Command {
                 delay_ms: *delay_ms,
                 layout: layout.clone(),
             },
-            Command::Move { device, dx, dy } => Request::Move { device: device.clone(), dx: *dx, dy: *dy },
+            Command::Move { device, dx, dy, to } => {
+                Request::Move { device: device.clone(), dx: dx.unwrap_or(0), dy: dy.unwrap_or(0), to: *to }
+            }
             Command::Scroll { device, dy, dx } => Request::Scroll { device: device.clone(), dx: *dx, dy: *dy },
             Command::Stick { device, stick, x, y } => {
                 Request::Stick { device: device.clone(), stick: stick.clone(), x: *x, y: *y }

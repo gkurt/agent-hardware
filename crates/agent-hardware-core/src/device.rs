@@ -264,6 +264,9 @@ pub struct PlugSpec {
     /// A gamepad that is an Xbox 360 controller, what XInput reads, instead of a HID
     /// gamepad. Ignored by other kinds.
     pub xinput: bool,
+    /// A mouse that reports absolute positions (a USB tablet, as QEMU calls it) instead of
+    /// relative motion. Ignored by other kinds.
+    pub absolute: bool,
 }
 
 /// Who touches a security key when a site asks for it.
@@ -445,7 +448,15 @@ pub trait Backend: Send + Sync {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum State {
     Keyboard { held: BTreeSet<Key> },
-    Mouse { held: BTreeSet<MouseButton> },
+    /// An `absolute` mouse (`plug mouse --absolute`, a USB tablet as QEMU calls it) moves to
+    /// points, and `at` is where it last put the pointer; a relative one moves by counts.
+    Mouse {
+        held: BTreeSet<MouseButton>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        absolute: bool,
+        #[serde(skip_serializing_if = "Option::is_none", serialize_with = "crate::input::serialize_at")]
+        at: Option<Point>,
+    },
     Gamepad {
         held: BTreeSet<GamepadButton>,
         #[serde(serialize_with = "crate::input::serialize_point")]
@@ -511,7 +522,7 @@ impl State {
     pub fn new(kind: DeviceKind) -> Self {
         match kind {
             DeviceKind::Keyboard => State::Keyboard { held: BTreeSet::new() },
-            DeviceKind::Mouse => State::Mouse { held: BTreeSet::new() },
+            DeviceKind::Mouse => State::Mouse { held: BTreeSet::new(), absolute: false, at: None },
             DeviceKind::Gamepad => State::Gamepad {
                 held: BTreeSet::new(),
                 left_stick: [0.0; 2],
@@ -572,7 +583,25 @@ impl State {
                 }
                 Ok(toggle(held, *key, *down))
             }
-            (State::Mouse { held }, InputEvent::MouseButton { button, down }) => Ok(toggle(held, *button, *down)),
+            // An absolute mouse reports where it is with every button and wheel report, so it
+            // must have been put somewhere first.
+            (State::Mouse { absolute: true, at: None, .. }, InputEvent::MouseButton { .. } | InputEvent::MouseWheel { .. }) => {
+                Err(Error::invalid("an absolute mouse has no position yet: move it --to x,y first"))
+            }
+            (State::Mouse { held, .. }, InputEvent::MouseButton { button, down }) => Ok(toggle(held, *button, *down)),
+            (State::Mouse { absolute: true, .. }, InputEvent::MouseMove { .. }) => {
+                Err(Error::new(ErrorCode::WrongKind, "an absolute mouse moves to a point (move <id> --to x,y), not by counts"))
+            }
+            (State::Mouse { absolute: false, .. }, InputEvent::MouseMoveTo { .. }) => Err(Error::new(
+                ErrorCode::WrongKind,
+                "a mouse moves by counts, as a real one does; plug one --absolute (a USB tablet) to move it to a point",
+            )),
+            (State::Mouse { at, .. }, InputEvent::MouseMoveTo { at: to }) => {
+                let to = point(*to)?;
+                let changed = *at != Some(to);
+                *at = Some(to);
+                Ok(changed)
+            }
             (State::Mouse { .. }, InputEvent::MouseMove { dx, dy } | InputEvent::MouseWheel { dx, dy }) => {
                 Ok(*dx != 0 || *dy != 0)
             }
@@ -624,7 +653,7 @@ impl State {
                 keys.sort_by_key(|k| k.is_modifier());
                 keys.into_iter().map(|key| InputEvent::Key { key, down: false }).collect()
             }
-            State::Mouse { held } => held.iter().map(|&button| InputEvent::MouseButton { button, down: false }).collect(),
+            State::Mouse { held, .. } => held.iter().map(|&button| InputEvent::MouseButton { button, down: false }).collect(),
             State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger } => {
                 let mut events: Vec<_> =
                     held.iter().map(|&button| InputEvent::PadButton { button, down: false }).collect();
@@ -723,6 +752,7 @@ fn event_name(event: &InputEvent) -> &'static str {
         InputEvent::Key { .. } => "key",
         InputEvent::MouseButton { .. } => "mouse button",
         InputEvent::MouseMove { .. } => "mouse move",
+        InputEvent::MouseMoveTo { .. } => "mouse move to a point",
         InputEvent::MouseWheel { .. } => "scroll",
         InputEvent::PadButton { .. } => "gamepad button",
         InputEvent::Stick { .. } => "stick",
@@ -735,6 +765,24 @@ fn event_name(event: &InputEvent) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absolute_and_relative_mice_move_their_own_way() {
+        let mut rel = State::new(DeviceKind::Mouse);
+        assert!(rel.apply(&InputEvent::MouseMove { dx: 3, dy: 0 }).unwrap());
+        assert_eq!(rel.apply(&InputEvent::MouseMoveTo { at: [0.5, 0.5] }).unwrap_err().code, ErrorCode::WrongKind);
+        assert_eq!(serde_json::to_value(&rel).unwrap(), json!({ "kind": "mouse", "held": [] }));
+
+        let mut abs = State::Mouse { held: BTreeSet::new(), absolute: true, at: None };
+        let click = InputEvent::MouseButton { button: MouseButton::Left, down: true };
+        assert_eq!(abs.apply(&click).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert_eq!(abs.apply(&InputEvent::MouseMove { dx: 3, dy: 0 }).unwrap_err().code, ErrorCode::WrongKind);
+        assert!(abs.apply(&InputEvent::MouseMoveTo { at: [1.5, 0.5] }).is_err());
+        assert!(abs.apply(&InputEvent::MouseMoveTo { at: [0.25, 0.75] }).unwrap());
+        assert!(!abs.apply(&InputEvent::MouseMoveTo { at: [0.25, 0.75] }).unwrap());
+        assert!(abs.apply(&click).unwrap());
+        assert_eq!(serde_json::to_value(&abs).unwrap(), json!({ "kind": "mouse", "held": ["left"], "absolute": true, "at": [0.25, 0.75] }));
+    }
 
     #[test]
     fn rollover_limit() {

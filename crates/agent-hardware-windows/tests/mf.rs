@@ -41,6 +41,7 @@ fn spec() -> PlugSpec {
         card: CardSpec::default(),
         display: DisplayMode::default(),
         xinput: false,
+        absolute: false,
     }
 }
 

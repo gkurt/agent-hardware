@@ -28,7 +28,7 @@ use std::sync::Mutex;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
     MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_CAPITAL, VK_NUMLOCK, VK_PAUSE, VK_SCROLL,
 };
@@ -179,14 +179,23 @@ fn button_input(button: MouseButton, down: bool) -> INPUT {
     mouse_input(flags, 0, 0, data as i32)
 }
 
-/// What one event injects. Motion is relative, as a mouse's is: Windows applies the user's
-/// pointer speed and acceleration to it, and Raw Input readers (pointer lock) get the counts.
+/// Where an absolute move lands: 0..65535 across the primary display, which is what
+/// `MOUSEEVENTF_ABSOLUTE` without `MOUSEEVENTF_VIRTUALDESK` spans, and what Windows makes of
+/// a USB absolute mouse's report too.
+fn normalized(v: f32) -> i32 {
+    (v.clamp(0.0, 1.0) * 65535.0).round() as i32
+}
+
+/// What one event injects. Relative motion is a mouse's: Windows applies the user's pointer
+/// speed and acceleration to it, and Raw Input readers (pointer lock) get the counts. An
+/// absolute mouse's move goes straight to its point.
 fn inputs(event: &InputEvent) -> Option<Vec<INPUT>> {
     let wheel = WHEEL_DELTA as i32;
     Some(match *event {
         InputEvent::Key { key, down } => vec![key_input(key, down)],
         InputEvent::MouseButton { button, down } => vec![button_input(button, down)],
         InputEvent::MouseMove { dx, dy } => vec![mouse_input(MOUSEEVENTF_MOVE, dx, dy, 0)],
+        InputEvent::MouseMoveTo { at } => vec![mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, normalized(at[0]), normalized(at[1]), 0)],
         // A positive WHEEL turns the wheel away from the user (scrolls up) and a positive
         // HWHEEL tilts it right; agents' +dy is down and +dx right.
         InputEvent::MouseWheel { dx, dy } => {
@@ -239,7 +248,7 @@ impl Device for SendInputDevice {
         self.inject(&batch, &mut inner)?;
         match state {
             State::Keyboard { held } => inner.keys = held.clone(),
-            State::Mouse { held } => inner.buttons = held.clone(),
+            State::Mouse { held, .. } => inner.buttons = held.clone(),
             _ => {}
         }
         Ok(())
@@ -344,6 +353,8 @@ mod tests {
         assert_eq!((down[0].dwFlags, down[0].mouseData as i32), (MOUSEEVENTF_WHEEL, -360));
         let left = mi(InputEvent::MouseWheel { dx: -2, dy: 0 });
         assert_eq!((left[0].dwFlags, left[0].mouseData as i32), (MOUSEEVENTF_HWHEEL, -240));
+        let to = mi(InputEvent::MouseMoveTo { at: [0.0, 1.0] });
+        assert_eq!((to[0].dx, to[0].dy, to[0].dwFlags), (0, 65535, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE));
         let back = mi(InputEvent::MouseButton { button: MouseButton::Back, down: true });
         assert_eq!((back[0].dwFlags, back[0].mouseData), (MOUSEEVENTF_XDOWN, XBUTTON1 as u32));
         assert!(inputs(&InputEvent::Touch { points: [None; agent_hardware_core::MAX_TOUCHES] }).is_none());

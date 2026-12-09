@@ -41,6 +41,10 @@ agent-hardware move mouse1 120 -40           # relative: +x right, +y down
 agent-hardware click mouse1 right
 agent-hardware scroll mouse1 3               # notches, +down; --dx for horizontal
 
+agent-hardware plug mouse --absolute         # a USB tablet: it moves to a point
+agent-hardware move mouse2 --to 0.5,0.5      # 0..1 of the main display, 0,0 top left
+agent-hardware click mouse2 left             # clicks where it is
+
 agent-hardware plug gamepad
 agent-hardware press pad1 a                  # a b x y lb rb back start guide ls rs up down left right
 agent-hardware stick pad1 left 0 1           # -1..1, +y up; stays until moved
@@ -602,5 +606,11 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   tilt is degrees, -90..90, +x right and +y toward the user. Options left out of `pen`
   keep their value. `get touch1` shows `observed.input_mode`: `multi-touch` once the OS's
   driver has switched the screen into it.
-- The mouse moves relatively, like a real one; for "touch at x, y" use a touchscreen or a
-  pen, or agent-desktop to click a UI element.
+- A mouse moves relatively, like a real one: `move <id> dx dy` in counts, which the OS's
+  pointer speed scales. `plug mouse --absolute` is a mouse that reports where it is instead
+  (a USB tablet, as QEMU and VMs use): `move <id> --to x,y` in 0..1 of the main display, as
+  a touchscreen's points, and then `click`, `hold` and `scroll` act there. It refuses dx dy,
+  a relative mouse refuses `--to`, and an absolute mouse refuses clicks until its first
+  `--to` (it has no position before). `state.at` is where it is. Apps that lock the pointer
+  (games, a browser's pointer lock) read relative motion, which an absolute mouse doesn't
+  give; for a click on a UI element by name, agent-desktop.

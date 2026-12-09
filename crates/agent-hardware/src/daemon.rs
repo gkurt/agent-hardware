@@ -777,10 +777,10 @@ impl Hub {
                 }
                 Ok(json!({ "typed": text.chars().count(), "layout": layout.name(), "layout_source": source, "device": describe(&slot) }))
             }
-            Request::Move { device, dx, dy } => {
+            Request::Move { device, dx, dy, to } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
-                apply(&slot, InputEvent::MouseMove { dx, dy })?;
+                apply(&slot, to.map_or(InputEvent::MouseMove { dx, dy }, |at| InputEvent::MouseMoveTo { at }))?;
                 Ok(describe(&slot))
             }
             Request::Scroll { device, dx, dy } => {
@@ -1165,7 +1165,7 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, default, role, placement } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, absolute, default, role, placement } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1201,6 +1201,9 @@ impl Hub {
         }
         if kind != DeviceKind::Gamepad && xinput {
             return Err(Error::invalid("--xinput is for gamepads"));
+        }
+        if kind != DeviceKind::Mouse && absolute {
+            return Err(Error::invalid("--absolute is for mice: touchscreens and pens are absolute already"));
         }
         // An Xbox 360 controller exists only as a USB device, so uinput can't be the one.
         let via = match (xinput, via) {
@@ -1303,7 +1306,13 @@ impl Hub {
             DeviceKind::Smartcard => "agent-hardware Smart Card Reader",
             DeviceKind::Display => "agent-hardware Display",
         };
-        let default_name = if xinput { "agent-hardware Xbox 360 Controller" } else { default_name };
+        let default_name = if xinput {
+            "agent-hardware Xbox 360 Controller"
+        } else if absolute {
+            "agent-hardware Absolute Mouse"
+        } else {
+            default_name
+        };
         let spec = PlugSpec {
             serial: usb_serial(&std::env::var(USER_VAR).unwrap_or_default(), &self.session, &id),
             id: id.clone(),
@@ -1314,6 +1323,9 @@ impl Hub {
             vendor_id: vendor_id.unwrap_or(if kind == DeviceKind::Display { GUD_VENDOR_ID } else { DEFAULT_VENDOR_ID }),
             product_id: product_id.unwrap_or(match kind {
                 DeviceKind::Keyboard => 0x0001,
+                // An absolute mouse has another report descriptor, so another id: hosts
+                // keep quirks and settings per id.
+                DeviceKind::Mouse if absolute => 0x0010,
                 DeviceKind::Mouse => 0x0002,
                 // The Xbox 360 controller as well: xpad and Windows bind it by its class
                 // and compatible id, not by this id.
@@ -1338,6 +1350,7 @@ impl Hub {
             card,
             display,
             xinput,
+            absolute,
         };
 
         // Backends block while the OS enumerates the device.
@@ -1363,6 +1376,7 @@ impl Hub {
                 DeviceKind::Storage => State::Storage { source: disk_source, read_only },
                 DeviceKind::SecurityKey => State::SecurityKey { presence: key.presence },
                 DeviceKind::Display => State::Display { native: display, recording: false },
+                DeviceKind::Mouse if absolute => State::Mouse { held: Default::default(), absolute: true, at: None },
                 _ => State::new(kind),
             }),
             sequence: tokio::sync::Mutex::new(()),

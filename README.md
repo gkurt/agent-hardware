@@ -75,8 +75,9 @@ falls back to uinput, and no device appears for them.
 `--via idd` is a monitor on agent-hardware's own Indirect Display driver, which needs test
 signing. QEMU guests run under WHPX.
 
-**Status:** early. Linux (including WSL2): keyboard, mouse, gamepad (HID, or an Xbox 360
-controller for XInput games with `--xinput`), touchscreen, pen, webcam, microphone, speaker,
+**Status:** early. Linux (including WSL2): keyboard, mouse (relative, or absolute, a USB
+tablet, with `--absolute`), gamepad (HID, or an Xbox 360 controller for XInput games with
+`--xinput`), touchscreen, pen, webcam, microphone, speaker,
 USB storage, serial port, security key, GPS receiver, sensors, battery and smart card
 reader, on the host or in QEMU guests; displays where the kernel has `gud` (in QEMU guests
 from WSL, whose kernel lacks it). Windows: the same devices, with the backends above; the

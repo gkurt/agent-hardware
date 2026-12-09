@@ -435,6 +435,20 @@ impl CgEventDevice {
         } else {
             CGPoint { x: from.x + dx as f64, y: from.y + dy as f64 }
         };
+        self.post_motion(to, dx as i64, dy as i64, inner)
+    }
+
+    /// An absolute mouse's move: to the point of the main display (the one with the menu
+    /// bar), where macOS maps a USB absolute mouse too.
+    fn motion_to(&self, at: [f32; 2], inner: &mut Inner) -> Result<()> {
+        let main = cg::online().into_iter().find(|id| cg::is_main(*id));
+        let [x, y, w, h] = main.map_or([0.0, 0.0, 1.0, 1.0], cg::bounds);
+        let to = CGPoint { x: x + at[0] as f64 * (w - 1.0).max(0.0), y: y + at[1] as f64 * (h - 1.0).max(0.0) };
+        let from = self.cursor();
+        self.post_motion(to, (to.x - from.x).round() as i64, (to.y - from.y).round() as i64, inner)
+    }
+
+    fn post_motion(&self, to: CGPoint, dx: i64, dy: i64, inner: &mut Inner) -> Result<()> {
         // With a button held, motion is a drag, as the system reports a real mouse's.
         let (kind, button) = if inner.buttons.contains(&MouseButton::Left) {
             (kCGEventLeftMouseDragged, MouseButton::Left)
@@ -452,8 +466,8 @@ impl CgEventDevice {
             // browser's pointer lock) reads, whatever the clamp did to the location.
             // SAFETY: a live event.
             unsafe {
-                CGEventSetIntegerValueField(event, kCGMouseEventDeltaX, dx as i64);
-                CGEventSetIntegerValueField(event, kCGMouseEventDeltaY, dy as i64);
+                CGEventSetIntegerValueField(event, kCGMouseEventDeltaX, dx);
+                CGEventSetIntegerValueField(event, kCGMouseEventDeltaY, dy);
             }
         }
         self.post(event, inner)
@@ -477,11 +491,12 @@ impl Device for CgEventDevice {
                 inner.keys = held.clone();
                 Ok(())
             }
-            (InputEvent::MouseButton { button, down }, State::Mouse { held }) => {
+            (InputEvent::MouseButton { button, down }, State::Mouse { held, .. }) => {
                 inner.buttons = held.clone();
                 self.button(*button, *down, &mut inner)
             }
             (InputEvent::MouseMove { dx, dy }, State::Mouse { .. }) => self.motion(*dx, *dy, &mut inner),
+            (InputEvent::MouseMoveTo { at }, State::Mouse { .. }) => self.motion_to(*at, &mut inner),
             (InputEvent::MouseWheel { dx, dy }, State::Mouse { .. }) => self.wheel(*dx, *dy, &mut inner),
             _ => Err(Error::new(ErrorCode::WrongKind, format!("a {} cannot send that", self.kind.name()))),
         }

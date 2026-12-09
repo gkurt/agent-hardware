@@ -1,0 +1,44 @@
+{
+  "name": "mouse-absolute",
+  "about": "An absolute mouse (plug mouse --absolute, a USB tablet) puts the pointer where it was aimed, then clicks and scrolls there: it maps 0..1 onto the screen the page is on, as a touchscreen does. The page reports the mouse's position outside pointer lock, the first of each 50 ms, so the scenario moves once.",
+  "kind": "mouse",
+  "skip": {
+    "wsl": "WSLg's compositor takes keyboard and mouse input from Windows over RDP, not from the WSL kernel's input devices (as for the relative mouse)."
+  },
+  "steps": [
+    { "page": { "do": "focus-text" } },
+    {
+      "expect": {
+        "$any": [
+          { "type": "done", "has_focus": true },
+          { "type": "focus", "has_focus": true }
+        ]
+      },
+      "timeout_ms": 5000,
+      "tries": 12,
+      "hint": "click the probe window: the pointer lands on whatever window is on top at its point, so it must be in front"
+    },
+    { "plug": "mouse", "as": "mouse", "args": ["--absolute"] },
+    { "page": { "do": "where" }, "as": "at" },
+    { "run": ["move", "$mouse", "--to", "$at.result.center"] },
+    {
+      "expect": {
+        "type": "pointer",
+        "pointer_type": "mouse",
+        "sx": { "$near": ["$at.result.cx", 0.02] },
+        "sy": { "$near": ["$at.result.cy", 0.02] }
+      },
+      "timeout_ms": 2000,
+      "hint": "an absolute mouse maps onto one screen: if it is not the one the probe window is on, the pointer lands elsewhere"
+    },
+    { "run": ["click", "$mouse", "left"] },
+    { "expect": { "type": "button", "phase": "up", "button": 0, "locked": false } },
+    { "run": ["scroll", "$mouse", "3"] },
+    {
+      "expect": { "type": "wheel", "sum_dy": { "$gt": 0 } },
+      "timeout_ms": 1500,
+      "tries": 3,
+      "hint": "Chrome on X11 takes the first wheel event after a mouse appears, or after the pointer enters its window, as where the wheel starts, and scrolls nothing"
+    }
+  ]
+}

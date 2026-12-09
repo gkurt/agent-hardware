@@ -77,15 +77,22 @@ impl Backend for UinputBackend {
             }
             DeviceKind::Mouse => {
                 let buttons: AttributeSet<KeyCode> = MouseButton::ALL.iter().map(|&b| mouse_code(b)).collect();
-                let axes: AttributeSet<RelativeAxisCode> = [
-                    RelativeAxisCode::REL_X,
-                    RelativeAxisCode::REL_Y,
-                    RelativeAxisCode::REL_WHEEL,
-                    RelativeAxisCode::REL_HWHEEL,
-                ]
-                .into_iter()
-                .collect();
-                builder.with_keys(&buttons).map_err(io)?.with_relative_axes(&axes).map_err(io)?.build().map_err(io)?
+                let motion = if spec.absolute { vec![] } else { vec![RelativeAxisCode::REL_X, RelativeAxisCode::REL_Y] };
+                let axes: AttributeSet<RelativeAxisCode> =
+                    motion.into_iter().chain([RelativeAxisCode::REL_WHEEL, RelativeAxisCode::REL_HWHEEL]).collect();
+                let mut b = builder.with_keys(&buttons).map_err(io)?.with_relative_axes(&axes).map_err(io)?;
+                // An absolute mouse, as hid-input makes of a USB tablet: ABS_X/ABS_Y with mouse
+                // buttons and no BTN_TOUCH, which udev and libinput take for a pointer that
+                // maps onto the screen.
+                if spec.absolute {
+                    for (axis, info) in [
+                        (AbsoluteAxisCode::ABS_X, AbsInfo::new(0, 0, COORD_MAX, 0, 0, 0)),
+                        (AbsoluteAxisCode::ABS_Y, AbsInfo::new(0, 0, COORD_MAX, 0, 0, 0)),
+                    ] {
+                        b = b.with_absolute_axis(&UinputAbsSetup::new(axis, info)).map_err(io)?;
+                    }
+                }
+                b.build().map_err(io)?
             }
             DeviceKind::Gamepad => {
                 let buttons: AttributeSet<KeyCode> =
@@ -265,6 +272,10 @@ impl Device for UinputDevice {
         let batch: Vec<EvEvent> = match *event {
             InputEvent::Key { key, down } => vec![ev(EventType::KEY, key_code(key).0, down as i32)],
             InputEvent::MouseButton { button, down } => vec![ev(EventType::KEY, mouse_code(button).0, down as i32)],
+            InputEvent::MouseMoveTo { at } => vec![
+                ev(EventType::ABSOLUTE, AbsoluteAxisCode::ABS_X.0, coord(at[0])),
+                ev(EventType::ABSOLUTE, AbsoluteAxisCode::ABS_Y.0, coord(at[1])),
+            ],
             InputEvent::MouseMove { dx, dy } => vec![
                 ev(EventType::RELATIVE, RelativeAxisCode::REL_X.0, dx),
                 ev(EventType::RELATIVE, RelativeAxisCode::REL_Y.0, dy),

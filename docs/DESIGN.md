@@ -139,7 +139,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | kind | Linux | Windows | macOS | status |
 |---|---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) | **done** |
-| mouse | usb, uinput | usb, sendinput | cgevent; iohid (entitled) | **done** |
+| mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) | **done** |
 | gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) | **done** |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) | **done** |
 | pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) | **done** |
@@ -313,6 +313,16 @@ On Linux, pcscd's libccid drives only readers its Info.plist lists by vendor and
 id, class driver included, so `setup` adds 1209:000f there, as libccid documents for a new
 reader. pcsc-lite's polkit policy serves only active local sessions; `setup --pcsc` adds a
 rule for the group, opt-in because it opens every reader, not just this one.
+
+`--absolute` makes a mouse report where it is, as QEMU's usb-tablet does: the boot mouse's
+report with X and Y as absolute 16-bit items (Logical 0..32767, Input Data,Var,Abs, HID 1.11
+§6.2.2.5), so the host needs no other driver. Windows' mouhid maps it onto the primary
+display (`MOUSE_MOVE_ABSOLUTE`), Linux's hid-input gives ABS_X/ABS_Y with mouse buttons, which
+libinput takes for a tablet-like pointer, and macOS moves its cursor on the main display. Every
+report carries the position (core keeps it in `State::Mouse::at`), so a click lands where the
+mouse is; the id is 0x0010, since hosts keep quirks by id. uinput builds the same axes,
+`sendinput` sends `MOUSEEVENTF_ABSOLUTE` over the primary display, and `cgevent` posts the
+point of the main display.
 
 `--xinput` makes a gamepad an Xbox 360 controller, because most Windows games read
 gamepads only through XInput, which serves only devices that Microsoft's xusb22 driver
@@ -587,7 +597,9 @@ injects a keyboard's keys and a mouse's motion, buttons and wheels with `SendInp
 set 1 scan codes (`KEYEVENTF_SCANCODE`, E0 keys flagged extended), which Windows maps through
 the foreground window's layout as it does a real keyboard's, so `type` and AltGr (the right
 Alt) work as over USB; Pause, whose E1 prefix `SendInput` cannot say, goes as `VK_PAUSE`.
-Motion is relative, so the user's pointer speed applies and Raw Input readers get the counts.
+Motion is relative, so the user's pointer speed applies and Raw Input readers get the counts;
+an `--absolute` mouse's goes as `MOUSEEVENTF_ABSOLUTE`, 0..65535 over the primary display, as
+Windows maps a USB absolute mouse.
 `pointer` is a synthetic pointer device (`CreateSyntheticPointerDevice`, Windows 10 1809+,
 looked up at run time so older Windows still starts the program): `PT_TOUCH` with ten contacts,
 or `PT_PEN`, fed `InjectSyntheticPointerInput` frames that follow core's touch and pen state

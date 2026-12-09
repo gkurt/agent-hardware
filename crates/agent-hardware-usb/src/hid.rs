@@ -120,6 +120,21 @@ pub const MOUSE_REPORT_DESCRIPTOR: &[u8] = &[
     0xC0, 0xC0,
 ];
 
+/// The same mouse with absolute X/Y, 0..32767 across the screen, as a USB tablet (QEMU's
+/// usb-tablet) reports them: Generic Desktop X and Y as Data,Var,Abs (HID 1.11 §6.2.2.5).
+/// Windows' mouhid takes them as MOUSE_MOVE_ABSOLUTE and Linux's hid-input as ABS_X/ABS_Y;
+/// the wheel and pan stay relative. The report is the mouse's seven bytes.
+pub const ABSOLUTE_MOUSE_REPORT_DESCRIPTOR: &[u8] = &[
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, // Generic Desktop, Mouse, Application
+    0x09, 0x01, 0xA1, 0x00, // Pointer, Physical
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02, // buttons
+    0x95, 0x01, 0x75, 0x03, 0x81, 0x01, // padding
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, // X, Y absolute
+    0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // wheel
+    0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // AC Pan
+    0xC0, 0xC0,
+];
+
 /// Sixteen buttons, a hat switch, four 16-bit stick axes and two 10-bit triggers.
 pub const GAMEPAD_REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, // Generic Desktop, Gamepad, Application
@@ -335,10 +350,16 @@ pub fn report(state: &State) -> Vec<u8> {
     }
 }
 
-/// A mouse report: held buttons from `state`, plus one step of relative motion.
+/// A mouse report: held buttons from `state`, plus one step of relative motion; an absolute
+/// mouse's X/Y are where `state` says it is instead, and `dx`/`dy` are not used.
 pub fn mouse_report(state: &State, dx: i16, dy: i16, wheel: i8, pan: i8) -> Vec<u8> {
     let mut buttons = 0u8;
-    if let State::Mouse { held } = state {
+    let (mut x, mut y) = (dx.to_le_bytes(), dy.to_le_bytes());
+    if let State::Mouse { held, absolute, at } = state {
+        if *absolute {
+            let at = at.unwrap_or_default();
+            (x, y) = (coord(at[0]), coord(at[1]));
+        }
         for b in held {
             buttons |= match b {
                 MouseButton::Left => 1,
@@ -350,8 +371,8 @@ pub fn mouse_report(state: &State, dx: i16, dy: i16, wheel: i8, pan: i8) -> Vec<
         }
     }
     let mut r = vec![buttons];
-    r.extend_from_slice(&dx.to_le_bytes());
-    r.extend_from_slice(&dy.to_le_bytes());
+    r.extend_from_slice(&x);
+    r.extend_from_slice(&y);
     r.push(wheel as u8);
     r.push(pan as u8);
     r
@@ -517,6 +538,7 @@ mod tests {
         for (d, input) in [
             (KEYBOARD_REPORT_DESCRIPTOR, KEYBOARD_REPORT_LEN),
             (MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN),
+            (ABSOLUTE_MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN),
             (GAMEPAD_REPORT_DESCRIPTOR, GAMEPAD_REPORT_LEN),
             (&PEN_REPORT_DESCRIPTOR, PEN_REPORT_LEN),
         ] {
@@ -532,6 +554,24 @@ mod tests {
             let len = feature_report(DeviceKind::Touchscreen, id, None).unwrap().len() as u32;
             assert_eq!((len - 1) * 8, bits[&(0xB0, id)]);
         }
+    }
+
+    #[test]
+    fn an_absolute_mouse_reports_where_it_is_with_every_report() {
+        let mut state = State::Mouse { held: Default::default(), absolute: true, at: None };
+        state.apply(&InputEvent::MouseMoveTo { at: [1.0, 0.5] }).unwrap();
+        let moved = report(&state);
+        assert_eq!(&moved[1..5], &[0xFF, 0x7F, 0x00, 0x40], "32767 and 16384, little-endian");
+        state.apply(&InputEvent::MouseButton { button: MouseButton::Left, down: true }).unwrap();
+        let click = report(&state);
+        assert_eq!((click[0], &click[1..5]), (1, &moved[1..5]), "a click stays where the mouse is");
+        // The wheel too: the counts a relative mouse would move by are not used.
+        let wheel = mouse_report(&state, 5, 5, -1, 0);
+        assert_eq!((&wheel[1..5], wheel[5]), (&moved[1..5], 0xFF));
+        // X and Y are absolute items (Input Data,Var,Abs: 0x81 0x02) in the absolute mouse.
+        let xy = |d: &[u8]| d.windows(2).position(|w| w == [0x09, 0x30]).map(|i| d[i..].windows(2).position(|w| w[0] == 0x81).map(|j| d[i + j + 1]));
+        assert_eq!(xy(ABSOLUTE_MOUSE_REPORT_DESCRIPTOR), Some(Some(0x02)));
+        assert_eq!(xy(MOUSE_REPORT_DESCRIPTOR), Some(Some(0x06)));
     }
 
     #[test]

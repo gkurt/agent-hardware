@@ -233,6 +233,8 @@ mod tests {
             let f = HidDevice::new(kind, identity()).unwrap();
             assert_eq!(HidBridge::new(f).unwrap().report_descriptor(), hid::report_descriptor(kind).unwrap(), "{kind:?}");
         }
+        let tablet = HidBridge::new(HidDevice::absolute_mouse(identity())).unwrap();
+        assert_eq!(tablet.report_descriptor(), hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR);
         for f in [crate::SensorHub::new(identity()) as Arc<dyn Function>, crate::BatteryDevice::new(identity())] {
             assert!(!HidBridge::new(f).unwrap().report_descriptor().is_empty());
         }

@@ -55,6 +55,7 @@ fn spec(kind: DeviceKind, id: &str) -> PlugSpec {
         card: CardSpec::default(),
         display: DisplayMode::default(),
         xinput: false,
+        absolute: false,
     }
 }
 

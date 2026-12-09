@@ -59,6 +59,9 @@ pub enum Request {
         /// Gamepad: an Xbox 360 controller, for XInput.
         #[serde(default)]
         xinput: bool,
+        /// Mouse: absolute positions (a USB tablet) instead of relative motion.
+        #[serde(default)]
+        absolute: bool,
         /// Microphone or speaker: make it the OS's default once plugged (see `Configure`).
         #[serde(default)]
         default: bool,
@@ -106,6 +109,9 @@ pub enum Request {
         device: String,
         dx: i32,
         dy: i32,
+        /// An absolute mouse's point; `dx` and `dy` are 0 with it.
+        #[serde(default)]
+        to: Option<Point>,
     },
     Scroll {
         device: String,

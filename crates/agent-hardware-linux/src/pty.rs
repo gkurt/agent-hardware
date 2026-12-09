@@ -459,6 +459,7 @@ mod tests {
             card: Default::default(),
             display: Default::default(),
             xinput: false,
+            absolute: false,
         }
     }
 

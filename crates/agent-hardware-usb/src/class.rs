@@ -65,6 +65,7 @@ impl UsbFunction {
         Ok(match spec.kind {
             // Full speed, as the controller: a 20-byte report each 4 ms poll.
             DeviceKind::Gamepad if spec.xinput => (UsbFunction::Xbox(XboxPad::new(identity)), Speed::Full),
+            DeviceKind::Mouse if spec.absolute => (UsbFunction::Hid(HidDevice::absolute_mouse(identity)), Speed::Full),
             DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                 let hid = HidDevice::new(spec.kind, identity).ok_or_else(|| Error::internal("not a HID kind"))?;
                 (UsbFunction::Hid(hid), Speed::Full)
@@ -185,6 +186,7 @@ impl UsbFunction {
             InputEvent::Touch { points } => hid.push_touches(&points),
             InputEvent::Key { .. }
             | InputEvent::MouseButton { .. }
+            | InputEvent::MouseMoveTo { .. }
             | InputEvent::PadButton { .. }
             | InputEvent::Stick { .. }
             | InputEvent::Trigger { .. }

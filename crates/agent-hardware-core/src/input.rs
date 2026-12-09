@@ -196,7 +196,7 @@ pub(crate) fn serialize_point<S: serde::Serializer>(p: &Point, s: S) -> std::res
     [rounded(p[0]), rounded(p[1])].serialize(s)
 }
 
-fn serialize_at<S: serde::Serializer>(at: &Option<Point>, s: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn serialize_at<S: serde::Serializer>(at: &Option<Point>, s: S) -> std::result::Result<S::Ok, S::Error> {
     at.map(|p| [rounded(p[0]), rounded(p[1])]).serialize(s)
 }
 
@@ -226,13 +226,16 @@ pub struct PenState {
 
 /// One change to a device. Analog values are normalized: sticks -1..1 with +y = up,
 /// triggers 0..1, screen points 0..1 with +y = down. Mouse motion and wheel are relative and
-/// leave no state behind; a touch or pen event is the device's whole new state.
+/// leave no state behind, except an absolute mouse's move to a point; a touch or pen event is
+/// the device's whole new state.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InputEvent {
     Key { key: Key, down: bool },
     MouseButton { button: MouseButton, down: bool },
     MouseMove { dx: i32, dy: i32 },
+    /// An absolute mouse's move to a point of the screen.
+    MouseMoveTo { #[serde(serialize_with = "serialize_point")] at: Point },
     MouseWheel { dx: i32, dy: i32 },
     PadButton { button: GamepadButton, down: bool },
     Stick { stick: Stick, x: f32, y: f32 },
