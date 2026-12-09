@@ -782,7 +782,9 @@ step of `setup`.
   connection to it, so the reader holds a card exactly while the daemon lives
   (principle 7), and `card remove` closes the connection. The daemon answers with the same
   PIV card as the USB reader, and macOS's own pivtoken makes a token of it: verified with
-  the identity in the keychain, the PIN dialog, two cards at once, remove and insert, and
+  the identity in the keychain, a signature (`SecKeyCreateSignature`, the PIN typed into
+  macOS's dialog) that verifies against the card's certificate, two cards at once, remove
+  and insert, and
   a daemon killed with SIGKILL emptying both readers.
 - **Not yet**: cameras need a CoreMedia I/O camera extension, a system extension macOS
   activates only for an app signed with a provisioning profile that grants it; HID kinds
