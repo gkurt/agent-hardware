@@ -92,6 +92,15 @@ See [docs/DESIGN.md](docs/DESIGN.md).
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and
 sounds don't.
 
+## Install (from a release)
+
+[Releases](https://github.com/gkurt/agent-hardware/releases) carry the CLI for Linux (x86_64,
+arm64) and Windows (with its camera DLLs, which stay beside the `.exe`), and
+`AgentHardware.app` for macOS, notarized: unzip it and run
+`sudo AgentHardware.app/Contents/MacOS/agent-hardware setup`, which copies it to
+/Applications and activates its camera extension. How releases are made is in
+[docs/RELEASING.md](docs/RELEASING.md).
+
 ## Install (from source)
 
 ```sh

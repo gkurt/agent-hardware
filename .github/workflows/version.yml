@@ -1,0 +1,96 @@
+# Turn pending changelogs into a release (docs/RELEASING.md).
+#
+# Two steps, both on `main`:
+#
+#   1. `tegami ci` sees `.tegami/*.md` and opens a `chore: release v<version>` PR that bumps
+#      package.json, Cargo.toml and Cargo.lock and writes CHANGELOG.md.
+#   2. Merging that PR lands a new version on main, and the tag job pushes `v<version>`, then
+#      dispatches release.yml, the workflow with the binaries. It has to ask explicitly: see
+#      the comment on that step.
+#
+# Tegami publishes nothing: agent-hardware ships binaries, not packages (scripts/tegami.mts).
+
+name: Version
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: version-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the release branch
+      pull-requests: write # open the release PR
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+      - run: bun i --frozen-lockfile
+      - name: Version
+        run: bun run tegami ci
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  tag:
+    name: Tag a new version
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the tag
+      actions: write # and then ask release.yml to run on it
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Idempotent: this runs on every push to main and does nothing unless the version on main
+      # has never been tagged, which is exactly when a release PR has merged.
+      - name: Tag if the version is new
+        id: tag
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="v${version}"
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "${tag} already exists: nothing to do"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${tag}" -m "${tag}"
+          git push origin "${tag}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "pushed ${tag}"
+
+      # The tag does not start release.yml by itself: anything pushed with GITHUB_TOKEN is
+      # invisible to `on: push`, which is how GitHub stops a workflow triggering itself.
+      # workflow_dispatch is the documented exception, so the run is asked for by name, against
+      # the tag: release.yml checks that it runs on a `v*` tag.
+      - name: Start the release
+        if: steps.tag.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # A ref can take a moment to be visible to the API after a push.
+          for attempt in 1 2 3 4 5; do
+            if gh workflow run release.yml --ref "$TAG"; then
+              echo "release.yml dispatched against ${TAG}"
+              exit 0
+            fi
+            echo "attempt ${attempt} failed; the tag may not be visible yet"
+            sleep 5
+          done
+          echo "::error::could not start release.yml: run gh workflow run release.yml --ref ${TAG}"
+          exit 1

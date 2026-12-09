@@ -1,0 +1,244 @@
+# Build a release's binaries and draft its GitHub Release (docs/RELEASING.md).
+#
+# version.yml starts this: when a release PR merges, it pushes the `v*` tag and dispatches this
+# workflow against it (a tag pushed with GITHUB_TOKEN never fires `on: push`). The `push: tags`
+# trigger catches a tag a person pushes.
+#
+# Assets:
+#   agent-hardware-<tag>-linux-x86_64.tar.gz, -linux-arm64.tar.gz   the CLI
+#   agent-hardware-<tag>-windows-x86_64.zip    the CLI and its camera DLLs, which sit beside it
+#   AgentHardware-<tag>-macos.zip              AgentHardware.app: the CLI with the camera
+#                                              extension, Developer ID signed, notarized, stapled
+#
+# This is the only place the app is signed and notarized. It needs the repository secrets
+# build-app.sh's Developer ID build does (MACOS_*), and fails without them: a release without
+# its macOS app is not one. Every asset gets a build provenance attestation
+# (`gh attestation verify <file> --repo gkurt/agent-hardware`).
+#
+# The release is a DRAFT: the assets and notes are in place, and a person publishes it.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # A tag that disagrees with the version would ship binaries that report another one.
+  check:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/tags/v*) ;;
+            *) echo "::error::release.yml runs on a v* tag, not $GITHUB_REF"; exit 1 ;;
+          esac
+          version=$(node -p "require('./package.json').version")
+          cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "v$version" != "$GITHUB_REF_NAME" ] || [ "$cargo" != "$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, package.json $version, Cargo.toml $cargo: they must agree"
+            exit 1
+          fi
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write # sign the attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p agent-hardware
+      - name: Package
+        run: |
+          set -euo pipefail
+          name="agent-hardware-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          cp target/release/agent-hardware LICENSE README.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86_64
+    needs: check
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The workspace build puts the camera DLLs beside agent-hardware.exe, where the backends
+      # look for them; `-p agent-hardware` alone would leave them in deps\.
+      - run: cargo build --release --locked --workspace
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "agent-hardware-$env:GITHUB_REF_NAME-windows-x86_64"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item target/release/agent-hardware.exe, target/release/agent_hardware_vcam.dll, target/release/agent_hardware_mfcam.dll, LICENSE, README.md "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS app, signed and notarized
+    needs: check
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      PROFILE_APP: ${{ secrets.MACOS_PROFILE_APP }}
+      PROFILE_CAMERA: ${{ secrets.MACOS_PROFILE_CAMERA }}
+      P12: ${{ secrets.MACOS_DEVID_P12 }}
+      P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+      NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+    steps:
+      # MACOS_DEVID_P12_PASSWORD is optional: a .p12 exported with no password has none (and
+      # GitHub keeps no empty secret).
+      - name: Secrets
+        run: |
+          missing=
+          for v in PROFILE_APP PROFILE_CAMERA P12 NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER; do
+            [ -n "$(printenv $v)" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::the macOS app cannot be signed and notarized: missing secrets (MACOS_ names):$missing"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # A keychain of the job's own, the default for this run, so codesign finds the identity and
+      # notarytool the credentials it stores; deleted at the end.
+      - name: Keychain
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          pw=$(uuidgen)
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          printf %s "$P12" | base64 -D > "$RUNNER_TEMP/devid.p12"
+          security import "$RUNNER_TEMP/devid.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/devid.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" > /dev/null
+          # One argument per keychain already listed, so they stay searched after ours.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "$kc"
+          printf %s "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials agent-hardware-notary --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --keychain "$kc"
+          rm "$RUNNER_TEMP/notary.p8"
+          printf %s "$PROFILE_APP" | base64 -D > "$RUNNER_TEMP/app.provisionprofile"
+          printf %s "$PROFILE_CAMERA" | base64 -D > "$RUNNER_TEMP/camera.provisionprofile"
+          echo "KEYCHAIN=$kc" >> "$GITHUB_ENV"
+      - name: Build, sign, notarize
+        run: |
+          set -euo pipefail
+          identity=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*) \([0-9A-F]\{40\}\) "Developer ID Application.*/\1/p' | head -1)
+          test -n "$identity" || { echo "::error::no Developer ID Application identity in the .p12"; exit 1; }
+          packaging/macos/build-app.sh --identity "$identity" \
+            --profile "$RUNNER_TEMP/app.provisionprofile" --extension-profile "$RUNNER_TEMP/camera.provisionprofile" \
+            --notarize agent-hardware-notary --out target/macos-dist
+          mkdir -p dist
+          mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-macos.zip"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: dist/*.zip
+          if-no-files-found: error
+      - name: Remove the keychain
+        if: always() && env.KEYCHAIN != ''
+        run: security delete-keychain "$KEYCHAIN"
+
+  release:
+    name: Draft the release
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      # Tegami wrote this version's section of CHANGELOG.md; a hand-pushed tag may have none,
+      # and then GitHub generates notes from the commits.
+      - name: Take the notes from the changelog
+        id: notes
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [ -f CHANGELOG.md ]; then
+            awk -v want="## agent-hardware@${version}" '
+              $0 == want { grab = 1; next }
+              grab && /^## / { exit }
+              grab { print }
+            ' CHANGELOG.md > notes.md
+          fi
+          if [ -s notes.md ]; then
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            echo "no changelog section for ${version}: generating notes"
+          fi
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ steps.notes.outputs.have }}
+        run: |
+          set -euo pipefail
+          if [ "$NOTES" = "true" ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          ls -l release
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" "${notes[@]}" release/*
