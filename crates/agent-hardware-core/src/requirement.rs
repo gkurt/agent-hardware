@@ -30,7 +30,7 @@ pub enum Install {
     /// Packages of the OS's package manager. Made only by [`Install::package`], so the
     /// commands always come from [`Manager`]'s templates.
     Package {
-        /// The package manager (`winget`, `apt-get`, `dnf`, `pacman`, `dism`).
+        /// The package manager (`winget`, `apt-get`, `dnf`, `pacman`, `dism`, `brew`).
         manager: &'static str,
         /// The package ids (a Windows feature's name for dism).
         packages: Vec<String>,
@@ -90,10 +90,11 @@ pub enum Manager {
     Pacman,
     Winget,
     Dism,
+    Brew,
 }
 
 impl Manager {
-    pub const ALL: &'static [Manager] = &[Manager::AptGet, Manager::Dnf, Manager::Pacman, Manager::Winget, Manager::Dism];
+    pub const ALL: &'static [Manager] = &[Manager::AptGet, Manager::Dnf, Manager::Pacman, Manager::Winget, Manager::Dism, Manager::Brew];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -102,6 +103,7 @@ impl Manager {
             Manager::Pacman => "pacman",
             Manager::Winget => "winget",
             Manager::Dism => "dism",
+            Manager::Brew => "brew",
         }
     }
 
@@ -113,7 +115,7 @@ impl Manager {
     fn single(self) -> bool {
         match self {
             Manager::Winget | Manager::Dism => true,
-            Manager::AptGet | Manager::Dnf | Manager::Pacman => false,
+            Manager::AptGet | Manager::Dnf | Manager::Pacman | Manager::Brew => false,
         }
     }
 
@@ -136,6 +138,7 @@ impl Manager {
                 packages,
             ),
             Manager::Dism => vec!["dism.exe".into(), "/online".into(), "/enable-feature".into(), format!("/featurename:{}", packages[0]), "/all".into(), "/norestart".into()],
+            Manager::Brew => Self::with(&["brew", "install"], packages),
         })
     }
 
@@ -153,6 +156,8 @@ impl Manager {
             Manager::Pacman => Self::with(&["pacman", "-R", "--noconfirm"], packages),
             Manager::Winget => Self::with(&["winget", "uninstall", "--accept-source-agreements", "--disable-interactivity", "--exact", "--id"], packages),
             Manager::Dism => vec!["dism.exe".into(), "/online".into(), "/disable-feature".into(), format!("/featurename:{}", packages[0]), "/norestart".into()],
+            // Refuses, as dpkg does, to remove a formula another installed one depends on.
+            Manager::Brew => Self::with(&["brew", "uninstall"], packages),
         })
     }
 
@@ -176,6 +181,7 @@ impl Manager {
                 p,
             ],
             Manager::Dism => return None,
+            Manager::Brew => vec!["brew".into(), "list".into(), "--versions".into(), p],
         })
     }
 
@@ -183,6 +189,9 @@ impl Manager {
     pub fn installed(self, success: bool, stdout: &str) -> bool {
         match self {
             Manager::AptGet => success && stdout.trim_end().ends_with(" installed") && stdout.contains("install ok"),
+            // `brew list --versions` of a formula that is not installed prints nothing, and
+            // some versions of it still succeed.
+            Manager::Brew => success && !stdout.trim().is_empty(),
             Manager::Dnf | Manager::Pacman | Manager::Winget | Manager::Dism => success,
         }
     }
@@ -216,7 +225,17 @@ mod tests {
 
     #[test]
     fn unknown_managers_have_no_commands() {
-        assert!(Install::package("brew", s(&["ffmpeg"])).is_none());
+        assert!(Install::package("port", s(&["ffmpeg"])).is_none());
+    }
+
+    #[test]
+    fn homebrew_installs_unattended_and_must_list_a_version() {
+        let Some(Install::Package { command, uninstall, .. }) = Install::package("brew", s(&["ffmpeg"])) else { panic!() };
+        assert_eq!(command, s(&["brew", "install", "ffmpeg"]));
+        assert_eq!(uninstall, s(&["brew", "uninstall", "ffmpeg"]));
+        assert!(Manager::Brew.installed(true, "ffmpeg 8.0_1\n"));
+        assert!(!Manager::Brew.installed(true, ""));
+        assert!(!Manager::Brew.installed(false, ""));
     }
 
     #[test]

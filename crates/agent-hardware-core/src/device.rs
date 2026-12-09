@@ -153,6 +153,15 @@ pub enum Via {
     Com0com,
     /// Windows: a monitor on an Indirect Display (IddCx) driver.
     Idd,
+    /// macOS: a disk image attached as a removable disk (DiskImages), which the OS mounts as
+    /// it mounts a USB stick.
+    DiskImage,
+    /// macOS: a display made with CoreGraphics' `CGVirtualDisplay`, which the WindowServer
+    /// extends the desktop onto.
+    CgVirtual,
+    /// macOS: a microphone or speaker vended by agent-hardware's Audio Server Plug-in, which
+    /// coreaudiod loads from /Library/Audio/Plug-Ins/HAL.
+    Hal,
 }
 
 impl Via {
@@ -168,6 +177,9 @@ impl Via {
             Via::Cable => "cable",
             Via::Com0com => "com0com",
             Via::Idd => "idd",
+            Via::DiskImage => "diskimage",
+            Via::CgVirtual => "cgvirtual",
+            Via::Hal => "hal",
         }
     }
 
@@ -185,8 +197,11 @@ impl Via {
             "cable" | "vb-cable" | "vbcable" => Ok(Some(Via::Cable)),
             "com0com" => Ok(Some(Via::Com0com)),
             "idd" | "iddcx" => Ok(Some(Via::Idd)),
+            "diskimage" | "disk-image" | "dmg" | "hdiutil" => Ok(Some(Via::DiskImage)),
+            "cgvirtual" | "cgvirtualdisplay" => Ok(Some(Via::CgVirtual)),
+            "hal" | "coreaudio" => Ok(Some(Via::Hal)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal or vm)"
             ))),
         }
     }

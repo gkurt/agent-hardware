@@ -58,7 +58,13 @@ pub fn path() -> PathBuf {
         let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
         base.join("agent-hardware").join("ledger.json")
     }
-    #[cfg(not(windows))]
+    // Homebrew installs as the user, never as root, so the ledger is the user's too.
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        home.join("Library/Application Support/agent-hardware/ledger.json")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         PathBuf::from("/var/lib/agent-hardware/ledger.json")
     }
@@ -117,6 +123,8 @@ impl Ledger {
         names
     }
 
+    // macOS's setup records nothing: teardown finds the audio plug-in by its path.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn record_setup(&mut self, step: &str, detail: Value) {
         self.setup.retain(|s| s.step != step);
         self.setup.push(SetupRecord { step: step.into(), detail, at: now() });

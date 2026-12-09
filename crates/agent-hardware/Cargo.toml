@@ -36,6 +36,9 @@ windows.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 agent-hardware-linux.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+agent-hardware-macos.workspace = true
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 png.workspace = true
 evdev.workspace = true

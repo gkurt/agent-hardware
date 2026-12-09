@@ -137,7 +137,7 @@ fn first(os: &Value, key: &str) -> Option<String> {
     os[key].as_array()?.first()?.as_str().map(str::to_string)
 }
 
-/// The port an app opens: a COM port on Windows, a tty on Linux.
+/// The port an app opens: a COM port on Windows, a tty on Linux and macOS.
 fn port_path(os: &Value) -> Result<String, String> {
     if let Some(com) = first(os, "com_ports") {
         return Ok(com);
@@ -145,13 +145,17 @@ fn port_path(os: &Value) -> Result<String, String> {
     first(os, "tty_nodes").ok_or_else(|| format!("the device has no COM port or tty: {os}"))
 }
 
-/// Where the OS mounted a USB stick: its drive letter, or its mount point in /proc/mounts.
+/// Where the OS mounted a USB stick: its drive letter, or its mount point in the mount table.
 fn storage_root(os: &Value) -> Result<PathBuf, String> {
     if let Some(letter) = os["disks"].as_array().and_then(|d| d.iter().find_map(|d| first(d, "drive_letters"))) {
         return Ok(PathBuf::from(format!("{letter}\\")));
     }
     let node = first(os, "block_nodes").ok_or_else(|| format!("the device has no drive letter or block node: {os}"))?;
+    #[cfg(target_os = "macos")]
+    return macos_mount(&node).ok_or_else(|| format!("{node} is not mounted: nothing mounted it (Disk Arbitration does, in a login session)"));
+    #[cfg(not(target_os = "macos"))]
     let mounts = std::fs::read_to_string("/proc/mounts").map_err(|e| format!("/proc/mounts: {e}"))?;
+    #[cfg(not(target_os = "macos"))]
     mounts
         .lines()
         .filter_map(|l| {
@@ -163,6 +167,26 @@ fn storage_root(os: &Value) -> Result<PathBuf, String> {
         // /proc/mounts writes a space in a path as \040.
         .map(|(_, at)| PathBuf::from(at.replace("\\040", " ")))
         .ok_or_else(|| format!("{node} is not mounted: nothing mounted it (a desktop session's udisks does)"))
+}
+
+/// Where a disk or one of its partitions is mounted, from the kernel's mount table
+/// (getmntinfo(3)): macOS has no /proc/mounts.
+#[cfg(target_os = "macos")]
+fn macos_mount(node: &str) -> Option<PathBuf> {
+    let mut list: *mut libc::statfs = std::ptr::null_mut();
+    // SAFETY: getmntinfo points `list` at `n` records it owns until the next call on this
+    // thread; MNT_NOWAIT reads the cached table.
+    unsafe {
+        let n = libc::getmntinfo(&mut list, libc::MNT_NOWAIT);
+        (0..n.max(0) as usize).find_map(|i| {
+            let m = &*list.add(i);
+            let from = std::ffi::CStr::from_ptr(m.f_mntfromname.as_ptr()).to_string_lossy();
+            // The whole disk (a superfloppy, as `plug storage` makes) or a slice of it.
+            from.strip_prefix(node)
+                .is_some_and(|rest| rest.is_empty() || rest.strip_prefix('s').is_some_and(|n| n.chars().all(|c| c.is_ascii_digit())))
+                .then(|| PathBuf::from(std::ffi::CStr::from_ptr(m.f_mntonname.as_ptr()).to_string_lossy().into_owned()))
+        })
+    }
 }
 
 // ---- GPS: NMEA 0183 sentences, as a navigation app or gpsd reads them ----
@@ -772,6 +796,9 @@ mod mount {
                     let _ = Command::new("sudo").args(["-n", "umount"]).arg(dir).output();
                     let _ = std::fs::remove_dir(dir);
                 }
+                None if cfg!(target_os = "macos") => {
+                    let _ = Command::new("/usr/sbin/diskutil").args(["unmount", &self.node]).output();
+                }
                 None => {
                     let _ = Command::new("udisksctl").args(["unmount", "--no-user-interaction", "-b", &self.node]).output();
                 }
@@ -792,6 +819,9 @@ mod mount {
             return Ok((v, None));
         }
         let node = os["block_nodes"][0].as_str().ok_or_else(|| format!("the device has no block node: {os}"))?.to_string();
+        if cfg!(target_os = "macos") {
+            return diskutil(os, node);
+        }
         let udisks = Command::new("udisksctl").args(["mount", "--no-user-interaction", "-b", &node]).output();
         let udisks_said = match udisks {
             Ok(out) if out.status.success() => return Ok((found("udisks", os)?, Some(Mounted { node, dir: None }))),
@@ -819,6 +849,16 @@ mod mount {
             ));
         }
         Ok((found("sudo mount", os)?, Some(Mounted { node, dir: Some(dir) })))
+    }
+
+    /// macOS: Disk Arbitration mounts the stick in a login session; with none, or once it
+    /// was unmounted, `diskutil mount` does as Finder would, with no administrator.
+    fn diskutil(os: &Value, node: String) -> Result<(Value, Option<Mounted>), String> {
+        let out = Command::new("/usr/sbin/diskutil").args(["mount", &node]).output().map_err(|e| format!("diskutil: {e}"))?;
+        match found("diskutil mount", os) {
+            Ok(v) => Ok((v, Some(Mounted { node, dir: None }))),
+            Err(_) => Err(format!("{node} is not mounted and diskutil could not mount it: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        }
     }
 }
 
@@ -997,7 +1037,52 @@ mod display {
     }
 }
 
-#[cfg(unix)]
+/// macOS: CoreGraphics' current mode for the display, by its display id, as an app that
+/// asks for the screens' modes sees it.
+#[cfg(target_os = "macos")]
+mod display {
+    use serde_json::{json, Value};
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Rect {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGDisplayIsOnline(display: u32) -> u32;
+        fn CGDisplayBounds(display: u32) -> Rect;
+        fn CGDisplayCopyDisplayMode(display: u32) -> *const c_void;
+        fn CGDisplayModeGetPixelWidth(mode: *const c_void) -> usize;
+        fn CGDisplayModeGetPixelHeight(mode: *const c_void) -> usize;
+        fn CGDisplayModeGetRefreshRate(mode: *const c_void) -> f64;
+        fn CGDisplayModeRelease(mode: *const c_void);
+    }
+
+    pub fn mode(os: &Value) -> Result<Value, String> {
+        let id = os["display_id"].as_u64().ok_or("the display has no display id")? as u32;
+        // SAFETY: CoreGraphics calls on a display id; the copied mode is released.
+        unsafe {
+            if CGDisplayIsOnline(id) == 0 {
+                return Err(format!("display {id} is not online"));
+            }
+            let m = CGDisplayCopyDisplayMode(id);
+            if m.is_null() {
+                return Err(format!("display {id} has no mode"));
+            }
+            let (w, h, hz) = (CGDisplayModeGetPixelWidth(m), CGDisplayModeGetPixelHeight(m), CGDisplayModeGetRefreshRate(m));
+            CGDisplayModeRelease(m);
+            let b = CGDisplayBounds(id);
+            Ok(json!({ "display_id": id, "width": w, "height": h, "refresh": hz.round(), "x": b.x, "y": b.y }))
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 mod display {
     use serde_json::{json, Value};
 

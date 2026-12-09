@@ -77,7 +77,10 @@ USB storage, serial port, security key, GPS receiver, sensors, battery and smart
 reader, on the host or in QEMU guests; displays where the kernel has `gud` (in QEMU guests
 from WSL, whose kernel lacks it). Windows: the same devices, with the backends above; the
 DirectShow camera and the audio cable are verified there, the others await their drivers
-being installed on a test machine. Next: macOS.
+being installed on a test machine. macOS: serial ports and GPS receivers (pseudo-terminals),
+USB sticks (disk images), monitors (CoreGraphics virtual displays), and microphones and
+speakers (an Audio Server Plug-in `sudo agent-hardware setup` installs); its cameras and
+input devices need entitlements Apple grants per app.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and

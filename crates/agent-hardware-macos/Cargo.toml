@@ -1,0 +1,18 @@
+[package]
+name = "agent-hardware-macos"
+description = "macOS backends for agent-hardware: pseudo-terminals, disk images, CGVirtualDisplay and an Audio Server Plug-in."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+agent-hardware-core.workspace = true
+agent-hardware-usb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+objc2.workspace = true

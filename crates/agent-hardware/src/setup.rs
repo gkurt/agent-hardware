@@ -8,10 +8,9 @@
 
 use agent_hardware_core::{Envelope, Error, ErrorCode};
 #[cfg(any(target_os = "linux", windows))]
-use {
-    crate::ledger::{self, Ledger},
-    serde_json::json,
-};
+use crate::ledger::{self, Ledger};
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+use serde_json::json;
 
 /// Record a finished setup step, or clear setup's records, in the ledger; the error's message
 /// when the ledger could not be read or written, which the envelope reports without failing.
@@ -25,7 +24,7 @@ fn update_ledger(change: impl FnOnce(&mut Ledger)) -> Option<String> {
     result.err().map(|e| e.message)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn root() -> bool {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() == 0 }
@@ -298,12 +297,110 @@ pub fn teardown(print_only: bool) -> Envelope {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
-pub fn run(_print_only: bool, _pcsc: bool) -> Envelope {
-    Envelope::err("setup", Error::new(ErrorCode::Unsupported, "setup is only needed, and only implemented, on Linux and Windows so far"))
+/// macOS: install the audio plug-in into coreaudiod. It is written out of this binary into a
+/// directory only root can read, and the script installs it from there.
+#[cfg(target_os = "macos")]
+pub fn run(print_only: bool, pcsc: bool) -> Envelope {
+    use agent_hardware_macos::setup;
+    if pcsc {
+        return Envelope::err("setup", Error::new(ErrorCode::Unsupported, "--pcsc is Linux's: macOS has no smart card backend yet"));
+    }
+    let root = root();
+    if print_only || !root {
+        let script = setup::setup_script("<a directory setup writes the plug-in to>");
+        let mut data = json!({ "ran": false, "script": script, "requirements": setup::requirements() });
+        if !root && !print_only {
+            data["run"] = json!("sudo agent-hardware setup");
+            return Envelope::err(
+                "setup",
+                Error::new(ErrorCode::PermissionDenied, "setup installs a sound driver into /Library and must run as root")
+                    .with_fix("sudo agent-hardware setup  (add --print to review the script first)")
+                    .with_details(data),
+            );
+        }
+        return Envelope::ok("setup", data);
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let staged = std::path::Path::new("/private/var/tmp").join(format!("agent-hardware-setup-{}-{nanos}", std::process::id()));
+    let made = {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&staged).and_then(|()| setup::stage(&staged))
+    };
+    if let Err(e) = made {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Envelope::err("setup", Error::from_io("writing out the audio plug-in", &e));
+    }
+    let script = setup::setup_script(&staged.to_string_lossy());
+    // The script's own output goes to stderr: stdout carries exactly one envelope.
+    let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
+    let _ = std::fs::remove_dir_all(&staged);
+    match status {
+        Ok(s) if s.success() => {
+            Envelope::ok(
+                "setup",
+                json!({
+                    "ran": true,
+                    "installed": setup::teardown_found(),
+                    "next": "coreaudiod restarted and loads the plug-in within a few seconds; `agent-hardware status` then shows `hal` available. A daemon already running picks it up without a restart.",
+                }),
+            )
+        }
+        Ok(s) => Envelope::err("setup", Error::internal(format!("the setup script failed ({s}); its output went to stderr")).with_details(json!({ "script": script }))),
+        Err(e) => Envelope::err("setup", Error::from_io("running sh", &e)),
+    }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+/// macOS: remove the audio plug-in and restart coreaudiod without it.
+#[cfg(target_os = "macos")]
+pub fn teardown(print_only: bool) -> Envelope {
+    use agent_hardware_macos::setup;
+    let found = setup::teardown_found();
+    let script = setup::teardown_script();
+    let root = root();
+    if print_only || !root || found.is_empty() {
+        let mut data = json!({ "ran": false, "found": found, "script": script });
+        if found.is_empty() {
+            data["note"] = json!("setup left nothing here");
+        } else if !root && !print_only {
+            data["run"] = json!("sudo agent-hardware teardown");
+            return Envelope::err(
+                "teardown",
+                Error::new(ErrorCode::PermissionDenied, "teardown removes a sound driver from /Library and must run as root")
+                    .with_fix("sudo agent-hardware teardown  (add --print to review the script first)")
+                    .with_details(data),
+            );
+        }
+        return Envelope::ok("teardown", data);
+    }
+    let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
+    match status {
+        Ok(s) if s.success() => {
+            Envelope::ok(
+                "teardown",
+                json!({
+                    "ran": true,
+                    "removed": found,
+                    "left": setup::teardown_found(),
+                    "next": "Packages install added stay: `agent-hardware uninstall` lists them.",
+                }),
+            )
+        }
+        Ok(s) => Envelope::err(
+            "teardown",
+            Error::internal(format!("the teardown script failed ({s}); its output went to stderr"))
+                .unsafe_retry()
+                .with_details(json!({ "script": script, "left": setup::teardown_found() })),
+        ),
+        Err(e) => Envelope::err("teardown", Error::from_io("running sh", &e)),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+pub fn run(_print_only: bool, _pcsc: bool) -> Envelope {
+    Envelope::err("setup", Error::new(ErrorCode::Unsupported, "setup is only implemented on Linux, Windows and macOS"))
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn teardown(_print_only: bool) -> Envelope {
-    Envelope::err("teardown", Error::new(ErrorCode::Unsupported, "teardown is only implemented on Linux and Windows so far"))
+    Envelope::err("teardown", Error::new(ErrorCode::Unsupported, "teardown is only implemented on Linux, Windows and macOS"))
 }

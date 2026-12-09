@@ -41,7 +41,12 @@ pub fn requirements() -> Vec<Requirement> {
     agent_hardware_windows::setup::requirements()
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+pub fn requirements() -> Vec<Requirement> {
+    agent_hardware_macos::setup::requirements()
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn requirements() -> Vec<Requirement> {
     Vec::new()
 }
@@ -74,7 +79,18 @@ pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+/// Homebrew refuses to run as root, so on macOS it is the other way round.
+#[cfg(target_os = "macos")]
+pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
+    let _ = manager;
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        return Ok(());
+    }
+    Err(Error::new(ErrorCode::PermissionDenied, format!("Homebrew refuses {doing} packages as root")).with_fix("rerun it without sudo"))
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn may_run(_manager: &str, _doing: &str) -> Result<(), Error> {
     Ok(())
 }

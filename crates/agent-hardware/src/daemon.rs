@@ -341,7 +341,11 @@ fn backends() -> Vec<Arc<dyn Backend>> {
     {
         agent_hardware_windows::backends(tokio::runtime::Handle::current()).into_iter().map(Arc::from).collect()
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        agent_hardware_macos::backends().into_iter().map(Arc::from).collect()
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         Vec::new()
     }
@@ -1754,7 +1758,11 @@ fn platform() -> Value {
     {
         agent_hardware_windows::platform()
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        agent_hardware_macos::platform()
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         json!({ "os": std::env::consts::OS })
     }

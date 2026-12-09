@@ -69,7 +69,7 @@ agent-hardware feed cam1 color:#00ff80       # or a name: red, green, blue, whit
 agent-hardware feed cam1 ./face.jpg          # image, letterboxed to the camera size
 agent-hardware feed cam1 ./clip.mp4          # video, looped in real time (needs ffmpeg)
 
-agent-hardware plug microphone               # 48 kHz mono; --via pulse: a source in PipeWire/PulseAudio, no USB; Windows: --via cable
+agent-hardware plug microphone               # 48 kHz mono; --via pulse: a source in PipeWire/PulseAudio, no USB; Windows: --via cable; macOS: --via hal
 agent-hardware feed mic1 ./hello.wav         # any audio file, played once, then silence
 agent-hardware feed mic1 ./noise.mp3 --loop  # played over and over
 agent-hardware feed mic1 tone:1000           # or tone (440 Hz), noise, silence (the default)
@@ -79,7 +79,7 @@ agent-hardware record spk1                   # start recording what plays
 agent-hardware record spk1 --stop            # length, peak and RMS level, silent or not
 agent-hardware record spk1 --stop --out ./played.wav   # ...and keep it as a WAV
 agent-hardware plug microphone --default     # ...and make it this computer's default input until it is unplugged
-agent-hardware configure spk1 --default      # make a plugged one the default; Windows: --role console|multimedia|communications
+agent-hardware configure spk1 --default      # make a plugged one the default; Windows: --role console|multimedia|communications; macOS: --role console|alerts
 agent-hardware configure spk1 --reset        # put back the default it replaced, now
 agent-hardware host audio                    # every input and output the OS lists, what each is the default for, which are yours
 
@@ -89,7 +89,7 @@ agent-hardware plug storage --image ./stick.img --read-only   # an existing disk
 agent-hardware files disk1                   # what is on the stick now
 agent-hardware files disk1 --out ./exported  # ...copied out
 
-agent-hardware plug serial                   # a USB serial port: /dev/ttyACM0, COM3, ...; --via pty: /dev/pts/N; --via com0com
+agent-hardware plug serial                   # a USB serial port: /dev/ttyACM0, COM3, ...; --via pty: /dev/pts/N (macOS: /dev/ttysNNN); --via com0com
 agent-hardware expect serial1 "AT\r"         # wait for what the app writes (--timeout-ms, 10000)
 agent-hardware send serial1 "OK\r\n"         # answer; escapes \r \n \t \0 \e \\ \xHH
 agent-hardware expect serial1 'ver=(\d+)' --regex   # data.groups holds the captures
@@ -240,6 +240,26 @@ history stays after it is unplugged.
   per cable; with every cable in use, `plug` fails with `BACKEND_UNAVAILABLE`. Volume and
   mute are the endpoint's, set in Windows; agent-hardware never changes them or the default
   devices.
+- `pty` (macOS) is the only serial and GPS backend there, as on Linux; `observed.line`
+  shows what the app set, and `signal` fails with `UNSUPPORTED`.
+- `diskimage` (macOS): a USB stick as a raw disk image attached as a removable disk, which
+  Finder mounts as it would a stick. `os.block_nodes` (`/dev/diskN`), `os.mount_points` and
+  `os.image` say where; `observed` has `mounted`, `ejected` (the user or an app ejected it)
+  and the bytes read and written. `unplug` detaches it, forcibly if an app holds it open; a
+  dead daemon's images are detached by the next one.
+- `cgvirtual` (macOS): a display as a CoreGraphics virtual display, which macOS extends the
+  desktop onto, placed right of the others and never made main. `os.display_id` and
+  `os.bounds` say where; `screenshot`, `record` and `observed` (mode, `on`, `main`,
+  `mirrors`, updates) work as for a USB display, and need the Screen Recording permission for
+  the terminal or app that runs agent-hardware (`status` warns without it).
+- `hal` (macOS): a microphone or speaker from agent-hardware's audio plug-in, which `sudo
+  agent-hardware setup` installs once (restarting coreaudiod, which interrupts sound for a
+  moment). Apps list it by the plugged name; `os.uid` is its CoreAudio UID, the endpoint id
+  for `host audio` and `--default`. `feed`, `record` and `observed` work as over USB: a clip
+  plays only while an app records (`observed.ms_starved` counts what the reader got no sound
+  for), a recording holds only what apps played. A device lives as long as its daemon: one
+  killed takes its devices with it within five seconds. Cameras, input devices, security
+  keys, sensors, batteries and smart cards are not available on macOS.
 - `idd` (Windows): a display as a monitor on agent-hardware's Indirect Display driver,
   which must be installed (`drivers/idd`, by setup; test signing stays off); plugging needs an elevated
   daemon or the broker (below). Windows lists it among its displays (`os.display` gives its `\\.\DISPLAYn`,
@@ -252,7 +272,8 @@ the user asks (`--print` on any shows what would happen, changing nothing):
 - `agent-hardware install` lists what backends and commands stand on (ffmpeg, QEMU,
   usbip-win2, pcscd, ...), whether each is installed, and how. `install <name>...` (or
   `all`, every missing one) installs them with the OS's package manager: apt-get, dnf or
-  pacman as root on Linux, winget on Windows (an installer may raise its own UAC prompt).
+  pacman as root on Linux, winget on Windows (an installer may raise its own UAC prompt),
+  Homebrew on macOS (as you, never with sudo).
   com0com (Windows) has no package: `install com0com`, elevated, downloads its signed build
   and runs the installer only if the zip and installer match the SHA-256 hashes pinned in
   agent-hardware (`details.results[].stages` shows each check). VB-CABLE's licence leaves
@@ -260,9 +281,9 @@ the user asks (`--print` on any shows what would happen, changing nothing):
   the command fails with `UNSUPPORTED`. A package manager that fails gives
   `INSTALL_FAILED` with its output's last lines in `details.results`. Afterwards open a new
   shell (for PATH) and run `agent-hardware stop`, so the daemon sees the new tools.
-- `agent-hardware setup` (Linux: `sudo`; Windows: an elevated PowerShell) makes
+- `agent-hardware setup` (Linux and macOS: `sudo`; Windows: an elevated PowerShell) makes
   agent-hardware's own machine-wide changes. On Linux, `usb` and `uinput` need it once
-  (`pty` and `pulse` don't). On Windows its `steps` are: wire a com0com pair for `signal`,
+  (`pty` and `pulse` don't). On macOS only `hal` needs it: it installs the audio plug-in. On Windows its `steps` are: wire a com0com pair for `signal`,
   register the `mf` camera's source DLL, test-sign and install the `idd` display driver,
   and install the `agent-hardware-broker` service. Each runs only when due and possible;
   `skipped` says why not and `fix` what to do. Setup never turns test signing on, and
@@ -272,7 +293,8 @@ the user asks (`--print` on any shows what would happen, changing nothing):
   (`agent-hardware stop`, then run from an elevated shell).
 - `agent-hardware uninstall` lists the packages `install` added (it records only those
   that were missing before, in a ledger: `/var/lib/agent-hardware/ledger.json` on Linux,
-  `%LOCALAPPDATA%\agent-hardware\ledger.json` on Windows). `uninstall <name>...` (or `all`)
+  `%LOCALAPPDATA%\agent-hardware\ledger.json` on Windows, `~/Library/Application
+  Support/agent-hardware/ledger.json` on macOS, where Homebrew installs as you, not root). `uninstall <name>...` (or `all`)
   removes them; a name install did not record is refused with `INVALID_ARGS`, since the
   package is the user's. On Linux dpkg, rpm or `pacman -R` remove them, which refuse to
   take anything that depends on them along (`INSTALL_FAILED`, and the package stays

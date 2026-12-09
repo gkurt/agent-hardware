@@ -15,6 +15,7 @@ agent-hardware-core = { path = "crates/agent-hardware-core" }
 agent-hardware-usb = { path = "crates/agent-hardware-usb" }
 agent-hardware-linux = { path = "crates/agent-hardware-linux" }
 agent-hardware-windows = { path = "crates/agent-hardware-windows" }
+agent-hardware-macos = { path = "crates/agent-hardware-macos" }
 agent-hardware-vcam = { path = "crates/agent-hardware-vcam" }
 agent-hardware-mfcam = { path = "crates/agent-hardware-mfcam" }
 serde = { version = "1", features = ["derive"] }
@@ -39,6 +40,8 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 rsa = { version = "0.9", features = ["sha2", "hazmat"] }
 # Display screenshots.
 png = "0.17"
+# The macOS display backend: CoreGraphics' CGVirtualDisplay classes, found at run time.
+objc2 = "0.6"
 # The Windows backends: SetupAPI, named pipes, WASAPI, DirectShow, Media Foundation.
 windows = { version = "0.58", features = [
   "implement",

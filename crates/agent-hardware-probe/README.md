@@ -63,7 +63,7 @@ step finds a COM port on Windows and a tty on Linux:
 | `card-readers`, `card-present` (`reader`), `piv-certificate` (`reader`) | PC/SC (winscard, pcsclite, or macOS' PCSC framework): the readers, whether a card is in, and the SHA-256 of the certificate in PIV slot 9A, read in one transaction |
 | `storage-mount` | where the stick is mounted; with no desktop session to mount it (a CI runner), mounts it through udisks as a file manager would, or else with `sudo -n mount` owned by this user, and unmounts it when the run ends |
 | `battery` | the battery on its own as the OS reports it to apps: Windows' battery class device (IOCTL_BATTERY_QUERY_STATUS) that HidBatt made of it, or UPower's `ups_hiddevN` on Linux; `level` 0..1, `charging`, `plugged` |
-| `display-mode` | the mode the OS drives the display in: Windows' current display settings for its GDI name, or the DRM connector's modes on Linux |
+| `display-mode` | the mode the OS drives the display in: Windows' current display settings for its GDI name, the DRM connector's modes on Linux, or CoreGraphics' mode for its display id on macOS |
 
 A pattern matches an event when each of its keys matches. Operators: `$gt`, `$lt`,
 `$near: [target, tolerance]`, `$contains` (substring, or array element), `$any: [patterns]`.

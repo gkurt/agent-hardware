@@ -41,6 +41,42 @@ jobs:
         env:
           AGENT_HARDWARE_VCAM_DLL: ${{ github.workspace }}\target\debug\agent_hardware_vcam.dll
 
+  macos:
+    name: macOS build, clippy, tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # build.rs compiles the audio plug-in with the runner's Xcode; clippy builds it too.
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-macos
+
+  probe-macos:
+    name: Probe on macOS (native scenarios)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace
+      # The runner's sudo needs no password; on a desktop this is the user's one step.
+      - name: agent-hardware setup
+        run: |
+          sudo target/debug/agent-hardware setup
+          for i in $(seq 1 50); do target/debug/agent-hardware status | grep -q '"available":true,"kinds":\["microphone","speaker"\]' && break; sleep 0.2; done
+          target/debug/agent-hardware status
+      - name: Probe
+        run: |
+          target/debug/agent-hardware-probe run --cli target/debug/agent-hardware --no-browser \
+            --only serial --only gps --only storage --verbose > "$RUNNER_TEMP/probe-report.json"
+      - name: Report
+        if: always()
+        run: cat "$RUNNER_TEMP/probe-report.json" || true
+
   probe-linux:
     name: Probe on Linux (real kernel drivers)
     runs-on: ubuntu-24.04

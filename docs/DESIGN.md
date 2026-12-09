@@ -73,7 +73,8 @@ isochronous endpoints. It speaks the USB/IP protocol, so any USB/IP *client* can
   devices. usbip-win2 has no way to take a socket, so the daemon listens on a loopback port
   of its own per device, answers the client's OP_REQ_IMPORT as a USB/IP host would
   (`usbip_net`), and runs `usbip attach` against it; see [Windows](#windows).
-- **macOS**: no USB/IP client. Tier 1 there is DriverKit and Camera/Audio extensions.
+- **macOS**: no USB/IP client, so its devices are the OS's own virtual ones; see
+  [macOS](#macos).
 
 Only the class implementations are new work per device kind; the transport, enumeration
 and URB plumbing are shared. A USB/IP host controller does not time isochronous transfers
@@ -137,22 +138,22 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 
 | kind | Linux | Windows | macOS | status |
 |---|---|---|---|---|
-| keyboard | usb, uinput | usb (usbip-win2) | DriverKit (entitled) | **done** |
-| mouse | usb, uinput | usb | DriverKit | **done** |
-| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | DriverKit | **done** |
+| keyboard | usb, uinput | usb (usbip-win2) | — (HID entitlement) | **done** |
+| mouse | usb, uinput | usb | — (HID entitlement) | **done** |
+| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | — (HID entitlement) | **done** |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | — | **done** |
 | pen | usb (HID digitizer), uinput | usb | — | **done** |
-| camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | CMIO extension | **done** |
-| microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | Audio Server Plugin | **done** |
-| speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | Audio Server Plugin | **done** |
-| storage | usb (MSC, Bulk-Only + SCSI) | usb | — | **done** |
+| camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | — (CMIO extension, needs a provisioning profile) | **done** |
+| microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) | **done** |
+| speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal | **done** |
+| storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) | **done** |
 | serial | usb (CDC-ACM), pty | usb, com0com | pty | **done** |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | — | **done** |
-| GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | usb | **done** |
+| GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty | **done** |
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | — | **done** |
-| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | usb | **done** |
-| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | usb | **done** |
-| display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | CGVirtualDisplay | **done** |
+| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | — | **done** |
+| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | — | **done** |
+| display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) | **done** |
 
 Cameras add *streams* to the model: `feed <id> <source>` points a camera at a pattern, an
 image or a looping video. The camera streams at its own frame rate, repeating the newest
@@ -352,8 +353,11 @@ on WSLg's PulseAudio (setting, stacking two microphones and putting back past th
 `--reset`, and a daemon killed with SIGKILL whose successor put the default back) and on
 Windows 11 with VB-CABLE (a cable microphone the default for all three roles and the
 previous one back for all three, on unplug and after `taskkill /F`). Finding a USB device's
-endpoint is not yet run on either OS. Display layout, `host displays` and macOS are
-**planned**.
+endpoint is not yet run on either OS. On macOS the defaults go through CoreAudio
+(`coreaudio`), with the `hal` backend's devices as the endpoints; verified on macOS 27 (a
+`hal` microphone and speaker the default input, output and alert device, the built-in ones
+back on unplug, and after SIGKILL, when the plug-in removed the devices). Display layout and `host
+displays` are **planned**.
 
 A plugged device is often only half useful until the OS is told about it. Many apps record
 only from the default microphone, and a new display lands wherever the OS puts it, while an
@@ -434,7 +438,7 @@ principle 10), never by connector name or index, which change from run to run.
 | macOS | CoreAudio's `kAudioHardwarePropertyDefaultInputDevice`, `…DefaultOutputDevice` and `…DefaultSystemOutputDevice` (documented). | `CGBeginDisplayConfiguration`, `CGConfigureDisplayOrigin` and `CGConfigureDisplayWithDisplayMode`, completed with `kCGConfigureForSession`, which the system undoes when our process exits. Main display is the one at 0,0; scale is choosing a HiDPI mode. Rotation has no public API, so it is UNSUPPORTED. |
 | Linux | `pactl set-default-sink` / `set-default-source`, as the `pulse` backend already runs `pactl`. WirePlumber takes these as the user's choice, so PipeWire works as PulseAudio does. | One implementation per compositor family; see below. |
 
-The macOS column waits for the macOS backends (see [Platform plan](#platform-plan)).
+On macOS, default audio is implemented as above; display layout is planned.
 
 ### Linux compositors
 
@@ -486,8 +490,9 @@ checks that the next start restores everything.
 3. **Windows** (done; see [Windows](#windows)): named-pipe daemon; usbip-win2 for tier 2;
    a DirectShow filter and Win11's virtual camera for cameras; virtual audio cables; com0com;
    an IddCx display driver; QEMU under WHPX.
-4. **macOS**: CMIO camera extension and Audio Server Plugin; HID needs Apple's DriverKit HID
-   entitlement, so it is last.
+4. **macOS** (started; see [macOS](#macos)): pseudo-terminals, disk images, CoreGraphics
+   virtual displays and an Audio Server Plug-in. Cameras need a CMIO system extension signed
+   with a provisioning profile; HID needs Apple's virtual HID entitlement, so it is last.
 
 ## Windows
 
@@ -671,7 +676,9 @@ names, never commands; each command comes from core's `Manager` templates, and o
 package that is still one of the requirement's own. On Linux the removal is dpkg, rpm or
 `pacman -R`, which refuse to remove a package something depends on, where `apt-get remove`
 and `dnf remove` would quietly remove the dependents too. The ledger is
-`/var/lib/agent-hardware/ledger.json` on Linux, where install runs as root, and
+`/var/lib/agent-hardware/ledger.json` on Linux, where install runs as root,
+`~/Library/Application Support/agent-hardware/ledger.json` on macOS, where Homebrew refuses
+to run as root (and setup records nothing: teardown finds the plug-in by its path), and
 `%LOCALAPPDATA%\agent-hardware\ledger.json` on Windows, where winget runs unelevated and
 setup runs as the same user elevated: a file under ProgramData would be one other users can
 create first. `teardown` finds agent-hardware's own parts by name (its files, its group, its
@@ -680,6 +687,44 @@ service, which goes first so the devices it holds go before their drivers) and n
 ledger only for which com0com pairs setup added; without a record it takes every pair wired
 as setup wires them. It leaves test signing as it is, as setup does, and the kernel modules
 loaded until the next boot.
+
+## macOS
+
+macOS has no USB/IP client and no way for an unentitled process to make a HID device, so
+every macOS device is one of the OS's own virtual devices, made as the user except for one
+step of `setup`.
+
+- **`pty`**: serial ports and GPS receivers as pseudo-terminals (`/dev/ttysNNN` in
+  `os.tty_nodes`), as on Linux. A macOS pty refuses `tcgetattr` on the agent's end until
+  an app has opened the other end, and resets its settings on every fresh open, as a real
+  port's driver does; `observed.open` comes from `POLLHUP`, which a pty reports while no app
+  holds it.
+- **`diskimage`**: a USB stick as the raw disk image `plug storage` makes or is given,
+  attached with `diskutil image attach` (`hdiutil attach` where that verb is missing) as a
+  removable disk, which Finder and apps see and mount as they would a stick. `get` reads IOKit's block statistics for bytes read and written. The image is named
+  after the daemon's pid, so the next daemon detaches and deletes what a dead one left.
+- **`cgvirtual`**: a monitor as a `CGVirtualDisplay`, the private but stable class Apple's
+  own Sidecar and screen-sharing use: no entitlement, no driver. It is placed to the right of
+  the others and never made main or mirrored (`kCGConfigureForSession`, undone when the
+  process exits). `screenshot` and `record` read the WindowServer's picture of it
+  (`CGDisplayCreateImage`, which needs the Screen Recording permission; `status` warns
+  without it).
+- **`hal`**: microphones and speakers from agent-hardware's Audio Server Plug-in
+  (`drivers/macos-audio`), which `setup` installs into `/Library/Audio/Plug-Ins/HAL` and
+  restarts coreaudiod for. The plug-in starts with no devices; the daemon adds and removes
+  them through custom properties (`kAudioObjectPropertyCustomPropertyInfoList`, whose
+  CFPropertyList values the HAL carries between processes), and passes sound the same way: a
+  microphone's samples queued about 60 ms ahead of the reader, made only while an app reads
+  it; a speaker's drained every 20 ms. Each device is owned by the daemon that made it, and
+  removed when that daemon stops calling for five seconds, so a crashed daemon's devices
+  do not outlive it (principle 7). The device UID names the daemon and the device's serial,
+  and is the endpoint id `host audio` and the default-device settings use. A coreaudiod
+  restart empties the plug-in; the daemon adds its devices again under the same UIDs.
+- **Not yet**: cameras need a CoreMedia I/O camera extension, a system extension macOS
+  activates only for an app signed with a provisioning profile that grants it; HID kinds
+  (keyboard, mouse, gamepad, touchscreen, pen, security key, sensors, battery) need
+  `com.apple.developer.hid.virtual.device`, which Apple grants per app; smart cards need a
+  CryptoTokenKit extension, signed the same way.
 
 ## Layout
 
@@ -695,6 +740,8 @@ crates/
   agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
   agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd; setup
                          requirements; platform probe.
+  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal; CoreAudio default devices;
+                         setup (the audio plug-in, compiled in by build.rs); platform probe.
   agent-hardware-vcam    the DirectShow camera filter (a COM DLL) and its shared-memory
                          contract with the dshow backend.
   agent-hardware-mfcam   the Media Foundation camera source (a COM DLL) for the mf backend.
@@ -705,6 +752,7 @@ crates/
                          (serial, PC/SC, files, display modes), a runner drives the CLI
                          through scenarios (JSON).
 drivers/idd/          the IddCx display driver (C++, UMDF), its INF and build/install scripts.
+drivers/macos-audio/  the Audio Server Plug-in (C) for macOS microphones and speakers.
 skills/agent-hardware/SKILL.md   the agent guide, served by `skills get`.
 ```
 

@@ -23,7 +23,11 @@ pub fn settings() -> Option<Arc<dyn HostSettings>> {
     {
         Some(Arc::from(agent_hardware_windows::host_settings()))
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        Some(Arc::from(agent_hardware_macos::host_settings()))
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         None
     }
@@ -110,7 +114,7 @@ pub fn recover(settings: &dyn HostSettings) -> Vec<String> {
 
 /// A process's start time, as a token that tells it from a later process with its pid: on
 /// Linux the boot's id and the start time in clock ticks since boot (proc(5), `stat` field
-/// 22), on Windows the creation time.
+/// 22), on Windows the creation time, on macOS the start time in microseconds.
 fn started(pid: u32) -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -125,7 +129,11 @@ fn started(pid: u32) -> Option<String> {
     {
         agent_hardware_windows::process_started(pid).map(|t| t.to_string())
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        agent_hardware_macos::process_started(pid)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = pid;
         None
@@ -141,7 +149,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     fn this_process_is_alive_and_a_changed_token_is_not() {
         let me = std::process::id();
         let token = started(me).expect("own start time");

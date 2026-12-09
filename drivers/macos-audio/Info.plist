@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The agent-hardware audio HAL plug-in (AgentHardwareAudio.driver).
+
+  An AudioServerPlugIn is a CFPlugIn: coreaudiod finds the factory function through
+  CFPlugInFactories (factory UUID -> function name) and CFPlugInTypes (the AudioServerPlugIn
+  type UUID -> factory UUIDs). 443ABAB8-E7B3-491A-B985-BEB9187030DB is Apple's
+  kAudioServerPlugInTypeUUID; the factory UUID is agent-hardware's own.
+
+  agent-hardware-macos's build.rs compiles the plug-in, and `agent-hardware setup` lays the
+  bundle out under /Library/Audio/Plug-Ins/HAL with this file as Contents/Info.plist.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>AgentHardwareAudio</string>
+  <key>CFBundleDisplayName</key>
+  <string>agent-hardware audio</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.agent-hardware.audio</string>
+  <key>CFBundleExecutable</key>
+  <string>AgentHardwareAudio</string>
+  <key>CFBundlePackageType</key>
+  <string>BNDL</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+
+  <key>CFPlugInFactories</key>
+  <dict>
+    <key>00894BB7-8069-4955-ABBB-1C018CE9E22D</key>
+    <string>AgentHardwareAudioFactory</string>
+  </dict>
+  <key>CFPlugInTypes</key>
+  <dict>
+    <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+    <array>
+      <string>00894BB7-8069-4955-ABBB-1C018CE9E22D</string>
+    </array>
+  </dict>
+</dict>
+</plist>
