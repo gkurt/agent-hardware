@@ -136,3 +136,8 @@ an environment, `{"wsl:usb": "why"}` one backend of it there.
 - `--via pointer`: touchscreen and pen pass, landing where aimed on a 150% display (the
   backend injects physical pixels). A finger held still for 10 s lifted as `pointerup`, not
   `pointercancel`: Windows does not cancel a quiet synthetic contact, so nothing repeats it.
+- mouse-absolute passes with `--via usb` and `--via sendinput`: both put the pointer where
+  aimed on the primary display at 150%. A move to where the pointer already is reports nothing
+  to the page, so the scenario moves twice. With Synergy (or another mouse-sharing app) sending
+  the pointer to another computer, injected and USB mouse motion goes there too, and the local
+  cursor is held at the screen's center.

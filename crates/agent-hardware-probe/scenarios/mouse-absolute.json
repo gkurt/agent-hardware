@@ -1,6 +1,6 @@
 {
   "name": "mouse-absolute",
-  "about": "An absolute mouse (plug mouse --absolute, a USB tablet) puts the pointer where it was aimed, then clicks and scrolls there: it maps 0..1 onto the screen the page is on, as a touchscreen does. The page reports the mouse's position outside pointer lock, the first of each 50 ms, so the scenario moves once.",
+  "about": "An absolute mouse (plug mouse --absolute, a USB tablet) puts the pointer where it was aimed, then clicks and scrolls there: it maps 0..1 onto the screen the page is on, as a touchscreen does. The page reports the mouse's position outside pointer lock, the first of each 50 ms, so the scenario checks each move before the next; it moves twice, since a pointer already at its point (left there by another backend's run) reports nothing.",
   "kind": "mouse",
   "skip": {
     "wsl": "WSLg's compositor takes keyboard and mouse input from Windows over RDP, not from the WSL kernel's input devices (as for the relative mouse)."
@@ -20,6 +20,17 @@
     },
     { "plug": "mouse", "as": "mouse", "args": ["--absolute"] },
     { "page": { "do": "where" }, "as": "at" },
+    { "run": ["move", "$mouse", "--to", "$at.result.left"] },
+    {
+      "expect": {
+        "type": "pointer",
+        "pointer_type": "mouse",
+        "sx": { "$near": ["$at.result.lx", 0.02] },
+        "sy": { "$near": ["$at.result.cy", 0.02] }
+      },
+      "timeout_ms": 2000,
+      "hint": "an absolute mouse maps onto one screen: if it is not the one the probe window is on, the pointer lands elsewhere"
+    },
     { "run": ["move", "$mouse", "--to", "$at.result.center"] },
     {
       "expect": {
