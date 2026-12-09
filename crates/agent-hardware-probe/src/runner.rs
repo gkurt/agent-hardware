@@ -87,6 +87,14 @@ pub fn environment() -> Vec<&'static str> {
     tags
 }
 
+/// Whether a tag (`linux`, or `linux:usb` with a backend) names this environment and run.
+fn applies(tag: &str, env: &[&str], via: Option<&str>) -> bool {
+    match tag.split_once(':') {
+        Some((e, v)) => env.contains(&e) && via == Some(v),
+        None => env.contains(&tag),
+    }
+}
+
 /// Expand scenarios into runs, one per backend `status` reports for the kind under test.
 /// Returns the runs and the scenarios skipped, with why.
 pub fn plan<'a>(scenarios: &'a [Scenario], status: &Value, env: &[&str], only_via: &[String]) -> (Vec<Run<'a>>, Vec<(&'a Scenario, String)>) {
@@ -168,13 +176,20 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
     let mut devices = Map::new();
     let mut mark = shared.last_event();
     let mut last_run: Option<Vec<String>> = None;
+    let env = environment();
     for (i, step) in run.scenario.steps.iter().enumerate() {
         let n = i + 1;
         let fail = |e: String| match &step.hint {
             Some(hint) => format!("step {n}: {e}\n      hint: {hint}"),
             None => format!("step {n}: {e}"),
         };
-        let Step { plug, alias, args, run: command, check, page: page_cmd, native: native_cmd, expect, restart_browser, timeout_ms, hint, tries } = step;
+        let Step { plug, alias, args, run: command, check, page: page_cmd, native: native_cmd, expect, restart_browser, timeout_ms, hint, tries, only } = step;
+        if !only.is_empty() && !only.iter().any(|t| applies(t, &env, run.via.as_deref())) {
+            if verbose {
+                eprintln!("    step {n}: only on {}", only.join(", "));
+            }
+            continue;
+        }
         if verbose {
             eprintln!("    step {n}");
         }
@@ -329,6 +344,16 @@ pub fn run_all(runs: &[Run], skipped: &[(&Scenario, String)], cli: &Cli, shared:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_tags_name_the_environment_and_backend() {
+        let env = ["linux", "ci"];
+        assert!(applies("linux", &env, Some("usb")));
+        assert!(applies("linux:usb", &env, Some("usb")));
+        assert!(!applies("linux:uinput", &env, Some("usb")));
+        assert!(!applies("windows", &env, Some("usb")));
+        assert!(!applies("ci:usb", &env, None));
+    }
 
     #[test]
     fn plan_expands_per_available_backend_and_says_why_not() {

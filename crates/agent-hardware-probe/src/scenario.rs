@@ -56,6 +56,11 @@ pub struct Step {
     /// retry; for a `native` step, how many times to run it until its `check` matches
     /// (default 1).
     pub tries: Option<u32>,
+    /// Do this step only where one of these environment tags applies (`linux`, or a tag
+    /// and a backend: `linux:usb`), for a workaround one platform needs and another is
+    /// harmed by; elsewhere the step is passed over.
+    #[serde(default)]
+    pub only: Vec<String>,
 }
 
 macro_rules! scenarios {

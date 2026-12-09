@@ -7,7 +7,7 @@
     { "plug": "pen", "as": "pen" },
     { "run": ["pen", "$pen", "hover", "0.1,0.1"] },
     { "run": ["pen", "$pen", "hover", "0.2,0.2"] },
-    { "restart_browser": "Chrome on X11 sends no pointer events from a pen whose tool device X made after the browser started (seen on CI, 2026-12-09)." },
+    { "restart_browser": "Chrome on X11 sends no pointer events from a pen whose tool device X made after the browser started (seen on CI, 2026-12-09); on Windows a restarted browser gets no pen input, so only on Linux.", "only": ["linux"] },
     { "page": { "do": "focus-text" } },
     { "expect": { "$any": [{ "type": "done", "has_focus": true }, { "type": "focus", "has_focus": true }] }, "timeout_ms": 5000, "tries": 12, "hint": "click the probe window: taps go to whatever window is on top under the point, so it must be in front" },
     { "page": { "do": "where" }, "as": "at" },
