@@ -139,9 +139,8 @@ impl Backend for IoHidBackend {
                     .into(),
             ),
             DeviceKind::Pen => Some(
-                "the pen points on the main display (the one with the menu bar) and apps see it hover as a pen, but macOS delivers \
-                 neither its tip nor its pressure, so it never touches down; and the first report after a pause only brings it into \
-                 range, moving nothing"
+                "the pen points on the main display (the one with the menu bar); apps see it as a pen that hovers, touches down and \
+                 draws, but macOS passes on neither its pressure nor its tilt (apps read 0)"
                     .into(),
             ),
             DeviceKind::Sensors => Some(
@@ -191,26 +190,69 @@ impl Backend for IoHidBackend {
         let stop = Arc::new(AtomicBool::new(false));
         let sent = Arc::new(AtomicU64::new(0));
         let pump = {
-            let (device, bridge, stop, sent) = (Arc::clone(&device), Arc::clone(&bridge), Arc::clone(&stop), Arc::clone(&sent));
+            let (device, bridge, stop, sent, kind) = (Arc::clone(&device), Arc::clone(&bridge), Arc::clone(&stop), Arc::clone(&sent), spec.kind);
             std::thread::Builder::new()
                 .name(format!("iohid {}", spec.id))
-                .spawn(move || pump(&device, &bridge, &stop, &sent))
+                .spawn(move || pump(kind, &device, &bridge, &stop, &sent))
                 .map_err(|e| Error::from_io("starting the HID thread", &e))?
         };
+        if through_event_system(spec.kind) {
+            // Input sent before the event system opens the device reaches no app: a pen
+            // hovered at once after plugging moved nothing. So plug returns once it is open.
+            let deadline = std::time::Instant::now() + OPEN_TIMEOUT;
+            while !crate::cf::hid_event_service_open(&id.serial) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
         Ok(Box::new(IoHidDevice { function, device: Mutex::new(Some(device)), stop, sent, pump: Mutex::new(Some(pump)) }))
     }
 }
 
-/// Hand IOKit every input report the function makes, until `stop`.
-fn pump(device: &UserDevice, bridge: &HidBridge, stop: &AtomicBool, sent: &AtomicU64) {
+/// How long `plug` waits for macOS's HID event system to open a new device (it takes a few
+/// hundred milliseconds).
+const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Whether macOS's HID event system (AppleUserHIDEventDriver) takes the kind's input to apps;
+/// the others reach apps through their own frameworks (FIDO, UPS, sensors) or HID itself.
+fn through_event_system(kind: DeviceKind) -> bool {
+    match kind {
+        DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => true,
+        DeviceKind::SecurityKey | DeviceKind::Sensors | DeviceKind::Battery => false,
+        DeviceKind::Camera
+        | DeviceKind::Microphone
+        | DeviceKind::Speaker
+        | DeviceKind::Storage
+        | DeviceKind::Serial
+        | DeviceKind::Gps
+        | DeviceKind::Smartcard
+        | DeviceKind::Display => false,
+    }
+}
+
+/// macOS's HID event driver takes a stylus as touching from its pressure, at this share of
+/// its range (`DigitizerTipThreshold` = 75 on the event service, seen on macOS 27), and not
+/// from its tip switch: below it, a pen whose tip is down only hovers.
+const PEN_TIP_THRESHOLD: f32 = 0.75;
+
+/// Hand IOKit every input report the function makes, until `stop`. A pen's reports carry its
+/// touch in their pressure as well, the one way macOS reads it, and a touch that does not
+/// move is nudged, as macOS drops it otherwise.
+fn pump(kind: DeviceKind, device: &UserDevice, bridge: &HidBridge, stop: &AtomicBool, sent: &AtomicU64) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_time().build() else { return };
     runtime.block_on(async {
+        let mut last_pen: Option<Vec<u8>> = None;
         while !stop.load(Ordering::Acquire) {
             // Registered before looking, so a report pushed in between still wakes it.
             let ready = bridge.ready().notified();
             tokio::pin!(ready);
             ready.as_mut().enable();
-            for report in bridge.take_input() {
+            for mut report in bridge.take_input() {
+                if kind == DeviceKind::Pen {
+                    let as_made = report.clone();
+                    agent_hardware_usb::hid::pen_report_nudge_if_still(&mut report, last_pen.as_deref());
+                    agent_hardware_usb::hid::pen_report_tip_by_pressure(&mut report, PEN_TIP_THRESHOLD);
+                    last_pen = Some(as_made);
+                }
                 if device.handle_report(&report) {
                     sent.fetch_add(1, Ordering::Relaxed);
                 }

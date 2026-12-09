@@ -809,11 +809,19 @@ step of `setup`.
   read a sensor hub through (Chrome connects to none of its sensors), and Chrome's Battery
   Status API does not follow a UPS. An unplugged UPS is the computer's power source to macOS: it
   alerts, applies its UPS Power settings (sleep after a minute idle, here) and any UPS
-  shutdown setting (all off here). The pen points on the main display, and Chrome
-  sees it hover as a pen (`pointerType` pen, where it was aimed), but macOS delivers neither
-  its tip switch nor its pressure, so it never touches down; the first report after a pause
-  only brings it into range. The *Digitizer* application in place of *Pen* gets no events at
-  all. Not yet found: what macOS's HID event driver wants of a pen's tip.
+  shutdown setting (all off here). The pen passes the probe's pen
+  scenario on the main display (hover, touch down, draw, lift, as `pointerType` pen where
+  aimed), with three things macOS's HID event driver does that the backend works around: it
+  takes a stylus as touching from its pressure, at 75% of the range or more (the event
+  service's `DigitizerTipThreshold`), ignoring the tip switch, so a touching pen's pressure
+  is moved into that top quarter (`pen_report_tip_by_pressure`); it drops a report whose
+  touch changes where the pen already was, so such a report moves X by one unit of 32767
+  (`pen_report_nudge_if_still`); and input sent before its event system opens a new device
+  reaches no app, so `plug` waits (up to 3 s, about 0.5 s seen) for the event service's
+  `DeviceOpenedByEventSystem`, for every kind that goes through it. It passes on neither a
+  pen's pressure nor its tilt (apps read 0), and the *Digitizer* application in place of
+  *Pen* gets no events at all. Found with a throwaway entitled tool that made HID devices
+  from any descriptor, and an NSEvent monitor.
 - **`cmio`**: cameras of agent-hardware's camera extension (`drivers/macos-camera`), a
   CoreMediaIO camera extension, which every app that lists cameras sees. macOS has no API for
   a process to make a camera, and has loaded no DAL plug-ins since macOS 14; a camera

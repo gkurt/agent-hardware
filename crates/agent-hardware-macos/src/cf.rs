@@ -228,6 +228,30 @@ extern "C" {
     fn IOObjectRelease(object: io_object_t) -> i32;
 }
 
+/// Whether macOS's HID event system has opened the event service of the HID device with this
+/// serial number: until then the device's input reaches no app (IOHIDEventService's
+/// `HIDEventServiceProperties` gains `DeviceOpenedByEventSystem` when it does).
+pub fn hid_event_service_open(serial: &str) -> bool {
+    let matching = Owned::dictionary(&[
+        ("IOProviderClass", &Owned::string("IOHIDEventService")),
+        ("IOPropertyMatch", &Owned::dictionary(&[("SerialNumber", &Owned::string(serial))])),
+    ]);
+    // SAFETY: IOServiceGetMatchingService consumes one reference to the matching dictionary,
+    // given up here; the service found is +1 and released; the property copy is +1.
+    unsafe {
+        let raw = matching.as_ptr();
+        std::mem::forget(matching);
+        let service = IOServiceGetMatchingService(0, raw);
+        if service == 0 {
+            return false;
+        }
+        let k = Owned::string("HIDEventServiceProperties");
+        let found = IORegistryEntrySearchCFProperty(service, c"IOService".as_ptr(), k.as_ptr(), std::ptr::null(), 0);
+        IOObjectRelease(service);
+        Owned::from_create(found).and_then(|p| p.get("DeviceOpenedByEventSystem")).and_then(|v| v.to_bool().or(v.to_f64().map(|n| n != 0.0))).unwrap_or(false)
+    }
+}
+
 /// A property of a BSD disk (`disk6`) or of the first of its ancestors that has it: what the
 /// disk image driver says of the image behind it, or the block driver's statistics.
 pub fn disk_property(bsd_name: &str, key: &str) -> Option<Owned> {

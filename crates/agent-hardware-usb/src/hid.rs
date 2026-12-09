@@ -213,6 +213,37 @@ pub fn pen_report(pen: &PenState) -> Vec<u8> {
     r
 }
 
+/// A pen report for a host that decides the tip touches from its pressure rather than its
+/// tip switch: macOS's HID event driver takes a stylus as touching only at `threshold` of its
+/// pressure's range or more (its `DigitizerTipThreshold`, 75 (%), seen on macOS 27) and
+/// ignores the tip and eraser switches. While touching, pressure is moved into
+/// `threshold..=max`, keeping its order; out of contact it stays below `threshold`.
+pub fn pen_report_tip_by_pressure(report: &mut [u8], threshold: f32) {
+    if report.len() < PEN_REPORT_LEN {
+        return;
+    }
+    let touching = report[0] & 0b1001 != 0; // tip, or the eraser touching
+    let p = f32::from(u16::from_le_bytes([report[5], report[6]])) / PRESSURE_MAX;
+    let bottom = (threshold * PRESSURE_MAX).ceil();
+    let raw = if touching { bottom + p * (PRESSURE_MAX - bottom) } else { p.min(threshold) * PRESSURE_MAX }.round();
+    let raw = if touching { raw.max(bottom) } else { raw.min(bottom - 1.0) };
+    report[5..7].copy_from_slice(&(raw as u16).to_le_bytes());
+}
+
+/// A pen report for a host that passes a pen report on only when its position changes:
+/// macOS's HID event driver drops a touching-down report at the place the pen hovered (seen
+/// on macOS 27). When the touch changed and the position did not since `last`, X moves by
+/// one unit of 32767, far below a pixel.
+pub fn pen_report_nudge_if_still(report: &mut [u8], last: Option<&[u8]>) {
+    let Some(last) = last.filter(|l| l.len() >= PEN_REPORT_LEN) else { return };
+    if report.len() < PEN_REPORT_LEN || report[1..5] != last[1..5] || (report[0] & 0b1001 != 0) == (last[0] & 0b1001 != 0) {
+        return;
+    }
+    let x = u16::from_le_bytes([report[1], report[2]]);
+    let x = if x >= COORD_MAX as u16 { x - 1 } else { x + 1 };
+    report[1..3].copy_from_slice(&x.to_le_bytes());
+}
+
 pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
     let (subclass, protocol, max_packet, interval) = match kind {
         DeviceKind::Keyboard => (1, 1, 8, 1), // boot interface, keyboard
@@ -382,6 +413,41 @@ fn hat(held: &std::collections::BTreeSet<GamepadButton>) -> u8 {
 mod tests {
     use super::*;
     use agent_hardware_core::InputEvent;
+
+    #[test]
+    fn a_touching_pen_reports_pressure_above_the_threshold_in_order() {
+        let pressure = |r: &[u8]| u16::from_le_bytes([r[5], r[6]]);
+        let mut pen = PenState { at: Some([0.5, 0.5]), ..PenState::default() };
+        let mut hover = pen_report(&pen);
+        pen_report_tip_by_pressure(&mut hover, 0.75);
+        assert_eq!(pressure(&hover), 0, "hovering stays at 0");
+        pen.touching = true;
+        let at = |p: f32| {
+            let mut r = pen_report(&PenState { pressure: p, ..pen });
+            pen_report_tip_by_pressure(&mut r, 0.75);
+            pressure(&r)
+        };
+        assert_eq!(at(0.0), 3072, "a touch with no pressure is at the threshold");
+        assert!(at(0.3) > at(0.0) && at(0.7) > at(0.3));
+        assert_eq!(at(1.0), 4095);
+    }
+
+    #[test]
+    fn a_touch_without_moving_nudges_x_by_one_unit() {
+        let hover = pen_report(&PenState { at: Some([0.5, 0.5]), ..PenState::default() });
+        let mut down = pen_report(&PenState { at: Some([0.5, 0.5]), touching: true, pressure: 0.5, ..PenState::default() });
+        let x = |r: &[u8]| u16::from_le_bytes([r[1], r[2]]);
+        let before = x(&down);
+        pen_report_nudge_if_still(&mut down, Some(&hover));
+        assert_eq!(x(&down), before + 1);
+        let mut moved = pen_report(&PenState { at: Some([0.6, 0.5]), touching: true, ..PenState::default() });
+        let unchanged = moved.clone();
+        pen_report_nudge_if_still(&mut moved, Some(&down));
+        assert_eq!(moved, unchanged, "a report that moves is left alone");
+        let mut edge = pen_report(&PenState { at: Some([1.0, 0.5]), touching: true, ..PenState::default() });
+        pen_report_nudge_if_still(&mut edge, Some(&pen_report(&PenState { at: Some([1.0, 0.5]), ..PenState::default() })));
+        assert_eq!(x(&edge), 32766, "at the far edge it moves back");
+    }
 
     #[test]
     fn keyboard_report_packs_modifiers_and_keys() {

@@ -2,7 +2,7 @@
   "name": "pen",
   "about": "A pen hovers, touches down with pressure and tilt, draws and lifts, as pen pointer events where it was aimed.",
   "kind": "pen",
-  "skip": { "macos:iohid": "macOS delivers the pen's hover (Chrome reports pen pointer moves where it was aimed) but neither its tip nor its pressure, so it never touches down; and the first report after a pause only brings it into range (seen 2026-12-09).", "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)." },
+  "skip": { "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)." },
   "steps": [
     { "plug": "pen", "as": "pen" },
     { "run": ["pen", "$pen", "hover", "0.1,0.1"] },
@@ -19,7 +19,8 @@
       { "type": "pointer", "phase": "down", "pointer_type": "pen", "pressure": 0, "tilt_x": 0, "tilt_y": 0, "sx": { "$near": ["$at.result.cx", 0.02] }, "sy": { "$near": ["$at.result.cy", 0.02] } }
     ] }, "hint": "on X11, xf86-input-libinput posts the tip press without its axes and Chrome reads pressure and tilt from that event alone, so the down has neither and the moves after it carry them" },
     { "run": ["pen", "$pen", "move", "$at.result.right"] },
-    { "expect": { "type": "pointer", "phase": "move", "pointer_type": "pen", "pressure": { "$gt": 0.5 }, "tilt_x": { "$near": [-10, 2] }, "tilt_y": { "$near": [20, 2] }, "sx": { "$near": ["$at.result.rx", 0.02] } } },
+    { "expect": { "type": "pointer", "phase": "move", "pointer_type": "pen", "pressure": { "$gt": 0.5 }, "tilt_x": { "$near": [-10, 2] }, "tilt_y": { "$near": [20, 2] }, "sx": { "$near": ["$at.result.rx", 0.02] } }, "only": ["!macos"] },
+    { "expect": { "type": "pointer", "phase": "move", "pointer_type": "pen", "buttons": 1, "sx": { "$near": ["$at.result.rx", 0.02] } }, "only": ["macos"], "hint": "macOS passes on neither a pen's pressure nor its tilt (apps read 0, seen 2026-12-09), so on macOS the drag is checked by its button and place" },
     { "run": ["pen", "$pen", "up"] },
     { "expect": { "type": "pointer", "phase": "up", "pointer_type": "pen" } },
     { "run": ["pen", "$pen", "away"] }

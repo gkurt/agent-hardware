@@ -285,8 +285,8 @@ history stays after it is unplugged.
   which Chrome's Battery Status API does not follow. Unplugged, it becomes the computer's
   power source: macOS alerts that it runs on UPS backup power, applies its UPS Power
   settings (often sleep after a minute idle) and any UPS shutdown setting (`pmset -g ups`).
-  A pen points on the main display and hovers, but macOS does not deliver its tip or
-  pressure, so it never touches down.
+  A pen points on the main display and hovers, touches down and draws as a pen, but apps
+  read its pressure and tilt as 0.
   `plug` says so in its warning.
 - `cmio` (macOS): a camera of agent-hardware's camera extension, which apps list as
   "agent-hardware Camera 1" or "2" (`os.name`; `--name` cannot rename it). Only once the

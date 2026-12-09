@@ -257,9 +257,12 @@ function viewportOrigin() {
   return { x: screenX + side, y: screenY + Math.max(0, outerHeight - innerHeight - side) };
 }
 // A touchscreen or pen maps 0..1 onto the whole screen it is on; screen.availLeft and
-// availTop place this window's screen on the desktop.
+// availTop place this window's screen on the desktop. On macOS availTop is below the menu
+// bar, which is inside the screen: the main display, whose top is 0 in these coordinates,
+// has availTop = the menu bar's height (30 at 1920x1080), so its top is taken as 0.
+const isMac = /Mac/.test(navigator.platform);
 const screenLeft = () => screen.availLeft ?? 0;
-const screenTop = () => screen.availTop ?? 0;
+const screenTop = () => (isMac && screen.availTop > 0 && screen.availTop <= 60 ? 0 : screen.availTop ?? 0);
 function toScreen(clientX, clientY) {
   const o = viewportOrigin();
   return { sx: round((o.x + clientX - screenLeft()) / screen.width, 3), sy: round((o.y + clientY - screenTop()) / screen.height, 3) };
