@@ -80,10 +80,10 @@ tablet, with `--absolute`), gamepad (HID, or an Xbox 360 controller for XInput g
 `--xinput`), touchscreen, pen, webcam, microphone, speaker,
 USB storage, serial port, security key, GPS receiver, sensors, battery and smart card
 reader, on the host or in QEMU guests; displays where the kernel has `gud` (in QEMU guests
-from WSL, whose kernel lacks it). Windows: the same devices, with the backends above; the
-DirectShow camera and the audio cable are verified there, the others await their drivers
-being installed on a test machine. macOS: keyboards and mice (posted input), serial ports and GPS receivers (pseudo-terminals),
-USB sticks (disk images), monitors (CoreGraphics virtual displays), microphones and
+from WSL, whose kernel lacks it). Windows 11: the same devices, with the backends above,
+checked with [agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a
+native app (the DirectShow camera with ffmpeg); QEMU guests there are untested. macOS: keyboards and mice (posted input),
+serial ports and GPS receivers (pseudo-terminals), USB sticks (disk images), monitors (CoreGraphics virtual displays), microphones and
 speakers (an Audio Server Plug-in `sudo agent-hardware setup` installs), and smart cards
 (in readers of a reader driver setup installs too). Gamepads, touchscreens, pens, security
 keys, sensors and batteries (and keyboards and mice that are devices), and cameras (a
