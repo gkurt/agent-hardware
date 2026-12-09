@@ -112,7 +112,14 @@ impl Owned {
     /// A dictionary of string keys.
     pub fn dictionary(pairs: &[(&str, &Owned)]) -> Owned {
         let keys: Vec<Owned> = pairs.iter().map(|(k, _)| Owned::string(k)).collect();
-        let key_ptrs: Vec<CFTypeRef> = keys.iter().map(Owned::as_ptr).collect();
+        let pairs: Vec<(&Owned, &Owned)> = keys.iter().zip(pairs).map(|(k, (_, v))| (k, *v)).collect();
+        Owned::dictionary_of(&pairs)
+    }
+
+    /// A dictionary of any keys, such as a framework's exported key constants, whose values
+    /// need not be their names.
+    pub fn dictionary_of(pairs: &[(&Owned, &Owned)]) -> Owned {
+        let key_ptrs: Vec<CFTypeRef> = pairs.iter().map(|(k, _)| k.as_ptr()).collect();
         let values: Vec<CFTypeRef> = pairs.iter().map(|(_, v)| v.as_ptr()).collect();
         // SAFETY: two arrays of `count` live objects; the CFType callbacks retain them.
         unsafe {

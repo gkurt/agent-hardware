@@ -500,8 +500,9 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   same guest drive its windows.
 - Where a display sits, its mode and whether it is primary are this computer's settings, not
   the device's. On macOS, `--mode WxH[@Hz]`, `--position right-of|left-of|above|below:<device
-  id|primary|display id>` or `x,y` (points), `--scale` (a HiDPI mode, if the display offers
-  one) and `--primary` on `plug display` or `configure` set them; `--rotate` other than 0 is
+  id|primary|display id>` or `x,y` (points), `--scale 2` (HiDPI: the same pixels at half the
+  points, so `--mode 1920x1080 --scale 2` looks like 960x540; `observed.points` and `scale`
+  show it) and `--primary` on `plug display` or `configure` set them; `--rotate` other than 0 is
   UNSUPPORTED there, a mode the display does not offer is INVALID_ARGS listing those it does
   (`get` shows them under `os.modes`), and an overlap with another display is INVALID_ARGS.
   Moving the user's displays (making ours primary) is undone on unplug, after a crash by the

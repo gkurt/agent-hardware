@@ -129,6 +129,7 @@ impl Backend for CgVirtualBackend {
             return Err(Error::new(ErrorCode::BackendUnavailable, why));
         }
         let before: Vec<_> = cg::online().into_iter().filter(|o| cg::mirrors(*o).is_none()).map(|o| (o, cg::bounds(o))).collect();
+        let modes_before: Vec<_> = before.iter().filter_map(|(o, _)| cg::mode(*o).map(|m| (*o, m))).collect();
         // On the main thread, as every WindowServer call that changes the displays is made.
         let display = crate::sys::on_main(|| autoreleasepool(|_| create(spec))).ok_or_else(|| {
             Error::new(ErrorCode::BackendUnavailable, "the WindowServer refused the virtual display")
@@ -136,7 +137,7 @@ impl Backend for CgVirtualBackend {
         })?;
         let id = display.id;
         let device = VirtualDisplay { display: Mutex::new(Some(display)), id, native: spec.display, seen: Mutex::new(Seen::default()) };
-        let placed = settle(id, spec.display, &before);
+        let placed = settle(id, spec.display, &before, &modes_before);
         Ok(Box::new(VirtualDisplayDevice { device, placed }))
     }
 }
@@ -222,8 +223,10 @@ fn create(spec: &PlugSpec) -> Option<Held> {
         let array: Retained<AnyObject> = msg_send![class!(NSArray), arrayWithObjects: raw.as_ptr(), count: raw.len()];
         let settings: Retained<AnyObject> = msg_send![c.settings, new];
         let _: () = msg_send![&*settings, setModes: &*array];
-        // No HiDPI: the native mode is one pixel a point, as a 96 dpi monitor is.
-        let _: () = msg_send![&*settings, setHiDPI: 0u32];
+        // HiDPI on: macOS adds 2x modes ("looks like" half the size: 960x540 points at
+        // 1920x1080 pixels), which `--scale 2` chooses. The display still comes up at one
+        // pixel a point, as a 96 dpi monitor does: `settle` sets its native mode.
+        let _: () = msg_send![&*settings, setHiDPI: 1u32];
 
         let alloc: Allocated<AnyObject> = msg_send![c.display, alloc];
         let display: Option<Retained<AnyObject>> = msg_send![alloc, initWithDescriptor: &*descriptor];
@@ -267,9 +270,10 @@ fn moves_back(ours: DisplayId, now: &[(DisplayId, [f64; 4])], before: &[(Display
 /// where `before` had it; returns whether that held. A new display changes the set of
 /// displays, and macOS gives a set the arrangement it remembers for it: it may mirror one of
 /// the user's displays onto the new one, move the menu bar to it, put other displays of ours
-/// back where an earlier session had them, and drive it in a mode set then. macOS settles all
+/// back where an earlier session had them, and drive it and the others in modes set then (a
+/// display of ours at `--scale 2` went back to 1x when a second one came). macOS settles all
 /// that after the display appears, so this looks again until it holds.
-fn settle(id: DisplayId, native: DisplayMode, before: &[(DisplayId, [f64; 4])]) -> bool {
+fn settle(id: DisplayId, native: DisplayMode, before: &[(DisplayId, [f64; 4])], modes_before: &[(DisplayId, cg::Mode)]) -> bool {
     for attempt in 0..SETTLE_ATTEMPTS {
         if attempt > 0 {
             std::thread::sleep(SETTLE_INTERVAL);
@@ -289,15 +293,17 @@ fn settle(id: DisplayId, native: DisplayMode, before: &[(DisplayId, [f64; 4])]) 
                 && m.width == m.pixel_width
                 && (m.refresh - native.refresh as f64).abs() < 1.0
         };
-        let mode = match cg::mode(id) {
-            Some(m) if is_native(&m) => None,
-            _ => cg::modes(id).into_iter().find(is_native).map(|m| (id, m)),
+        let mut modes: Vec<(DisplayId, cg::Mode)> = match cg::mode(id) {
+            Some(m) if is_native(&m) => Vec::new(),
+            _ => cg::modes(id).into_iter().find(is_native).map(|m| (id, m)).into_iter().collect(),
         };
+        // The others back in their modes, and so in the sizes `before` measured.
+        modes.extend(modes_before.iter().filter(|(o, m)| cg::is_online(*o) && !cg::mode(*o).is_some_and(|now| now.same(m))).copied());
         let moves = moves_back(id, &now, before);
-        if moves.is_empty() && mode.is_none() && !cg::is_main(id) {
+        if moves.is_empty() && modes.is_empty() && !cg::is_main(id) {
             return true;
         }
-        let _ = cg::arrange(&moves, mode);
+        let _ = cg::arrange(&moves, &modes);
     }
     false
 }
@@ -402,6 +408,8 @@ impl Device for VirtualDisplayDevice {
             "online": online,
             "mode": mode.map(|m| format!("{}x{}@{}", m.pixel_width, m.pixel_height, m.refresh.round())),
             "points": mode.map(|m| format!("{}x{}", m.width, m.height)),
+            // Pixels a point: 2 in a HiDPI mode (`--scale 2`).
+            "scale": mode.filter(|m| m.width > 0).map(|m| m.pixel_width as f64 / m.width as f64),
             "on": online && cg::is_on(id),
             "main": online && cg::is_main(id),
             "mirrors": cg::mirrors(id),

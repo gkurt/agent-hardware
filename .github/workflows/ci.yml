@@ -105,6 +105,8 @@ jobs:
           $A host displays
           $A plug display --position above:primary --mode 1280x720
           $A get display1 | python3 -c 'import json,sys; o=json.load(sys.stdin)["data"]["observed"]; print(o); assert o["mode"] == "1280x720@60" and o["bounds"][1] == -720, o'
+          $A configure display1 --mode 1920x1080 --scale 2
+          $A get display1 | python3 -c 'import json,sys; o=json.load(sys.stdin)["data"]["observed"]; print(o); assert o["points"] == "960x540" and o["scale"] == 2.0, o'
           $A configure display1 --primary
           $A host displays | python3 -c 'import json,sys; d=json.load(sys.stdin)["data"]["displays"]; print(d); assert [x.get("device") for x in d if x["primary"]] == ["display1"]'
           $A unplug display1 | tee "$RUNNER_TEMP/unplug.json"

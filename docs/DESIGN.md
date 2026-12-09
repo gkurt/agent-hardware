@@ -450,8 +450,12 @@ On macOS both are implemented, with these findings from macOS 27:
   applies one; it is unit-tested without a desktop. A position beside another display is
   computed from that display's bounds and ours' size in the new mode; a new size alone
   keeps the edge that touches a neighbour; an overlap is refused, as macOS would otherwise
-  shove displays apart. `--scale` is choosing a mode with that many pixels a point, and the
-  virtual display offers no HiDPI modes, so its answer lists the modes it does offer.
+  shove displays apart. `--scale` is choosing a mode with that many pixels a point: `--mode`
+  counts pixels, so `--scale 2` at 1920x1080 is 960x540 points. The virtual display is made
+  with HiDPI on, and macOS adds 2x modes for its largest sizes (1920x1080 and 1600x1200 for
+  the default display); a size without one is INVALID_ARGS listing the modes there are.
+  CoreGraphics lists 2x modes only when asked with `kCGDisplayShowDuplicateLowResolutionModes`,
+  a key whose value is `kCGDisplayResolution`, so the symbol is linked, not the name spelled.
 - The configuration is made by a helper process (`agent-hardware __cg-apply`), for the
   login session (`kCGConfigureForSession`), not by the daemon with `kCGConfigureForAppOnly`
   as first planned: a process that makes a display configuration while it has a

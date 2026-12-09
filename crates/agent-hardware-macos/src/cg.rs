@@ -46,6 +46,9 @@ const kCGImageAlphaNoneSkipLast: u32 = 5;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    // A CFStringRef whose value is not its name (it is "kCGDisplayResolution"), so the
+    // symbol is linked rather than the name spelled.
+    static kCGDisplayShowDuplicateLowResolutionModes: crate::cf::CFTypeRef;
     fn CGGetOnlineDisplayList(max: u32, displays: *mut DisplayId, count: *mut u32) -> CGError;
     fn CGDisplayBounds(display: DisplayId) -> CGRect;
     fn CGDisplayIsMain(display: DisplayId) -> u32;
@@ -159,6 +162,14 @@ pub struct Mode {
     pub refresh: f64,
 }
 
+impl Mode {
+    /// The same mode, as far as a desktop can tell: sizes equal, refresh within a hertz.
+    pub fn same(&self, other: &Mode) -> bool {
+        (self.width, self.height, self.pixel_width, self.pixel_height) == (other.width, other.height, other.pixel_width, other.pixel_height)
+            && (self.refresh - other.refresh).abs() < 1.0
+    }
+}
+
 /// SAFETY: `m` is a live display mode.
 unsafe fn read_mode(m: CGDisplayModeRef) -> Mode {
     Mode {
@@ -201,7 +212,9 @@ fn out_of_process() -> bool {
 /// A display's modes, HiDPI ones included (System Settings shows those as "looks like"
 /// sizes), as a CFArray of CGDisplayModeRefs.
 fn all_modes(id: DisplayId) -> Option<crate::cf::Owned> {
-    let options = crate::cf::Owned::dictionary(&[("kCGDisplayShowDuplicateLowResolutionModes", &crate::cf::Owned::boolean(true))]);
+    // SAFETY: a constant CFString that lives forever; from_get retains it.
+    let key = unsafe { crate::cf::Owned::from_get(kCGDisplayShowDuplicateLowResolutionModes) }?;
+    let options = crate::cf::Owned::dictionary_of(&[(&key, &crate::cf::Owned::boolean(true))]);
     // SAFETY: a +1 array or null, owned by the returned value.
     unsafe { crate::cf::Owned::from_create(CGDisplayCopyAllDisplayModes(id, options.as_ptr())) }
 }
@@ -395,10 +408,10 @@ pub fn place(moves: &[(DisplayId, (i32, i32))]) -> Result<(), CGError> {
     apply(&moves.iter().map(|(id, (x, y))| Op::Origin(*id, *x, *y)).collect::<Vec<_>>())
 }
 
-/// Set one display's mode and move displays to new origins, in one transaction: a new mode
-/// changes the display's size, so its neighbours' origins are only right with it.
-pub fn arrange(moves: &[(DisplayId, (i32, i32))], mode: Option<(DisplayId, Mode)>) -> Result<(), CGError> {
-    let mut ops: Vec<Op> = mode.map(|(id, m)| Op::Mode(id, m)).into_iter().collect();
+/// Set displays' modes and move displays to new origins, in one transaction: a new mode
+/// changes a display's size, so its neighbours' origins are only right with it.
+pub fn arrange(moves: &[(DisplayId, (i32, i32))], modes: &[(DisplayId, Mode)]) -> Result<(), CGError> {
+    let mut ops: Vec<Op> = modes.iter().map(|(id, m)| Op::Mode(*id, *m)).collect();
     ops.extend(moves.iter().map(|(id, (x, y))| Op::Origin(*id, *x, *y)));
     apply(&ops)
 }

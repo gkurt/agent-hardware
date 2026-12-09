@@ -94,11 +94,11 @@ impl HostSettings for MacHost {
                     .into_iter()
                     .find(|c| host_mode(*c) == *m)
                     .ok_or_else(|| Error::invalid(format!("display {id} no longer offers {}", m.name())))?;
-                Some((id, want))
+                vec![(id, want)]
             }
-            None => None,
+            None => Vec::new(),
         };
-        cg::arrange(&moves, mode)
+        cg::arrange(&moves, &mode)
             .map_err(|e| Error::new(ErrorCode::Internal, format!("the WindowServer refused the arrangement (CGError {e})")))
     }
 }
