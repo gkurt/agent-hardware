@@ -19,10 +19,10 @@
 //! through undocumented `DisplayConfigSetDeviceInfo` types, so it is UNSUPPORTED.
 
 use agent_hardware_core::{Arrangement, DisplaySettingStatus, Error, ErrorCode, HostDisplay, HostMode, Result};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use windows::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig, SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_MODE_INFO_TYPE_TARGET, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_RATIONAL, DISPLAYCONFIG_ROTATION, DISPLAYCONFIG_ROTATION_IDENTITY, DISPLAYCONFIG_ROTATION_ROTATE180, DISPLAYCONFIG_ROTATION_ROTATE270,
     DISPLAYCONFIG_ROTATION_ROTATE90, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_SOURCE_MODE, DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
     SDC_ALLOW_CHANGES, SDC_APPLY, SDC_USE_SUPPLIED_DISPLAY_CONFIG,
@@ -141,6 +141,91 @@ impl Topology {
 
     fn find(&self, id: &str) -> Result<usize> {
         self.paths.iter().position(|p| path_id(p) == id).ok_or_else(|| Error::invalid(format!("Windows shows nothing on a display {id} now")))
+    }
+
+    /// The target mode a path points at, if any.
+    fn target_index(&self, p: &DISPLAYCONFIG_PATH_INFO) -> Option<usize> {
+        // SAFETY: as for the source, the plain mode index.
+        let i = unsafe { p.targetInfo.Anonymous.modeInfoIdx } as usize;
+        self.modes.get(i).filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET).map(|_| i)
+    }
+
+    /// Every display but `ours`: which are on, where, how big, and turned how far.
+    fn others(&self, ours: &str) -> BTreeMap<String, ([i32; 4], u32)> {
+        self.paths
+            .iter()
+            .filter(|p| path_id(p) != ours)
+            .filter_map(|p| {
+                let s = self.source(p)?;
+                Some((path_id(p), ([s.position.x, s.position.y, s.width as i32, s.height as i32], degrees(p.targetInfo.rotation))))
+            })
+            .collect()
+    }
+}
+
+/// The displays as they were, to keep them so across a change of ours (see [`keep_others`]).
+pub struct Snapshot(Topology);
+
+pub fn snapshot() -> Option<Snapshot> {
+    Topology::query().ok().map(Snapshot)
+}
+
+/// Whether Windows shows `id` now.
+pub fn active(id: &str) -> bool {
+    Topology::query().is_ok_and(|t| t.find(id).is_ok())
+}
+
+/// Put every display but `ours` back as `before` had it: which are on, where, in which mode.
+/// Windows applies the layout its database holds for a set of monitors whenever the set changes
+/// (seen on Windows 11 26300: plugging ours turned on a monitor the user had off, and unplugging
+/// it turned off one the user had on), so a monitor of ours coming or going would otherwise
+/// rearrange the user's. Ours, if Windows shows it, goes right of theirs, top edges aligned, as
+/// on macOS. Applied without saving, like every arrangement here. Returns whether anything
+/// changed.
+pub fn keep_others(before: &Snapshot, ours: &str) -> Result<bool> {
+    let before = &before.0;
+    let now = Topology::query()?;
+    if now.others(ours) == before.others(ours) {
+        return Ok(false);
+    }
+    let mut paths = Vec::new();
+    let mut modes = Vec::new();
+    // A path with the modes it points at, copied into the new arrays.
+    let mut take = |t: &Topology, p: &DISPLAYCONFIG_PATH_INFO| {
+        let mut p = *p;
+        if let Some(i) = t.source_index(&p) {
+            p.sourceInfo.Anonymous.modeInfoIdx = modes.len() as u32;
+            modes.push(t.modes[i]);
+        }
+        p.targetInfo.Anonymous.modeInfoIdx = match t.target_index(&p) {
+            Some(i) => {
+                modes.push(t.modes[i]);
+                modes.len() as u32 - 1
+            }
+            None => MODE_IDX_INVALID,
+        };
+        paths.push(p);
+    };
+    for p in before.paths.iter().filter(|p| path_id(p) != ours) {
+        take(before, p);
+    }
+    let theirs = before.others(ours);
+    if let Ok(i) = now.find(ours) {
+        take(&now, &now.paths[i]);
+        let right = theirs.values().map(|(b, _)| b[0] + b[2]).max().unwrap_or(0);
+        let top = theirs.values().map(|(b, _)| b[1]).min().unwrap_or(0);
+        if let Some(Some(s)) = paths.last().map(|p| unsafe { p.sourceInfo.Anonymous.modeInfoIdx } as usize).map(|i| modes.get_mut(i)) {
+            // SAFETY: the source mode `take` copied for this path.
+            let source = unsafe { &mut s.Anonymous.sourceMode };
+            source.position.x = right;
+            source.position.y = top;
+        }
+    }
+    // SAFETY: arrays built from Windows' own paths and modes, every index pointing into `modes`.
+    let applied = unsafe { SetDisplayConfig(Some(&paths), Some(&modes), SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES) };
+    match WIN32_ERROR(applied as u32) {
+        ERROR_SUCCESS => Ok(true),
+        code => Err(failed("putting the other displays back", code)),
     }
 }
 

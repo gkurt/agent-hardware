@@ -365,9 +365,14 @@ unplug), refusing an overlap, a mode not offered and a rotation, the user's own 
 over the put-back, and after SIGKILL. **Windows** (`displayconfig`) is done, verified on
 Windows 11 26300 with an `idd` display beside two 4K monitors: beside the primary, below
 another display, a mode, a rotation, the primary and its put-back on unplug, and refusing an
-overlap. After that unplug Windows once left one of the user's monitors out of the topology it
-chose for the remaining set (its database's choice, not an arrangement of ours); not yet
-understood. **Linux** is done for X11 (`randr`, verified against Xvfb), and written and
+overlap, and a rotation with a mode (the source mode keeps the monitor's unrotated size).
+Windows gives each set of monitors the layout its persistence database holds for that set
+whenever the set changes, as macOS does: plugging an `idd` display turned on a monitor the
+user had off, and unplugging it turned off one they had on, as the database's entries
+differed from the live layout. So `idd` notes the user's displays before a plug and before an
+unplug, and once Windows has settled puts them back as they were (which are on, where, in
+which mode), unsaved, ours right of theirs (`displays::keep_others`); the plug side is
+verified, the unplug side runs the same code. **Linux** is done for X11 (`randr`, verified against Xvfb), and written and
 unit-tested for Mutter, KWin and wlr-output-management, not yet run against those compositors.
 
 A plugged device is often only half useful until the OS is told about it. Many apps record

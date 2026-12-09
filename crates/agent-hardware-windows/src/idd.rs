@@ -41,7 +41,7 @@ use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, ERROR_SUCCESS, HAN
 use windows::Win32::System::Memory::{MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
-use crate::{broker, sys};
+use crate::{broker, displays, sys};
 
 /// The enumerator the software devices are created under: their instance ids are
 /// `SWD\AgentHardwareIdd\<serial>`.
@@ -119,6 +119,7 @@ impl Backend for IddBackend {
             return Err(Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix));
         }
         let native = spec.display;
+        let before = displays::snapshot();
         let (handle, section, instance_id) = if sys::elevated() {
             let reader = sys::user_sid().ok_or_else(|| Error::internal("could not read this process's user SID"))?;
             let (device, section, instance_id) = create_display(&spec.serial, &spec.name, native, &reader)?;
@@ -145,7 +146,32 @@ impl Backend for IddBackend {
             return Err(Error::internal("the display's device started but the driver never made its frame section")
                 .with_details(json!({ "instance_id": device.instance_id, "section": device.section_name, "node": node, "driver_log": DRIVER_LOG })));
         }
+        // Windows gives the new set of monitors the layout its database holds for it, which may
+        // turn the user's monitors on or off, or move them: put theirs back, ours beside them.
+        if let (Some(before), Some(ours)) = (before, device.display_id()) {
+            if sys::wait_for(ACTIVE_TIMEOUT, || displays::active(&ours).then_some(())).is_some() {
+                keep(&before, &ours, "plug");
+            }
+        }
         Ok(Box::new(device))
+    }
+}
+
+/// How long Windows takes to show a new monitor, or stop showing a removed one.
+const ACTIVE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long after the change Windows may still apply its database's layout: `keep` looks
+/// again once this has passed.
+const SETTLE: Duration = Duration::from_millis(700);
+
+/// Put the user's monitors back as `before` had them, once now and once after Windows settles;
+/// a failure is the daemon log's, as the monitor itself was plugged or unplugged as asked.
+fn keep(before: &displays::Snapshot, ours: &str, when: &str) {
+    for _ in 0..2 {
+        if let Err(e) = displays::keep_others(before, ours) {
+            eprintln!("idd {when}: putting the other displays back failed: {}", e.message);
+            return;
+        }
+        std::thread::sleep(SETTLE);
     }
 }
 
@@ -513,9 +539,18 @@ impl Device for IddDevice {
     }
 
     fn unplug(&self) -> Result<()> {
+        let ours = self.display_id();
+        let before = ours.as_ref().and_then(|_| displays::snapshot());
         // Our view first, so the driver's teardown is the last reference to the section.
         self.mapping.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.device.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // As at plug: the set without ours gets its database layout, so the user's monitors
+        // go back to how they were with ours still there.
+        if let (Some(before), Some(ours)) = (before, ours) {
+            if sys::wait_for(ACTIVE_TIMEOUT, || (!displays::active(&ours)).then_some(())).is_some() {
+                keep(&before, &ours, "unplug");
+            }
+        }
         Ok(())
     }
 }
