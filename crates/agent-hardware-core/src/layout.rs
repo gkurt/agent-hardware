@@ -49,6 +49,20 @@ impl Layout {
         }
     }
 
+    /// The layout of a macOS keyboard input source (`com.apple.keylayout.Turkish-QWERTY-PC`),
+    /// or what it is if no table here matches. Apple's own national layouts put symbols on
+    /// other keys than the PC ones (German's `@` is Option-L, not AltGr-Q), so only the US
+    /// layouts and Apple's PC variants have tables; Option is AltGr on those.
+    pub fn from_macos(id: &str) -> std::result::Result<Layout, String> {
+        match id.strip_prefix("com.apple.keylayout.").unwrap_or(id) {
+            "US" | "ABC" => Ok(Layout::Us),
+            "British-PC" => Ok(Layout::Gb),
+            "French-PC" => Ok(Layout::Fr),
+            "Turkish-QWERTY-PC" => Ok(Layout::Tr),
+            _ => Err(format!("macOS keyboard layout {id}")),
+        }
+    }
+
     /// The layout of an XKB layout and variant (`setxkbmap -query`, `/etc/default/keyboard`),
     /// or what it is if no table here matches. Only the default variants have tables.
     pub fn from_xkb(layout: &str, variant: &str) -> std::result::Result<Layout, String> {
@@ -331,5 +345,8 @@ mod tests {
         assert_eq!(Layout::from_xkb("tr", ""), Ok(Layout::Tr));
         assert_eq!(Layout::from_xkb("de", "nodeadkeys"), Err("XKB layout de(nodeadkeys)".to_string()));
         assert!(Layout::from_xkb("dvorak", "").is_err());
+        assert_eq!(Layout::from_macos("com.apple.keylayout.Turkish-QWERTY-PC"), Ok(Layout::Tr));
+        assert_eq!(Layout::from_macos("com.apple.keylayout.ABC"), Ok(Layout::Us));
+        assert!(Layout::from_macos("com.apple.keylayout.German").is_err(), "Apple's German is not the PC one");
     }
 }

@@ -1743,7 +1743,11 @@ fn host_layout() -> Option<std::result::Result<Layout, String>> {
     {
         agent_hardware_windows::keyboard_layout().map(Layout::from_windows_hkl)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        agent_hardware_macos::keyboard_layout().map(|id| Layout::from_macos(&id))
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         None
     }

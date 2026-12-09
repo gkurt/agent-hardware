@@ -138,8 +138,8 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 
 | kind | Linux | Windows | macOS | status |
 |---|---|---|---|---|
-| keyboard | usb, uinput | usb (usbip-win2) | — (HID entitlement) | **done** |
-| mouse | usb, uinput | usb | — (HID entitlement) | **done** |
+| keyboard | usb, uinput | usb (usbip-win2) | cgevent (posted input, no device) | **done** |
+| mouse | usb, uinput | usb | cgevent | **done** |
 | gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | — (HID entitlement) | **done** |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | — | **done** |
 | pen | usb (HID digitizer), uinput | usb | — | **done** |
@@ -709,6 +709,15 @@ step of `setup`.
   process exits). `screenshot` and `record` read the WindowServer's picture of it
   (`CGDisplayCreateImage`, which needs the Screen Recording permission; `status` warns
   without it).
+- **`cgevent`**: a keyboard or mouse as input posted into the WindowServer's HID event
+  stream (`CGEventPost` at `kCGHIDEventTap`), which needs the Accessibility permission for
+  the app that runs agent-hardware. Every app gets the input as a real device's, with
+  side-specific modifier flags, drags while a button is held, click counts, and motion
+  deltas for a locked pointer; but no device appears, and apps that read devices directly
+  see nothing: Chrome's raw (`unadjustedMovement`) pointer lock, games through
+  GameController. `plug` says so in a warning. `type` reads the host layout from the current
+  input source; Apple's national layouts differ from the PC ones the tables describe, so
+  only the US layouts and Apple's `-PC` variants are typed through without `--layout`.
 - **`hal`**: microphones and speakers from agent-hardware's Audio Server Plug-in
   (`drivers/macos-audio`), which `setup` installs into `/Library/Audio/Plug-Ins/HAL` and
   restarts coreaudiod for. The plug-in starts with no devices; the daemon adds and removes
@@ -722,7 +731,8 @@ step of `setup`.
   restart empties the plug-in; the daemon adds its devices again under the same UIDs.
 - **Not yet**: cameras need a CoreMedia I/O camera extension, a system extension macOS
   activates only for an app signed with a provisioning profile that grants it; HID kinds
-  (keyboard, mouse, gamepad, touchscreen, pen, security key, sensors, battery) need
+  (a keyboard or mouse that is a device, gamepad, touchscreen, pen, security key, sensors,
+  battery) need
   `com.apple.developer.hid.virtual.device`, which Apple grants per app; smart cards need a
   CryptoTokenKit extension, signed the same way.
 
@@ -740,7 +750,7 @@ crates/
   agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
   agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd; setup
                          requirements; platform probe.
-  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal; CoreAudio default devices;
+  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent; CoreAudio default devices;
                          setup (the audio plug-in, compiled in by build.rs); platform probe.
   agent-hardware-vcam    the DirectShow camera filter (a COM DLL) and its shared-memory
                          contract with the dshow backend.

@@ -50,7 +50,7 @@ of:
 | `{"native": {"do": "<command>", "os": "$alias.os", ...}, "check": <pattern>, "as": "<alias>", "tries": n}` | does what a native app does (below), in this process; `tries` runs it again, 300 ms apart, while it fails or until `check` matches |
 | `{"expect": <pattern>, "timeout_ms": n}` | waits for a page event matching the pattern, after the last plug, run or page step |
 | `{"restart_browser": "why"}` | closes the browser and opens a new one, for what a browser takes in only once |
-| `"only": ["linux", "windows:usb"]` on any step | does the step only where one of these environment tags (or tag and backend) applies, and passes over it elsewhere |
+| `"only": ["linux", "windows:usb"]` on any step | does the step only where one of these environment tags (or tag and backend) applies, and passes over it elsewhere; a `!tag` (`"!macos:cgevent"`) passes over it where that tag applies |
 
 Native commands take the device by the `os` object that `plug` or `get` returned, so the same
 step finds a COM port on Windows and a tty on Linux:

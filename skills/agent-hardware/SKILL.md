@@ -252,14 +252,22 @@ history stays after it is unplugged.
   `os.bounds` say where; `screenshot`, `record` and `observed` (mode, `on`, `main`,
   `mirrors`, updates) work as for a USB display, and need the Screen Recording permission for
   the terminal or app that runs agent-hardware (`status` warns without it).
+- `cgevent` (macOS): a keyboard or mouse as input posted into the system's event stream.
+  Needs the Accessibility permission for the terminal or app that runs agent-hardware
+  (`status` says so, with where to grant it). Apps get its keys, clicks, wheel and motion,
+  but it is not a device: `plug` warns that apps reading devices directly see nothing, and
+  that includes Chrome's raw pointer lock (`unadjustedMovement`; plain pointer lock works).
+  `type` follows the host's input source for US and Apple's `-PC` layouts; with another,
+  it refuses unless given `--layout`. `observed.posted` counts events; a mouse's
+  `observed.cursor` is where the pointer is.
 - `hal` (macOS): a microphone or speaker from agent-hardware's audio plug-in, which `sudo
   agent-hardware setup` installs once (restarting coreaudiod, which interrupts sound for a
   moment). Apps list it by the plugged name; `os.uid` is its CoreAudio UID, the endpoint id
   for `host audio` and `--default`. `feed`, `record` and `observed` work as over USB: a clip
   plays only while an app records (`observed.ms_starved` counts what the reader got no sound
   for), a recording holds only what apps played. A device lives as long as its daemon: one
-  killed takes its devices with it within five seconds. Cameras, input devices, security
-  keys, sensors, batteries and smart cards are not available on macOS.
+  killed takes its devices with it within five seconds. Cameras, gamepads, touchscreens,
+  pens, security keys, sensors, batteries and smart cards are not available on macOS.
 - `idd` (Windows): a display as a monitor on agent-hardware's Indirect Display driver,
   which must be installed (`drivers/idd`, by setup; test signing stays off); plugging needs an elevated
   daemon or the broker (below). Windows lists it among its displays (`os.display` gives its `\\.\DISPLAYn`,

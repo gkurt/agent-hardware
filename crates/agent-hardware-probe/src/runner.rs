@@ -87,6 +87,13 @@ pub fn environment() -> Vec<&'static str> {
     tags
 }
 
+/// Whether a step's `only` list lets it run here: one of its tags applies (or it has only
+/// `!` tags), and none of its `!tag`s does.
+fn runs_here(only: &[String], env: &[&str], via: Option<&str>) -> bool {
+    let (not, yes): (Vec<&String>, Vec<&String>) = only.iter().partition(|t| t.starts_with('!'));
+    (yes.is_empty() || yes.iter().any(|t| applies(t, env, via))) && !not.iter().any(|t| applies(&t[1..], env, via))
+}
+
 /// Whether a tag (`linux`, or `linux:usb` with a backend) names this environment and run.
 fn applies(tag: &str, env: &[&str], via: Option<&str>) -> bool {
     match tag.split_once(':') {
@@ -184,7 +191,7 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             None => format!("step {n}: {e}"),
         };
         let Step { plug, alias, args, run: command, check, page: page_cmd, native: native_cmd, expect, restart_browser, timeout_ms, hint, tries, only } = step;
-        if !only.is_empty() && !only.iter().any(|t| applies(t, &env, run.via.as_deref())) {
+        if !runs_here(only, &env, run.via.as_deref()) {
             if verbose {
                 eprintln!("    step {n}: only on {}", only.join(", "));
             }
@@ -361,6 +368,12 @@ mod tests {
         assert!(!applies("linux:uinput", &env, Some("usb")));
         assert!(!applies("windows", &env, Some("usb")));
         assert!(!applies("ci:usb", &env, None));
+        let tags = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(runs_here(&[], &env, Some("usb")));
+        assert!(runs_here(&tags(&["!linux:uinput"]), &env, Some("usb")));
+        assert!(!runs_here(&tags(&["!linux:usb"]), &env, Some("usb")));
+        assert!(!runs_here(&tags(&["linux", "!ci"]), &env, Some("usb")));
+        assert!(runs_here(&tags(&["windows", "linux"]), &env, Some("usb")));
     }
 
     #[test]

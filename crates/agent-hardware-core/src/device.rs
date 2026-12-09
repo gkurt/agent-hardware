@@ -162,6 +162,9 @@ pub enum Via {
     /// macOS: a microphone or speaker vended by agent-hardware's Audio Server Plug-in, which
     /// coreaudiod loads from /Library/Audio/Plug-Ins/HAL.
     Hal,
+    /// macOS: keyboard and mouse input posted into the WindowServer's HID event stream
+    /// (`CGEventPost`). Apps get the input, but no device appears.
+    CgEvent,
 }
 
 impl Via {
@@ -180,6 +183,7 @@ impl Via {
             Via::DiskImage => "diskimage",
             Via::CgVirtual => "cgvirtual",
             Via::Hal => "hal",
+            Via::CgEvent => "cgevent",
         }
     }
 
@@ -200,8 +204,9 @@ impl Via {
             "diskimage" | "disk-image" | "dmg" | "hdiutil" => Ok(Some(Via::DiskImage)),
             "cgvirtual" | "cgvirtualdisplay" => Ok(Some(Via::CgVirtual)),
             "hal" | "coreaudio" => Ok(Some(Via::Hal)),
+            "cgevent" | "cgeventpost" => Ok(Some(Via::CgEvent)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal, cgevent or vm)"
             ))),
         }
     }

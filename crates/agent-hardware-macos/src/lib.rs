@@ -1,10 +1,12 @@
 //! macOS backends. macOS has no USB/IP client and gives virtual HID devices only to apps Apple
 //! has entitled (`com.apple.developer.hid.virtual.device`), so its devices are the OS's own
-//! virtual ones:
+//! virtual ones, and its keyboards and mice posted input:
 //!
 //! - [`pty`]: serial ports and GPS receivers as pseudo-terminals.
 //! - [`diskimage`]: USB sticks as disk images attached as removable disks.
 //! - [`cgvirtual`]: monitors as CoreGraphics virtual displays.
+//! - [`cgevent`]: keyboards and mice as input posted into the WindowServer's event stream
+//!   (apps get it; no device appears).
 //! - [`hal`]: microphones and speakers from agent-hardware's Audio Server Plug-in, which
 //!   `agent-hardware setup` installs into coreaudiod.
 //!
@@ -14,6 +16,7 @@
 
 mod cf;
 mod cg;
+mod cgevent;
 mod cgvirtual;
 mod coreaudio;
 mod diskimage;
@@ -24,11 +27,17 @@ mod sys;
 
 use agent_hardware_core::{Backend, HostSettings};
 
-pub use sys::{platform, process_started};
+pub use sys::{keyboard_layout, platform, process_started};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends() -> Vec<Box<dyn Backend>> {
-    vec![Box::new(pty::PtyBackend), Box::new(diskimage::DiskImageBackend), Box::new(cgvirtual::CgVirtualBackend), Box::new(hal::HalBackend)]
+    vec![
+        Box::new(pty::PtyBackend),
+        Box::new(diskimage::DiskImageBackend),
+        Box::new(cgvirtual::CgVirtualBackend),
+        Box::new(hal::HalBackend),
+        Box::new(cgevent::CgEventBackend),
+    ]
 }
 
 /// The default microphone and speaker, through CoreAudio.

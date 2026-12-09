@@ -34,7 +34,7 @@ pub enum Command {
         /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard | display
         kind: String,
         /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | diskimage |
-        /// cgvirtual | hal | vm. `usb` is an emulated USB device the OS's own driver binds to;
+        /// cgvirtual | hal | cgevent | vm. `usb` is an emulated USB device the OS's own driver binds to;
         /// Linux: `uinput` is a lighter, visibly virtual input device, `pty` a serial port as a
         /// pseudo-terminal, `pulse` a microphone or speaker in the sound server (PipeWire or
         /// PulseAudio); Windows: `dshow` a DirectShow camera, `mf` a Media Foundation virtual
@@ -42,7 +42,8 @@ pub enum Command {
         /// port or GPS on a com0com pair, `idd` a monitor on agent-hardware's display driver;
         /// macOS: `pty` a serial port or GPS, `diskimage` a USB stick as an attached disk
         /// image, `cgvirtual` a monitor as a CoreGraphics virtual display, `hal` a microphone
-        /// or speaker from agent-hardware's audio plug-in; `vm` (with --vm) is the usb device
+        /// or speaker from agent-hardware's audio plug-in, `cgevent` a keyboard or mouse as
+        /// posted input (no device appears); `vm` (with --vm) is the usb device
         /// in a guest. `auto` prefers usb, or vm with --vm.
         #[arg(long, default_value = "auto")]
         via: String,

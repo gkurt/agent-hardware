@@ -46,6 +46,25 @@ pub fn process_started(pid: u32) -> Option<String> {
     (got == size).then(|| format!("{}", info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec))
 }
 
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    static kTISPropertyInputSourceID: *const std::ffi::c_void;
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> *const std::ffi::c_void;
+    fn TISGetInputSourceProperty(source: *const std::ffi::c_void, key: *const std::ffi::c_void) -> *const std::ffi::c_void;
+}
+
+/// The id of the keyboard layout macOS reads keys through now
+/// (`com.apple.keylayout.Turkish-QWERTY-PC`), which is what turns posted key codes into text.
+pub fn keyboard_layout() -> Option<String> {
+    // SAFETY: a +1 input source, whose id property is borrowed and copied before the source
+    // goes; both are CoreFoundation objects.
+    unsafe {
+        let source = crate::cf::Owned::from_create(TISCopyCurrentKeyboardLayoutInputSource())?;
+        let id = crate::cf::Owned::from_get(TISGetInputSourceProperty(source.as_ptr(), kTISPropertyInputSourceID))?;
+        id.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
