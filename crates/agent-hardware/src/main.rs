@@ -44,8 +44,8 @@ use std::io::{IsTerminal, Read, Write};
 const GUIDE: &str = include_str!("../../../skills/agent-hardware/SKILL.md");
 
 fn main() {
-    // The daemon's helpers for display configurations and modes (agent_hardware_macos::cg):
-    // not commands, so not in the CLI.
+    // The daemon's helpers for display configurations and modes (agent_hardware_macos::cg)
+    // and cameras (agent_hardware_macos::cmio): not commands, so not in the CLI.
     #[cfg(target_os = "macos")]
     {
         let args: Vec<String> = std::env::args().collect();
@@ -54,6 +54,12 @@ fn main() {
         }
         if args.len() == 3 && args[1] == agent_hardware_macos::cg::MODES_ARG {
             std::process::exit(agent_hardware_macos::cg::modes_main(&args[2]));
+        }
+        if args.len() == 3 && args[1] == agent_hardware_macos::cmio::HELPER_ARG {
+            std::process::exit(agent_hardware_macos::cmio::helper_main(&args[2]));
+        }
+        if args.len() == 3 && args[1] == agent_hardware_macos::sysext::HELPER_ARG {
+            std::process::exit(agent_hardware_macos::sysext::helper_main(&args[2]));
         }
     }
     let cli = match Cli::try_parse_from(cli::points_last(std::env::args_os().collect())) {

@@ -172,6 +172,10 @@ pub enum Via {
     /// device. Needs the `com.apple.developer.hid.virtual.device` entitlement, which Apple
     /// grants per app.
     IoHid,
+    /// macOS: a camera of agent-hardware's camera extension (a CoreMediaIO camera extension),
+    /// fed through the extension's sink stream. The extension is a system extension, activated
+    /// from an app signed with a provisioning profile that grants them.
+    Cmio,
 }
 
 impl Via {
@@ -193,6 +197,7 @@ impl Via {
             Via::CgEvent => "cgevent",
             Via::Ifd => "ifd",
             Via::IoHid => "iohid",
+            Via::Cmio => "cmio",
         }
     }
 
@@ -216,8 +221,9 @@ impl Via {
             "cgevent" | "cgeventpost" => Ok(Some(Via::CgEvent)),
             "ifd" | "ifdhandler" | "reader-driver" => Ok(Some(Via::Ifd)),
             "iohid" | "iohiduserdevice" | "hid" => Ok(Some(Via::IoHid)),
+            "cmio" | "camera-extension" | "coremediaio" => Ok(Some(Via::Cmio)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal, cgevent, ifd, iohid or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio or vm)"
             ))),
         }
     }

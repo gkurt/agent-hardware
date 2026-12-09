@@ -2,10 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   AgentHardware.app: the agent-hardware CLI in an app bundle, so it can carry a provisioning
-  profile. macOS grants restricted entitlements (com.apple.developer.hid.virtual.device for
-  `--via iohid`) only to code signed with a profile that lists them, and finds the profile in
-  the bundle of the executable (Contents/embedded.provisionprofile). The CLI is run from
-  Contents/MacOS as before; it has no window. build-app.sh fills in the bundle id and version.
+  profile. macOS grants restricted entitlements only to code signed with a profile that lists
+  them (com.apple.developer.system-extension.install for `--via cmio`,
+  com.apple.developer.hid.virtual.device for `--via iohid`), and finds the profile in the
+  bundle of the executable (Contents/embedded.provisionprofile). The camera extension is
+  inside, in Contents/Library/SystemExtensions, as macOS activates a system extension only
+  for the app that carries it. The CLI is run from Contents/MacOS as before; it has no
+  window. build-app.sh fills in the bundle id and version.
 -->
 <plist version="1.0">
 <dict>

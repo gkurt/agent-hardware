@@ -81,9 +81,9 @@ being installed on a test machine. macOS: keyboards and mice (posted input), ser
 USB sticks (disk images), monitors (CoreGraphics virtual displays), microphones and
 speakers (an Audio Server Plug-in `sudo agent-hardware setup` installs), and smart cards
 (in readers of a reader driver setup installs too). Gamepads, touchscreens, pens, security
-keys, sensors and batteries (and keyboards and mice that are devices) are ready for a build
-signed with the HID entitlement Apple grants per app (`packaging/macos/build-app.sh`);
-cameras need a camera extension, not yet written.
+keys, sensors and batteries (and keyboards and mice that are devices), and cameras (a
+camera extension), are ready for an `AgentHardware.app` signed with a provisioning profile
+that grants the HID and System Extension entitlements (`packaging/macos/build-app.sh`).
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and

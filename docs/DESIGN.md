@@ -143,7 +143,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) | **done** |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout) | iohid (entitled) | **done** |
 | pen | usb (HID digitizer), uinput | usb | iohid (entitled) | **done** |
-| camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | — (CMIO extension, needs a provisioning profile) | **done** |
+| camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) | **done** |
 | microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) | **done** |
 | speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal | **done** |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) | **done** |
@@ -802,8 +802,32 @@ step of `setup`.
   returns NULL (verified unsigned): `status` lists `iohid` unavailable with that reason, the
   keyboard and mouse fall back to `cgevent`, and the other kinds are refused with it. Not
   yet run entitled.
-- **Not yet**: cameras need a CoreMedia I/O camera extension, a system extension macOS
-  activates only for an app signed with a provisioning profile that grants it.
+- **`cmio`**: cameras of agent-hardware's camera extension (`drivers/macos-camera`), a
+  CoreMediaIO camera extension, which every app that lists cameras sees. macOS has no API for
+  a process to make a camera, and has loaded no DAL plug-ins since macOS 14; a camera
+  extension is a system extension, which runs sandboxed as `_cmiodalassistants` and so
+  shares no file or memory with the daemon. It vends two cameras ("agent-hardware Camera 1"
+  and "2") from activation on, black while unfed, each with a source stream apps read and a
+  sink stream a client writes sample buffers into (`CMIOStreamCopyBufferQueue`),
+  CoreMediaIO's own path between processes (IOSurfaces). A plugged camera is a helper process
+  (`agent-hardware __cmio feed`) that claims a free slot by starting its sink stream (the
+  extension refuses a second feeder) and enqueues the frames the daemon pipes to it. A helper,
+  as the device list CoreMediaIO gives a process is the one it saw first, and a daemon has no
+  run loop for the notifications that update it; a wedged CoreMediaIO stalls the helper, not
+  the daemon. The helper reads its frames from stdin, so a daemon's camera ends with the
+  daemon, and the extension shows black when its feeder's connection ends (principle 7).
+  Frames stay YUYV (`'yuvs'`); apps pick 640x480, 1280x720 or 1920x1080 at 30 fps, and the
+  helper fits each frame to that size, aspect kept with black bars. The extension's names
+  are fixed, so `--name` does not name it (`plug` says so; `os.name` is the name apps list).
+  Activation: macOS activates a system extension only at the request of the app that carries
+  it, signed with a provisioning profile granting `com.apple.developer.system-extension.install`,
+  from /Applications. `packaging/macos/build-app.sh` builds `AgentHardware.app` with the
+  extension inside, and its `setup` asks, as the user who ran sudo (`__sysext activate`,
+  through `OSSystemExtensionRequest`); the user allows it in System Settings. Verified
+  without a profile: CoreMediaIO enumeration and the sample buffers the helper makes, the
+  extension compiling and the bundle's layout and seal, and macOS refusing the activation
+  ("Missing entitlement com.apple.developer.system-extension.install"), which `status`
+  reports as the extension not being active. Not yet run activated.
 
 ## Layout
 
@@ -819,7 +843,7 @@ crates/
   agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
   agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd; setup
                          requirements; platform probe.
-  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent, ifd, iohid; host settings (CoreAudio
+  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio; host settings (CoreAudio
                          default devices, CoreGraphics display layout);
                          setup (the audio plug-in and the reader driver, compiled in by build.rs);
                          platform probe.

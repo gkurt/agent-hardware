@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The camera extension runs in the App Sandbox, as camera extensions must. It needs nothing
+  more: its frames come through CoreMediaIO's sink stream, not files or shared memory (it
+  runs as _cmiodalassistants, so it could reach no user's files anyway).
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+</dict>
+</plist>

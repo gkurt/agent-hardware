@@ -272,7 +272,7 @@ history stays after it is unplugged.
   plays only while an app records (`observed.ms_starved` counts what the reader got no sound
   for), a recording holds only what apps played. A device lives as long as its daemon: one
   killed takes its devices with it within five seconds. After coreaudiod restarts, the
-  daemon adds them again (`observed.readded` counts it), still the defaults they were. Cameras are not available on macOS.
+  daemon adds them again (`observed.readded` counts it), still the defaults they were.
 - `iohid` (macOS): keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and
   batteries as HID devices, the same devices and reports as over USB (`--xinput` is
   refused: not HID). Only for an agent-hardware built into `AgentHardware.app` and signed
@@ -280,6 +280,14 @@ history stays after it is unplugged.
   (`packaging/macos/build-app.sh`); otherwise `status` lists it unavailable, saying why, a
   keyboard or mouse goes through `cgevent`, and the other kinds fail with
   BACKEND_UNAVAILABLE. `observed.reports_sent` counts the input reports IOKit took.
+- `cmio` (macOS): a camera of agent-hardware's camera extension, which apps list as
+  "agent-hardware Camera 1" or "2" (`os.name`; `--name` cannot rename it). Only once the
+  extension is active: an `AgentHardware.app` built by `packaging/macos/build-app.sh` with a
+  provisioning profile granting System Extensions, in /Applications, its `sudo ... setup`
+  run, and the extension allowed in System Settings; otherwise `status` lists it
+  unavailable, saying how. `feed` works as for any camera; apps pick 640x480, 1280x720 or
+  1920x1080 at 30 fps and frames are fitted to it (`observed.format`, `observed.viewers`).
+  Two cameras at once; a third finds both taken (BACKEND_UNAVAILABLE).
 - `ifd` (macOS): a smart card in one of the two readers ("agent-hardware Reader 1" and 2)
   of agent-hardware's reader driver, which `sudo agent-hardware setup` installs and lists in
   /etc/reader.conf; the readers stay, empty, while nothing is plugged. The card is the same

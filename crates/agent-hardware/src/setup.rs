@@ -337,12 +337,18 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     let _ = std::fs::remove_dir_all(&staged);
     match status {
         Ok(s) if s.success() => {
+            let camera = camera_extension("activate");
+            let mut next = "coreaudiod and the smart card reader service load the drivers within a few seconds; `agent-hardware status` then shows `hal` and `ifd` available. A daemon already running picks them up without a restart.".to_string();
+            if camera["outcome"] == "needs_approval" {
+                next.push_str(" Allow agent-hardware's camera extension in System Settings > General > Login Items & Extensions; its cameras appear then.");
+            }
             Envelope::ok(
                 "setup",
                 json!({
                     "ran": true,
                     "installed": setup::teardown_found(),
-                    "next": "coreaudiod and the smart card reader service load the drivers within a few seconds; `agent-hardware status` then shows `hal` and `ifd` available. A daemon already running picks them up without a restart.",
+                    "camera_extension": camera,
+                    "next": next,
                 }),
             )
         }
@@ -351,8 +357,28 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     }
 }
 
+/// macOS: activate or deactivate the camera extension this app bundle carries, as the user
+/// who ran sudo (agent_hardware_macos::sysext says why). What happened, for the envelope.
+#[cfg(target_os = "macos")]
+fn camera_extension(action: &str) -> serde_json::Value {
+    use agent_hardware_macos::sysext;
+    let Some(id) = sysext::embedded() else {
+        return json!({
+            "outcome": "not_in_this_build",
+            "message": "this agent-hardware is not in AgentHardware.app, which carries the camera extension: cameras need packaging/macos/build-app.sh's signed app",
+        });
+    };
+    let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| u != "root") else {
+        return json!({ "extension": id, "outcome": "skipped", "message": "run setup with sudo from the logged-in user: macOS activates the extension for that user's app" });
+    };
+    let mut v = serde_json::to_value(sysext::run_as(&user, action)).unwrap_or_default();
+    v["extension"] = json!(id);
+    v["app"] = json!(sysext::app_bundle());
+    v
+}
+
 /// macOS: remove the audio plug-in and the reader driver, and restart their services without
-/// them.
+/// them; deactivate the camera extension.
 #[cfg(target_os = "macos")]
 pub fn teardown(print_only: bool) -> Envelope {
     use agent_hardware_macos::setup;
@@ -361,6 +387,9 @@ pub fn teardown(print_only: bool) -> Envelope {
     let root = root();
     if print_only || !root || found.is_empty() {
         let mut data = json!({ "ran": false, "found": found, "script": script });
+        if root && !print_only && agent_hardware_macos::sysext::embedded().is_some() {
+            data["camera_extension"] = camera_extension("deactivate");
+        }
         if found.is_empty() {
             data["note"] = json!("setup left nothing here");
         } else if !root && !print_only {
@@ -383,6 +412,7 @@ pub fn teardown(print_only: bool) -> Envelope {
                     "ran": true,
                     "removed": found,
                     "left": setup::teardown_found(),
+                    "camera_extension": agent_hardware_macos::sysext::embedded().map(|_| camera_extension("deactivate")),
                     "next": "Packages install added stay: `agent-hardware uninstall` lists them.",
                 }),
             )

@@ -50,9 +50,24 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      # build.rs compiles the audio plug-in with the runner's Xcode; clippy builds it too.
+      # build.rs compiles the audio plug-in, the reader driver and the camera extension with
+      # the runner's Xcode; clippy builds them too.
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-macos
+      # The app bundle, ad hoc: its layout and seal, and that its CLI finds its camera extension
+      # unactivated (cmio unavailable, saying why). Activating needs a provisioning profile.
+      - name: AgentHardware.app (ad hoc)
+        run: |
+          packaging/macos/build-app.sh
+          app=target/macos/AgentHardware.app
+          test -x "$app/Contents/Library/SystemExtensions/dev.agent-hardware.cli.camera.systemextension/Contents/MacOS/AgentHardwareCamera"
+          "$app/Contents/MacOS/agent-hardware" status | python3 -c "
+          import json, sys
+          b = {x['via']: x for x in json.load(sys.stdin)['data']['backends']}
+          assert not b['cmio']['available'] and 'camera extension' in b['cmio']['reason'], b['cmio']
+          assert not b['iohid']['available'], b['iohid']
+          "
+          "$app/Contents/MacOS/agent-hardware" stop
 
   probe-macos:
     name: Probe on macOS (native scenarios)

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The camera extension's Info.plist. packaging/macos/build-app.sh fills in:
+    __EXTENSION_ID__  the app's bundle id + ".camera": a system extension's id must start
+                      with its app's, and its bundle is named after it
+                      (Contents/Library/SystemExtensions/<id>.systemextension).
+    __MACH_SERVICE__  "<team id>.<extension id>": a camera extension's Mach service name must
+                      start with its team id (with no team, ad hoc, the id alone; such a build
+                      is never activated).
+    __VERSION__       the workspace version, with the build's time, so each build is newer:
+                      sysextd keeps an activated extension of the same version.
+  It is the "service" kind of camera extension (main calls startServiceWithProvider:), which
+  has no NSExtension dictionary: macOS finds it by CMIOExtensionMachServiceName.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>__EXTENSION_ID__</string>
+  <key>CFBundleName</key>
+  <string>agent-hardware Camera</string>
+  <key>CFBundleDisplayName</key>
+  <string>agent-hardware Camera</string>
+  <key>CFBundleExecutable</key>
+  <string>AgentHardwareCamera</string>
+  <key>CFBundlePackageType</key>
+  <string>SYSX</string>
+  <key>CFBundleVersion</key>
+  <string>__VERSION__</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__SHORT_VERSION__</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.3</string>
+  <!-- Activation of a camera extension is refused without it. -->
+  <key>NSSystemExtensionUsageDescription</key>
+  <string>agent-hardware makes virtual cameras that an agent shows pictures and video on.</string>
+  <key>CMIOExtension</key>
+  <dict>
+    <key>CMIOExtensionMachServiceName</key>
+    <string>__MACH_SERVICE__</string>
+  </dict>
+</dict>
+</plist>

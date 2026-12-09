@@ -14,15 +14,16 @@
 //! - [`iohid`]: HID devices (keyboards and mice that are devices, gamepads, touchscreens,
 //!   pens, security keys, sensors, batteries) as `IOHIDUserDevice`s, for a build signed with
 //!   the entitlement Apple grants for them; unavailable, saying so, without it.
-//!
-//! Cameras need a CoreMedia I/O system extension, which macOS activates only for an app
-//! signed with a provisioning profile that grants it; there is none here yet.
+//! - [`cmio`]: cameras of agent-hardware's camera extension, a CoreMediaIO system extension,
+//!   which macOS activates only for an app signed with a provisioning profile that grants it;
+//!   unavailable, saying so, until it is active.
 #![cfg(target_os = "macos")]
 
 mod cf;
 pub mod cg;
 mod cgevent;
 mod cgvirtual;
+pub mod cmio;
 mod coreaudio;
 mod diskimage;
 mod hal;
@@ -32,6 +33,7 @@ mod iohid;
 mod pty;
 pub mod setup;
 mod sys;
+pub mod sysext;
 
 use agent_hardware_core::{Backend, HostSettings};
 
@@ -48,6 +50,7 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(iohid::IoHidBackend),
         Box::new(cgevent::CgEventBackend),
         Box::new(ifd::IfdBackend),
+        Box::new(cmio::CmioBackend),
     ]
 }
 

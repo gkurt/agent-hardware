@@ -1,41 +1,54 @@
 #!/bin/sh
-# Build AgentHardware.app: the agent-hardware CLI in an app bundle, signed.
+# Build AgentHardware.app: the agent-hardware CLI in an app bundle, with the camera extension
+# (drivers/macos-camera) in Contents/Library/SystemExtensions, signed.
 #
-#   packaging/macos/build-app.sh --identity "Apple Development: …" --profile my.provisionprofile
+#   packaging/macos/build-app.sh --identity "Developer ID Application: …" --profile app.provisionprofile
 #   packaging/macos/build-app.sh            # ad hoc, without restricted entitlements
 #
-# With a signing identity and a provisioning profile that grants
-# com.apple.developer.hid.virtual.device, the app is signed with that entitlement, so
-# `AgentHardware.app/Contents/MacOS/agent-hardware status` shows `iohid` available. The bundle
-# id and team come from the profile. Without them (ad hoc), the bundle is built and signed
-# without the entitlement: macOS kills a process that claims a restricted entitlement no
-# profile grants, so an ad hoc build must not claim it.
+# macOS grants two things agent-hardware needs only to an app signed with a provisioning
+# profile that lists them, and finds the profile in the bundle (Contents/embedded.provisionprofile):
 #
-# Options: --identity NAME, --profile FILE, --out DIR (default target/macos), --no-build
+#   com.apple.developer.system-extension.install   activating the camera extension (`--via cmio`)
+#   com.apple.developer.hid.virtual.device         virtual HID devices (`--via iohid`)
+#
+# The app is signed with each the profile grants (one is enough); the bundle id and team come
+# from the profile, and the extension's id is the app's + ".camera". Move the app to
+# /Applications (macOS activates system extensions only from there) and run its
+# `sudo /Applications/AgentHardware.app/Contents/MacOS/agent-hardware setup`.
+#
+# Ad hoc (no identity), the bundle is built and signed without them: macOS kills a process
+# that claims a restricted entitlement no profile grants. Such an app shows the layout, and
+# `status` says why iohid and cmio are unavailable.
+#
+# Options: --identity NAME, --profile FILE, --extension-profile FILE (the extension's own
+# profile, where the team requires one), --out DIR (default target/macos), --no-build
 # (package the existing target/release/agent-hardware).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 identity=-
 profile=
+ext_profile=
 out="$root/target/macos"
 build=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --identity) identity=$2; shift 2 ;;
     --profile) profile=$2; shift 2 ;;
+    --extension-profile) ext_profile=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --no-build) build=; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
 if [ "$identity" != - ] && [ -z "$profile" ]; then
-  echo "--identity needs --profile: the entitlement is granted only through a provisioning profile" >&2
+  echo "--identity needs --profile: the entitlements are granted only through a provisioning profile" >&2
   exit 2
 fi
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
-[ -n "$version" ] || version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/crates/agent-hardware/Cargo.toml" | head -1)
+# sysextd keeps an active extension of the same version, so each build is a newer one.
+stamp=$(date +%Y%m%d%H%M%S)
 if [ -n "$build" ]; then
   (cd "$root" && cargo build --release -p agent-hardware)
 fi
@@ -43,18 +56,27 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bundle_id=dev.agent-hardware.cli
+team=
+grants=
 if [ -n "$profile" ]; then
-  # The profile's plist, to read the app id it is for ("TEAMID.bundle.id") and check it
-  # grants the entitlement.
+  # The profile's plist: the app id it is for ("TEAMID.bundle.id") and what it grants.
   security cms -D -i "$profile" > "$work/profile.plist"
   app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$work/profile.plist")
   team=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$work/profile.plist")
   bundle_id=${app_id#"$team."}
-  if ! /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.hid.virtual.device' "$work/profile.plist" >/dev/null 2>&1; then
-    echo "$profile does not grant com.apple.developer.hid.virtual.device" >&2
+  for e in com.apple.developer.system-extension.install com.apple.developer.hid.virtual.device; do
+    if /usr/libexec/PlistBuddy -c "Print :Entitlements:$e" "$work/profile.plist" >/dev/null 2>&1; then
+      grants="$grants $e"
+    fi
+  done
+  if [ -z "$grants" ]; then
+    echo "$profile grants neither com.apple.developer.system-extension.install nor com.apple.developer.hid.virtual.device" >&2
     exit 1
   fi
 fi
+ext_id="$bundle_id.camera"
+mach_service=$ext_id
+[ -z "$team" ] || mach_service="$team.$ext_id"
 
 app="$out/AgentHardware.app"
 rm -rf "$app"
@@ -62,25 +84,38 @@ mkdir -p "$app/Contents/MacOS"
 sed -e "s/__BUNDLE_ID__/$bundle_id/" -e "s/__VERSION__/$version/" "$here/Info.plist" > "$app/Contents/Info.plist"
 cp "$root/target/release/agent-hardware" "$app/Contents/MacOS/agent-hardware"
 
+# The camera extension, compiled as build.rs compiles it. A system extension's bundle is named
+# after its id.
+ext="$app/Contents/Library/SystemExtensions/$ext_id.systemextension"
+camera="$root/drivers/macos-camera"
+mkdir -p "$ext/Contents/MacOS"
+xcrun --sdk macosx clang -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -arch arm64 -arch x86_64 -mmacosx-version-min=12.3 -O2 \
+  -Wall -Wextra -Werror -Wno-unused-parameter -fvisibility=hidden -fobjc-arc \
+  -framework Foundation -framework CoreMediaIO -framework CoreMedia -framework CoreVideo \
+  "$camera/AgentHardwareCamera.m" -o "$ext/Contents/MacOS/AgentHardwareCamera"
+sed -e "s/__EXTENSION_ID__/$ext_id/" -e "s/__MACH_SERVICE__/$mach_service/" -e "s/__VERSION__/$stamp/" -e "s/__SHORT_VERSION__/$version/" \
+  "$camera/Info.plist" > "$ext/Contents/Info.plist"
+
 if [ -n "$profile" ]; then
+  # Inside out: the extension is sealed before the app that contains it.
+  [ -z "$ext_profile" ] || cp "$ext_profile" "$ext/Contents/embedded.provisionprofile"
+  codesign --force --options runtime --timestamp --entitlements "$camera/AgentHardwareCamera.entitlements" --sign "$identity" "$ext"
   cp "$profile" "$app/Contents/embedded.provisionprofile"
-  cat > "$work/entitlements.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.application-identifier</key>
-  <string>$app_id</string>
-  <key>com.apple.developer.team-identifier</key>
-  <string>$team</string>
-  <key>com.apple.developer.hid.virtual.device</key>
-  <true/>
-</dict>
-</plist>
-PLIST
+  {
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+    echo '<plist version="1.0"><dict>'
+    echo "  <key>com.apple.application-identifier</key><string>$app_id</string>"
+    echo "  <key>com.apple.developer.team-identifier</key><string>$team</string>"
+    for e in $grants; do
+      echo "  <key>$e</key><true/>"
+    done
+    echo '</dict></plist>'
+  } > "$work/entitlements.plist"
   codesign --force --options runtime --timestamp --entitlements "$work/entitlements.plist" --sign "$identity" "$app"
 else
+  codesign --force --entitlements "$camera/AgentHardwareCamera.entitlements" --sign - "$ext"
   codesign --force --sign - "$app"
 fi
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
 echo "$app"

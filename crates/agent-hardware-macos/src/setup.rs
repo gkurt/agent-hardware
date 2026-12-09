@@ -60,6 +60,17 @@ pub fn requirements() -> Vec<Requirement> {
             note: Some(format!("adds {CARD_READERS} smart card readers, empty until a card is plugged")),
         },
         Requirement {
+            name: "camera-extension",
+            purpose: "--via cmio: cameras",
+            needs: "agent-hardware's camera extension, active: AgentHardware.app (packaging/macos/build-app.sh), signed with a provisioning profile granting System Extensions, in /Applications".into(),
+            installed: Some(crate::cmio::probe().is_ok_and(|p| p.slots.iter().any(|s| s.sink))),
+            install: Install::Manual {
+                url: "https://developer.apple.com/account/resources/profiles/list",
+                steps: "make a provisioning profile with the System Extension capability, build AgentHardware.app with                         `packaging/macos/build-app.sh --identity ... --profile ...`, move it to /Applications, run                         `sudo /Applications/AgentHardware.app/Contents/MacOS/agent-hardware setup`, and allow the extension in                         System Settings > General > Login Items & Extensions",
+            },
+            note: Some(format!("adds {} cameras, black until a camera is plugged", crate::cmio::SLOT_UIDS.len())),
+        },
+        Requirement {
             name: "ffmpeg",
             purpose: "feeding files to microphones, recording displays",
             needs: "ffmpeg on PATH".into(),
