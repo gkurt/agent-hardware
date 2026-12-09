@@ -6,8 +6,8 @@
                       with its app's, and its bundle is named after it
                       (Contents/Library/SystemExtensions/<id>.systemextension).
     __MACH_SERVICE__  "<team id>.<extension id>": a camera extension's Mach service name must
-                      start with its team id (with no team, ad hoc, the id alone; such a build
-                      is never activated).
+                      start with the name of one of its app groups, here "<team id>.<app id>"
+                      (with no team, ad hoc, the id alone; such a build is never activated).
     __VERSION__       the workspace version, with the build's time, so each build is newer:
                       sysextd keeps an activated extension of the same version.
   It is the "service" kind of camera extension (main calls startServiceWithProvider:), which

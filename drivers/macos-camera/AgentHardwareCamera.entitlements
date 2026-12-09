@@ -3,7 +3,9 @@
 <!--
   The camera extension runs in the App Sandbox, as camera extensions must. It needs nothing
   more: its frames come through CoreMediaIO's sink stream, not files or shared memory (it
-  runs as _cmiodalassistants, so it could reach no user's files anyway).
+  runs as _cmiodalassistants, so it could reach no user's files anyway). Signed with a team,
+  packaging/macos/build-app.sh adds the app group "<team id>.<app id>", which CoreMediaIO
+  requires its Mach service name to start with.
 -->
 <plist version="1.0">
 <dict>
