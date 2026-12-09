@@ -372,8 +372,11 @@ user had off, and unplugging it turned off one they had on, as the database's en
 differed from the live layout. So `idd` notes the user's displays before a plug and before an
 unplug, and once Windows has settled puts them back as they were (which are on, where, in
 which mode), unsaved, ours right of theirs (`displays::keep_others`); the plug side is
-verified, the unplug side runs the same code. **Linux** is done for X11 (`randr`, verified against Xvfb), and written and
-unit-tested for Mutter, KWin and wlr-output-management, not yet run against those compositors.
+verified, the unplug side runs the same code. **Linux** is done: X11 (`randr`) verified against Xvfb, and Mutter 46, KWin 5.27 and sway
+1.9 (`wlr-output-management`) against their headless sessions in WSL (beside and below
+another output, a rotation and back, the primary where there is one, scale 2 on KWin and sway,
+`--compositor` choosing the family found and refusing one absent, and everything put back).
+Their headless outputs offer one mode each, so a mode change is verified on Xvfb only.
 
 A plugged device is often only half useful until the OS is told about it. Many apps record
 only from the default microphone, and a new display lands wherever the OS puts it, while an
@@ -518,7 +521,10 @@ Each Linux implementation is tested in WSL against a headless session of its com
 `mutter --headless --virtual-monitor`, `kwin_wayland --virtual`, Sway with
 `WLR_BACKENDS=headless`, and Xvfb with RandR. Where the kernel has `gud` (not WSL's), the
 test plugs a GUD display and places it. Elsewhere it places the compositor's own headless
-outputs, which the same code path drives. Audio defaults are tested on WSLg's PulseAudio
+outputs, which the same code path drives: `live_arrangements_take` in the Linux crate, run with
+`cargo test -p agent-hardware-linux -- --ignored live_` inside each (`WLR_HEADLESS_OUTPUTS=2`,
+two `--virtual-monitor`s, `--output-count 2`; each in its own `XDG_RUNTIME_DIR` and, for Mutter
+and KWin, `dbus-run-session`). Audio defaults are tested on WSLg's PulseAudio
 and on PipeWire with WirePlumber, then read back with `pactl get-default-sink`. On
 Windows, the tests set and restore a `cable` endpoint and an `idd` display, and check that
 the user's other displays are where they were. Each test also kills the daemon midway and

@@ -485,6 +485,72 @@ mod tests {
         }
     }
 
+    /// Arranges this session's outputs as the daemon would, through core's planner, checking
+    /// each change took, then puts them back. Run inside a headless compositor with two
+    /// outputs (`sway` with `WLR_BACKENDS=headless`, `mutter --headless --virtual-monitor`,
+    /// `kwin_wayland --virtual`): `cargo test -p agent-hardware-linux -- --ignored live_`.
+    #[test]
+    #[ignore = "changes the session's display layout"]
+    fn live_arrangements_take() {
+        use agent_hardware_core::{plan_arrangement, DisplayLayout, PlacementArgs};
+        let family = probe().expect("a compositor to arrange");
+        // --compositor: the family found can be chosen by name; one this session lacks cannot.
+        let absent = if family == Family::Kwin { "wlr" } else { "kwin" };
+        assert_eq!(choose(absent).unwrap_err().code, ErrorCode::Unsupported);
+        choose(family.via()).unwrap();
+        assert_eq!(probe(), Ok(family));
+        let st = status(family);
+        eprintln!("{family:?}: {st:?}");
+        let all = displays(&[]).unwrap();
+        assert!(all.len() >= 2, "two outputs to arrange: {all:#?}");
+        let ours = all.iter().find(|d| !d.primary).unwrap_or(&all[1]).id.clone();
+        let other = all.iter().find(|d| d.id != ours).unwrap().id.clone();
+        let before = DisplayLayout::of(&all, "");
+        let place = |args: PlacementArgs| {
+            let now = displays(std::slice::from_ref(&ours)).unwrap();
+            let plan = plan_arrangement(&now, &ours, &args.parse().unwrap(), &st, |_| None).unwrap();
+            arrange(&plan).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let after = displays(&[]).unwrap();
+            let me = after.iter().find(|d| d.id == ours).unwrap().clone();
+            let want = plan.origins.iter().find(|(id, _)| *id == ours).unwrap().1;
+            eprintln!("{args:?} -> {:?} rot {} mode {:?} primary {}", me.bounds, me.rotation, me.mode.map(|m| m.name()), me.primary);
+            assert_eq!([me.bounds[0], me.bounds[1]], want, "{args:?}: {after:#?}");
+            (me, plan)
+        };
+        let (me, _) = place(PlacementArgs { position: Some(format!("left-of:{other}")), ..Default::default() });
+        assert!(me.bounds[0] + me.bounds[2] <= displays(&[]).unwrap().iter().find(|d| d.id == other).unwrap().bounds[0]);
+        place(PlacementArgs { position: Some(format!("below:{other}")), ..Default::default() });
+        if st.rotate {
+            let (me, _) = place(PlacementArgs { rotate: Some(90), ..Default::default() });
+            assert_eq!(me.rotation, 90);
+            let (me, _) = place(PlacementArgs { rotate: Some(0), ..Default::default() });
+            assert_eq!(me.rotation, 0);
+        }
+        if st.primary {
+            let (me, _) = place(PlacementArgs { primary: true, ..Default::default() });
+            assert!(me.primary, "ours is the primary");
+        }
+        let modes = displays(std::slice::from_ref(&ours)).unwrap().into_iter().find(|d| d.id == ours).unwrap().modes;
+        let current = me.mode.unwrap();
+        if let Some(m) = modes.iter().find(|m| (m.width, m.height) != (current.width, current.height) && (m.scale() - 1.0).abs() < 0.01) {
+            let (me, _) = place(PlacementArgs { mode: Some(format!("{}x{}", m.width, m.height)), ..Default::default() });
+            assert_eq!((me.mode.unwrap().width, me.mode.unwrap().height), (m.width, m.height));
+        } else {
+            eprintln!("only one mode offered: {modes:?}");
+        }
+        if st.scale {
+            let (me, _) = place(PlacementArgs { scale: Some(2.0), position: Some(format!("right-of:{other}")), ..Default::default() });
+            assert!((me.mode.unwrap().scale() - 2.0).abs() < 0.01, "{me:?}");
+        }
+        // Back: every output where it was, the primary too.
+        let now = displays(&[]).unwrap();
+        let origins: Vec<(String, [i32; 2])> = before.origins.iter().map(|(id, o)| (id.clone(), *o)).collect();
+        let primary = before.primary.clone().unwrap_or_else(|| other.clone());
+        let _ = now;
+        arrange(&Arrangement { origins, primary, mode: None, rotation: None }).unwrap();
+    }
+
     #[test]
     fn mirrors_have_no_target() {
         let outs = vec![output("eDP-1", [0, 0], true), Output { mirrors: Some("eDP-1".into()), ..output("HDMI-A-1", [0, 0], false) }];
