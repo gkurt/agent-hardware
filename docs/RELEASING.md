@@ -22,7 +22,7 @@ come from [Tegami](https://tegami.fuma-nama.dev); the binaries come from CI.
 2. **`version.yml` keeps a release PR open.** On every push to main with pending entries,
    `tegami ci` opens (or updates) `chore: release v<version>`. It bumps `package.json`,
    `Cargo.toml` and `Cargo.lock` to the one new version and writes `CHANGELOG.md`.
-3. **Merging the release PR releases.** `version.yml` sees a version on main with no tag, pushes
+3. **Merging the release PR releases.** `version.yml` sees the push change the version, pushes
    `v<version>`, and starts `release.yml` on it.
 4. **`release.yml` builds and drafts.** It checks that the tag, `package.json` and `Cargo.toml`
    agree, then builds:

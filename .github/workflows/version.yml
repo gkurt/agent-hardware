@@ -4,9 +4,10 @@
 #
 #   1. `tegami ci` sees `.tegami/*.md` and opens a `chore: release v<version>` PR that bumps
 #      package.json, Cargo.toml and Cargo.lock and writes CHANGELOG.md.
-#   2. Merging that PR lands a new version on main, and the tag job pushes `v<version>`, then
+#   2. Merging that PR changes the version on main, and the tag job pushes `v<version>`, then
 #      dispatches release.yml, the workflow with the binaries. It has to ask explicitly: see
-#      the comment on that step.
+#      the comment on that step. A push that leaves the version as it was tags nothing; a run
+#      started by hand tags the version on main if it has no tag yet.
 #
 # Tegami publishes nothing: agent-hardware ships binaries, not packages (scripts/tegami.mts).
 
@@ -53,14 +54,26 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Idempotent: this runs on every push to main and does nothing unless the version on main
-      # has never been tagged, which is exactly when a release PR has merged.
-      - name: Tag if the version is new
+      # Runs on every push to main, and tags only a push that changed package.json's version,
+      # which merging a release PR does and nothing else should. Comparing with the commit
+      # before the push (not "is this version tagged?") keeps an untagged version from
+      # releasing on an ordinary push. A run started by hand is someone's decision to release.
+      - name: Tag if the version changed
         id: tag
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
           tag="v${version}"
+          if [ "$EVENT" = push ]; then
+            previous=$(git show "${BEFORE}:package.json" 2>/dev/null | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version" 2>/dev/null || echo)
+            if [ "$previous" = "$version" ] || [ -z "$previous" ]; then
+              echo "the version is ${version}${previous:+, as before}: this push is not a release"
+              exit 0
+            fi
+          fi
           if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
             echo "${tag} already exists: nothing to do"
             exit 0
