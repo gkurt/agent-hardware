@@ -348,6 +348,8 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
             let mut next = "coreaudiod and the smart card reader service load the drivers within a few seconds; `agent-hardware status` then shows `hal` and `ifd` available. A daemon already running picks them up without a restart.".to_string();
             if camera["outcome"] == "needs_approval" {
                 next.push_str(" Allow agent-hardware's camera extension in System Settings > General > Login Items & Extensions; its cameras appear then.");
+            } else if camera["cameras"] == false {
+                next.push_str(" macOS activated the camera extension but has not started it: restart the Mac, and its cameras appear.");
             }
             Envelope::ok(
                 "setup",
@@ -387,10 +389,34 @@ fn camera_extension(action: &str) -> serde_json::Value {
             Ok(i) => i,
             Err(e) => return json!({ "extension": id, "outcome": "failed", "message": e }),
         };
-        let mut v = serde_json::to_value(sysext::run_as(&installed.executable(), &user, action)).unwrap_or_default();
+        let outcome = sysext::run_as(&installed.executable(), &user, action);
+        let activated = outcome == sysext::Outcome::Activated;
+        let mut v = serde_json::to_value(outcome).unwrap_or_default();
         v["extension"] = json!(id);
         v["app"] = json!(installed.app);
         v["copied_from"] = json!(installed.copied.then_some(&bundle));
+        if activated {
+            // Activated is not started: replacing an earlier version, macOS stops the old
+            // extension and launchd can refuse the new one while the old one's job is still
+            // going ("Submit job failed ... 37: Operation already in progress", seen on macOS
+            // 27), leaving it enabled with no cameras until a restart. So look for them.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let found = loop {
+                if agent_hardware_macos::cmio::probe().is_ok_and(|p| p.slots.iter().any(|s| s.sink)) {
+                    break true;
+                }
+                if std::time::Instant::now() >= deadline {
+                    break false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            };
+            v["cameras"] = json!(found);
+            if !found {
+                v["message"] = json!(
+                    "macOS activated the extension but has not started it (it can fail to when replacing an earlier version): restart the Mac to start it"
+                );
+            }
+        }
         return v;
     }
     let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

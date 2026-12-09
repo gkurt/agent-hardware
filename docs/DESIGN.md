@@ -845,7 +845,11 @@ step of `setup`.
   extension inside, and its `setup` copies the app to /Applications (with ditto, swapped in by
   rename over an earlier copy) and asks from that copy, as the user who ran sudo (`__sysext activate`,
   through `OSSystemExtensionRequest`); the user allows it in System Settings. `teardown`
-  deactivates from the copy and removes it. Verified
+  deactivates from the copy and removes it. Replacing an earlier version, macOS can activate the
+  new extension and not start it: launchd refuses its job while the old one's is still
+  stopping ("Submit job failed ... 37: Operation already in progress"), and nothing retries
+  until a restart. So `setup` looks for the cameras after activating and, without them, says
+  to restart (`camera_extension.cameras`). Verified
   activated, signed with a development profile: `setup` copied the app to /Applications and
   activated the extension (after the user allowed it), `status` lists `cmio` available, macOS
   lists both cameras, and the probe's camera scenario passes in Chrome (the camera found by
