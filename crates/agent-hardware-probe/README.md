@@ -126,3 +126,13 @@ an environment, `{"wsl:usb": "why"}` one backend of it there.
   remove`; com0com sees the app's DTR a moment after it opens the port and cannot see its
   baud rate. A display's `os` from `plug` predates its place on the desktop: `get` it once
   `observed.mode` is set.
+
+## What it found (2026-12-10, Windows 11 26300, Chrome 158, Turkish Q layout, 150% scale)
+
+- `--via sendinput`: keyboard-text, keyboard-modifiers and mouse pass. Text typed as scan
+  codes comes out through the host's layout, AltGr included (`@ # { } [ ] \ | €` checked
+  with a one-off scenario; `~` is a dead key on Turkish Q, which `type` refuses), and Chrome's
+  raw pointer lock takes injected motion although no device is behind it.
+- `--via pointer`: touchscreen and pen pass, landing where aimed on a 150% display (the
+  backend injects physical pixels). A finger held still for 10 s lifted as `pointerup`, not
+  `pointercancel`: Windows does not cancel a quiet synthetic contact, so nothing repeats it.

@@ -593,8 +593,7 @@ looked up at run time so older Windows still starts the program): `PT_TOUCH` wit
 or `PT_PEN`, fed `InjectSyntheticPointerInput` frames that follow core's touch and pen state
 (down, update, up per finger; hover, contact, pressure 0..1024, tilt, barrel as the second
 button, the eraser end as `PEN_FLAG_INVERTED`) on the primary display in physical pixels. A
-thread repeats the last frame every 50 ms while a contact stays put, as a digitizer keeps
-reporting, so Windows does not cancel it. What both give up, which `plug`'s warning says: no
+contact held still needs no repeating: Windows 11 kept one down for 10 s. What both give up, which `plug`'s warning says: no
 device appears (Raw Input's `hDevice` is NULL, hooks see `LLKHF_INJECTED`), UIPI keeps the
 input from elevated windows unless the daemon is elevated, nothing reaches the secure desktop
 or a locked session (`status` lists them unavailable then), and several plugged keyboards or

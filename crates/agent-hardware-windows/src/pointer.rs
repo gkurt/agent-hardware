@@ -16,19 +16,15 @@
 //!
 //! The screen is the primary display, as Windows maps a touchscreen it has not been told the
 //! display of, in physical pixels (the injecting thread is made per-monitor DPI aware, so a
-//! scaled display does not move the contacts). A real digitizer reports its contacts many
-//! times a second for as long as they are down; Windows cancels an injected contact that
-//! goes quiet, so a thread repeats the last frame while a finger or the pen stays put.
+//! scaled display does not move the contacts). A contact held still needs no repeating:
+//! Windows 11 kept a finger injected once down for 10 s without cancelling it.
 
 use crate::sys;
 use agent_hardware_core::{
     Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PenState, PlugSpec, Point, Result, State, Via, MAX_TOUCHES,
 };
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock};
 use windows::core::{s, w};
 use windows::Win32::Foundation::{BOOL, POINT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
@@ -46,9 +42,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// Windows Ink's pen pressure range (`POINTER_PEN_INFO.pressure`, 0..1024).
 const PRESSURE_MAX: f32 = 1024.0;
-/// How long a contact may go without a frame before the keep-alive thread repeats it: a
-/// precision touchscreen reports at 100 Hz or more while touched.
-const KEEPALIVE: Duration = Duration::from_millis(50);
 
 type Create = unsafe extern "system" fn(POINTER_INPUT_TYPE, u32, POINTER_FEEDBACK_MODE) -> HSYNTHETICPOINTERDEVICE;
 type Inject = unsafe extern "system" fn(HSYNTHETICPOINTERDEVICE, *const POINTER_TYPE_INFO, u32) -> BOOL;
@@ -145,20 +138,12 @@ impl Backend for PointerBackend {
             let err = windows::core::Error::from_win32();
             return Err(Error::internal(format!("CreateSyntheticPointerDevice failed: {}", err.message())));
         }
-        let shared = Arc::new(Shared {
+        Ok(Box::new(PointerDevice {
+            kind: spec.kind,
             api,
             handle: Handle(handle),
-            frames: Mutex::new(Frames { touch: [None; MAX_TOUCHES], pen: PenState::default(), injected: 0, last: Instant::now(), error: None }),
-            stop: AtomicBool::new(false),
-        });
-        let keepalive = {
-            let shared = Arc::clone(&shared);
-            std::thread::Builder::new()
-                .name(format!("{}-keepalive", spec.id))
-                .spawn(move || shared.keep_alive())
-                .map_err(|e| Error::from_io("starting the pointer keep-alive thread", &e))?
-        };
-        Ok(Box::new(PointerDevice { kind: spec.kind, shared, keepalive: Mutex::new(Some(keepalive)) }))
+            frames: Mutex::new(Frames { touch: [None; MAX_TOUCHES], pen: PenState::default(), injected: 0 }),
+        }))
     }
 }
 
@@ -169,21 +154,11 @@ struct Handle(HSYNTHETICPOINTERDEVICE);
 unsafe impl Send for Handle {}
 unsafe impl Sync for Handle {}
 
-/// What the device last injected, which the keep-alive thread repeats.
+/// What the device last injected: the next frame is the change from it.
 struct Frames {
     touch: [Option<Point>; MAX_TOUCHES],
     pen: PenState,
     injected: u64,
-    last: Instant,
-    /// The keep-alive thread's last failure, reported by the next `send`.
-    error: Option<String>,
-}
-
-struct Shared {
-    api: &'static Api,
-    handle: Handle,
-    frames: Mutex<Frames>,
-    stop: AtomicBool,
 }
 
 /// The primary display in physical pixels: left, top, width, height.
@@ -196,7 +171,7 @@ struct Screen {
 }
 
 impl Screen {
-    /// Read with the calling thread per-monitor DPI aware (which [`Shared::inject`] makes it).
+    /// Read with the calling thread per-monitor DPI aware (which [`with_dpi`] makes it).
     fn primary() -> Screen {
         let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         // SAFETY: the primary monitor always exists; GetMonitorInfoW fills `info`.
@@ -321,7 +296,7 @@ fn pen_frames(before: &PenState, now: &PenState, screen: &Screen) -> Vec<POINTER
     out
 }
 
-impl Shared {
+impl PointerDevice {
     /// Inject reports, one call each for a pen (one contact) or all at once for a touch frame,
     /// with this thread per-monitor DPI aware so that pixels are physical ones.
     fn inject(&self, reports: &[POINTER_TYPE_INFO], one_by_one: bool, frames: &mut Frames) -> Result<()> {
@@ -348,32 +323,7 @@ impl Shared {
             // SAFETY: the context this thread had.
             unsafe { (self.api.set_dpi)(previous) };
         }
-        frames.last = Instant::now();
         result
-    }
-
-    /// Repeat the last frame while a contact or the pen in range has gone quiet.
-    fn keep_alive(&self) {
-        while !self.stop.load(Ordering::Relaxed) {
-            std::thread::sleep(KEEPALIVE / 2);
-            let mut frames = self.frames.lock().unwrap_or_else(|p| p.into_inner());
-            if self.stop.load(Ordering::Relaxed) || frames.last.elapsed() < KEEPALIVE {
-                continue;
-            }
-            let screen = with_dpi(self.api, Screen::primary);
-            let touch = frames.touch;
-            let pen = frames.pen;
-            let (reports, one_by_one) = if touch.iter().any(Option::is_some) {
-                (touch_frame(&touch, &touch, &screen), false)
-            } else if pen.at.is_some() {
-                (pen_frames(&pen, &pen, &screen), true)
-            } else {
-                continue;
-            };
-            if let Err(e) = self.inject(&reports, one_by_one, &mut frames) {
-                frames.error = Some(e.message);
-            }
-        }
     }
 }
 
@@ -390,28 +340,25 @@ fn with_dpi<T>(api: &Api, f: impl FnOnce() -> T) -> T {
 
 pub struct PointerDevice {
     kind: DeviceKind,
-    shared: Arc<Shared>,
-    keepalive: Mutex<Option<JoinHandle<()>>>,
+    api: &'static Api,
+    handle: Handle,
+    frames: Mutex<Frames>,
 }
 
 impl Device for PointerDevice {
     fn send(&self, event: &InputEvent, _state: &State) -> Result<()> {
-        let shared = &self.shared;
-        let mut frames = shared.frames.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(e) = frames.error.take() {
-            eprintln!("pointer keep-alive: {e}");
-        }
-        let screen = with_dpi(shared.api, Screen::primary);
+        let mut frames = self.frames.lock().unwrap_or_else(|p| p.into_inner());
+        let screen = with_dpi(self.api, Screen::primary);
         match (self.kind, event) {
             (DeviceKind::Touchscreen, InputEvent::Touch { points }) => {
                 let reports = touch_frame(&frames.touch, points, &screen);
-                shared.inject(&reports, false, &mut frames)?;
+                self.inject(&reports, false, &mut frames)?;
                 frames.touch = *points;
                 Ok(())
             }
             (DeviceKind::Pen, InputEvent::Pen(pen)) => {
                 let reports = pen_frames(&frames.pen, pen, &screen);
-                shared.inject(&reports, true, &mut frames)?;
+                self.inject(&reports, true, &mut frames)?;
                 frames.pen = *pen;
                 Ok(())
             }
@@ -424,8 +371,8 @@ impl Device for PointerDevice {
     }
 
     fn observed(&self) -> Value {
-        let screen = with_dpi(self.shared.api, Screen::primary);
-        let frames = self.shared.frames.lock().unwrap_or_else(|p| p.into_inner());
+        let screen = with_dpi(self.api, Screen::primary);
+        let frames = self.frames.lock().unwrap_or_else(|p| p.into_inner());
         json!({
             "injected": frames.injected,
             // Where 0..1 lands: the primary display, in physical pixels.
@@ -434,22 +381,17 @@ impl Device for PointerDevice {
     }
 
     fn unplug(&self) -> Result<()> {
-        let shared = &self.shared;
-        shared.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.keepalive.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            let _ = thread.join();
-        }
         // A digitizer that goes away lifts what it had down; injected contacts would
-        // otherwise stay down until Windows cancels them.
-        let mut frames = shared.frames.lock().unwrap_or_else(|p| p.into_inner());
-        let screen = with_dpi(shared.api, Screen::primary);
+        // otherwise stay down.
+        let mut frames = self.frames.lock().unwrap_or_else(|p| p.into_inner());
+        let screen = with_dpi(self.api, Screen::primary);
         let (touch, pen) = (frames.touch, frames.pen);
-        let _ = shared.inject(&touch_frame(&touch, &[None; MAX_TOUCHES], &screen), false, &mut frames);
-        let _ = shared.inject(&pen_frames(&pen, &PenState::default(), &screen), true, &mut frames);
+        let _ = self.inject(&touch_frame(&touch, &[None; MAX_TOUCHES], &screen), false, &mut frames);
+        let _ = self.inject(&pen_frames(&pen, &PenState::default(), &screen), true, &mut frames);
         frames.touch = [None; MAX_TOUCHES];
         frames.pen = PenState::default();
         // SAFETY: the device this backend created; nothing injects into it after this.
-        unsafe { (shared.api.destroy)(shared.handle.0) };
+        unsafe { (self.api.destroy)(self.handle.0) };
         Ok(())
     }
 }
@@ -584,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_contact_repeats_as_an_update() {
+    fn a_held_contact_is_an_update_in_every_frame() {
         let mut held = [None; MAX_TOUCHES];
         held[1] = Some([0.5, 0.5]);
         let r = touch_frame(&held, &held, &SCREEN);
