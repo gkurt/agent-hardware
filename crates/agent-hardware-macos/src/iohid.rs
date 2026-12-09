@@ -145,8 +145,10 @@ impl Backend for IoHidBackend {
                     .into(),
             ),
             DeviceKind::Battery => Some(
-                "macOS takes the battery for a UPS (pmset -g ps lists it; unplugged, the computer is shown drawing from UPS power), \
-                 and Chrome's Battery Status API does not follow it"
+                "macOS takes the battery for a UPS (pmset -g ps lists it), and Chrome's Battery Status API does not follow it. \
+                 Set unplugged (--unplugged), it is the computer's power source: macOS alerts that the computer runs on UPS backup \
+                 power, applies its UPS Power settings (`pmset -g custom`: often sleep after a minute idle), and shuts down by its \
+                 UPS settings (`pmset -g ups`) if any are on"
                     .into(),
             ),
             DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::SecurityKey => None,

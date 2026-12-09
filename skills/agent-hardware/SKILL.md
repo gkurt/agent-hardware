@@ -282,7 +282,10 @@ history stays after it is unplugged.
   BACKEND_UNAVAILABLE. `observed.reports_sent` counts the input reports IOKit took.
   macOS itself has no touchscreen support and no sensor API, so a touchscreen or sensor hub
   reaches only apps that read HID devices; a battery is taken for a UPS (`pmset -g ps`),
-  which Chrome's Battery Status API does not follow; a pen points on the main display.
+  which Chrome's Battery Status API does not follow. Unplugged, it becomes the computer's
+  power source: macOS alerts that it runs on UPS backup power, applies its UPS Power
+  settings (often sleep after a minute idle) and any UPS shutdown setting (`pmset -g ups`).
+  A pen points on the main display.
   `plug` says so in its warning.
 - `cmio` (macOS): a camera of agent-hardware's camera extension, which apps list as
   "agent-hardware Camera 1" or "2" (`os.name`; `--name` cannot rename it). Only once the

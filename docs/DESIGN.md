@@ -807,7 +807,9 @@ step of `setup`.
   (`pmset -g ps`). What macOS does not do with the rest, which `plug` says (`caveat`) and the
   probe skips: it has no touchscreen support (a HID touchscreen moves nothing), no API apps
   read a sensor hub through (Chrome connects to none of its sensors), and Chrome's Battery
-  Status API does not follow a UPS. The pen points on the main display as an absolute
+  Status API does not follow a UPS. An unplugged UPS is the computer's power source to macOS: it
+  alerts, applies its UPS Power settings (sleep after a minute idle, here) and any UPS
+  shutdown setting (all off here). The pen points on the main display as an absolute
   pointer (seen through the cursor); whether Chrome reports it as a pen is not yet seen, the
   probe's window having been on another display.
 - **`cmio`**: cameras of agent-hardware's camera extension (`drivers/macos-camera`), a
