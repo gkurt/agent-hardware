@@ -5,6 +5,22 @@ agent-browser. Read [docs/DESIGN.md](docs/DESIGN.md) before changing architectur
 principles (one envelope per command, state in core, daemon per session, honest defaults)
 are settled.
 
+## Commands
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings   # must be clean on every OS
+cargo test -p agent-hardware-core -p agent-hardware-usb # OS-independent, runs anywhere
+bun run lint       # Oxlint + format check (the probe page and scripts/)
+bun run fix        # Lint autofix + format
+bun check          # Type check scripts/ (Bun's built-in checker)
+bun run checks     # Everything above
+bun run tegami     # Write a changelog entry (.tegami/<slug>.md)
+```
+
+`bun check` and `bun fmt` are Bun built-ins, not scripts: never add a `check` or `fmt`
+script, it would shadow them. Before finishing, run `bun run fix`, then `bun run checks`.
+Markdown and `site/` are left out of `bun fmt`: their layout is by hand.
+
 ## Building and testing
 
 - `agent-hardware-core` and `agent-hardware-usb` are OS-independent: `cargo test -p
@@ -31,6 +47,10 @@ are settled.
 - A workspace `cargo build` puts the camera DLLs beside `agent-hardware.exe`; `-p
   agent-hardware` alone leaves them in `deps\`, where the backends also look.
 - `cargo clippy --workspace` must be clean, on Linux (WSL) and on Windows.
+- macOS backends that need entitlements (`iohid`, `cmio`) run only from `AgentHardware.app`,
+  which `packaging/macos/build-app.sh` builds: with a development profile for this machine
+  (both entitlements), or with Developer ID profiles and `--notarize` for any Mac (cameras
+  only, HID being development-only). Releases build the notarized one in CI.
 
 ## Conventions
 
@@ -42,3 +62,26 @@ are settled.
   button fails to compile until every backend handles it.
 - Comments say why, cite the spec (USB 2.0 ch. 9, HID 1.11, kernel docs) for byte layouts,
   and stay in step with the code.
+- Line endings are LF, on every OS (`.gitattributes`). Scripts that write files must write
+  LF too: on Windows, Python's text mode writes CRLF unless opened with `newline=''`.
+- Check for existing helpers before adding new ones, and remove dead code rather than keeping
+  old APIs. When moving code, update every caller instead of leaving a re-export behind.
+- Prefer early returns and guard clauses over nested conditionals.
+
+## Releases
+
+- Every change that ships gets a changelog entry, `.tegami/<slug>.md` (the `changelog`
+  skill says how). Don't edit `version` in `package.json` or `Cargo.toml` by hand: merging
+  the release PR bumps both. Change it yourself only when the user asks.
+- The release flow is in [docs/RELEASING.md](docs/RELEASING.md).
+
+## Commits
+
+Commit after each milestone: once a coherent step works and the checks pass, commit it
+before starting the next one. Prefer committing on the currently checked out branch, unless
+told otherwise.
+
+## Documentation
+
+When changing user-facing behaviour, update the docs in the same change: README.md,
+docs/DESIGN.md, skills/agent-hardware/SKILL.md, AGENTS.md. Documentation must not go stale.

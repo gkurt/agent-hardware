@@ -24,7 +24,8 @@
   "scripts": {
     "lint": "oxlint && bun fmt --check",
     "fix": "oxlint --fix && bun fmt",
-    "checks": "bun run lint && bun check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p agent-hardware-core -p agent-hardware-usb",
+    "test": "bun test scripts",
+    "checks": "bun run lint && bun check && bun run test && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p agent-hardware-core -p agent-hardware-usb",
     "prepare": "git config core.hooksPath .githooks || true",
     "staged": "bun scripts/staged.ts",
     "tegami": "bun scripts/tegami.mts"
