@@ -73,9 +73,28 @@ jobs:
         run: |
           target/debug/agent-hardware-probe run --cli target/debug/agent-hardware --no-browser \
             --only serial --only gps --only storage --verbose > "$RUNNER_TEMP/probe-report.json"
+      # The runner has a desktop session and Chrome, so the audio plug-in's devices are
+      # checked as a page sees them.
+      - name: Probe audio in Chrome
+        run: |
+          target/debug/agent-hardware-probe run --cli target/debug/agent-hardware \
+            --only microphone --only speaker --verbose > "$RUNNER_TEMP/probe-audio.json"
+      # coreaudiod restarting (a crash, an update) takes the plug-in's devices with it; the
+      # daemon adds them again under the same UID, so apps that chose one find it again.
+      - name: Audio devices come back after coreaudiod restarts
+        run: |
+          A=target/debug/agent-hardware
+          $A plug microphone --name "agent-hardware CI Microphone"
+          uid=$($A get mic1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["os"]["uid"])')
+          sudo killall coreaudiod
+          $A wait mic1 --until observed.readded --timeout-ms 20000
+          for i in $(seq 1 50); do system_profiler SPAudioDataType | grep -q "agent-hardware CI Microphone" && break; sleep 0.2; done
+          system_profiler SPAudioDataType | grep -A6 "agent-hardware CI Microphone"
+          test "$($A get mic1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["os"]["uid"])')" = "$uid"
+          $A unplug mic1
       - name: Report
         if: always()
-        run: cat "$RUNNER_TEMP/probe-report.json" || true
+        run: cat "$RUNNER_TEMP/probe-report.json" "$RUNNER_TEMP/probe-audio.json" || true
 
   probe-linux:
     name: Probe on Linux (real kernel drivers)
