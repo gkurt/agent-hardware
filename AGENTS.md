@@ -73,7 +73,8 @@ Markdown and `site/` are left out of `bun fmt`: their layout is by hand.
 - Every change that ships gets a changelog entry, `.tegami/<slug>.md` (the `changelog`
   skill says how). Don't edit `version` in `package.json` or `Cargo.toml` by hand: merging
   the release PR bumps both. Change it yourself only when the user asks.
-- The release flow is in [docs/RELEASING.md](docs/RELEASING.md).
+- The release flow is in [docs/RELEASING.md](docs/RELEASING.md). Releases publish to npm
+  (`npm/`, the package with every platform's build) and as GitHub Release archives.
 
 ## Commits
 

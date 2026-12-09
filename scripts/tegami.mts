@@ -2,11 +2,12 @@
 //
 // Run via the `tegami` package script (`bun run tegami …`).
 //
-// agent-hardware ships an app (the CLI, its camera DLLs, AgentHardware.app), not packages: a
-// release publishes nothing to a registry. Tegami's job is narrow: track changelog entries
+// agent-hardware ships an app (the CLI, its camera DLLs, AgentHardware.app), which Tegami can't
+// build, so it publishes nothing itself. Its job is narrow: track changelog entries
 // under `.tegami/`, bump the version, write CHANGELOG.md and open the release PR. The root
 // package.json is "the app" (private, so Tegami's npm provider never publishes it), and its
-// version is carried into Cargo.toml and Cargo.lock, so `agent-hardware --version` says it.
+// version is carried into Cargo.toml and Cargo.lock, so `agent-hardware --version` says it, and
+// into npm/package.json, the package release.yml publishes to npm with the binaries in it.
 //
 // The flow (docs/RELEASING.md):
 //
@@ -14,8 +15,9 @@
 //   2. `tegami ci` on main (version.yml) opens a `chore: release v<version>` PR.
 //   3. Merging it lands the new version on main; version.yml pushes the `v<version>` tag
 //      and dispatches release.yml.
-//   4. release.yml builds the binaries and the notarized AgentHardware.app, and drafts the
-//      GitHub Release with them and the changelog section. Hence `release: false` below.
+//   4. release.yml builds the binaries and the notarized AgentHardware.app, publishes the npm
+//      package with them, then the GitHub Release with the changelog section. Hence
+//      `release: false` below.
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -40,16 +42,23 @@ export function setLockVersions(lock: string, version: string): string {
   return lock.replace(/(\[\[package\]\]\nname = "agent-hardware[a-z-]*"\nversion = )"[^"]*"/g, `$1"${version}"`);
 }
 
+/** The top-level `version` of a package.json, leaving the rest of the file as it was. */
+export function setPackageVersion(manifest: string, version: string): string {
+  const field = /^(  "version": )"[^"]*"/m;
+  if (!field.test(manifest)) throw new Error('the package.json has no top-level version');
+  return manifest.replace(field, `$1"${version}"`);
+}
+
 /**
- * Carry the bumped version into Cargo.toml and Cargo.lock.
+ * Carry the bumped version into Cargo.toml, Cargo.lock and npm/package.json.
  *
  * `applyCliDraft` is the hook that runs after the bumped package.json is on disk (`applyDraft`
  * fires before the write). `enforce: 'pre'` puts it ahead of the GitHub plugin, whose own
- * `applyCliDraft` runs `git add -A`, which sweeps both files into the release commit.
+ * `applyCliDraft` runs `git add -A`, which sweeps them into the release commit.
  */
-function syncCargoVersion(): TegamiPlugin {
+function syncVersion(): TegamiPlugin {
   return {
-    name: 'agent-hardware:sync-cargo-version',
+    name: 'agent-hardware:sync-version',
     enforce: 'pre',
     applyCliDraft() {
       const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -58,6 +67,7 @@ function syncCargoVersion(): TegamiPlugin {
       for (const [file, set] of [
         ['Cargo.toml', setCargoVersion],
         ['Cargo.lock', setLockVersions],
+        ['npm/package.json', setPackageVersion],
       ] as const) {
         const path = join(root, file);
         writeFileSync(path, set(readFileSync(path, 'utf8'), version));
@@ -100,7 +110,7 @@ function keepGitIdentity(): TegamiPlugin {
 
 const paper = tegami({
   plugins: [
-    syncCargoVersion(),
+    syncVersion(),
     keepGitIdentity(),
     github({
       repo: 'gkurt/agent-hardware',

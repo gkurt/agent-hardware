@@ -1,0 +1,45 @@
+{
+  "name": "agent-hardware",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Virtual peripherals for AI agents: keyboards, cameras, displays and more that the OS treats as real hardware",
+  "homepage": "https://github.com/gkurt/agent-hardware",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gkurt/agent-hardware.git",
+    "directory": "npm"
+  },
+  "bugs": {
+    "url": "https://github.com/gkurt/agent-hardware/issues"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Gokhan Kurt",
+    "email": "krtgkn@gmail.com",
+    "url": "https://gkurt.com"
+  },
+  "bin": {
+    "agent-hardware": "bin/agent-hardware"
+  },
+  "imports": {
+    "#lib/*": "./lib/*"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "scripts",
+    "vendor",
+    "skills"
+  ],
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "postinstall": "node scripts/postinstall.js"
+  }
+}

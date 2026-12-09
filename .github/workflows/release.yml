@@ -1,21 +1,24 @@
-# Build a release's binaries and draft its GitHub Release (docs/RELEASING.md).
+# Build a release's binaries and publish them to npm and as a GitHub Release (docs/RELEASING.md).
 #
 # version.yml starts this: when a release PR merges, it pushes the `v*` tag and dispatches this
 # workflow against it (a tag pushed with GITHUB_TOKEN never fires `on: push`). The `push: tags`
-# trigger catches a tag a person pushes.
+# trigger catches a tag a person pushes. Merging the release PR is the decision to release:
+# nothing here waits for a person.
 #
-# Assets:
-#   agent-hardware-<tag>-linux-x86_64.tar.gz, -linux-arm64.tar.gz   the CLI
-#   agent-hardware-<tag>-windows-x86_64.zip    the CLI and its camera DLLs, which sit beside it
-#   AgentHardware-<tag>-macos.zip              AgentHardware.app: the CLI with the camera
-#                                              extension, Developer ID signed, notarized, stapled
+# Assets, named by Rust target as agent-desktop's are:
+#   agent-hardware-<tag>-x86_64-unknown-linux-gnu.tar.gz, -aarch64-unknown-linux-gnu.tar.gz
+#   agent-hardware-<tag>-x86_64-pc-windows-msvc.zip   the CLI and its camera DLLs beside it
+#   AgentHardware-<tag>-aarch64-apple-darwin.zip      AgentHardware.app: the CLI with the camera
+#                                                     extension, Developer ID signed, notarized
+#   checksums.txt                                     their SHA-256s
+#
+# The npm package `agent-hardware` (npm/) carries all of them unpacked, behind a launcher. It is
+# published with npm trusted publishing (OIDC, no token), before the GitHub Release.
 #
 # This is the only place the app is signed and notarized. It needs the repository secrets
 # build-app.sh's Developer ID build does (MACOS_*), and fails without them: a release without
 # its macOS app is not one. Every asset gets a build provenance attestation
 # (`gh attestation verify <file> --repo gkurt/agent-hardware`).
-#
-# The release is a DRAFT: the assets and notes are in place, and a person publishes it.
 
 name: Release
 
@@ -49,20 +52,22 @@ jobs:
             *) echo "::error::release.yml runs on a v* tag, not $GITHUB_REF"; exit 1 ;;
           esac
           version=$(node -p "require('./package.json').version")
+          npm=$(node -p "require('./npm/package.json').version")
           cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ "v$version" != "$GITHUB_REF_NAME" ] || [ "$cargo" != "$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME, package.json $version, Cargo.toml $cargo: they must agree"
+          if [ "v$version" != "$GITHUB_REF_NAME" ] || [ "$cargo" != "$version" ] || [ "$npm" != "$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, package.json $version, npm/package.json $npm, Cargo.toml $cargo: they must agree"
             exit 1
           fi
 
   linux:
-    name: Linux ${{ matrix.arch }}
+    name: Linux ${{ matrix.target }}
     needs: check
     strategy:
       matrix:
+        # The oldest Ubuntu runners, so the binary needs only their glibc (2.35), not a newer one.
         include:
-          - { runner: ubuntu-24.04, arch: x86_64 }
-          - { runner: ubuntu-24.04-arm, arch: arm64 }
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -76,21 +81,20 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          name="agent-hardware-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
-          mkdir -p "dist/$name"
-          cp target/release/agent-hardware LICENSE README.md "dist/$name/"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          mkdir -p dist/files
+          cp target/release/agent-hardware LICENSE README.md dist/files/
+          tar -C dist/files -czf "dist/agent-hardware-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" .
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.tar.gz
       - uses: actions/upload-artifact@v7
         with:
-          name: release-linux-${{ matrix.arch }}
+          name: release-${{ matrix.target }}
           path: dist/*.tar.gz
           if-no-files-found: error
 
   windows:
-    name: Windows x86_64
+    name: Windows x86_64-pc-windows-msvc
     needs: check
     runs-on: windows-latest
     permissions:
@@ -107,21 +111,20 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $name = "agent-hardware-$env:GITHUB_REF_NAME-windows-x86_64"
-          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
-          Copy-Item target/release/agent-hardware.exe, target/release/agent_hardware_vcam.dll, target/release/agent_hardware_mfcam.dll, LICENSE, README.md "dist/$name/"
-          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          New-Item -ItemType Directory -Force dist/files | Out-Null
+          Copy-Item target/release/agent-hardware.exe, target/release/agent_hardware_vcam.dll, target/release/agent_hardware_mfcam.dll, LICENSE, README.md dist/files/
+          Compress-Archive -Path dist/files/* -DestinationPath "dist/agent-hardware-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.zip"
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: release-windows-x86_64
+          name: release-x86_64-pc-windows-msvc
           path: dist/*.zip
           if-no-files-found: error
 
   macos:
-    name: macOS app, signed and notarized
+    name: macOS aarch64-apple-darwin, signed and notarized
     needs: check
     runs-on: macos-latest
     permissions:
@@ -185,22 +188,67 @@ jobs:
             --profile "$RUNNER_TEMP/app.provisionprofile" --extension-profile "$RUNNER_TEMP/camera.provisionprofile" \
             --notarize agent-hardware-notary --out target/macos-dist
           mkdir -p dist
-          mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-macos.zip"
+          mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-aarch64-apple-darwin.zip"
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: release-macos
+          name: release-aarch64-apple-darwin
           path: dist/*.zip
           if-no-files-found: error
       - name: Remove the keychain
         if: always() && env.KEYCHAIN != ''
         run: security delete-keychain "$KEYCHAIN"
 
-  release:
-    name: Draft the release
+  # On macOS, to unpack the app with ditto and check its signature before and after npm packs it:
+  # the camera extension works only while the bundle's seal is intact.
+  npm:
+    name: Publish to npm
     needs: [linux, windows, macos]
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing, and the package's provenance
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - name: Assemble
+        run: scripts/npm-assemble.sh release "$GITHUB_REF_NAME"
+      # What npm users get must still be the notarized app: unpack the tarball npm made and check.
+      - name: Check the packed app
+        run: |
+          set -euo pipefail
+          tarball=$(cd npm && npm pack --silent)
+          mkdir -p "$RUNNER_TEMP/packed"
+          tar -xzf "npm/$tarball" -C "$RUNNER_TEMP/packed"
+          app="$RUNNER_TEMP/packed/package/vendor/darwin-arm64/AgentHardware.app"
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+          "$app/Contents/MacOS/agent-hardware" --version
+          ls -l "npm/$tarball"
+      - name: Publish
+        working-directory: npm
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          if [ -n "$(npm view "agent-hardware@$version" version 2>/dev/null)" ]; then
+            echo "agent-hardware@$version is already on npm"
+            exit 0
+          fi
+          npm publish --access public
+
+  release:
+    name: Publish the release
+    needs: [linux, windows, macos, npm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -211,6 +259,8 @@ jobs:
           pattern: release-*
           path: release
           merge-multiple: true
+      - name: Checksums
+        run: cd release && sha256sum -- * > checksums.txt && cat checksums.txt
 
       # Tegami wrote this version's section of CHANGELOG.md; a hand-pushed tag may have none,
       # and then GitHub generates notes from the commits.
@@ -233,12 +283,16 @@ jobs:
             echo "no changelog section for ${version}: generating notes"
           fi
 
-      - name: Draft the release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ steps.notes.outputs.have }}
         run: |
           set -euo pipefail
           if [ "$NOTES" = "true" ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
-          ls -l release
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" "${notes[@]}" release/*
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME is already released: uploading the assets again"
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber release/*
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" "${notes[@]}" release/*

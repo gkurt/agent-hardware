@@ -1,8 +1,9 @@
 # Releasing
 
 agent-hardware ships binaries: the CLI for Linux and Windows (with its camera DLLs), and
-`AgentHardware.app` for macOS. Nothing is published to a registry. Versions and changelogs
-come from [Tegami](https://tegami.fuma-nama.dev); the binaries come from CI.
+`AgentHardware.app` for macOS. They go out as the npm package `agent-hardware` and as GitHub
+Release archives, as agent-desktop's do. Versions and changelogs come from
+[Tegami](https://tegami.fuma-nama.dev); the binaries come from CI.
 
 ## The flow
 
@@ -21,21 +22,42 @@ come from [Tegami](https://tegami.fuma-nama.dev); the binaries come from CI.
    is optional. `patch`, `minor` or `major` is the bump.
 2. **`version.yml` keeps a release PR open.** On every push to main with pending entries,
    `tegami ci` opens (or updates) `chore: release v<version>`. It bumps `package.json`,
-   `Cargo.toml` and `Cargo.lock` to the one new version and writes `CHANGELOG.md`.
+   `npm/package.json`, `Cargo.toml` and `Cargo.lock` to the one new version and writes `CHANGELOG.md`.
 3. **Merging the release PR releases.** `version.yml` sees the push change the version, pushes
    `v<version>`, and starts `release.yml` on it.
-4. **`release.yml` builds and drafts.** It checks that the tag, `package.json` and `Cargo.toml`
-   agree, then builds:
-   - `agent-hardware-v<version>-linux-x86_64.tar.gz` and `-linux-arm64.tar.gz`
-   - `agent-hardware-v<version>-windows-x86_64.zip` (the CLI and its camera DLLs)
-   - `AgentHardware-v<version>-macos.zip`: Developer ID signed, notarized and stapled
+4. **`release.yml` builds and publishes.** It checks that the tag, `package.json`,
+   `npm/package.json` and `Cargo.toml` agree, then builds, named by Rust target:
+   - `agent-hardware-v<version>-x86_64-unknown-linux-gnu.tar.gz` and
+     `-aarch64-unknown-linux-gnu.tar.gz`, on Ubuntu 22.04 (glibc 2.35)
+   - `agent-hardware-v<version>-x86_64-pc-windows-msvc.zip` (the CLI and its camera DLLs)
+   - `AgentHardware-v<version>-aarch64-apple-darwin.zip`: Developer ID signed, notarized
+     and stapled
 
-   Each gets a build provenance attestation. The GitHub Release is created as a **draft**,
-   with that version's CHANGELOG.md section as its notes.
-5. **Publish the draft** on GitHub once the assets look right.
+   Each gets a build provenance attestation. Then it publishes the npm package
+   `agent-hardware`, with all of them unpacked under `vendor/` (`scripts/npm-assemble.sh`),
+   after checking that the app's signature survives `npm pack`; then the GitHub Release, with
+   `checksums.txt` and that version's CHANGELOG.md section as its notes.
 
 Never edit the version by hand; the entries are the bump. A tag pushed by hand (`git tag
 v0.2.0 && git push origin v0.2.0`) also runs `release.yml`, as long as the version agrees.
+A run that failed part way can be run again: a version already on npm, or a release that
+exists, is not published twice.
+
+## The npm package
+
+`npm/` is the package: `bin/agent-hardware` is a Node launcher that runs this platform's
+build from `vendor/` (`lib/platform.js` maps them), and `scripts/postinstall.js` replaces
+it with a symbolic link to the native executable where install scripts run. On macOS the
+link points into `AgentHardware.app`, whose bundle the executable needs around it for its
+entitlements. The package's version moves with the app's (`scripts/tegami.mts`).
+
+It publishes with npm trusted publishing: no token, `release.yml`'s OIDC identity. That is
+set up once, by the package's owner, with their one-time code:
+
+```bash
+npm trust github agent-hardware --file release.yml --repo gkurt/agent-hardware --allow-publish --allow-stage-publish
+npm trust list agent-hardware
+```
 
 ## Signing and notarizing
 

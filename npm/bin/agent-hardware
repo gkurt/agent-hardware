@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+// The npm entry point: runs this platform's native agent-hardware. postinstall replaces this file
+// with a link to the native executable on Linux and macOS, so a call skips Node; this launcher
+// is what runs when install scripts did not (Bun, `--ignore-scripts`) and on Windows.
+import { spawnSync } from 'node:child_process';
+import { executable, hasBuild, supported } from '#lib/platform.js';
+
+const exe = executable();
+if (exe === undefined) {
+  console.error(`agent-hardware: no build for ${process.platform}-${process.arch} (released: ${supported()})`);
+  console.error('Build from source: https://github.com/gkurt/agent-hardware#install-from-source');
+  process.exit(1);
+}
+if (!hasBuild(exe)) {
+  console.error(`agent-hardware: ${exe} is missing; reinstall agent-hardware`);
+  process.exit(1);
+}
+
+const run = spawnSync(exe, process.argv.slice(2), { stdio: 'inherit' });
+if (run.error !== undefined) {
+  console.error(`agent-hardware: running ${exe}: ${run.error.message}`);
+  process.exit(1);
+}
+if (run.signal !== null) process.kill(process.pid, run.signal);
+process.exit(run.status ?? 1);

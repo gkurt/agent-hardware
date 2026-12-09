@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { setCargoVersion, setLockVersions } from './tegami.mts';
+import { setCargoVersion, setLockVersions, setPackageVersion } from './tegami.mts';
 
 describe('the release version reaches Cargo', () => {
   test('Cargo.toml: only [workspace.package] version changes', () => {
@@ -26,5 +26,12 @@ describe('the release version reaches Cargo', () => {
     // Every other package's entry is unchanged.
     const others = (text: string) => text.split('[[package]]').filter((p) => !/name = "agent-hardware/.test(p));
     expect(others(bumped)).toEqual(others(lock));
+  });
+
+  test('npm/package.json: only its own version changes', () => {
+    const manifest = readFileSync('npm/package.json', 'utf8');
+    const bumped = setPackageVersion(manifest, '9.8.7');
+    expect(JSON.parse(bumped)).toEqual({ ...JSON.parse(manifest), version: '9.8.7' });
+    expect(bumped.split('\n').length).toBe(manifest.split('\n').length);
   });
 });

@@ -92,14 +92,24 @@ See [docs/DESIGN.md](docs/DESIGN.md).
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and
 sounds don't.
 
-## Install (from a release)
+## Install
 
-[Releases](https://github.com/gkurt/agent-hardware/releases) carry the CLI for Linux (x86_64,
-arm64) and Windows (with its camera DLLs, which stay beside the `.exe`), and
-`AgentHardware.app` for macOS, notarized: unzip it and run
-`sudo AgentHardware.app/Contents/MacOS/agent-hardware setup`, which copies it to
-/Applications and activates its camera extension. How releases are made is in
-[docs/RELEASING.md](docs/RELEASING.md).
+```sh
+npm install -g agent-hardware --allow-scripts=agent-hardware
+agent-hardware status
+```
+
+Bun, pnpm and Yarn install the same package. It carries the CLI for Linux (x86_64, arm64),
+Windows x86_64 and Apple silicon Macs, where it is the notarized `AgentHardware.app`. Its
+install script links the native executable in place of the Node launcher, so calls skip Node;
+without it (npm blocks install scripts unless allowed, Bun unless trusted) the launcher
+runs it, about 30 ms slower. On macOS, `sudo agent-hardware setup` then copies the app to
+/Applications and activates its camera extension.
+
+[Releases](https://github.com/gkurt/agent-hardware/releases) carry the same builds as archives,
+with `checksums.txt` and build provenance (`gh attestation verify <file> --repo
+gkurt/agent-hardware`); keep the Windows camera DLLs beside the `.exe`. How releases are
+made is in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Install (from source)
 
