@@ -832,7 +832,10 @@ step of `setup`.
   cameras, and `status` lists `iohid` unavailable, saying why (keyboards and mice fall back to
   `cgevent`). Verified: notarized and stapled, and a quarantined copy unpacked from the zip
   is "accepted, source=Notarized Developer ID". Its extension is not yet activated on a Mac
-  without the development build.
+  without the development build. CI's `macos-signed` job builds it on pushes to main
+  and tags from repository secrets (the profiles, the identity's .p12, an App Store Connect
+  API key for notarytool, in a keychain of the job's own) and uploads the zip; without the
+  secrets it says which are missing and builds nothing.
 - **`cmio`**: cameras of agent-hardware's camera extension (`drivers/macos-camera`), a
   CoreMediaIO camera extension, which every app that lists cameras sees. macOS has no API for
   a process to make a camera, and has loaded no DAL plug-ins since macOS 14; a camera

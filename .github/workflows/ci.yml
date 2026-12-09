@@ -69,6 +69,86 @@ jobs:
           "
           "$app/Contents/MacOS/agent-hardware" stop
 
+  # AgentHardware.app for any Mac: Developer ID signed, notarized and stapled, as
+  # AgentHardware-VERSION.zip. On pushes to main and tags, once the repository has the secrets
+  # (see packaging/macos/build-app.sh): the two Developer ID profiles, the Developer ID
+  # Application certificate with its key (.p12), and an App Store Connect API key for
+  # notarytool. Without them the job says which are missing and skips the build.
+  macos-signed:
+    name: macOS app, signed and notarized
+    needs: macos
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: macos-latest
+    env:
+      PROFILE_APP: ${{ secrets.MACOS_PROFILE_APP }}
+      PROFILE_CAMERA: ${{ secrets.MACOS_PROFILE_CAMERA }}
+      P12: ${{ secrets.MACOS_DEVID_P12 }}
+      P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+      NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+    steps:
+      - name: Secrets
+        id: secrets
+        run: |
+          missing=
+          for v in PROFILE_APP PROFILE_CAMERA P12 P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER; do
+            [ -n "$(printenv $v)" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice::the signed app is not built: missing secrets (MACOS_ names):$missing"
+            echo "ready=" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=1" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ready
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.secrets.outputs.ready
+      - uses: Swatinem/rust-cache@v2
+        if: steps.secrets.outputs.ready
+      # A keychain of the job's own, the default for this run, so codesign finds the identity
+      # and notarytool the credentials it stores; deleted at the end.
+      - name: Keychain
+        if: steps.secrets.outputs.ready
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          pw=$(uuidgen)
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          printf %s "$P12" | base64 -D > "$RUNNER_TEMP/devid.p12"
+          security import "$RUNNER_TEMP/devid.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/devid.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" > /dev/null
+          # One argument per keychain already listed, so they stay searched after ours.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "$kc"
+          printf %s "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials agent-hardware-notary --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --keychain "$kc"
+          rm "$RUNNER_TEMP/notary.p8"
+          printf %s "$PROFILE_APP" | base64 -D > "$RUNNER_TEMP/app.provisionprofile"
+          printf %s "$PROFILE_CAMERA" | base64 -D > "$RUNNER_TEMP/camera.provisionprofile"
+          echo "KEYCHAIN=$kc" >> "$GITHUB_ENV"
+      - name: Build, sign, notarize
+        if: steps.secrets.outputs.ready
+        run: |
+          identity=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*) \([0-9A-F]\{40\}\) "Developer ID Application.*/\1/p' | head -1)
+          test -n "$identity" || { echo "no Developer ID Application identity in the .p12" >&2; exit 1; }
+          packaging/macos/build-app.sh --identity "$identity" \
+            --profile "$RUNNER_TEMP/app.provisionprofile" --extension-profile "$RUNNER_TEMP/camera.provisionprofile" \
+            --notarize agent-hardware-notary --out target/macos-dist
+      - uses: actions/upload-artifact@v4
+        if: steps.secrets.outputs.ready
+        with:
+          name: AgentHardware-macos
+          path: target/macos-dist/AgentHardware-*.zip
+          if-no-files-found: error
+      - name: Remove the keychain
+        if: always() && env.KEYCHAIN != ''
+        run: security delete-keychain "$KEYCHAIN"
+
   probe-macos:
     name: Probe on macOS (native scenarios)
     runs-on: macos-latest
