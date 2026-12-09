@@ -541,7 +541,8 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   and ids are `<adapter luid>-<target id>`. On Linux `status` names the compositor family under
   `host_settings.displays.via`: `randr` (X11: no `--scale`), `mutter`, `kwin`, or
   `wlr-output-management` (sway, Hyprland, niri: no `--primary`, nor `right-of:primary`);
-  ids are connector names (`HDMI-A-1`), and WSLg (Weston) is unavailable. Placing a display
+  ids are connector names (`HDMI-A-1`), and WSLg (Weston) is unavailable; `--compositor`
+  `x11|mutter|kwin|wlr` overrides a wrong guess for the rest of the daemon's life. Placing a display
   left of or above the others on X11, GNOME and KDE moves them all, as their desktop starts at
   0,0. A display in a VM is the guest's, so in a guest lay several displays out with the desktop's own tool from `vm exec`. GNOME (mutter): `org.gnome.Mutter.DisplayConfig` over D-Bus
   (`GetCurrentState`, then `ApplyMonitorsConfig` with each monitor's x, y, scale, rotation

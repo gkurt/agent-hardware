@@ -29,11 +29,16 @@ pub struct PlacementArgs {
     /// Make it the primary display: the one with the menu bar, or the taskbar.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub primary: bool,
+    /// Which display API to go through where the OS has several (Linux: `x11`, `mutter`,
+    /// `kwin`, `wlr`), over the one the daemon would find; it stays the daemon's choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compositor: Option<String>,
 }
 
 impl PlacementArgs {
+    /// No flag at all. `--compositor` alone is not empty: it chooses, and places nothing.
     pub fn is_empty(&self) -> bool {
-        self.mode.is_none() && self.position.is_none() && self.scale.is_none() && self.rotate.is_none() && !self.primary
+        self.mode.is_none() && self.position.is_none() && self.scale.is_none() && self.rotate.is_none() && !self.primary && self.compositor.is_none()
     }
 
     pub fn parse(&self) -> Result<Placement> {

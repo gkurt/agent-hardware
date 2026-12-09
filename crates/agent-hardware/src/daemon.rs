@@ -1796,6 +1796,10 @@ impl Hub {
     /// Blocking.
     fn place(&self, slot: &Slot, args: &PlacementArgs) -> Result<()> {
         let placement = args.parse()?;
+        if let Some(name) = &args.compositor {
+            let host = self.host.as_deref().ok_or_else(|| Error::new(ErrorCode::Unsupported, "agent-hardware has no host settings for this OS yet"))?;
+            host.choose_compositor(name)?;
+        }
         let host = self.display_host()?;
         let ours = self.display_of(slot)?;
         let status = host.display_status();

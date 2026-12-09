@@ -51,8 +51,61 @@ impl Family {
     }
 }
 
-/// Which family this session has, or why none.
+impl Family {
+    /// A family as `--compositor` names it.
+    fn parse(name: &str) -> Result<Family> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "x11" | "randr" | "xrandr" => Ok(Family::Randr),
+            "wlr" | "wlroots" | "wlr-output-management" => Ok(Family::Wlr),
+            "mutter" | "gnome" => Ok(Family::Mutter),
+            "kwin" | "kde" => Ok(Family::Kwin),
+            other => Err(Error::invalid(format!("--compositor '{other}' is not x11, mutter, kwin or wlr"))),
+        }
+    }
+
+    /// Why this session cannot be reached through this family, if it cannot.
+    fn missing(self) -> Option<String> {
+        let wayland = || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let has = |global: &str| wlr::globals().is_ok_and(|g| g.iter().any(|x| x == global));
+        match self {
+            Family::Randr => randr::probe(None).err(),
+            Family::Wlr if !wayland() => Some("wlr: no Wayland display (WAYLAND_DISPLAY) for the daemon".into()),
+            Family::Wlr => (!has("zwlr_output_manager_v1")).then(|| "wlr: the compositor does not offer zwlr_output_manager_v1".into()),
+            Family::Kwin if !wayland() => Some("kwin: no Wayland display (WAYLAND_DISPLAY) for the daemon".into()),
+            Family::Kwin => (!(has("kde_output_management_v2") && has("kde_output_device_v2")))
+                .then(|| "kwin: the compositor does not offer kde_output_management_v2 and kde_output_device_v2".into()),
+            Family::Mutter => (!mutter::present()).then(|| "mutter: nothing owns org.gnome.Mutter.DisplayConfig on the session bus".into()),
+        }
+    }
+}
+
+/// The family `--compositor` chose, which the probe gives instead of its guess for as long as
+/// the daemon runs, so putting the user's displays back goes the same way as placing ours.
+static CHOSEN: std::sync::Mutex<Option<Family>> = std::sync::Mutex::new(None);
+
+/// Choose a family over the probe's guess, once this session is seen to have it.
+pub(crate) fn choose(name: &str) -> Result<()> {
+    let family = Family::parse(name)?;
+    if let Some(why) = family.missing() {
+        return Err(unavailable(why));
+    }
+    *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(family);
+    Ok(())
+}
+
+/// Which family this session has, or why none: the one chosen, or the one found.
 pub(crate) fn probe() -> std::result::Result<Family, String> {
+    if let Some(family) = *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) {
+        return match family.missing() {
+            None => Ok(family),
+            Some(why) => Err(format!("--compositor {} was chosen, but {why}", family.via())),
+        };
+    }
+    found()
+}
+
+/// The family this session's probe finds.
+fn found() -> std::result::Result<Family, String> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").filter(|v| !v.is_empty());
     if wayland.is_some() {
         let globals = match wlr::globals() {
@@ -321,6 +374,15 @@ pub(crate) fn target_size(o: &Output, t: &Target) -> [i32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compositor_names() {
+        assert_eq!(Family::parse("X11").unwrap(), Family::Randr);
+        assert_eq!(Family::parse("gnome").unwrap(), Family::Mutter);
+        assert_eq!(Family::parse("kde").unwrap(), Family::Kwin);
+        assert_eq!(Family::parse("wlroots").unwrap(), Family::Wlr);
+        assert_eq!(Family::parse("weston").unwrap_err().code, ErrorCode::InvalidArgs);
+    }
 
     fn mode(width: u32, height: u32, refresh: f64) -> Mode {
         Mode { width, height, refresh, scales: SCALES.to_vec() }

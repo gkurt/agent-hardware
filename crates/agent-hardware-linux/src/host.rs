@@ -63,6 +63,10 @@ impl HostSettings for LinuxHost {
         displays::display_of_usb(serial)
     }
 
+    fn choose_compositor(&self, name: &str) -> Result<()> {
+        displays::choose(name)
+    }
+
     fn arrange(&self, arrangement: &Arrangement) -> Result<()> {
         displays::arrange(arrangement)
     }

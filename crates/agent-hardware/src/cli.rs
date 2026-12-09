@@ -622,11 +622,22 @@ pub struct PlacementFlags {
     /// back to being primary on unplug.
     #[arg(long)]
     primary: bool,
+    /// Display, Linux: the compositor to place it through, x11 | mutter | kwin | wlr, over the
+    /// one found (`status` shows it under host_settings.displays.via). Kept for the daemon.
+    #[arg(long)]
+    compositor: Option<String>,
 }
 
 impl PlacementFlags {
     fn args(&self) -> PlacementArgs {
-        PlacementArgs { mode: self.mode.clone(), position: self.position.clone(), scale: self.scale, rotate: self.rotate, primary: self.primary }
+        PlacementArgs {
+            mode: self.mode.clone(),
+            position: self.position.clone(),
+            scale: self.scale,
+            rotate: self.rotate,
+            primary: self.primary,
+            compositor: self.compositor.clone(),
+        }
     }
 }
 

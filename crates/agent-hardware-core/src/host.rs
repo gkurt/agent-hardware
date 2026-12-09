@@ -166,6 +166,12 @@ pub trait HostSettings: Send + Sync {
         None
     }
 
+    /// Go through the display API named (`--compositor`) from now on, rather than the one
+    /// found by probing, after checking this session has it. Only Linux has several.
+    fn choose_compositor(&self, name: &str) -> Result<()> {
+        Err(Error::new(ErrorCode::Unsupported, format!("--compositor {name}: this OS has one display API, {}", self.display_status().via)))
+    }
+
     /// Apply an arrangement in one transaction, for as long as this process runs at most.
     fn arrange(&self, _arrangement: &Arrangement) -> Result<()> {
         Err(Error::new(ErrorCode::Unsupported, "agent-hardware places no displays on this OS yet"))

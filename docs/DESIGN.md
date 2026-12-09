@@ -496,8 +496,9 @@ moves every display with one placed left of or above them (`top_left_at_origin`)
 called through `busctl --user --json=short` rather than a D-Bus crate (zbus would add some 85
 crates and a newer rustc). RandR connects to X's abstract socket first, as libxcb does: under
 WSLg the socket file is missing and x11rb's TCP fallback hangs. Our USB display is found by the
-serial in its EDID (`HostSettings::display_of_usb`). The `--compositor` override is not
-implemented yet.
+serial in its EDID (`HostSettings::display_of_usb`). `--compositor` is checked against the
+session (the family's globals or bus name) and then kept for the daemon, so the put-back on
+unplug goes the same way; on Windows and macOS it is UNSUPPORTED, as they have one API.
 
 The probe asks the compositor which Wayland globals it advertises, rather than trusting
 `XDG_CURRENT_DESKTOP`; Mutter is the D-Bus name being owned. Under Wayland RandR is never
