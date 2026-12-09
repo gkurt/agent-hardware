@@ -78,9 +78,10 @@ reader, on the host or in QEMU guests; displays where the kernel has `gud` (in Q
 from WSL, whose kernel lacks it). Windows: the same devices, with the backends above; the
 DirectShow camera and the audio cable are verified there, the others await their drivers
 being installed on a test machine. macOS: keyboards and mice (posted input), serial ports and GPS receivers (pseudo-terminals),
-USB sticks (disk images), monitors (CoreGraphics virtual displays), and microphones and
-speakers (an Audio Server Plug-in `sudo agent-hardware setup` installs); its cameras and
-other input devices need entitlements Apple grants per app.
+USB sticks (disk images), monitors (CoreGraphics virtual displays), microphones and
+speakers (an Audio Server Plug-in `sudo agent-hardware setup` installs), and smart cards
+(in readers of a reader driver setup installs too); its cameras and other input devices
+need entitlements Apple grants per app.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and

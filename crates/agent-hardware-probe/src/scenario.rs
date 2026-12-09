@@ -123,32 +123,38 @@ fn parse(file: &str, text: &str) -> Result<Scenario, String> {
 }
 
 /// Replace `$alias` and `$alias.path` strings with the plugged device's id or field.
-/// A missing field becomes null; a string naming no alias stays as it is.
+/// `$alias.path|other.path` is the first of the device's fields that is there, for what
+/// backends report in different places (a reader's name: `$card.os.reader|name`). A missing
+/// field becomes null; a string naming no alias stays as it is.
 pub fn substitute(value: &Value, devices: &Map<String, Value>) -> Value {
     match value {
         Value::String(s) => {
             let Some(rest) = s.strip_prefix('$') else { return value.clone() };
-            let mut path = rest.split('.');
-            let Some(device) = path.next().and_then(|alias| devices.get(alias)) else {
+            let (alias, paths) = rest.split_once('.').map_or((rest, None), |(a, p)| (a, Some(p)));
+            let Some(device) = devices.get(alias) else {
                 return value.clone();
             };
-            let mut at = device;
-            let mut any = false;
-            for key in path {
-                any = true;
-                // A number picks an array's element: `$disk.os.disks.0`.
-                at = match (key.parse::<usize>(), at) {
-                    (Ok(i), Value::Array(items)) => items.get(i),
-                    _ => at.get(key),
-                }
-                .unwrap_or(&Value::Null);
-            }
-            if any { at.clone() } else { device["id"].clone() }
+            let Some(paths) = paths else { return device["id"].clone() };
+            paths.split('|').map(|path| field(device, path)).find(|v| !v.is_null()).unwrap_or(Value::Null)
         }
         Value::Array(items) => Value::Array(items.iter().map(|v| substitute(v, devices)).collect()),
         Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), substitute(v, devices))).collect()),
         _ => value.clone(),
     }
+}
+
+/// A device's field by its dotted path; a number picks an array's element:
+/// `$disk.os.disks.0`.
+fn field(device: &Value, path: &str) -> Value {
+    let mut at = device;
+    for key in path.split('.') {
+        at = match (key.parse::<usize>(), at) {
+            (Ok(i), Value::Array(items)) => items.get(i),
+            _ => at.get(key),
+        }
+        .unwrap_or(&Value::Null);
+    }
+    at.clone()
 }
 
 /// Whether `value` matches `pattern`. An object matches when every key of the pattern
@@ -219,5 +225,8 @@ mod tests {
         devices.insert("kbd".into(), json!({"id": "kbd1", "name": "agent-hardware Keyboard", "os": {"serial": "AH1"}}));
         let step = json!(["type", "$kbd", "$kbd.os.serial", "$kbd.os.none", "$other", "plain"]);
         assert_eq!(substitute(&step, &devices), json!(["type", "kbd1", "AH1", null, "$other", "plain"]));
+        // The first field there: the name where os has no reader.
+        assert_eq!(substitute(&json!("$kbd.os.reader|name"), &devices), json!("agent-hardware Keyboard"));
+        assert_eq!(substitute(&json!("$kbd.os.serial|name"), &devices), json!("AH1"));
     }
 }

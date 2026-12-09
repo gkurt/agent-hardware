@@ -273,7 +273,15 @@ history stays after it is unplugged.
   for), a recording holds only what apps played. A device lives as long as its daemon: one
   killed takes its devices with it within five seconds. After coreaudiod restarts, the
   daemon adds them again (`observed.readded` counts it), still the defaults they were. Cameras, gamepads, touchscreens,
-  pens, security keys, sensors, batteries and smart cards are not available on macOS.
+  pens, security keys, sensors and batteries are not available on macOS.
+- `ifd` (macOS): a smart card in one of the two readers ("agent-hardware Reader 1" and 2)
+  of agent-hardware's reader driver, which `sudo agent-hardware setup` installs and lists in
+  /etc/reader.conf; the readers stay, empty, while nothing is plugged. The card is the same
+  PIV card as over USB, and macOS's own PIV support makes a token of it
+  (`security list-smartcards`, the identity in the keychain), so apps sign with it as with
+  a YubiKey, macOS asking for the PIN in its own dialog. `card insert|remove` work; a
+  daemon that exits takes its cards out. A third card finds both readers taken
+  (BACKEND_UNAVAILABLE).
 - `idd` (Windows): a display as a monitor on agent-hardware's Indirect Display driver,
   which must be installed (`drivers/idd`, by setup; test signing stays off); plugging needs an elevated
   daemon or the broker (below). Windows lists it among its displays (`os.display` gives its `\\.\DISPLAYn`,

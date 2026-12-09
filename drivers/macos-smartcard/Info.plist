@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The agent-hardware smart card reader driver (ifd-agent-hardware.bundle), an IFD handler.
+
+  macOS's reader service loads it for the readers /etc/reader.conf lists (LIBPATH is this
+  bundle), not by USB IDs, so it has no ifdVendorID or ifdProductID.
+  agent-hardware-macos's build.rs compiles the driver, and `agent-hardware setup` lays the
+  bundle out under /usr/local/libexec/SmartCardServices/drivers with this file as
+  Contents/Info.plist.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>ifd-agent-hardware</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.agent-hardware.smartcard</string>
+  <key>CFBundleExecutable</key>
+  <string>AgentHardwareCard</string>
+  <key>CFBundlePackageType</key>
+  <string>BNDL</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>ifdManufacturerString</key>
+  <string>agent-hardware</string>
+  <key>ifdProductString</key>
+  <string>agent-hardware smart card reader</string>
+  <key>ifdCapabilities</key>
+  <string>0x00000000</string>
+</dict>
+</plist>

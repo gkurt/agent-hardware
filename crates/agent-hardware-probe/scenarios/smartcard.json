@@ -1,14 +1,14 @@
 {
   "name": "smartcard",
-  "about": "PC/SC lists the reader, PIV middleware reads the card's certificate from slot 9A, and the card's removal and insertion are seen (pcscd learns of them from the reader's slot-change interrupt, a moment later).",
+  "about": "PC/SC lists the reader, PIV middleware reads the card's certificate from slot 9A, and the card's removal and insertion are seen (pcscd learns of them from the reader's slot-change interrupt, a moment later; on macOS the reader is one of agent-hardware's reader driver, named in os.reader).",
   "kind": "smartcard",
   "steps": [
     { "plug": "smartcard", "as": "card" },
-    { "native": { "do": "card-readers" }, "check": { "readers": { "$contains": { "$contains": "$card.name" } } } },
-    { "native": { "do": "piv-certificate", "reader": "$card.name" }, "check": { "sha256": "$card.observed.certificate.sha256" } },
+    { "native": { "do": "card-readers" }, "check": { "readers": { "$contains": { "$contains": "$card.os.reader|name" } } } },
+    { "native": { "do": "piv-certificate", "reader": "$card.os.reader|name" }, "tries": 10, "check": { "sha256": "$card.observed.certificate.sha256" } },
     { "run": ["card", "$card", "remove"] },
-    { "native": { "do": "card-present", "reader": "$card.name" }, "tries": 10, "check": { "present": false } },
+    { "native": { "do": "card-present", "reader": "$card.os.reader|name" }, "tries": 10, "check": { "present": false } },
     { "run": ["card", "$card", "insert"] },
-    { "native": { "do": "card-present", "reader": "$card.name" }, "tries": 10, "check": { "present": true } }
+    { "native": { "do": "card-present", "reader": "$card.os.reader|name" }, "tries": 10, "check": { "present": true } }
   ]
 }

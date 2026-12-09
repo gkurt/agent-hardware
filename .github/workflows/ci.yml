@@ -72,7 +72,7 @@ jobs:
       - name: Probe
         run: |
           target/debug/agent-hardware-probe run --cli target/debug/agent-hardware --no-browser \
-            --only serial --only gps --only storage --only display --verbose > "$RUNNER_TEMP/probe-report.json"
+            --only serial --only gps --only storage --only display --only smartcard --verbose > "$RUNNER_TEMP/probe-report.json"
       # The runner has a desktop session and Chrome, so the audio plug-in's devices are
       # checked as a page sees them.
       - name: Probe audio in Chrome

@@ -123,7 +123,7 @@ impl Ledger {
         names
     }
 
-    // macOS's setup records nothing: teardown finds the audio plug-in by its path.
+    // macOS's setup records nothing: teardown finds the drivers by their paths and the readers by their markers.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn record_setup(&mut self, step: &str, detail: Value) {
         self.setup.retain(|s| s.step != step);

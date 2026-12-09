@@ -165,6 +165,9 @@ pub enum Via {
     /// macOS: keyboard and mouse input posted into the WindowServer's HID event stream
     /// (`CGEventPost`). Apps get the input, but no device appears.
     CgEvent,
+    /// macOS: a smart card in a reader of agent-hardware's reader driver (an IFD handler),
+    /// which macOS's reader service loads for the readers /etc/reader.conf lists.
+    Ifd,
 }
 
 impl Via {
@@ -184,6 +187,7 @@ impl Via {
             Via::CgVirtual => "cgvirtual",
             Via::Hal => "hal",
             Via::CgEvent => "cgevent",
+            Via::Ifd => "ifd",
         }
     }
 
@@ -205,8 +209,9 @@ impl Via {
             "cgvirtual" | "cgvirtualdisplay" => Ok(Some(Via::CgVirtual)),
             "hal" | "coreaudio" => Ok(Some(Via::Hal)),
             "cgevent" | "cgeventpost" => Ok(Some(Via::CgEvent)),
+            "ifd" | "ifdhandler" | "reader-driver" => Ok(Some(Via::Ifd)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal, cgevent or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, diskimage, cgvirtual, hal, cgevent, ifd or vm)"
             ))),
         }
     }

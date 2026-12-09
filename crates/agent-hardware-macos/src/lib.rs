@@ -9,6 +9,8 @@
 //!   (apps get it; no device appears).
 //! - [`hal`]: microphones and speakers from agent-hardware's Audio Server Plug-in, which
 //!   `agent-hardware setup` installs into coreaudiod.
+//! - [`ifd`]: smart cards in the readers of agent-hardware's reader driver, which `setup`
+//!   installs for macOS's reader service.
 //!
 //! Cameras need a CoreMedia I/O system extension, which macOS activates only for an app
 //! signed with a provisioning profile that grants it; there is none here yet.
@@ -22,6 +24,7 @@ mod coreaudio;
 mod diskimage;
 mod hal;
 mod host;
+mod ifd;
 mod pty;
 pub mod setup;
 mod sys;
@@ -38,6 +41,7 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(cgvirtual::CgVirtualBackend),
         Box::new(hal::HalBackend),
         Box::new(cgevent::CgEventBackend),
+        Box::new(ifd::IfdBackend),
     ]
 }
 

@@ -152,7 +152,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty | **done** |
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | — | **done** |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | — | **done** |
-| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | — | **done** |
+| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) | **done** |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) | **done** |
 
 Cameras add *streams* to the model: `feed <id> <source>` points a camera at a pattern, an
@@ -766,12 +766,29 @@ step of `setup`.
   restart empties the plug-in, and coreaudiod picks other defaults; the daemon adds its
   devices again under the same UIDs and makes each the default it was (it looks once a
   second), so `unplug` still puts back what the defaults were before.
+- **`ifd`**: a smart card in a reader of agent-hardware's reader driver
+  (`drivers/macos-smartcard`), an IFD handler, pcsc-lite's reader driver interface. macOS has
+  no API for a process to make a reader, and a CryptoTokenKit extension would be a token,
+  not a card, and need an app signed with a provisioning profile; but macOS's reader service
+  (`com.apple.ifdreader`) still loads drivers for the readers `/etc/reader.conf` lists, as
+  pcscd did, and loads them in `com.apple.ifdbundle`, which has library validation off, so a
+  driver signed ad hoc loads. `setup` installs the bundle into
+  `/usr/local/libexec/SmartCardServices/drivers` and adds two readers to reader.conf,
+  between markers teardown removes them by. Found on macOS 27: LIBPATH must be the bundle,
+  not its executable (pcsc-lite took the library; macOS logs "Failed to create IFD bundle
+  for static reader"); launchd keeps the reader service running while reader.conf exists,
+  and setup restarts it with SIGKILL, as SIP refuses `launchctl kickstart` for it and it
+  lets a SIGTERM wait. Each reader listens on a localhost port; a daemon's card is a
+  connection to it, so the reader holds a card exactly while the daemon lives
+  (principle 7), and `card remove` closes the connection. The daemon answers with the same
+  PIV card as the USB reader, and macOS's own pivtoken makes a token of it: verified with
+  the identity in the keychain, the PIN dialog, two cards at once, remove and insert, and
+  a daemon killed with SIGKILL emptying both readers.
 - **Not yet**: cameras need a CoreMedia I/O camera extension, a system extension macOS
   activates only for an app signed with a provisioning profile that grants it; HID kinds
   (a keyboard or mouse that is a device, gamepad, touchscreen, pen, security key, sensors,
   battery) need
-  `com.apple.developer.hid.virtual.device`, which Apple grants per app; smart cards need a
-  CryptoTokenKit extension, signed the same way.
+  `com.apple.developer.hid.virtual.device`, which Apple grants per app.
 
 ## Layout
 
@@ -787,9 +804,10 @@ crates/
   agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
   agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd; setup
                          requirements; platform probe.
-  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent; host settings (CoreAudio
+  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent, ifd; host settings (CoreAudio
                          default devices, CoreGraphics display layout);
-                         setup (the audio plug-in, compiled in by build.rs); platform probe.
+                         setup (the audio plug-in and the reader driver, compiled in by build.rs);
+                         platform probe.
   agent-hardware-vcam    the DirectShow camera filter (a COM DLL) and its shared-memory
                          contract with the dshow backend.
   agent-hardware-mfcam   the Media Foundation camera source (a COM DLL) for the mf backend.

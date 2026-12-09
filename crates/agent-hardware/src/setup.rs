@@ -297,23 +297,24 @@ pub fn teardown(print_only: bool) -> Envelope {
     }
 }
 
-/// macOS: install the audio plug-in into coreaudiod. It is written out of this binary into a
-/// directory only root can read, and the script installs it from there.
+/// macOS: install the audio plug-in into coreaudiod and the smart card reader driver into
+/// the reader service. They are written out of this binary into a directory only root can
+/// read, and the script installs them from there.
 #[cfg(target_os = "macos")]
 pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     use agent_hardware_macos::setup;
     if pcsc {
-        return Envelope::err("setup", Error::new(ErrorCode::Unsupported, "--pcsc is Linux's: macOS has no smart card backend yet"));
+        return Envelope::err("setup", Error::new(ErrorCode::Unsupported, "--pcsc is Linux's: on macOS setup always installs the smart card reader driver"));
     }
     let root = root();
     if print_only || !root {
-        let script = setup::setup_script("<a directory setup writes the plug-in to>");
+        let script = setup::setup_script("<a directory setup writes the drivers to>");
         let mut data = json!({ "ran": false, "script": script, "requirements": setup::requirements() });
         if !root && !print_only {
             data["run"] = json!("sudo agent-hardware setup");
             return Envelope::err(
                 "setup",
-                Error::new(ErrorCode::PermissionDenied, "setup installs a sound driver into /Library and must run as root")
+                Error::new(ErrorCode::PermissionDenied, "setup installs a sound driver and a smart card reader driver, and must run as root")
                     .with_fix("sudo agent-hardware setup  (add --print to review the script first)")
                     .with_details(data),
             );
@@ -328,7 +329,7 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     };
     if let Err(e) = made {
         let _ = std::fs::remove_dir_all(&staged);
-        return Envelope::err("setup", Error::from_io("writing out the audio plug-in", &e));
+        return Envelope::err("setup", Error::from_io("writing out the drivers", &e));
     }
     let script = setup::setup_script(&staged.to_string_lossy());
     // The script's own output goes to stderr: stdout carries exactly one envelope.
@@ -341,7 +342,7 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
                 json!({
                     "ran": true,
                     "installed": setup::teardown_found(),
-                    "next": "coreaudiod restarted and loads the plug-in within a few seconds; `agent-hardware status` then shows `hal` available. A daemon already running picks it up without a restart.",
+                    "next": "coreaudiod and the smart card reader service load the drivers within a few seconds; `agent-hardware status` then shows `hal` and `ifd` available. A daemon already running picks them up without a restart.",
                 }),
             )
         }
@@ -350,7 +351,8 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     }
 }
 
-/// macOS: remove the audio plug-in and restart coreaudiod without it.
+/// macOS: remove the audio plug-in and the reader driver, and restart their services without
+/// them.
 #[cfg(target_os = "macos")]
 pub fn teardown(print_only: bool) -> Envelope {
     use agent_hardware_macos::setup;
@@ -365,7 +367,7 @@ pub fn teardown(print_only: bool) -> Envelope {
             data["run"] = json!("sudo agent-hardware teardown");
             return Envelope::err(
                 "teardown",
-                Error::new(ErrorCode::PermissionDenied, "teardown removes a sound driver from /Library and must run as root")
+                Error::new(ErrorCode::PermissionDenied, "teardown removes a sound driver and a smart card reader driver, and must run as root")
                     .with_fix("sudo agent-hardware teardown  (add --print to review the script first)")
                     .with_details(data),
             );
