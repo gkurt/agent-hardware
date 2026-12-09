@@ -826,10 +826,13 @@ step of `setup`.
   rename over an earlier copy) and asks from that copy, as the user who ran sudo (`__sysext activate`,
   through `OSSystemExtensionRequest`); the user allows it in System Settings. `teardown`
   deactivates from the copy and removes it. Verified
-  without a profile: CoreMediaIO enumeration and the sample buffers the helper makes, the
-  extension compiling and the bundle's layout and seal, and macOS refusing the activation
-  ("Missing entitlement com.apple.developer.system-extension.install"), which `status`
-  reports as the extension not being active. Not yet run activated.
+  activated, signed with a development profile: `setup` copied the app to /Applications and
+  activated the extension (after the user allowed it), `status` lists `cmio` available, macOS
+  lists both cameras, and the probe's camera scenario passes in Chrome (the camera found by
+  name, 640x480, red then blue as fed). Two things macOS requires that it does not say: the
+  extension's Mach service name must start with one of its app groups' names (activation
+  fails with OSSystemExtensionErrorDomain 9 otherwise), and `CMIOStreamCopyBufferQueue`
+  answers noErr with no queue unless given a callback.
 
 ## Layout
 

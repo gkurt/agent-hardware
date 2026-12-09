@@ -461,12 +461,18 @@ struct Sink {
     queue: Owned,
 }
 
+/// The sink queue's "altered" callback, which CoreMediaIO requires and the helper does not use.
+unsafe extern "C" fn queue_altered(_stream: ObjectId, _token: *mut c_void, _refcon: *mut c_void) {}
+
 impl Sink {
     fn open(slot: &Slot) -> std::result::Result<Sink, String> {
         let stream = slot.sink.ok_or("it has no sink stream (an extension from another build?)")?;
         let mut queue: SimpleQueue = std::ptr::null();
-        // SAFETY: a stream id and an out-parameter; the queue comes back +1.
-        let status = unsafe { CMIOStreamCopyBufferQueue(stream, None, std::ptr::null_mut(), &mut queue) };
+        // With no callback CoreMediaIO answers noErr and no queue, so it gets one that does
+        // nothing: the helper checks the queue's fill itself before each frame.
+        // SAFETY: a stream id, a callback that touches nothing, and an out-parameter; the
+        // queue comes back +1.
+        let status = unsafe { CMIOStreamCopyBufferQueue(stream, Some(queue_altered), std::ptr::null_mut(), &mut queue) };
         // SAFETY: a +1 object or NULL.
         let queue = (status == 0).then(|| unsafe { Owned::from_create(queue) }).flatten().ok_or(format!("CMIOStreamCopyBufferQueue: {status}"))?;
         // SAFETY: the slot's device and its stream. The extension refuses a second feeder here.
