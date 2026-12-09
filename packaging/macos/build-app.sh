@@ -61,7 +61,9 @@ grants=
 if [ -n "$profile" ]; then
   # The profile's plist: the app id it is for ("TEAMID.bundle.id") and what it grants.
   security cms -D -i "$profile" > "$work/profile.plist"
-  app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$work/profile.plist")
+  # macOS profiles name it com.apple.application-identifier; iOS ones application-identifier.
+  app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$work/profile.plist" 2>/dev/null ||
+    /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$work/profile.plist")
   team=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$work/profile.plist")
   bundle_id=${app_id#"$team."}
   for e in com.apple.developer.system-extension.install com.apple.developer.hid.virtual.device; do
@@ -98,8 +100,21 @@ sed -e "s/__EXTENSION_ID__/$ext_id/" -e "s/__MACH_SERVICE__/$mach_service/" -e "
 
 if [ -n "$profile" ]; then
   # Inside out: the extension is sealed before the app that contains it.
-  [ -z "$ext_profile" ] || cp "$ext_profile" "$ext/Contents/embedded.provisionprofile"
-  codesign --force --options runtime --timestamp --entitlements "$camera/AgentHardwareCamera.entitlements" --sign "$identity" "$ext"
+  ext_entitlements="$camera/AgentHardwareCamera.entitlements"
+  if [ -n "$ext_profile" ]; then
+    # The extension's own profile is matched against the identifiers its signature claims, so
+    # they join the sandbox entitlement it always has.
+    security cms -D -i "$ext_profile" > "$work/ext-profile.plist"
+    ext_app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$work/ext-profile.plist" 2>/dev/null ||
+      /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$work/ext-profile.plist")
+    [ "$ext_app_id" = "$team.$ext_id" ] || { echo "the extension profile is for $ext_app_id, not $team.$ext_id" >&2; exit 1; }
+    cp "$ext_profile" "$ext/Contents/embedded.provisionprofile"
+    cp "$ext_entitlements" "$work/ext-entitlements.plist"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $ext_app_id" "$work/ext-entitlements.plist"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $team" "$work/ext-entitlements.plist"
+    ext_entitlements="$work/ext-entitlements.plist"
+  fi
+  codesign --force --options runtime --timestamp --entitlements "$ext_entitlements" --sign "$identity" "$ext"
   cp "$profile" "$app/Contents/embedded.provisionprofile"
   {
     echo '<?xml version="1.0" encoding="UTF-8"?>'
