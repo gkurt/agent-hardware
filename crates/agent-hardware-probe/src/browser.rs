@@ -51,16 +51,14 @@ pub fn close_on_signals() {
 pub fn close_on_signals() {}
 
 /// Kill the running browser, if any, and remove its profile.
+#[cfg(unix)]
 fn close_running() {
     let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some((pid, profile)) = running {
-        #[cfg(unix)]
         // SAFETY: signalling a process the probe started.
         unsafe {
             libc::kill(pid as libc::pid_t, libc::SIGKILL);
         }
-        #[cfg(not(unix))]
-        let _ = pid;
         remove_profile(&profile);
     }
 }
