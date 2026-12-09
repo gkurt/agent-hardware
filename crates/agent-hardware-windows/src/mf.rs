@@ -3,7 +3,8 @@
 //! `MFCreateVirtualCamera` (mfvirtualcamera.h, build 22000+) asks the Frame Server to publish
 //! a software camera whose frames come from a custom media source, `agent-hardware-mfcam`'s
 //! DLL. The Frame Server offers it to every app: the Camera app and Store apps (which see
-//! only Frame Server cameras, where a DirectShow filter is invisible) as well as desktop apps through Media Foundation and DirectShow.
+//! only Frame Server cameras, where a DirectShow filter is invisible) as well as desktop apps
+//! through Media Foundation and DirectShow.
 //!
 //! Per camera:
 //!
