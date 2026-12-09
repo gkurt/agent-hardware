@@ -1,7 +1,4 @@
----
-packages:
-  agent-hardware: minor
----
+## agent-hardware@0.2.0
 
 ### Virtual hardware for AI agents
 

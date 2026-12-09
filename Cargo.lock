@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent-hardware-core",
  "agent-hardware-linux",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware-linux"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent-hardware-core",
  "agent-hardware-usb",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware-macos"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent-hardware-core",
  "agent-hardware-usb",
@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware-mfcam"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware-probe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "libc",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware-usb"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "agent-hardware-core",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware-vcam"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sha2",
  "windows",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hardware-windows"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent-hardware-core",
  "agent-hardware-mfcam",
