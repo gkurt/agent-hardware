@@ -149,7 +149,7 @@ emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows 
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) | **done** |
 | serial | usb (CDC-ACM), pty | usb, com0com | pty | **done** |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) | **done** |
-| GPS | usb (CDC-ACM, NMEA 0183) | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty | **done** |
+| GPS | usb (CDC-ACM, NMEA 0183), pty | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty | **done** |
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid (entitled) | **done** |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) | **done** |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) | **done** |
@@ -211,7 +211,8 @@ driver counts (Linux: TIOCGICOUNT; a break also reaches the reader as a 0 byte).
 notifications wait for a host that is not polling.
 
 `--via pty` serves hosts without vhci-hcd (containers, kernels without USB/IP): the daemon
-holds a pseudo-terminal's master and programs open `/dev/pts/N`. It is set raw, as a serial
+holds a pseudo-terminal's master and programs open `/dev/pts/N`. A GPS receiver on one writes
+the USB receiver's NMEA epochs each second, as macOS's pty does, so gpsd reads either. It is set raw, as a serial
 port carries bytes, and opened and closed once at plug, so the master reports a hangup
 until a program opens it, which is how `open` is known. A pty has no modem lines or breaks,
 so `signal` on one is `UNSUPPORTED` rather than ignored, and Linux's pty driver forces 8

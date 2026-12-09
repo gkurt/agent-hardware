@@ -2,10 +2,15 @@
 //! open the slave, `/dev/pts/N`, as they would a serial port. No kernel module, no USB and no
 //! setup, so it works in containers and wherever vhci-hcd is missing; but the port is
 //! visibly a pty, and has no modem lines (DCD, DSR, RI, DTR, RTS) or breaks.
+//!
+//! A GPS receiver is the same port with the USB receiver's NMEA epochs
+//! ([`agent_hardware_usb::gps::sentences`]) written at the top of each second, what the
+//! program has not read of the last epoch dropped first, as on the USB receiver and on
+//! macOS's pty. gpsd reads it as any NMEA receiver: `gpsd -N /dev/pts/N`.
 
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Inbox, InputEvent, LineCoding, LineEvent, ModemLines, PlugSpec, Result,
-    SerialPort, State, Via, MAX_UNREAD,
+    travel, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Fix, GpsState, Inbox, InputEvent, LineCoding, LineEvent,
+    ModemLines, PlugSpec, Result, SerialPort, State, Via, MAX_UNREAD,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -13,7 +18,7 @@ use std::ffi::CStr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PTMX: &str = "/dev/ptmx";
 /// How long the pump sleeps while no program has the port open: the master reports a hangup
@@ -28,7 +33,7 @@ impl Backend for PtyBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        &[DeviceKind::Serial]
+        &[DeviceKind::Serial, DeviceKind::Gps]
     }
 
     fn status(&self) -> BackendStatus {
@@ -43,7 +48,7 @@ impl Backend for PtyBackend {
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
-        if spec.kind != DeviceKind::Serial {
+        if !self.kinds().contains(&spec.kind) {
             return Err(Error::new(ErrorCode::Unsupported, format!("a pseudo-terminal cannot be a {}", spec.kind.name())));
         }
         let port = Arc::new(PtyPort::open()?);
@@ -54,7 +59,12 @@ impl Backend for PtyBackend {
                 .spawn(move || port.pump())
                 .map_err(|e| Error::from_io("starting the pty thread", &e))?
         };
-        Ok(Box::new(PtyDevice { port, pump: Mutex::new(Some(pump)) }))
+        let device = PtyDevice { port, pump: Mutex::new(Some(pump)) };
+        if spec.kind == DeviceKind::Gps {
+            Ok(Box::new(Receiver::start(device, &spec.id)?))
+        } else {
+            Ok(Box::new(device))
+        }
     }
 }
 
@@ -129,6 +139,16 @@ impl PtyPort {
         let one = 1u64;
         // SAFETY: an 8-byte write of a u64 to an eventfd this struct owns.
         unsafe { libc::write(self.wake.as_raw_fd(), (&one as *const u64).cast(), 8) };
+    }
+
+    /// Replace what the program has not been given with `data`.
+    fn replace_pending(&self, data: &[u8]) {
+        {
+            let mut inner = self.lock();
+            inner.outbox.clear();
+            inner.outbox.extend(data);
+        }
+        self.wake();
     }
 
     /// Move bytes between the master and the agent's buffers until unplugged.
@@ -319,5 +339,158 @@ impl Device for PtyDevice {
         // The master closes when the last Arc goes: programs holding the slave then read
         // EOF and get EIO on writes, as when a USB serial port is pulled.
         Ok(())
+    }
+}
+
+/// A GPS receiver on a pty.
+struct Receiver {
+    port: PtyDevice,
+    track: Arc<Mutex<Track>>,
+    stop: Arc<AtomicBool>,
+}
+
+struct Track {
+    state: GpsState,
+    /// When the receiver set off along the route.
+    since: Instant,
+    epochs: u64,
+}
+
+impl Track {
+    fn now(&self) -> (Option<Fix>, bool) {
+        match &self.state.fix {
+            Some(fix) => {
+                let (at, arrived) = travel(fix, &self.state.route, self.since.elapsed().as_secs_f64());
+                (Some(at), arrived)
+            }
+            None => (None, false),
+        }
+    }
+}
+
+impl Receiver {
+    fn start(port: PtyDevice, id: &str) -> Result<Receiver> {
+        let track = Arc::new(Mutex::new(Track { state: GpsState { fix: None, route: Vec::new() }, since: Instant::now(), epochs: 0 }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (pty, t, halt) = (Arc::clone(&port.port), Arc::clone(&track), Arc::clone(&stop));
+        let started = std::thread::Builder::new().name(format!("gps {id}")).spawn(move || {
+            // At the top of each UTC second, as a receiver's epochs are.
+            while !halt.load(Ordering::Relaxed) {
+                let into = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos();
+                std::thread::sleep(Duration::from_secs(1).saturating_sub(Duration::from_nanos(into as u64)));
+                let mut t = t.lock().unwrap_or_else(|e| e.into_inner());
+                let (fix, _) = t.now();
+                pty.replace_pending(agent_hardware_usb::gps::sentences(fix.as_ref(), SystemTime::now()).as_bytes());
+                t.epochs += 1;
+            }
+        });
+        if let Err(e) = started {
+            let _ = port.unplug();
+            return Err(Error::from_io("starting the GPS thread", &e));
+        }
+        Ok(Receiver { port, track, stop })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Track> {
+        self.track.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Device for Receiver {
+    fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
+        Err(Error::new(ErrorCode::WrongKind, "a GPS receiver takes no input events; use position"))
+    }
+
+    fn details(&self) -> Value {
+        self.port.details()
+    }
+
+    /// As the USB receiver reports it.
+    fn observed(&self) -> Value {
+        let serial = self.port.observed();
+        let t = self.lock();
+        let (fix, arrived) = t.now();
+        let round = |v: f64, places: i32| (v * 10f64.powi(places)).round() / 10f64.powi(places);
+        let fix = fix.map(|f| Fix {
+            lat: round(f.lat, 7),
+            lon: round(f.lon, 7),
+            speed: round(f.speed, 2),
+            heading: f.heading.map(|h| round(h, 1)),
+            ..f
+        });
+        let mut v = json!({ "open": serial["open"], "epochs": t.epochs, "delivered": serial["delivered"], "position": fix });
+        if !t.state.route.is_empty() {
+            v["arrived"] = json!(arrived);
+        }
+        v
+    }
+
+    fn report(&self, state: &State) -> Result<()> {
+        let State::Gps(gps) = state else {
+            return Err(Error::new(ErrorCode::WrongKind, format!("a GPS receiver cannot report a {}", state.kind().name())));
+        };
+        let mut t = self.lock();
+        t.state = gps.clone();
+        t.since = Instant::now();
+        Ok(())
+    }
+
+    fn unplug(&self) -> Result<()> {
+        self.stop.store(true, Ordering::Relaxed);
+        self.port.unplug()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(kind: DeviceKind) -> PlugSpec {
+        PlugSpec {
+            id: "t".into(),
+            kind,
+            name: "agent-hardware test".into(),
+            vendor_id: 0x1209,
+            product_id: 0x0008,
+            serial: "AHTEST".into(),
+            video: Default::default(),
+            disk: None,
+            key: Default::default(),
+            card: Default::default(),
+            display: Default::default(),
+            xinput: false,
+        }
+    }
+
+    #[test]
+    fn a_receiver_writes_epochs_once_open() {
+        let gps = PtyBackend.plug(&spec(DeviceKind::Gps)).unwrap();
+        let path = gps.details()["tty_nodes"][0].as_str().unwrap().to_string();
+        gps.report(&State::Gps(GpsState { fix: Some(Fix::at([41.0082, 28.9784])), route: Vec::new() })).unwrap();
+        let c = std::ffi::CString::new(path.clone()).unwrap();
+        // SAFETY: opening a path; the fd is owned by the OwnedFd.
+        let slave = unsafe { OwnedFd::from_raw_fd(libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK)) };
+        assert!(slave.as_raw_fd() >= 0, "open {path}");
+        let mut text = String::new();
+        let start = Instant::now();
+        while !text.contains("$GPGGA") && start.elapsed() < Duration::from_secs(4) {
+            let mut buf = [0u8; 1024];
+            // SAFETY: reading into a buffer of the length given.
+            let n = unsafe { libc::read(slave.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            if n > 0 {
+                text.push_str(&String::from_utf8_lossy(&buf[..n as usize]));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(text.contains("$GPRMC") && text.contains(",A,4100.49"), "{text}");
+        let seen = gps.observed();
+        assert!(seen["epochs"].as_u64().unwrap() >= 1 && seen["open"] == true, "{seen}");
+        assert_eq!(seen["position"]["lat"], 41.0082);
+        gps.unplug().unwrap();
+    }
+
+    #[test]
+    fn other_kinds_are_refused() {
+        assert_eq!(PtyBackend.plug(&spec(DeviceKind::Keyboard)).err().unwrap().code, ErrorCode::Unsupported);
     }
 }

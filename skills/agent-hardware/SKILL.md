@@ -192,8 +192,8 @@ history stays after it is unplugged.
   The guest's own drivers bind it. Verified with Linux guests; Windows guests are untested.
   QEMU runs on Windows hosts too (WHPX acceleration when the Windows Hypervisor Platform is
   on, `--accel whpx`; emulated otherwise, with a `warning`), untested there.
-- `pty` (Linux): a serial port as a pseudo-terminal, `/dev/pts/N` in `os.tty_nodes`, as
-  socat makes. Needs no setup or kernel module, so it works in containers; but it has no
+- `pty` (Linux): a serial port or GPS receiver (NMEA each second) as a pseudo-terminal,
+  `/dev/pts/N` in `os.tty_nodes`, as socat makes. Needs no setup or kernel module, so it works in containers; but it has no
   modem lines (`signal` fails with `UNSUPPORTED`), and the kernel forces 8 data bits and no
   parity, so `observed.line` shows `8N1` whatever the app set. `open` and the baud rate are
   reported as over USB.
