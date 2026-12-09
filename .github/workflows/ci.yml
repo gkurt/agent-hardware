@@ -92,7 +92,9 @@ jobs:
         id: secrets
         run: |
           missing=
-          for v in PROFILE_APP PROFILE_CAMERA P12 P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER; do
+          # MACOS_DEVID_P12_PASSWORD is optional: a .p12 exported with no password has none (and
+          # GitHub keeps no empty secret).
+          for v in PROFILE_APP PROFILE_CAMERA P12 NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER; do
             [ -n "$(printenv $v)" ] || missing="$missing $v"
           done
           if [ -n "$missing" ]; then
