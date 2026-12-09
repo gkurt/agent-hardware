@@ -22,13 +22,23 @@
 #
 # Options: --identity NAME, --profile FILE, --extension-profile FILE (the extension's own
 # profile, where the team requires one), --out DIR (default target/macos), --no-build
-# (package the existing target/release/agent-hardware).
+# (package the existing target/release/agent-hardware), --notarize KEYCHAIN_PROFILE.
+#
+# To hand the app to other Macs: a Developer ID Application identity, Developer ID profiles
+# (a development profile lists the Macs it runs on), and --notarize with a notarytool
+# credential stored in the keychain (`xcrun notarytool store-credentials NAME`). The app is
+# submitted to Apple's notary service, its ticket stapled (so Gatekeeper accepts it offline),
+# Gatekeeper's verdict checked, and AgentHardware-VERSION.zip written beside it. Notarized,
+# the camera extension inside is covered by the app's ticket. HID Virtual Device is a
+# development capability unless Apple grants it, so a Developer ID profile usually grants
+# only System Extensions: such a build has cameras, and `status` says why iohid is not there.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 identity=-
 profile=
 ext_profile=
+notary=
 out="$root/target/macos"
 build=1
 while [ $# -gt 0 ]; do
@@ -38,11 +48,16 @@ while [ $# -gt 0 ]; do
     --extension-profile) ext_profile=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --no-build) build=; shift ;;
+    --notarize) notary=$2; shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
 if [ "$identity" != - ] && [ -z "$profile" ]; then
   echo "--identity needs --profile: the entitlements are granted only through a provisioning profile" >&2
+  exit 2
+fi
+if [ -n "$notary" ] && [ "$identity" = - ]; then
+  echo "--notarize needs --identity (a Developer ID Application identity): Apple notarizes only signed code" >&2
   exit 2
 fi
 
@@ -141,4 +156,25 @@ else
   codesign --force --sign - "$app"
 fi
 codesign --verify --strict --deep "$app"
+
+if [ -n "$notary" ]; then
+  # notarytool takes a zip, dmg or pkg; the ticket it issues is stapled to the app itself.
+  ditto -c -k --keepParent "$app" "$work/submit.zip"
+  xcrun notarytool submit "$work/submit.zip" --keychain-profile "$notary" --wait --output-format json > "$work/notary.json"
+  status=$(/usr/bin/plutil -extract status raw "$work/notary.json" 2>/dev/null || echo unknown)
+  if [ "$status" != Accepted ]; then
+    id=$(/usr/bin/plutil -extract id raw "$work/notary.json" 2>/dev/null || echo)
+    echo "notarization: $status" >&2
+    [ -z "$id" ] || xcrun notarytool log "$id" --keychain-profile "$notary" >&2
+    exit 1
+  fi
+  xcrun stapler staple -q "$app"
+  xcrun stapler validate -q "$app"
+  # What Gatekeeper decides for a downloaded copy: "accepted, source=Notarized Developer ID".
+  spctl --assess --type execute --verbose=2 "$app" >&2
+  zip="$out/AgentHardware-$version.zip"
+  rm -f "$zip"
+  ditto -c -k --keepParent "$app" "$zip"
+  echo "$zip" >&2
+fi
 echo "$app"

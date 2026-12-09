@@ -822,6 +822,17 @@ step of `setup`.
   pen's pressure nor its tilt (apps read 0), and the *Digitizer* application in place of
   *Pen* gets no events at all. Found with a throwaway entitled tool that made HID devices
   from any descriptor, and an NSEvent monitor.
+- **Distributing `AgentHardware.app`**: a development profile grants both entitlements
+  but runs only on the Macs it lists. For any Mac: Developer ID profiles (the app's and the
+  extension's), signed with the Developer ID Application identity, and
+  `build-app.sh --notarize KEYCHAIN_PROFILE`, which submits the app to Apple's notary
+  service, staples the ticket, checks Gatekeeper's verdict and writes
+  `AgentHardware-VERSION.zip`. HID Virtual Device is a development-only capability unless
+  Apple grants it, so a Developer ID profile grants System Extensions only: the build has
+  cameras, and `status` lists `iohid` unavailable, saying why (keyboards and mice fall back to
+  `cgevent`). Verified: notarized and stapled, and a quarantined copy unpacked from the zip
+  is "accepted, source=Notarized Developer ID". Its extension is not yet activated on a Mac
+  without the development build.
 - **`cmio`**: cameras of agent-hardware's camera extension (`drivers/macos-camera`), a
   CoreMediaIO camera extension, which every app that lists cameras sees. macOS has no API for
   a process to make a camera, and has loaded no DAL plug-ins since macOS 14; a camera

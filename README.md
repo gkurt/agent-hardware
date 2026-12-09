@@ -82,8 +82,11 @@ USB sticks (disk images), monitors (CoreGraphics virtual displays), microphones 
 speakers (an Audio Server Plug-in `sudo agent-hardware setup` installs), and smart cards
 (in readers of a reader driver setup installs too). Gamepads, touchscreens, pens, security
 keys, sensors and batteries (and keyboards and mice that are devices), and cameras (a
-camera extension), are ready for an `AgentHardware.app` signed with a provisioning profile
-that grants the HID and System Extension entitlements (`packaging/macos/build-app.sh`).
+camera extension), need an `AgentHardware.app` signed with a provisioning profile that
+grants the HID and System Extension entitlements (`packaging/macos/build-app.sh`). A
+development profile grants both but runs only on the Macs it lists; a notarized Developer ID
+build (`--notarize`) runs on any Mac and has the cameras, but not the HID devices, until Apple
+grants HID Virtual Device for distribution.
 See [docs/DESIGN.md](docs/DESIGN.md).
 
 Feeding a camera or microphone a file needs `ffmpeg` on the PATH; the built-in patterns and
