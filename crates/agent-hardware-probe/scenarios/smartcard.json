@@ -5,7 +5,11 @@
   "steps": [
     { "plug": "smartcard", "as": "card" },
     { "native": { "do": "card-readers" }, "check": { "readers": { "$contains": { "$contains": "$card.os.reader|name" } } } },
-    { "native": { "do": "piv-certificate", "reader": "$card.os.reader|name" }, "tries": 10, "check": { "sha256": "$card.observed.certificate.sha256" } },
+    {
+      "native": { "do": "piv-certificate", "reader": "$card.os.reader|name" },
+      "tries": 10,
+      "check": { "sha256": "$card.observed.certificate.sha256" }
+    },
     { "run": ["card", "$card", "remove"] },
     { "native": { "do": "card-present", "reader": "$card.os.reader|name" }, "tries": 10, "check": { "present": false } },
     { "run": ["card", "$card", "insert"] },

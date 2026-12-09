@@ -2,25 +2,83 @@
   "name": "pen",
   "about": "A pen hovers, touches down with pressure and tilt, draws and lifts, as pen pointer events where it was aimed.",
   "kind": "pen",
-  "skip": { "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)." },
+  "skip": {
+    "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)."
+  },
   "steps": [
     { "plug": "pen", "as": "pen" },
     { "run": ["pen", "$pen", "hover", "0.1,0.1"] },
     { "run": ["pen", "$pen", "hover", "0.2,0.2"] },
-    { "restart_browser": "Chrome on X11 sends no pointer events from a pen whose tool device X made after the browser started (seen on CI, 2026-12-09); on Windows a restarted browser gets no pen input, so only on Linux.", "only": ["linux"] },
+    {
+      "restart_browser": "Chrome on X11 sends no pointer events from a pen whose tool device X made after the browser started (seen on CI, 2026-12-09); on Windows a restarted browser gets no pen input, so only on Linux.",
+      "only": ["linux"]
+    },
     { "page": { "do": "focus-text" } },
-    { "expect": { "$any": [{ "type": "done", "has_focus": true }, { "type": "focus", "has_focus": true }] }, "timeout_ms": 5000, "tries": 12, "hint": "click the probe window: taps go to whatever window is on top under the point, so it must be in front" },
+    {
+      "expect": {
+        "$any": [
+          { "type": "done", "has_focus": true },
+          { "type": "focus", "has_focus": true }
+        ]
+      },
+      "timeout_ms": 5000,
+      "tries": 12,
+      "hint": "click the probe window: taps go to whatever window is on top under the point, so it must be in front"
+    },
     { "page": { "do": "where" }, "as": "at" },
     { "run": ["pen", "$pen", "hover", "$at.result.center"] },
-    { "expect": { "type": "pointer", "pointer_type": "pen", "pressure": 0 }, "timeout_ms": 1000, "tries": 5, "hint": "a pen maps onto one screen: if it is not the one the probe window is on, it points elsewhere" },
+    {
+      "expect": { "type": "pointer", "pointer_type": "pen", "pressure": 0 },
+      "timeout_ms": 1000,
+      "tries": 5,
+      "hint": "a pen maps onto one screen: if it is not the one the probe window is on, it points elsewhere"
+    },
     { "run": ["pen", "$pen", "down", "--pressure", "0.8", "--tilt", "-10,20"] },
-    { "expect": { "$any": [
-      { "type": "pointer", "phase": "down", "pointer_type": "pen", "pressure": { "$near": [0.8, 0.05] }, "tilt_x": { "$near": [-10, 2] }, "tilt_y": { "$near": [20, 2] }, "sx": { "$near": ["$at.result.cx", 0.02] }, "sy": { "$near": ["$at.result.cy", 0.02] } },
-      { "type": "pointer", "phase": "down", "pointer_type": "pen", "pressure": 0, "tilt_x": 0, "tilt_y": 0, "sx": { "$near": ["$at.result.cx", 0.02] }, "sy": { "$near": ["$at.result.cy", 0.02] } }
-    ] }, "hint": "on X11, xf86-input-libinput posts the tip press without its axes and Chrome reads pressure and tilt from that event alone, so the down has neither and the moves after it carry them" },
+    {
+      "expect": {
+        "$any": [
+          {
+            "type": "pointer",
+            "phase": "down",
+            "pointer_type": "pen",
+            "pressure": { "$near": [0.8, 0.05] },
+            "tilt_x": { "$near": [-10, 2] },
+            "tilt_y": { "$near": [20, 2] },
+            "sx": { "$near": ["$at.result.cx", 0.02] },
+            "sy": { "$near": ["$at.result.cy", 0.02] }
+          },
+          {
+            "type": "pointer",
+            "phase": "down",
+            "pointer_type": "pen",
+            "pressure": 0,
+            "tilt_x": 0,
+            "tilt_y": 0,
+            "sx": { "$near": ["$at.result.cx", 0.02] },
+            "sy": { "$near": ["$at.result.cy", 0.02] }
+          }
+        ]
+      },
+      "hint": "on X11, xf86-input-libinput posts the tip press without its axes and Chrome reads pressure and tilt from that event alone, so the down has neither and the moves after it carry them"
+    },
     { "run": ["pen", "$pen", "move", "$at.result.right"] },
-    { "expect": { "type": "pointer", "phase": "move", "pointer_type": "pen", "pressure": { "$gt": 0.5 }, "tilt_x": { "$near": [-10, 2] }, "tilt_y": { "$near": [20, 2] }, "sx": { "$near": ["$at.result.rx", 0.02] } }, "only": ["!macos"] },
-    { "expect": { "type": "pointer", "phase": "move", "pointer_type": "pen", "buttons": 1, "sx": { "$near": ["$at.result.rx", 0.02] } }, "only": ["macos"], "hint": "macOS passes on neither a pen's pressure nor its tilt (apps read 0, seen 2026-12-09), so on macOS the drag is checked by its button and place" },
+    {
+      "expect": {
+        "type": "pointer",
+        "phase": "move",
+        "pointer_type": "pen",
+        "pressure": { "$gt": 0.5 },
+        "tilt_x": { "$near": [-10, 2] },
+        "tilt_y": { "$near": [20, 2] },
+        "sx": { "$near": ["$at.result.rx", 0.02] }
+      },
+      "only": ["!macos"]
+    },
+    {
+      "expect": { "type": "pointer", "phase": "move", "pointer_type": "pen", "buttons": 1, "sx": { "$near": ["$at.result.rx", 0.02] } },
+      "only": ["macos"],
+      "hint": "macOS passes on neither a pen's pressure nor its tilt (apps read 0, seen 2026-12-09), so on macOS the drag is checked by its button and place"
+    },
     { "run": ["pen", "$pen", "up"] },
     { "expect": { "type": "pointer", "phase": "up", "pointer_type": "pen" } },
     { "run": ["pen", "$pen", "away"] }

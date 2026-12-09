@@ -2,7 +2,8 @@
   "name": "battery",
   "about": "The Battery Status API follows the battery: level and charging. A computer's own battery, if it has one, is combined with it by the OS, so the level is only checked to move.",
   "kind": "battery",
-  "skip": { "macos:iohid": "macOS takes the battery for a UPS (battery-native reads it so), but Chrome's Battery Status API on macOS does not follow it: unplugged at 60%, the page saw no change (seen 2026-12-09).",
+  "skip": {
+    "macos:iohid": "macOS takes the battery for a UPS (battery-native reads it so), but Chrome's Battery Status API on macOS does not follow it: unplugged at 60%, the page saw no change (seen 2026-12-09).",
     "wsl:usb": "WSL's kernel is built without HID_BATTERY_STRENGTH and runs no UPower, so nothing reports the battery to apps.",
     "linux:usb": "UPower takes the battery as a UPS, and Chrome on Linux reads only UPower's DisplayDevice, accepting it only as type Battery: a UPS makes it type UPS, so the page always sees the default full, charging battery (chromium services/device/battery/battery_status_manager_linux.cc, seen 2026-12-09)."
   },

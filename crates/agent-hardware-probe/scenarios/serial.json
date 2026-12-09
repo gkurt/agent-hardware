@@ -6,7 +6,10 @@
     { "plug": "serial", "as": "ser" },
     { "native": { "do": "serial-open", "os": "$ser.os", "baud": 115200 } },
     { "run": ["send", "$ser", "hello from the device\r\n"] },
-    { "native": { "do": "serial-read", "os": "$ser.os", "until": "device\r\n", "timeout_ms": 5000 }, "check": { "text": "hello from the device\r\n" } },
+    {
+      "native": { "do": "serial-read", "os": "$ser.os", "until": "device\r\n", "timeout_ms": 5000 },
+      "check": { "text": "hello from the device\r\n" }
+    },
     { "native": { "do": "serial-write", "os": "$ser.os", "text": "ping from the app\r\n" } },
     { "run": ["expect", "$ser", "from the app", "--timeout-ms", "5000"] },
     { "run": ["get", "$ser"], "check": { "observed": { "open": true } } }

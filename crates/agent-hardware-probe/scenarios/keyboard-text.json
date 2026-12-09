@@ -2,13 +2,20 @@
   "name": "keyboard-text",
   "about": "Typed text arrives in a focused text field, shifted characters and punctuation included.",
   "kind": "keyboard",
-  "skip": { "wsl": "WSLg's compositor takes keyboard and mouse input from Windows over RDP, not from the WSL kernel's input devices, so keys and motion reach no app (seen 2026-12-09: the page got the real mouse's clicks and no virtual key). A Linux desktop or a VM guest runs it." },
+  "skip": {
+    "wsl": "WSLg's compositor takes keyboard and mouse input from Windows over RDP, not from the WSL kernel's input devices, so keys and motion reach no app (seen 2026-12-09: the page got the real mouse's clicks and no virtual key). A Linux desktop or a VM guest runs it."
+  },
   "steps": [
     { "plug": "keyboard", "as": "kbd" },
     { "page": { "do": "focus-text" } },
     { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
     { "run": ["press", "$kbd", "shift"] },
-    { "expect": { "type": "key", "phase": "up", "key": "Shift" }, "timeout_ms": 3000, "tries": 4, "hint": "the probe window gets no keys, so it is not the foreground window: click it (Windows keeps a new window behind the one you are using)." },
+    {
+      "expect": { "type": "key", "phase": "up", "key": "Shift" },
+      "timeout_ms": 3000,
+      "tries": 4,
+      "hint": "the probe window gets no keys, so it is not the foreground window: click it (Windows keeps a new window behind the one you are using)."
+    },
     { "run": ["type", "$kbd", "Hello, World! 123"] },
     { "expect": { "type": "text", "value": "Hello, World! 123" } }
   ]

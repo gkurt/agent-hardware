@@ -5,9 +5,21 @@
   "steps": [
     { "plug": "gps", "as": "gps" },
     { "run": ["position", "$gps", "41.0082,28.9784"] },
-    { "native": { "do": "nmea", "os": "$gps.os", "status": "A", "timeout_ms": 10000 }, "check": { "lat": { "$near": [41.0082, 0.0001] }, "lon": { "$near": [28.9784, 0.0001] }, "bad_checksums": 0, "sentences": { "$contains": { "$any": ["GPGGA", "GNGGA"] } } } },
+    {
+      "native": { "do": "nmea", "os": "$gps.os", "status": "A", "timeout_ms": 10000 },
+      "check": {
+        "lat": { "$near": [41.0082, 0.0001] },
+        "lon": { "$near": [28.9784, 0.0001] },
+        "bad_checksums": 0,
+        "sentences": { "$contains": { "$any": ["GPGGA", "GNGGA"] } }
+      }
+    },
     { "run": ["position", "$gps", "-33.8568,151.2153"] },
-    { "native": { "do": "nmea", "os": "$gps.os", "status": "A", "timeout_ms": 10000 }, "tries": 3, "check": { "lat": { "$near": [-33.8568, 0.0001] }, "lon": { "$near": [151.2153, 0.0001] } } },
+    {
+      "native": { "do": "nmea", "os": "$gps.os", "status": "A", "timeout_ms": 10000 },
+      "tries": 3,
+      "check": { "lat": { "$near": [-33.8568, 0.0001] }, "lon": { "$near": [151.2153, 0.0001] } }
+    },
     { "run": ["position", "$gps", "--lost"] },
     { "native": { "do": "nmea", "os": "$gps.os", "status": "V", "timeout_ms": 10000 } }
   ]

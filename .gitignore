@@ -1,2 +1,27 @@
+# Rust build output
 /target
+# The IddCx display driver's Windows build output
 /drivers/idd/out
+
+# dependencies (bun install)
+node_modules
+*.tgz
+
+# logs
+logs
+*.log
+
+# dotenv environment variable files
+.env
+.env.*.local
+.env.local
+
+# caches
+.cache
+*.tsbuildinfo
+
+# IntelliJ based IDEs
+.idea
+
+# Finder (macOS) folder config
+.DS_Store

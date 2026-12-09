@@ -2,15 +2,41 @@
   "name": "touchscreen",
   "about": "Taps and a swipe land on the page as touch pointer events where they were aimed: the touchscreen maps 0..1 onto the screen the page is on, so the page says where it is and the fingers aim inside it.",
   "kind": "touchscreen",
-  "skip": { "macos:iohid": "macOS has no touchscreen support: a HID touchscreen moves no pointer and Chrome gets no touches (seen 2026-12-09).", "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)." },
+  "skip": {
+    "macos:iohid": "macOS has no touchscreen support: a HID touchscreen moves no pointer and Chrome gets no touches (seen 2026-12-09).",
+    "wsl": "WSLg's compositor takes touch and pen input from Windows over RDP, not from the WSL kernel's input devices (as for the keyboard and mouse)."
+  },
   "steps": [
     { "page": { "do": "focus-text" } },
-    { "expect": { "$any": [{ "type": "done", "has_focus": true }, { "type": "focus", "has_focus": true }] }, "timeout_ms": 5000, "tries": 12, "hint": "click the probe window: taps go to whatever window is on top under the point, so it must be in front" },
+    {
+      "expect": {
+        "$any": [
+          { "type": "done", "has_focus": true },
+          { "type": "focus", "has_focus": true }
+        ]
+      },
+      "timeout_ms": 5000,
+      "tries": 12,
+      "hint": "click the probe window: taps go to whatever window is on top under the point, so it must be in front"
+    },
     { "plug": "touchscreen", "as": "touch" },
     { "page": { "do": "where" }, "as": "at" },
     { "run": ["tap", "$touch", "$at.result.center"] },
-    { "expect": { "type": "pointer", "phase": "down", "pointer_type": "touch" }, "timeout_ms": 1000, "tries": 5, "hint": "a touchscreen maps onto one screen: if it is not the one the probe window is on, taps land elsewhere" },
-    { "expect": { "type": "pointer", "phase": "up", "pointer_type": "touch", "sx": { "$near": ["$at.result.cx", 0.02] }, "sy": { "$near": ["$at.result.cy", 0.02] } } },
+    {
+      "expect": { "type": "pointer", "phase": "down", "pointer_type": "touch" },
+      "timeout_ms": 1000,
+      "tries": 5,
+      "hint": "a touchscreen maps onto one screen: if it is not the one the probe window is on, taps land elsewhere"
+    },
+    {
+      "expect": {
+        "type": "pointer",
+        "phase": "up",
+        "pointer_type": "touch",
+        "sx": { "$near": ["$at.result.cx", 0.02] },
+        "sy": { "$near": ["$at.result.cy", 0.02] }
+      }
+    },
     { "run": ["swipe", "$touch", "$at.result.left", "$at.result.right", "--ms", "300"] },
     { "expect": { "type": "pointer", "phase": "move", "pointer_type": "touch" } },
     { "expect": { "type": "pointer", "phase": "up", "pointer_type": "touch", "sx": { "$near": ["$at.result.rx", 0.02] } } }

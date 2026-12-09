@@ -7,7 +7,11 @@
     { "plug": "battery", "as": "bat" },
     { "native": { "do": "battery", "os": "$bat.os" }, "check": { "level": { "$gt": 0 } }, "tries": 30 },
     { "run": ["battery", "$bat", "60", "--unplugged"] },
-    { "native": { "do": "battery", "os": "$bat.os" }, "check": { "level": { "$near": [0.6, 0.01] }, "plugged": false, "charging": false }, "tries": 130 },
+    {
+      "native": { "do": "battery", "os": "$bat.os" },
+      "check": { "level": { "$near": [0.6, 0.01] }, "plugged": false, "charging": false },
+      "tries": 130
+    },
     { "run": ["battery", "$bat", "80", "--plugged"] },
     { "native": { "do": "battery", "os": "$bat.os" }, "check": { "level": { "$near": [0.8, 0.01] }, "plugged": true }, "tries": 130 }
   ]

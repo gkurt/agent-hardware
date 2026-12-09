@@ -1,7 +1,7 @@
 // What a web app sees of agent-hardware's devices, reported to the probe server as JSON
 // events. The page only observes and does what a command asks; the runner decides what
 // passes. Every event has a `type`; commands are answered with a `done` event.
-"use strict";
+'use strict';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -9,30 +9,28 @@ const round = (x, places = 2) => Math.round(x * 10 ** places) / 10 ** places;
 
 // Events go out in order: each POST starts after the previous one finished.
 let sending = Promise.resolve();
-const QUIET = new Set(["camera-frame", "audio-level", "motion", "wheel", "sensor", "pointer"]);
+const QUIET = new Set(['camera-frame', 'audio-level', 'motion', 'wheel', 'sensor', 'pointer']);
 function emit(event) {
   event.t = Math.round(performance.now());
   const body = JSON.stringify(event);
-  sending = sending.then(() =>
-    fetch("/event", { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => {}),
-  );
+  sending = sending.then(() => fetch('/event', { method: 'POST', headers: { 'content-type': 'application/json' }, body }).catch(() => {}));
   if (!QUIET.has(event.type)) {
-    const log = $("events");
-    log.textContent = (body + "\n" + log.textContent).slice(0, 6000);
+    const log = $('events');
+    log.textContent = (body + '\n' + log.textContent).slice(0, 6000);
   }
 }
 
 // ---- focus: input goes to the focused window only, so every keyboard step checks it ----
 
 function focusState() {
-  return { has_focus: document.hasFocus(), visible: document.visibilityState === "visible" };
+  return { has_focus: document.hasFocus(), visible: document.visibilityState === 'visible' };
 }
 function showFocus() {
-  $("focus").textContent = JSON.stringify(focusState());
+  $('focus').textContent = JSON.stringify(focusState());
 }
-window.addEventListener("focus", () => (emit({ type: "focus", ...focusState() }), showFocus()));
-window.addEventListener("blur", () => (emit({ type: "focus", ...focusState() }), showFocus()));
-document.addEventListener("visibilitychange", () => (emit({ type: "focus", ...focusState() }), showFocus()));
+window.addEventListener('focus', () => (emit({ type: 'focus', ...focusState() }), showFocus()));
+window.addEventListener('blur', () => (emit({ type: 'focus', ...focusState() }), showFocus()));
+document.addEventListener('visibilitychange', () => (emit({ type: 'focus', ...focusState() }), showFocus()));
 
 // ---- keyboard ----
 
@@ -41,22 +39,22 @@ let armPointerLock = null; // the lock options to request on the next key press
 
 function onKey(phase) {
   return (e) => {
-    emit({ type: "key", phase, key: e.key, code: e.code, repeat: e.repeat, ...mods(e), caps_lock: e.getModifierState("CapsLock") });
+    emit({ type: 'key', phase, key: e.key, code: e.code, repeat: e.repeat, ...mods(e), caps_lock: e.getModifierState('CapsLock') });
     // Keep combinations from reaching the browser's own shortcuts.
     if (e.ctrlKey || e.altKey || e.metaKey) e.preventDefault();
     // A key press is a user activation, which pointer lock needs: the runner arms the lock,
     // then presses a key on a virtual keyboard.
-    if (phase === "down" && armPointerLock) {
+    if (phase === 'down' && armPointerLock) {
       const raw = armPointerLock.raw;
       armPointerLock = null;
       e.preventDefault();
-      lockPointer(raw);
+      void lockPointer(raw);
     }
   };
 }
-window.addEventListener("keydown", onKey("down"), true);
-window.addEventListener("keyup", onKey("up"), true);
-$("text").addEventListener("input", () => emit({ type: "text", value: $("text").value }));
+window.addEventListener('keydown', onKey('down'), true);
+window.addEventListener('keyup', onKey('up'), true);
+$('text').addEventListener('input', () => emit({ type: 'text', value: $('text').value }));
 
 // ---- mouse: relative motion under pointer lock, so the cursor's position does not matter ----
 
@@ -70,13 +68,15 @@ function later(name, fn) {
   if (!timers[name]) timers[name] = setTimeout(() => ((timers[name] = null), fn()), 50);
 }
 function showMouse() {
-  $("mouse").textContent = JSON.stringify({ locked: !!document.pointerLockElement, raw: rawMotion, motion, wheel });
+  $('mouse').textContent = JSON.stringify({ locked: !!document.pointerLockElement, raw: rawMotion, motion, wheel });
 }
 
 async function lockPointer(raw) {
   if (!raw) {
     rawMotion = false;
-    return document.body.requestPointerLock().catch((e) => emit({ type: "pointerlock", locked: false, error: String((e && e.message) || e) }));
+    return document.body
+      .requestPointerLock()
+      .catch((e) => emit({ type: 'pointerlock', locked: false, error: String((e && e.message) || e) }));
   }
   try {
     // Unadjusted movement is the device's own counts, without the OS's acceleration.
@@ -87,37 +87,40 @@ async function lockPointer(raw) {
       await document.body.requestPointerLock();
       rawMotion = false;
     } catch (e) {
-      emit({ type: "pointerlock", locked: false, error: String((e && e.message) || e) });
+      emit({ type: 'pointerlock', locked: false, error: String((e && e.message) || e) });
     }
   }
 }
-document.addEventListener("pointerlockchange", () => {
+document.addEventListener('pointerlockchange', () => {
   const locked = !!document.pointerLockElement;
   if (locked) motion = { dx: 0, dy: 0 };
-  emit({ type: "pointerlock", locked, raw: rawMotion });
+  emit({ type: 'pointerlock', locked, raw: rawMotion });
   showMouse();
 });
-document.addEventListener("mousemove", (e) => {
+document.addEventListener('mousemove', (e) => {
   if (!document.pointerLockElement) return; // the user's own mouse, outside a test
   motion.dx += e.movementX;
   motion.dy += e.movementY;
-  later("motion", () => (emit({ type: "motion", total_dx: motion.dx, total_dy: motion.dy, raw: rawMotion }), showMouse()));
+  later('motion', () => (emit({ type: 'motion', total_dx: motion.dx, total_dy: motion.dy, raw: rawMotion }), showMouse()));
 });
-for (const phase of ["down", "up"]) {
-  document.addEventListener("mouse" + phase, (e) => {
-    emit({ type: "button", phase, button: e.button, locked: !!document.pointerLockElement });
+for (const phase of ['down', 'up']) {
+  document.addEventListener('mouse' + phase, (e) => {
+    emit({ type: 'button', phase, button: e.button, locked: !!document.pointerLockElement });
     if (e.button !== 0) e.preventDefault();
   });
 }
-document.addEventListener("contextmenu", (e) => e.preventDefault());
+document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener(
-  "wheel",
+  'wheel',
   (e) => {
     e.preventDefault();
     wheel.dx += e.deltaX;
     wheel.dy += e.deltaY;
     wheel.count += 1;
-    later("wheel", () => (emit({ type: "wheel", sum_dx: round(wheel.dx), sum_dy: round(wheel.dy), count: wheel.count, mode: e.deltaMode }), showMouse()));
+    later(
+      'wheel',
+      () => (emit({ type: 'wheel', sum_dx: round(wheel.dx), sum_dy: round(wheel.dy), count: wheel.count, mode: e.deltaMode }), showMouse()),
+    );
   },
   { passive: false },
 );
@@ -126,10 +129,10 @@ document.addEventListener(
 
 let lastPad = {};
 function pollPads() {
-  for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
+  for (const gp of typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : []) {
     if (!gp) continue;
     const snap = {
-      type: "gamepad",
+      type: 'gamepad',
       index: gp.index,
       id: gp.id,
       mapping: gp.mapping,
@@ -141,13 +144,15 @@ function pollPads() {
     if (lastPad[gp.index] !== key) {
       lastPad[gp.index] = key;
       emit(snap);
-      $("pad").textContent = JSON.stringify(snap, null, 1);
+      $('pad').textContent = JSON.stringify(snap, null, 1);
     }
   }
 }
 setInterval(pollPads, 16);
-window.addEventListener("gamepadconnected", (e) => emit({ type: "gamepad-connected", index: e.gamepad.index, id: e.gamepad.id, mapping: e.gamepad.mapping }));
-window.addEventListener("gamepaddisconnected", (e) => emit({ type: "gamepad-disconnected", index: e.gamepad.index, id: e.gamepad.id }));
+window.addEventListener('gamepadconnected', (e) =>
+  emit({ type: 'gamepad-connected', index: e.gamepad.index, id: e.gamepad.id, mapping: e.gamepad.mapping }),
+);
+window.addEventListener('gamepaddisconnected', (e) => emit({ type: 'gamepad-disconnected', index: e.gamepad.index, id: e.gamepad.id }));
 
 // ---- camera and microphone ----
 
@@ -155,27 +160,27 @@ let media = [];
 function stopMedia() {
   for (const m of media) m.stop();
   media = [];
-  $("video").srcObject = null;
+  $('video').srcObject = null;
 }
 
 async function listDevices() {
   const list = await navigator.mediaDevices.enumerateDevices();
-  emit({ type: "media-devices", devices: list.map((d) => ({ kind: d.kind, label: d.label })) });
+  emit({ type: 'media-devices', devices: list.map((d) => ({ kind: d.kind, label: d.label })) });
   return list;
 }
 
 // Find the input whose label contains one of `match`, waiting for it to appear: a device
 // plugged a moment ago can take seconds to reach the browser's list.
 async function findInput(kind, match, timeoutMs = 15000) {
-  const wanted = (match || []).filter((m) => typeof m === "string" && m).map((m) => m.toLowerCase());
-  if (!wanted.length) throw new Error("no label to match");
+  const wanted = (match || []).filter((m) => typeof m === 'string' && m).map((m) => m.toLowerCase());
+  if (!wanted.length) throw new Error('no label to match');
   const deadline = performance.now() + timeoutMs;
   let unlocked = false;
   for (;;) {
     const list = await navigator.mediaDevices.enumerateDevices();
     // Labels stay empty until the page has been granted that kind of device once.
     if (!unlocked && list.some((d) => d.kind === kind && !d.label)) {
-      const s = await navigator.mediaDevices.getUserMedia(kind === "videoinput" ? { video: true } : { audio: true });
+      const s = await navigator.mediaDevices.getUserMedia(kind === 'videoinput' ? { video: true } : { audio: true });
       s.getTracks().forEach((t) => t.stop());
       unlocked = true;
       continue;
@@ -194,32 +199,46 @@ async function findInput(kind, match, timeoutMs = 15000) {
 }
 
 async function openCamera(cmd) {
-  const dev = await findInput("videoinput", cmd.match);
+  const dev = await findInput('videoinput', cmd.match);
   const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: dev.deviceId } } });
-  const video = $("video");
+  const video = $('video');
   video.srcObject = stream;
   await video.play();
-  const canvas = document.createElement("canvas");
+  const canvas = document.createElement('canvas');
   canvas.width = 32;
   canvas.height = 24;
-  const g = canvas.getContext("2d", { willReadFrequently: true });
+  const g = canvas.getContext('2d', { willReadFrequently: true });
   const timer = setInterval(() => {
     if (video.readyState < 2) return;
     g.drawImage(video, 0, 0, canvas.width, canvas.height);
     const px = g.getImageData(0, 0, canvas.width, canvas.height).data;
-    let r = 0, gr = 0, b = 0;
-    for (let i = 0; i < px.length; i += 4) (r += px[i]), (gr += px[i + 1]), (b += px[i + 2]);
+    let r = 0,
+      gr = 0,
+      b = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      r += px[i];
+      gr += px[i + 1];
+      b += px[i + 2];
+    }
     const n = px.length / 4;
-    const frame = { type: "camera-frame", label: dev.label, width: video.videoWidth, height: video.videoHeight, r: Math.round(r / n), g: Math.round(gr / n), b: Math.round(b / n) };
+    const frame = {
+      type: 'camera-frame',
+      label: dev.label,
+      width: video.videoWidth,
+      height: video.videoHeight,
+      r: Math.round(r / n),
+      g: Math.round(gr / n),
+      b: Math.round(b / n),
+    };
     emit(frame);
-    $("camera").textContent = JSON.stringify(frame);
+    $('camera').textContent = JSON.stringify(frame);
   }, 250);
   media.push({ stop: () => (clearInterval(timer), stream.getTracks().forEach((t) => t.stop())) });
   return { label: dev.label, settings: stream.getVideoTracks()[0].getSettings() };
 }
 
 async function openMicrophone(cmd) {
-  const dev = await findInput("audioinput", cmd.match);
+  const dev = await findInput('audioinput', cmd.match);
   // No processing: echo cancellation and noise suppression would eat a steady tone.
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { deviceId: { exact: dev.deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -239,9 +258,14 @@ async function openMicrophone(cmd) {
     analyser.getFloatFrequencyData(freq);
     let peak = 1; // skip DC
     for (let i = 2; i < freq.length; i++) if (freq[i] > freq[peak]) peak = i;
-    const level = { type: "audio-level", label: dev.label, rms_db: round(20 * Math.log10(rms || 1e-9), 1), peak_hz: Math.round((peak * ctx.sampleRate) / analyser.fftSize) };
+    const level = {
+      type: 'audio-level',
+      label: dev.label,
+      rms_db: round(20 * Math.log10(rms > 0 ? rms : 1e-9), 1),
+      peak_hz: Math.round((peak * ctx.sampleRate) / analyser.fftSize),
+    };
     emit(level);
-    $("mic").textContent = JSON.stringify(level);
+    $('mic').textContent = JSON.stringify(level);
   }, 250);
   media.push({ stop: () => (clearInterval(timer), stream.getTracks().forEach((t) => t.stop()), ctx.close()) });
   return { label: dev.label, sample_rate: ctx.sampleRate, settings: stream.getAudioTracks()[0].getSettings() };
@@ -262,35 +286,52 @@ function viewportOrigin() {
 // has availTop = the menu bar's height (30 at 1920x1080), so its top is taken as 0.
 const isMac = /Mac/.test(navigator.platform);
 const screenLeft = () => screen.availLeft ?? 0;
-const screenTop = () => (isMac && screen.availTop > 0 && screen.availTop <= 60 ? 0 : screen.availTop ?? 0);
+const screenTop = () => (isMac && screen.availTop > 0 && screen.availTop <= 60 ? 0 : (screen.availTop ?? 0));
 function toScreen(clientX, clientY) {
   const o = viewportOrigin();
   return { sx: round((o.x + clientX - screenLeft()) / screen.width, 3), sy: round((o.y + clientY - screenTop()) / screen.height, 3) };
 }
-document.body.style.touchAction = "none"; // no panning or zooming by the browser
-for (const phase of ["down", "move", "up", "cancel"]) {
-  document.addEventListener("pointer" + phase, (e) => {
-    const event = { type: "pointer", phase, pointer_type: e.pointerType, id: e.pointerId, ...toScreen(e.clientX, e.clientY), pressure: round(e.pressure), tilt_x: e.tiltX, tilt_y: e.tiltY, buttons: e.buttons };
-    if (e.pointerType === "mouse") {
+document.body.style.touchAction = 'none'; // no panning or zooming by the browser
+for (const phase of ['down', 'move', 'up', 'cancel']) {
+  document.addEventListener('pointer' + phase, (e) => {
+    const event = {
+      type: 'pointer',
+      phase,
+      pointer_type: e.pointerType,
+      id: e.pointerId,
+      ...toScreen(e.clientX, e.clientY),
+      pressure: round(e.pressure),
+      tilt_x: e.tiltX,
+      tilt_y: e.tiltY,
+      buttons: e.buttons,
+    };
+    if (e.pointerType === 'mouse') {
       // The mouse has its own events, under pointer lock. Outside it, a mouse pointer is
       // still reported, at most every 50 ms, so a pen or touch the browser took for a
       // mouse shows up in a failed check as that.
-      if (!document.pointerLockElement) later("mouse-pointer", () => emit(event));
+      if (!document.pointerLockElement) later('mouse-pointer', () => emit(event));
       return;
     }
     emit(event);
-    $("pointer").textContent = `${e.pointerType} ${phase} ${JSON.stringify(toScreen(e.clientX, e.clientY))} pressure ${round(e.pressure)}`;
+    $('pointer').textContent = `${e.pointerType} ${phase} ${JSON.stringify(toScreen(e.clientX, e.clientY))} pressure ${round(e.pressure)}`;
   });
 }
 
 // Points inside the page, as a touchscreen's x,y, for the runner to tap and draw on.
 function where() {
   const at = (fx, fy) => toScreen(innerWidth * fx, innerHeight * fy);
-  const c = at(0.5, 0.5), l = at(0.3, 0.5), r = at(0.7, 0.5);
+  const c = at(0.5, 0.5),
+    l = at(0.3, 0.5),
+    r = at(0.7, 0.5);
   // The points as `x,y` for the CLI, and as numbers for $near checks.
   return {
-    center: `${c.sx},${c.sy}`, left: `${l.sx},${l.sy}`, right: `${r.sx},${r.sy}`,
-    cx: c.sx, cy: c.sy, lx: l.sx, rx: r.sx,
+    center: `${c.sx},${c.sy}`,
+    left: `${l.sx},${l.sy}`,
+    right: `${r.sx},${r.sy}`,
+    cx: c.sx,
+    cy: c.sy,
+    lx: l.sx,
+    rx: r.sx,
     screen: { width: screen.width, height: screen.height },
   };
 }
@@ -300,20 +341,24 @@ function where() {
 async function play(cmd) {
   let list = await navigator.mediaDevices.enumerateDevices();
   // Output labels stay empty until the page has been granted audio input once.
-  if (list.some((d) => d.kind === "audiooutput" && !d.label)) {
+  if (list.some((d) => d.kind === 'audiooutput' && !d.label)) {
     const s = await navigator.mediaDevices.getUserMedia({ audio: true });
     s.getTracks().forEach((t) => t.stop());
   }
   // A speaker plugged a moment ago can take a while to reach the list.
-  const wantedNow = (cmd.match || []).filter((m) => typeof m === "string" && m).map((m) => m.toLowerCase());
+  const wantedNow = (cmd.match || []).filter((m) => typeof m === 'string' && m).map((m) => m.toLowerCase());
   for (let i = 0; i < 60; i++) {
     list = await navigator.mediaDevices.enumerateDevices();
-    if (list.some((d) => d.kind === "audiooutput" && wantedNow.some((w) => d.label.toLowerCase().includes(w)))) break;
+    if (list.some((d) => d.kind === 'audiooutput' && wantedNow.some((w) => d.label.toLowerCase().includes(w)))) break;
     await sleep(250);
   }
-  const wanted = (cmd.match || []).filter((m) => typeof m === "string" && m).map((m) => m.toLowerCase());
-  const out = list.find((d) => d.kind === "audiooutput" && wanted.some((w) => d.label.toLowerCase().includes(w)));
-  if (!out) throw new Error(`no audiooutput labelled like ${JSON.stringify(wanted)}; the browser lists ${JSON.stringify(list.filter((d) => d.kind === "audiooutput").map((d) => d.label))}`);
+  const wanted = (cmd.match || []).filter((m) => typeof m === 'string' && m).map((m) => m.toLowerCase());
+  const out = list.find((d) => d.kind === 'audiooutput' && wanted.some((w) => d.label.toLowerCase().includes(w)));
+  if (!out) {
+    throw new Error(
+      `no audiooutput labelled like ${JSON.stringify(wanted)}; the browser lists ${JSON.stringify(list.filter((d) => d.kind === 'audiooutput').map((d) => d.label))}`,
+    );
+  }
   const ctx = new AudioContext({ sinkId: out.deviceId });
   await ctx.resume();
   // The output device drives the context's clock: until it runs, the device is not open
@@ -336,43 +381,62 @@ async function play(cmd) {
 // ---- battery and sensors ----
 
 async function watchBattery() {
-  if (!navigator.getBattery) throw new Error("no Battery Status API here");
+  if (!navigator.getBattery) throw new Error('no Battery Status API here');
   const b = await navigator.getBattery();
   const report = () => {
-    const ev = { type: "battery", level: round(b.level), charging: b.charging, charging_time: b.chargingTime, discharging_time: b.dischargingTime };
+    const ev = {
+      type: 'battery',
+      level: round(b.level),
+      charging: b.charging,
+      charging_time: b.chargingTime,
+      discharging_time: b.dischargingTime,
+    };
     emit(ev);
-    $("battery").textContent = JSON.stringify(ev);
+    $('battery').textContent = JSON.stringify(ev);
   };
-  for (const name of ["levelchange", "chargingchange", "chargingtimechange", "dischargingtimechange"]) b.addEventListener(name, report);
+  for (const name of ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange']) b.addEventListener(name, report);
   report();
-  media.push({ stop: () => { for (const name of ["levelchange", "chargingchange", "chargingtimechange", "dischargingtimechange"]) b.removeEventListener(name, report); } });
+  media.push({
+    stop: () => {
+      for (const name of ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange'])
+        b.removeEventListener(name, report);
+    },
+  });
   return {};
 }
 
 // The Generic Sensor API's sensors, each reporting at 4 Hz; one the browser lacks or
 // refuses is reported once as a `sensor-error`.
 function watchSensors() {
-  const kinds = { Accelerometer: ["x", "y", "z"], Gyroscope: ["x", "y", "z"], Magnetometer: ["x", "y", "z"], AmbientLightSensor: ["illuminance"], AbsoluteOrientationSensor: ["quaternion"] };
+  const kinds = {
+    Accelerometer: ['x', 'y', 'z'],
+    Gyroscope: ['x', 'y', 'z'],
+    Magnetometer: ['x', 'y', 'z'],
+    AmbientLightSensor: ['illuminance'],
+    AbsoluteOrientationSensor: ['quaternion'],
+  };
   const started = [];
   for (const [name, fields] of Object.entries(kinds)) {
     const Ctor = window[name];
     if (!Ctor) {
-      emit({ type: "sensor-error", name, error: "not in this browser" });
+      emit({ type: 'sensor-error', name, error: 'not in this browser' });
       continue;
     }
     try {
       const s = new Ctor({ frequency: 4 });
-      s.addEventListener("reading", () => {
-        const ev = { type: "sensor", name };
+      s.addEventListener('reading', () => {
+        const ev = { type: 'sensor', name };
         for (const f of fields) ev[f] = Array.isArray(s[f]) ? s[f].map((v) => round(v, 3)) : round(s[f], 2);
         emit(ev);
-        $("sensors").textContent = JSON.stringify(ev);
+        $('sensors').textContent = JSON.stringify(ev);
       });
-      s.addEventListener("error", (e) => emit({ type: "sensor-error", name, error: String(e.error && e.error.name) + ": " + String(e.error && e.error.message) }));
+      s.addEventListener('error', (e) =>
+        emit({ type: 'sensor-error', name, error: String(e.error && e.error.name) + ': ' + String(e.error && e.error.message) }),
+      );
       s.start();
       started.push(s);
     } catch (e) {
-      emit({ type: "sensor-error", name, error: String((e && e.message) || e) });
+      emit({ type: 'sensor-error', name, error: String((e && e.message) || e) });
     }
   }
   media.push({ stop: () => started.forEach((s) => s.stop()) });
@@ -382,21 +446,28 @@ function watchSensors() {
 // ---- security key: WebAuthn against this page's own origin ----
 
 const bytes = (n) => crypto.getRandomValues(new Uint8Array(n));
-const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const b64 = (buf) =>
+  btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 async function webauthnCreate() {
   const cred = await navigator.credentials.create({
     publicKey: {
-      rp: { name: "agent-hardware probe", id: location.hostname },
-      user: { id: bytes(16), name: "probe", displayName: "agent-hardware probe" },
+      rp: { name: 'agent-hardware probe', id: location.hostname },
+      user: { id: bytes(16), name: 'probe', displayName: 'agent-hardware probe' },
       challenge: bytes(32),
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-      authenticatorSelection: { authenticatorAttachment: "cross-platform", residentKey: "discouraged", userVerification: "discouraged" },
-      attestation: "none",
+      pubKeyCredParams: [
+        { type: 'public-key', alg: -7 },
+        { type: 'public-key', alg: -257 },
+      ],
+      authenticatorSelection: { authenticatorAttachment: 'cross-platform', residentKey: 'discouraged', userVerification: 'discouraged' },
+      attestation: 'none',
       // Without a hint, Windows asks whether to use a phone or a security key and waits
       // for a click; WebAuthn Level 3 hints name the security key.
-      hints: ["security-key"],
+      hints: ['security-key'],
       timeout: 30000,
     },
   });
@@ -405,7 +476,14 @@ async function webauthnCreate() {
 
 async function webauthnGet(cmd) {
   const cred = await navigator.credentials.get({
-    publicKey: { challenge: bytes(32), rpId: location.hostname, allowCredentials: [{ type: "public-key", id: unb64(cmd.id), transports: ["usb"] }], userVerification: "discouraged", hints: ["security-key"], timeout: 30000 },
+    publicKey: {
+      challenge: bytes(32),
+      rpId: location.hostname,
+      allowCredentials: [{ type: 'public-key', id: unb64(cmd.id), transports: ['usb'] }],
+      userVerification: 'discouraged',
+      hints: ['security-key'],
+      timeout: 30000,
+    },
   });
   return { id: b64(cred.rawId), signature_bytes: cred.response.signature.byteLength };
 }
@@ -419,49 +497,49 @@ function reset() {
   motion = { dx: 0, dy: 0 };
   wheel = { dx: 0, dy: 0, count: 0 };
   lastPad = {}; // report every pad's state afresh
-  $("text").value = "";
+  $('text').value = '';
   showMouse();
 }
 
 async function handle(cmd) {
   switch (cmd.do) {
-    case "reset":
+    case 'reset':
       reset();
       return {};
-    case "focus-text":
+    case 'focus-text':
       window.focus();
-      $("text").focus();
+      $('text').focus();
       return {};
-    case "arm-pointer-lock":
+    case 'arm-pointer-lock':
       // `raw: false` asks for motion as the OS moves the cursor (pointer speed and
       // acceleration applied) instead of the device's own counts.
       armPointerLock = { raw: cmd.raw !== false };
       return {};
-    case "unlock-pointer":
+    case 'unlock-pointer':
       if (document.pointerLockElement) document.exitPointerLock();
       return {};
-    case "camera":
+    case 'camera':
       return openCamera(cmd);
-    case "microphone":
+    case 'microphone':
       return openMicrophone(cmd);
-    case "resend-gamepads":
+    case 'resend-gamepads':
       // Report every pad's state afresh at the next poll, even unchanged: a state already
       // reported before a step's mark would otherwise never be seen after it.
       lastPad = {};
       return {};
-    case "where":
+    case 'where':
       return where();
-    case "play":
+    case 'play':
       return play(cmd);
-    case "battery":
+    case 'battery':
       return watchBattery();
-    case "sensors":
+    case 'sensors':
       return watchSensors();
-    case "webauthn-create":
+    case 'webauthn-create':
       return webauthnCreate();
-    case "webauthn-get":
+    case 'webauthn-get':
       return webauthnGet(cmd);
-    case "devices":
+    case 'devices':
       return { devices: (await listDevices()).map((d) => ({ kind: d.kind, label: d.label })) };
     default:
       throw new Error(`unknown command ${JSON.stringify(cmd.do)}`);
@@ -474,7 +552,7 @@ async function layoutSample() {
   if (!navigator.keyboard || !navigator.keyboard.getLayoutMap) return null;
   try {
     const map = await navigator.keyboard.getLayoutMap();
-    const keys = ["KeyQ", "KeyY", "KeyZ", "Comma", "Period", "Slash", "Semicolon", "Quote", "BracketLeft", "Minus"];
+    const keys = ['KeyQ', 'KeyY', 'KeyZ', 'Comma', 'Period', 'Slash', 'Semicolon', 'Quote', 'BracketLeft', 'Minus'];
     return Object.fromEntries(keys.map((k) => [k, map.get(k) ?? null]));
   } catch {
     return null;
@@ -485,14 +563,20 @@ async function main() {
   let after;
   for (;;) {
     try {
-      after = (await (await fetch("/hello")).json()).after;
+      after = (await (await fetch('/hello')).json()).after;
       break;
     } catch {
       await sleep(1000);
     }
   }
-  $("status").textContent = "connected: waiting for the runner";
-  emit({ type: "ready", ua: navigator.userAgent, device_pixel_ratio: devicePixelRatio, keyboard_layout: await layoutSample(), ...focusState() });
+  $('status').textContent = 'connected: waiting for the runner';
+  emit({
+    type: 'ready',
+    ua: navigator.userAgent,
+    device_pixel_ratio: devicePixelRatio,
+    keyboard_layout: await layoutSample(),
+    ...focusState(),
+  });
   showFocus();
   showMouse();
   for (;;) {
@@ -500,21 +584,21 @@ async function main() {
     try {
       commands = await (await fetch(`/command?after=${after}`)).json();
     } catch {
-      $("status").textContent = "runner gone";
+      $('status').textContent = 'runner gone';
       await sleep(1000);
       continue;
     }
     for (const cmd of commands) {
       after = cmd.seq;
-      $("status").textContent = `running: ${JSON.stringify(cmd)}`;
+      $('status').textContent = `running: ${JSON.stringify(cmd)}`;
       try {
         const result = await handle(cmd);
-        emit({ type: "done", cmd: cmd.seq, ok: true, result, ...focusState() });
+        emit({ type: 'done', cmd: cmd.seq, ok: true, result, ...focusState() });
       } catch (e) {
-        emit({ type: "done", cmd: cmd.seq, ok: false, error: String((e && e.message) || e), ...focusState() });
+        emit({ type: 'done', cmd: cmd.seq, ok: false, error: String((e && e.message) || e), ...focusState() });
       }
       showFocus();
     }
   }
 }
-main();
+void main();
