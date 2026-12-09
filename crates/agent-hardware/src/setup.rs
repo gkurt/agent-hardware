@@ -349,7 +349,7 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
             if camera["outcome"] == "needs_approval" {
                 next.push_str(" Allow agent-hardware's camera extension in System Settings > General > Login Items & Extensions; its cameras appear then.");
             } else if camera["cameras"] == false {
-                next.push_str(" macOS activated the camera extension but has not started it: restart the Mac, and its cameras appear.");
+                next.push_str(" macOS activated the camera extension but has not started it: restart the Mac, or run setup from a newer build (packaging/macos/build-app.sh), and its cameras appear.");
             }
             Envelope::ok(
                 "setup",
@@ -413,7 +413,7 @@ fn camera_extension(action: &str) -> serde_json::Value {
             v["cameras"] = json!(found);
             if !found {
                 v["message"] = json!(
-                    "macOS activated the extension but has not started it (it can fail to when replacing an earlier version): restart the Mac to start it"
+                    "macOS activated the extension but has not started it (it can fail to when replacing an earlier version): restart the Mac, or run setup from a newer build of AgentHardware.app (an upgrade of an extension that is not running starts it)"
                 );
             }
         }

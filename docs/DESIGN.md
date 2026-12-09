@@ -849,7 +849,8 @@ step of `setup`.
   new extension and not start it: launchd refuses its job while the old one's is still
   stopping ("Submit job failed ... 37: Operation already in progress"), and nothing retries
   until a restart. So `setup` looks for the cameras after activating and, without them, says
-  to restart (`camera_extension.cameras`). Verified
+  to restart or to run setup from a newer build: upgrading an extension that is not running
+  has no old job to wait for, and starts it (verified) (`camera_extension.cameras`). Verified
   activated, signed with a development profile: `setup` copied the app to /Applications and
   activated the extension (after the user allowed it), `status` lists `cmio` available, macOS
   lists both cameras, and the probe's camera scenario passes in Chrome (the camera found by
