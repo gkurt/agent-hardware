@@ -58,6 +58,7 @@ fn spec(kind: DeviceKind, id: &str) -> PlugSpec {
         absolute: false,
         battery: false,
         ports: 1,
+        scanner: false,
     }
 }
 

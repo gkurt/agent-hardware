@@ -294,7 +294,7 @@ fn fit(p: &Picture, w: u32, h: u32, out: &mut [u8]) {
     for y in 0..dh {
         let src = &p.rgb[(y * ph / dh) * pw * 3..][..pw * 3];
         let dst = &mut out[((oy + y) * w + ox) * 3..][..dw * 3];
-        for (d, &sx) in dst.chunks_exact_mut(3).zip(&xs) {
+        for (d, &sx) in dst.as_chunks_mut::<3>().0.iter_mut().zip(&xs) {
             d.copy_from_slice(&src[sx * 3..sx * 3 + 3]);
         }
     }

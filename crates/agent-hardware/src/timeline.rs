@@ -141,6 +141,8 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Printer { device, .. }
         | Request::Midi { device, .. }
         | Request::Play { device, .. }
+        | Request::Scanner { device, .. }
+        | Request::Load { device, .. }
         | Request::Configure { device, .. } => Some(device),
         Request::Status
         | Request::Plug { .. }
@@ -148,6 +150,7 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Get { .. }
         | Request::Files { .. }
         | Request::Jobs { .. }
+        | Request::Scans { .. }
         | Request::Read { .. }
         | Request::Expect { .. }
         | Request::Screenshot { .. }

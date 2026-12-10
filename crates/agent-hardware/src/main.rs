@@ -18,6 +18,8 @@ mod feed;
 #[cfg(any(unix, windows))]
 mod gesture;
 #[cfg(any(unix, windows))]
+mod paper;
+#[cfg(any(unix, windows))]
 mod paths;
 #[cfg(any(unix, windows))]
 mod midi;

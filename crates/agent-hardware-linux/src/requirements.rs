@@ -37,6 +37,17 @@ fn package(per: [&[&str]; 3]) -> Install {
     Install::package(name, packages(name, per)).unwrap_or(MANUAL)
 }
 
+/// Whether SANE's airscan backend is installed: its library, where distributions put SANE
+/// backends.
+fn airscan() -> bool {
+    ["/usr/lib/sane", "/usr/lib64/sane", "/usr/lib/x86_64-linux-gnu/sane", "/usr/lib/aarch64-linux-gnu/sane"]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("libsane-airscan.so"))
+}
+
 /// Whether the kernel has `module`, loaded or loadable.
 fn module(module: &str) -> bool {
     Path::new("/sys/module").join(module.replace('-', "_")).exists()
@@ -100,6 +111,14 @@ pub fn requirements() -> Vec<Requirement> {
             installed: Some(on_path("ipp-usb") && (Path::new("/usr/sbin/cupsd").is_file() || on_path("cupsd"))),
             install: package([&["cups", "ipp-usb"], &["cups", "ipp-usb"], &["cups", "ipp-usb"]]),
             note: Some("without them the printer still takes raw jobs on /dev/usb/lpN (usblp)".into()),
+        },
+        Requirement {
+            name: "sane-airscan",
+            purpose: "plug scanner (or printer --scanner): apps scan through SANE's airscan backend, which reaches a USB scanner's eSCL through ipp-usb",
+            needs: "ipp-usb, SANE and sane-airscan".into(),
+            installed: Some(on_path("ipp-usb") && airscan()),
+            install: package([&["ipp-usb", "sane-utils", "sane-airscan"], &["ipp-usb", "sane-backends", "sane-airscan"], &["ipp-usb", "sane", "sane-airscan"]]),
+            note: Some("ipp-usb advertises the scanner over DNS-SD on localhost, which sane-airscan finds through Avahi; without Avahi, list http://localhost:60000/eSCL in airscan.conf".into()),
         },
         Requirement {
             name: "ffmpeg",

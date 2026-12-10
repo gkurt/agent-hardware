@@ -127,7 +127,8 @@ impl Backend for PointerBackend {
             | DeviceKind::Display
             | DeviceKind::Headset
             | DeviceKind::Printer
-            | DeviceKind::Midi => {
+            | DeviceKind::Midi
+            | DeviceKind::Scanner => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("a synthetic pointer device is a touchscreen or pen; plug a {} another way", spec.kind.name())))
             }
         };

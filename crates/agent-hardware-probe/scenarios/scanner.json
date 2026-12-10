@@ -1,0 +1,42 @@
+{
+  "name": "scanner",
+  "about": "An app scans the built-in test page: through WIA, from the scanner Windows' eSCL-over-USB driver made of it, or with scanimage through ipp-usb and sane-airscan. The colour bars come back where the test page has them. Then it scans the first of two pages stacked in the feeder, and `scans` lists both scans. A jam shows as the feeder's state.",
+  "kind": "scanner",
+  "skip": {
+    "wsl": "WSL comes without ipp-usb, SANE and sane-airscan, which scan from a USB scanner on Linux; the scenario runs on a Linux host or guest that has them."
+  },
+  "steps": [
+    { "plug": "scanner", "as": "scn" },
+    {
+      "native": {
+        "do": "scan",
+        "name": "$scn.name",
+        "source": "platen",
+        "dpi": 100,
+        "at": { "red": [1.05, 1.9], "green": [1.95, 1.9], "blue": [2.85, 1.9], "black": [6.45, 1.9], "margin": [4.25, 0.1] }
+      },
+      "check": {
+        "width": { "$gt": 800 },
+        "red": [255, 0, 0],
+        "green": [0, 255, 0],
+        "blue": [0, 0, 255],
+        "black": [0, 0, 0],
+        "margin": [255, 255, 255]
+      },
+      "tries": 100,
+      "hint": "the app could not find the scanner, or got another picture than the test page"
+    },
+    {
+      "run": ["scans", "$scn"],
+      "check": { "scans": { "$contains": { "source": "platen", "color_mode": "RGB24", "resolution": [100, 100] } } }
+    },
+    { "run": ["load", "$scn", "test-page", "blank", "--adf"], "check": { "observed": { "adf": "loaded", "feeder": { "pages": 2 } } } },
+    {
+      "native": { "do": "scan", "name": "$scn.name", "source": "feeder", "dpi": 100, "at": { "red": [1.05, 1.9] } },
+      "check": { "red": [255, 0, 0] }
+    },
+    { "run": ["scans", "$scn"], "check": { "scans": { "$contains": { "source": "feeder" } } } },
+    { "run": ["scanner", "$scn", "jam"], "check": { "observed": { "adf": "jammed", "message": { "$contains": "jammed" } } } },
+    { "run": ["scanner", "$scn", "ready"], "check": { "observed": { "state": "idle" } } }
+  ]
+}

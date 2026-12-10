@@ -799,6 +799,10 @@ impl Device for VmDevice {
         self.func.midi()
     }
 
+    fn scanner(&self) -> Option<&dyn agent_hardware_core::Scanner> {
+        self.func.scanner()
+    }
+
     fn report(&self, state: &State) -> Result<()> {
         self.alive()?;
         self.func.report(state)

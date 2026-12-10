@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion and light sensors, batteries, smart cards, displays and printers into this computer or a QEMU guest and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion and light sensors, batteries, smart cards, displays, printers and scanners into this computer or a QEMU guest and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -32,9 +32,10 @@ pub enum Command {
     /// Plug in a new virtual device: keyboard, mouse, gamepad, touchscreen, pen, camera,
     /// microphone, speaker, headset (earphones, a microphone and call controls), storage (a USB
     /// stick), serial (a USB serial port), security-key, gps, sensors, battery, smartcard (a
-    /// reader with a PIV card), display (a monitor), printer or midi (a USB MIDI interface).
+    /// reader with a PIV card), display (a monitor), printer, scanner or midi (a USB MIDI
+    /// interface).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | midi
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | scanner | midi
         kind: String,
         /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | sendinput |
         /// pointer | diskimage | cgvirtual | hal | cgevent | vm. `usb` is an emulated USB device the OS's own driver binds to;
@@ -134,6 +135,10 @@ pub enum Command {
         /// output the host lists, and --port picks one.
         #[arg(long)]
         ports: Option<u8>,
+        /// Printer: a scanner too, as a multifunction printer is: eSCL beside IPP on the same
+        /// IPP over USB interfaces. `load`, `scanner` and `scans` then take the printer.
+        #[arg(long)]
+        scanner: bool,
         /// Microphone or speaker: make it this computer's default once plugged, as
         /// `configure --default` does. If that fails, the device is unplugged again.
         #[arg(long)]
@@ -483,6 +488,41 @@ pub enum Command {
         /// Which port, 1-based.
         #[arg(long)]
         port: Option<u8>,
+    },
+
+    /// Set a scanner's conditions: jam and cover-open stop its document feeder (the glass
+    /// still scans); offline stops it. Each as a name, or name=off; ready clears them all. The
+    /// host sees them as the scanner's eSCL status. Also a printer plugged with --scanner.
+    Scanner {
+        device: String,
+        #[arg(required = true)]
+        conditions: Vec<String>,
+    },
+
+    /// Put paper in a scanner. Each SOURCE is a PNG, JPEG or PDF file (every page of a PDF),
+    /// test-page or blank. A picture fills as much of the glass as it can, keeping its shape;
+    /// a PDF page keeps its own size. Without --adf the page goes on the glass, which holds one
+    /// and keeps it after each scan; with none, the test page goes back. With --adf the pages
+    /// are stacked in the document feeder, first on top, replacing what was there, and scans
+    /// take them off until it is empty; with none, the feeder is emptied.
+    Load {
+        device: String,
+        sources: Vec<String>,
+        /// Stack the pages in the document feeder instead of laying one on the glass.
+        #[arg(long)]
+        adf: bool,
+    },
+
+    /// List the scans a scanner made: where from, format, colour mode, resolution, region and
+    /// the pages delivered. --out saves each page as the host received it.
+    Scans {
+        device: String,
+        /// Save into this directory (created if missing).
+        #[arg(long)]
+        out: Option<String>,
+        /// Only this scan.
+        #[arg(long)]
+        job: Option<u32>,
     },
 
     /// Put the card into a smart card reader, or take it out.
@@ -875,6 +915,7 @@ impl Command {
                 absolute: absolute_mouse,
                 battery,
                 ports,
+                scanner,
                 default,
                 role,
                 placement,
@@ -902,6 +943,7 @@ impl Command {
                 absolute: *absolute_mouse,
                 battery: *battery,
                 ports: *ports,
+                scanner: *scanner,
                 default: *default,
                 role: role.clone(),
                 placement: placement.args(),
@@ -951,6 +993,9 @@ impl Command {
             }
             Command::Printer { device, conditions } => Request::Printer { device: device.clone(), conditions: conditions.clone() },
             Command::Jobs { device, out, job } => Request::Jobs { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
+            Command::Scanner { device, conditions } => Request::Scanner { device: device.clone(), conditions: conditions.clone() },
+            Command::Load { device, sources, adf } => Request::Load { device: device.clone(), sources: sources.iter().map(|s| absolute_paper(s)).collect(), adf: *adf },
+            Command::Scans { device, out, job } => Request::Scans { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Vm { action } => match action {
                 VmAction::Start { image, name, memory, cpus, persist, user_data, no_seed, cdrom, accel } => Request::VmStart {
                     name: name.clone(),
@@ -1100,6 +1145,14 @@ fn absolute_source(source: &str) -> String {
         return source.to_string();
     }
     std::path::absolute(source).map(|p| p.display().to_string()).unwrap_or_else(|_| source.to_string())
+}
+
+/// A scanner's paper: `test-page` and `blank` pass through; a path is made absolute.
+fn absolute_paper(source: &str) -> String {
+    match source {
+        "test-page" | "test" | "blank" | "white" => source.to_string(),
+        path => absolute(path),
+    }
 }
 
 /// `args` with `position`'s points moved after a `--` when one starts with a hyphen

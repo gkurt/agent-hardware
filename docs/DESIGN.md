@@ -93,7 +93,7 @@ audio stream at exactly its nominal rate.
 
 Standard classes need no driver on any OS. These are HID, UVC (camera), UAC (audio),
 CDC-ACM (serial), MSC (storage), CCID (smartcards), Printer and MIDI, plus FIDO (over HID) and
-IPP over USB (over Printer). Displays are
+IPP over USB (over Printer), with eSCL over IPP-USB for scanners. Displays are
 the exception, because USB has no display class. GUD (Generic USB Display) is a vendor
 protocol with a driver in Linux since 5.13. It is the one display protocol any stock kernel
 binds.
@@ -224,6 +224,7 @@ timer.
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | none (no way to add a USB device) |
+| scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | none (no way to add a USB device) |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | none (no way to add a USB device) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
@@ -540,6 +541,62 @@ The printer is verified end to end like this:
   sends Apple Raster, and `lpstat` shows a jam the agent set.
 - Windows 11 binds usbprint and makes a queue with the Microsoft IPP Class Driver. Apps print
   PDF to it, and a paper-out condition shows as the printer's status.
+
+A scanner is the same Printer Class device (1209:0013) with only the two 7/1/4 interfaces.
+A raw interface would carry nothing for a scanner, and leaving it out keeps usblp off it.
+Behind the interfaces is an eSCL scanner (Mopria eSCL 2.63): `ScannerCapabilities`,
+`ScannerStatus`, a POST to `ScanJobs` that answers 201 with the job's `Location`,
+`NextDocument` for each page, and DELETE for the job. This is how USB multifunction printers
+scan, and the only driverless scan protocol both Windows and Linux speak over USB.
+
+The scanner is both a kind of its own and an option of the printer:
+
+- `plug scanner` is what an agent asks for when it wants to test scanning. It needs no print
+  queue and no print state.
+- `plug printer --scanner` is the multifunction printer most scanners are. Both protocols
+  share one `UsbPrinter` and one HTTP router: requests under `/eSCL/` go to the scan service,
+  and the rest to the IPP service. So ipp-usb and Windows see one device with both services,
+  as they do a real MFP.
+
+The two share everything below the router: descriptors, the IPP-USB connections, the IEEE
+1284 device id (`CLS:SCANNER` alone, or the printer's with the scanner beside it) and the
+port status. The scanner's conditions (jam, cover open, offline) live in core's
+`ScannerState`. On a multifunction printer they sit beside the printer's in `PrinterState`,
+because a printer jam does not stop the glass.
+
+What the agent loads is decoded by the daemon, and bounded before it is: one page for the
+glass, 50 for the feeder, 64 megapixels a page and 256 megapixels a load, each counted from the
+file's headers or a PDF's page count and MediaBox before anything is decoded or rendered. A
+PDF page larger than the glass is rendered at the scale that fits it, as it is shrunk to fit
+anyway, so a MediaBox of any size costs at most the glass at 200 dpi. The decoders are `png`,
+`zune-jpeg` and `hayro` for PDF, all pure Rust. The `agent-hardware` crate therefore needs Rust 1.92, which
+hayro does; the other crates keep 1.85. Decoding stays out of `agent-hardware-usb`, so the
+wasm build carries no PDF renderer. A page is kept as RGB at its own size. Rendering what the
+host asked for happens when it fetches the page with `NextDocument`: area-averaged to the
+resolution, cut to the region, turned to grey or thresholded to black and white, and
+encoded as JPEG (`jpeg-encoder`), PNG (`png`) or a one-image PDF written by hand. Doing it
+then, rather than when the job is made, keeps a job that is never fetched cheap. The eSCL
+service answers `NextDocument` with the rendering still to do, and the device runs it on a
+thread of its own. Meanwhile the device keeps answering control requests and the other
+IPP-USB connection, as ipp-usb expects of a scanner it polls for status. Requests behind the
+page on the same connection wait for it, as HTTP/1.1 answers in order. A connection that
+restarts while a page renders (a new configuration, or SOFT_RESET) drops it, so the new
+client never reads an answer to a request it did not send. wasm has no threads, so there the
+page renders where the request is handled. A 600 dpi colour page (36 megapixels) takes about
+half a second. That is fast enough only optimized, so the
+workspace builds `agent-hardware-usb` and the codecs optimized in dev builds too.
+
+The scanner is verified end to end like this:
+
+- In WSL, the kernel enumerates it, and an eSCL client over usbfs, as ipp-usb drives it,
+  scans: a loaded PNG comes back pixel for pixel at 100 dpi, and regions, grey, black and
+  white, PDF and a two-page feeder job are right. A jam refuses a feeder scan with 409, and
+  offline shows as `Stopped` with 503. The multifunction printer does the same beside usblp's
+  `/dev/usb/lp0`. ipp-usb and sane-airscan themselves are not yet checked.
+- Windows 11 binds usbprint, and its eSCL-over-USB driver (`SWD\ESCLUSB`) makes a WIA
+  scanner. WIA scans the loaded picture pixel for pixel, and the feeder's pages. WIA's
+  scripting `Transfer` returns one page, although the driver fetches the whole feeder in one
+  job. Windows also makes a print queue for the scanner, as for any IPP-USB device.
 
 `--absolute` makes a mouse report where it is, as QEMU's usb-tablet does. It uses the boot
 mouse's report, with X and Y as absolute 16-bit items (Logical 0..32767, Input

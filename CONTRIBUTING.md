@@ -31,6 +31,10 @@ site/                        # the homepage (Astro), deployed to GitHub Pages on
 
 ## Checks
 
+The CLI crate (`agent-hardware`) needs Rust 1.92 or newer, because hayro, which reads the
+PDFs a scanner is loaded with, does. The other crates build with 1.85. `rustup update` brings
+an older toolchain up to date; a WSL toolchain can lag the Windows one.
+
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings   # must be clean on every OS
 cargo test -p agent-hardware-core -p agent-hardware-usb # OS-independent, runs anywhere
@@ -171,10 +175,11 @@ on every OS.
 - It checks what a browser page sees: keys, pointers, touch and pen, gamepads, camera,
   microphone, speaker, headset audio, sensors, battery, WebAuthn and Web MIDI.
 - It checks what a native app sees through the OS's own interfaces: a COM port or tty, NMEA
-  from a GPS, files on a stick, PC/SC and PIV, a print queue, and display modes.
+  from a GPS, files on a stick, PC/SC and PIV, a print queue, a scan through WIA or SANE, and
+  display modes.
 
 The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends the
-desktop. The printer scenario leaves a print queue on Windows. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
+desktop. The printer and scanner scenarios leave a print queue on Windows. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
 
 ## Adding a device kind
 

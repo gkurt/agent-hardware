@@ -72,6 +72,10 @@ pub enum Request {
         /// MIDI: how many ports, 1-16 (default 1).
         #[serde(default)]
         ports: Option<u8>,
+        /// Printer: a scanner too, as a multifunction printer is (eSCL on the same IPP over
+        /// USB interfaces).
+        #[serde(default)]
+        scanner: bool,
         /// Microphone or speaker: make it the OS's default once plugged (see `Configure`).
         #[serde(default)]
         default: bool,
@@ -300,6 +304,32 @@ pub enum Request {
         #[serde(default)]
         port: Option<u8>,
     },
+    /// Set a scanner's conditions: `jam`, `cover-open`, `offline`, each as a name or
+    /// `name=off`, or `ready` to clear them all. Also a printer plugged with `--scanner`.
+    Scanner {
+        device: String,
+        conditions: Vec<String>,
+    },
+    /// Put paper in a scanner: `sources` on the glass (one) or, with `adf`, stacked in the
+    /// feeder, replacing what was there. Each is an absolute path to a PNG, JPEG or PDF (every
+    /// page of it), `test-page` or `blank`. None puts the test page on the glass, or empties
+    /// the feeder.
+    Load {
+        device: String,
+        #[serde(default)]
+        sources: Vec<String>,
+        #[serde(default)]
+        adf: bool,
+    },
+    /// The scans a scanner made; with `out` (an absolute directory), each delivered page saved
+    /// there as the host received it. `job` keeps to one scan.
+    Scans {
+        device: String,
+        #[serde(default)]
+        out: Option<String>,
+        #[serde(default)]
+        job: Option<u32>,
+    },
     /// Put the card into a smart card reader, or take it out: `insert` or `remove`.
     Card {
         device: String,
@@ -469,6 +499,9 @@ impl Request {
             Request::Play { .. } => "play",
             Request::Printer { .. } => "printer",
             Request::Jobs { .. } => "jobs",
+            Request::Scanner { .. } => "scanner",
+            Request::Load { .. } => "load",
+            Request::Scans { .. } => "scans",
             Request::VmStart { .. } => "vm start",
             Request::VmStop { .. } => "vm stop",
             Request::VmList => "vm list",

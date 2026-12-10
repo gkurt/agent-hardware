@@ -7,7 +7,7 @@ use crate::{capture, disk, feed, host, midi, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
-    Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
+    PrinterState, Result, ScannerState, Sensor, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -544,6 +544,24 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 jobs(&slot, out, job).await
             }
+            Request::Scans { device, out, job } => {
+                let slot = self.slot(&device)?;
+                scans(&slot, out, job).await
+            }
+            Request::Load { device, sources, adf } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                if slot.device.scanner().is_none() {
+                    return Err(wrong_kind(&slot, "load takes a scanner, or a printer plugged with --scanner"));
+                }
+                let tray = if adf { Tray::Feeder } else { Tray::Platen };
+                let pages = tokio::task::spawn_blocking(move || crate::paper::pages(&sources, tray))
+                    .await
+                    .map_err(|e| Error::internal(format!("loading task failed: {e}")))??;
+                let scanner = slot.device.scanner().ok_or_else(|| Error::internal("the scanner went away"))?;
+                scanner.load(tray, pages)?;
+                Ok(describe(&slot))
+            }
             Request::Files { device, out } => {
                 let slot = self.slot(&device)?;
                 files(&slot, out).await
@@ -1012,6 +1030,17 @@ impl Hub {
                 report(&slot, State::Printer(now.with(&conditions)?))?;
                 Ok(describe(&slot))
             }
+            Request::Scanner { device, conditions } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                let next = match current(&slot) {
+                    State::Scanner(now) => State::Scanner(now.with(&conditions)?),
+                    State::Printer(p @ PrinterState { scanner: Some(now), .. }) => State::Printer(PrinterState { scanner: Some(now.with(&conditions)?), ..p }),
+                    _ => return Err(wrong_kind(&slot, "scanner takes a scanner, or a printer plugged with --scanner")),
+                };
+                report(&slot, next)?;
+                Ok(describe(&slot))
+            }
             Request::Tap { device, at, hold_ms, count } => {
                 let slot = self.slot(&device)?;
                 point(at)?;
@@ -1244,7 +1273,7 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, default, role, placement } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, default, role, placement } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1305,6 +1334,12 @@ impl Hub {
         }
         if kind != DeviceKind::Mouse && absolute {
             return Err(Error::invalid("--absolute is for mice: touchscreens and pens are absolute already"));
+        }
+        if kind != DeviceKind::Printer && scanner {
+            return Err(Error::invalid(match kind {
+                DeviceKind::Scanner => "--scanner is for printers: a scanner scans already",
+                _ => "--scanner is for printers (a multifunction printer); plug scanner for a scanner alone",
+            }));
         }
         // A controller model exists only as a USB device, so uinput can't be the one.
         let via = match (model.usb_only(), via) {
@@ -1415,6 +1450,7 @@ impl Hub {
             absolute,
             battery,
             ports,
+            scanner,
         };
 
         // Backends block while the OS enumerates the device.
@@ -1442,6 +1478,7 @@ impl Hub {
                 DeviceKind::Display => State::Display { native: display, recording: false },
                 DeviceKind::Mouse if absolute => State::Mouse { held: Default::default(), absolute: true, at: None },
                 DeviceKind::Midi => State::Midi(MidiState { ports, held: Default::default() }),
+                DeviceKind::Printer if scanner => State::Printer(PrinterState { scanner: Some(ScannerState::default()), ..PrinterState::default() }),
                 _ => rest,
             }),
             sequence: tokio::sync::Mutex::new(()),
@@ -2245,6 +2282,48 @@ async fn jobs(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result
     Ok(json!({ "jobs": saved, "saved_to": out }))
 }
 
+/// A scanner's scans; with `out`, each delivered page saved there as the host received it.
+async fn scans(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result<Value> {
+    let scanner = slot.device.scanner().ok_or_else(|| wrong_kind(slot, "scans takes a scanner, or a printer plugged with --scanner"))?;
+    let mut scans = scanner.scans();
+    if let Some(id) = job {
+        let ids: Vec<u32> = scans.iter().map(|j| j.id).collect();
+        scans.retain(|j| j.id == id);
+        if scans.is_empty() {
+            return Err(Error::invalid(format!("{} has no scan {id}", slot.id)).with_details(json!({ "scans": ids })));
+        }
+    }
+    let Some(out) = out else { return Ok(json!({ "scans": scans })) };
+    let dir = std::path::PathBuf::from(&out);
+    if !dir.is_absolute() {
+        return Err(Error::invalid(format!("{out} is not an absolute path")));
+    }
+    let images: Vec<Vec<_>> = scans.iter().map(|j| (0..j.pages.len()).map(|n| scanner.scanned(j.id, n)).collect()).collect();
+    let saved = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
+        std::fs::create_dir_all(&dir).map_err(|e| Error::from_io(&format!("creating {}", dir.display()), &e))?;
+        let mut listed = Vec::new();
+        for (j, images) in scans.iter().zip(images) {
+            let mut entry = json!(j);
+            let mut files = Vec::new();
+            for (n, image) in images.into_iter().enumerate() {
+                let Some(image) = image else { continue };
+                let path = dir.join(format!("scan-{}-page-{}.{}", j.id, n + 1, extension(&j.format)));
+                std::fs::write(&path, image.as_slice()).map_err(|e| Error::from_io(&format!("writing {}", path.display()), &e))?;
+                files.push(path.display().to_string());
+            }
+            if files.len() < j.pages.len() {
+                entry["not_saved"] = json!("the scanner no longer holds some pages: it keeps 256 MiB of scans, and drops the oldest");
+            }
+            entry["files"] = json!(files);
+            listed.push(entry);
+        }
+        Ok(listed)
+    })
+    .await
+    .map_err(|e| Error::internal(format!("saving task failed: {e}")))??;
+    Ok(json!({ "scans": saved, "saved_to": out }))
+}
+
 /// The file extension a document of `format` is saved with.
 fn extension(format: &str) -> &'static str {
     match format {
@@ -2253,6 +2332,8 @@ fn extension(format: &str) -> &'static str {
         agent_hardware_core::URF => "urf",
         agent_hardware_core::POSTSCRIPT => "ps",
         agent_hardware_core::PCL => "pcl",
+        agent_hardware_core::JPEG => "jpg",
+        agent_hardware_core::PNG => "png",
         _ => "bin",
     }
 }
@@ -2367,6 +2448,7 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Headset => input.split('+').map(|p| HeadsetButton::parse(p).map(Pressable::Headset)).collect(),
         DeviceKind::Printer => Err(Error::new(ErrorCode::WrongKind, "a printer has nothing to press; use printer to set its conditions, jobs to read what it printed")),
         DeviceKind::Midi => Err(Error::new(ErrorCode::WrongKind, "a MIDI device plays with midi (note-on C4, cc 7 100, ...) or play (a score); release lets go of held notes")),
+        DeviceKind::Scanner => Err(Error::new(ErrorCode::WrongKind, "a scanner has nothing to press; use load to put paper in it, scanner to set its conditions, scans to read what it scanned")),
     }
 }
 

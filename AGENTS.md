@@ -45,11 +45,13 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   persisted copy. CONTRIBUTING.md says how.
 - Check what apps see with `agent-hardware-probe run`. Its README explains it. It drives the
   CLI and checks the reports of a browser page, Web MIDI included. It also checks what a
-  native app sees: serial, GPS, storage, smart card, printer and display. It runs the same
-  scenarios on every OS.
+  native app sees: serial, GPS, storage, smart card, printer, scanner and display. It runs the
+  same scenarios on every OS.
 - The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends
-  the desktop. The printer scenario leaves a print queue on Windows. Say so before running
-  them.
+  the desktop. The printer and scanner scenarios leave a print queue on Windows. Say so before
+  running them.
+- The CLI crate needs Rust 1.92 (hayro, the PDF reader). In WSL, `rustup update` if the
+  toolchain is older.
 - The Windows backends build natively on Windows. They are `agent-hardware-windows` and the
   camera DLLs `agent-hardware-vcam` and `agent-hardware-mfcam`. Test them with `cargo test -p
   agent-hardware-windows`.

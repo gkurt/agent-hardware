@@ -171,7 +171,8 @@ impl Backend for IoHidBackend {
             | DeviceKind::Display
             | DeviceKind::Headset
             | DeviceKind::Printer
-            | DeviceKind::Midi => None,
+            | DeviceKind::Midi
+            | DeviceKind::Scanner => None,
         }
     }
 
@@ -238,7 +239,8 @@ fn through_event_system(kind: DeviceKind) -> bool {
         | DeviceKind::Display
         | DeviceKind::Headset
         | DeviceKind::Printer
-        | DeviceKind::Midi => false,
+        | DeviceKind::Midi
+        | DeviceKind::Scanner => false,
     }
 }
 

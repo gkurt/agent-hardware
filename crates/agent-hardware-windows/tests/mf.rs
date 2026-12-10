@@ -44,6 +44,7 @@ fn spec() -> PlugSpec {
         absolute: false,
         battery: false,
         ports: 1,
+        scanner: false,
     }
 }
 

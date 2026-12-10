@@ -23,6 +23,9 @@ rsa.workspace = true
 # std::time on native; in a web page (agent-hardware-wasm), where std has no clock, the
 # browser's.
 web-time = "1"
+# Scanned pages: JPEG and PNG, pure Rust, so they build for wasm32 and musl too.
+jpeg-encoder = "0.6"
+png.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "sync", "macros", "rt", "rt-multi-thread", "time", "net"] }

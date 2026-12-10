@@ -409,6 +409,76 @@ and cut short on the raw interface.
 Windows keeps the print queue after the printer is unplugged, as it does for any USB printer.
 Remove it in Settings > Printers, or with `Remove-Printer`.
 
+## Scanner
+
+A scanner is an eSCL scanner (Mopria's driverless scan protocol, version 2.63) over USB. It is
+a Printer Class device with two IPP-over-USB interfaces and no raw one, so it gets no
+`/dev/usb/lpN`. `plug printer --scanner` makes a multifunction printer instead: the same
+printer, whose IPP interfaces also answer eSCL.
+
+It has a glass (Platen) and a document feeder (Adf), 8.5 x 11.69 in (Letter wide, A4 long).
+It scans at 75, 100, 150, 200, 300 or 600 dpi, in colour (`RGB24`), grey (`Grayscale8`) or
+black and white (`BlackAndWhite1`), any region of the glass, and sends JPEG, PNG or PDF.
+
+The host scans from it like this:
+
+- Windows 11 binds usbprint, and its eSCL-over-USB driver makes a WIA scanner named after the
+  device. Windows Scan, Paint and other WIA apps scan from it. Windows also adds a print queue
+  named after it, which cannot print, and keeps it after unplug, as for a printer.
+- On Linux, ipp-usb shares it, and sane-airscan finds it. Then `scanimage` and simple-scan
+  scan from it. Install them with `sudo apt install ipp-usb sane-utils sane-airscan`.
+  sane-airscan finds the scanner through Avahi. Without Avahi, as in WSL, list it in
+  `/etc/sane.d/airscan.conf` as `"agent-hardware Scanner" = http://localhost:60000/eSCL`.
+
+`load scan1 <source>...` puts paper in. A source is a PNG, JPEG or PDF file (every page of a
+PDF), `test-page` or `blank`.
+
+- Without `--adf`, one page goes on the glass and stays there after each scan. `load scan1`
+  with no source puts the test page back. A plugged scanner starts with the test page.
+- With `--adf`, the pages are stacked in the feeder, first on top, replacing what was there.
+  Each scan takes them off until it is empty. It holds 50. `load scan1 --adf` empties it.
+- A picture fills as much of the glass as it can, keeping its shape, from the top left
+  corner. A PDF page keeps its own size, and is rendered at 200 dpi; one larger than the
+  glass is shrunk to fit it. The rest of the glass is white.
+- A page holds up to 64 megapixels, and one `load` up to 256 megapixels in all. More is
+  refused before it is read, as are more pages than the tray holds.
+
+What the host asks for is rendered when it fetches each page: at its resolution and colour
+mode, cut to its region and encoded in its format. A 600 dpi colour page takes about half a second.
+
+`scanner scan1 jam` sets a condition. The others are `cover-open` and `offline`, and
+`name=off` clears one. `scanner scan1 ready` clears them all.
+
+- A jam or an open cover stops the feeder. The host sees `ScannerAdfJam` or
+  `ScannerAdfHatchOpen`, and a feeder scan is refused (409). The glass still scans. A jam during
+  a feeder job aborts it. sane-airscan reads only `ScannerAdfDoorOpen` as an open cover, so it
+  reports `ScannerAdfHatchOpen` as a generic error.
+- Offline stops the scanner: its state is `Stopped`, and every scan is refused (503).
+- An empty feeder refuses a feeder scan (409), and the host shows "no documents".
+- On a multifunction printer, `printer prn1 ...` leaves the scanner alone, and `scanner prn1
+  ...` leaves the printer alone. A paper jam in the printer does not stop the glass.
+
+`scans scan1` lists every scan, oldest first: its `source` (`platen` or `feeder`), `format`,
+`color_mode`, `resolution`, `region` (in 1/300 in: x, y, width, height), `intent` and `state`
+(`processing`, `completed`, `canceled` or `aborted`, with a `reason`). Each page shows what it
+was scanned `of`, its `pixels` and `bytes`. `scans scan1 --out ./scanned` saves each page as
+`scan-<id>-page-<n>.<ext>`, byte for byte as the host got it; `--job 3` picks one.
+
+`get scan1` shows:
+
+- `observed.state` (`idle`, `processing` or `stopped`), `adf` (`empty`, `loaded`, `jammed` or
+  `cover-open`) and `message`.
+- `platen` and `feeder`: what is on the glass, and how many pages are in the feeder and which
+  is next. Each page shows its `source`, `inches` and `pixels`.
+- `scans`, the number of scans, and `last_scan`. `wait scan1 --until observed.scans=1` waits
+  for a scan.
+- `escl.requests`, the eSCL requests the host sent, and `configured`.
+- On a multifunction printer, all this is under `observed.scanner`.
+
+A scanner keeps up to 256 MiB of scanned pages. When it has more, it drops the oldest and
+marks them `kept: false`. A job left processing for 30 s with no request from the host, as
+when an app quits mid-scan, no longer keeps the scanner busy.
+
 ## MIDI
 
 A MIDI device is a USB MIDI 1.0 interface. `--ports N` (1 to 16, default 1) gives it N ports

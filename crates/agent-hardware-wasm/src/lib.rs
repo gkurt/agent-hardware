@@ -95,6 +95,7 @@ impl Device {
             absolute: false,
             battery: false,
             ports: 1,
+            scanner: false,
         };
         let mut medium = None;
         let (usb, speed) = match kind {
@@ -121,7 +122,8 @@ impl Device {
             | DeviceKind::Display
             | DeviceKind::Headset
             | DeviceKind::Printer
-            | DeviceKind::Midi => UsbFunction::new(&spec).map_err(js_error)?,
+            | DeviceKind::Midi
+            | DeviceKind::Scanner => UsbFunction::new(&spec).map_err(js_error)?,
         };
         let function = usb.function();
         Ok(Device { usb, medium, function, state: State::new(kind), spec, speed })
@@ -252,7 +254,8 @@ impl Device {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Printer
-            | DeviceKind::Midi => {
+            | DeviceKind::Midi
+            | DeviceKind::Scanner => {
                 return Err(js_error(Error::new(ErrorCode::WrongKind, format!("a {} has no keys or buttons", self.spec.kind.name()))))
             }
         };

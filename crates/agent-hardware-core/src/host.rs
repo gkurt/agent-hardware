@@ -43,7 +43,8 @@ impl AudioDirection {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Printer
-            | DeviceKind::Midi => None,
+            | DeviceKind::Midi
+            | DeviceKind::Scanner => None,
         }
     }
 

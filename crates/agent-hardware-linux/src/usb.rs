@@ -9,7 +9,7 @@
 
 use crate::sys::{self, Nodes, FIX};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, PlugSpec, Monitor, Printer, Recorder, Result, SecurityKey, SerialPort, State, Via,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, PlugSpec, Monitor, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, Via,
     VideoSink,
 };
 use agent_hardware_usb::{serve, Speed, UsbFunction};
@@ -112,7 +112,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Display
             | DeviceKind::Headset
             | DeviceKind::Printer
-            | DeviceKind::Midi => None,
+            | DeviceKind::Midi
+            | DeviceKind::Scanner => None,
         }
     }
 
@@ -254,6 +255,9 @@ impl UsbDevice {
                 // usblp makes a node for the raw interface; the IPP-USB interfaces have no
                 // kernel driver (ipp-usb reaches them through usbfs).
                 DeviceKind::Printer => !nodes.lp.is_empty() || !sys::has_module("usblp"),
+                // A scanner has no interface a kernel driver binds: ipp-usb reaches it through
+                // usbfs, so it is ready once enumerated.
+                DeviceKind::Scanner => true,
                 // Browsers and libfido2 reach a security key through its hidraw node.
                 DeviceKind::SecurityKey => !nodes.hidraw.is_empty(),
                 // snd-usb-audio's card and usbhid's node for the call controls: apps reach
@@ -354,7 +358,7 @@ impl Device for UsbDevice {
                     d["drm_nodes"] = json!(f.nodes.drm);
                     d["fb_nodes"] = json!(f.nodes.fb);
                 }
-                DeviceKind::Smartcard | DeviceKind::Printer => {
+                DeviceKind::Smartcard | DeviceKind::Printer | DeviceKind::Scanner => {
                     let read = |name: &str| std::fs::read_to_string(f.sysfs.join(name)).ok().and_then(|s| s.trim().parse::<u32>().ok());
                     if let (Some(bus), Some(dev)) = (read("busnum"), read("devnum")) {
                         d["usb_node"] = json!(format!("/dev/bus/usb/{bus:03}/{dev:03}"));
@@ -406,6 +410,10 @@ impl Device for UsbDevice {
 
     fn midi(&self) -> Option<&dyn agent_hardware_core::MidiPort> {
         self.func.midi()
+    }
+
+    fn scanner(&self) -> Option<&dyn Scanner> {
+        self.func.scanner()
     }
 
     fn report(&self, state: &State) -> Result<()> {

@@ -1,8 +1,8 @@
 //! Native checks: what an app sees of a device through the OS's own interfaces, for the kinds
 //! a browser cannot reach. A serial port or GPS is opened as a COM port or tty, a USB stick
 //! is read and written where the OS mounted it, a smart card is read over PC/SC, a display's
-//! mode is read from the OS's display settings, and a printer is printed to through the
-//! spooler or CUPS. A step names the device by the `os` object `plug` returned, so one
+//! mode is read from the OS's display settings, a printer is printed to through the spooler
+//! or CUPS, and a scanner is scanned from through WIA or SANE. A step names the device by the `os` object `plug` returned, so one
 //! scenario finds a COM port on Windows and a tty on Linux.
 
 use serde_json::{json, Value};
@@ -102,6 +102,7 @@ impl Native {
             "display-mode" => display::mode(&cmd["os"]),
             "print-queue" => printing::queue(text(cmd, "name")?),
             "print" => printing::print(text(cmd, "queue")?, text(cmd, "text")?),
+            "scan" => scanning::scan(text(cmd, "name")?, cmd["source"].as_str().unwrap_or("platen"), cmd["dpi"].as_u64().unwrap_or(100) as u32, &cmd["at"]),
             other => Err(format!("unknown native command {other:?}")),
         }
     }
@@ -1220,6 +1221,199 @@ mod printing {
             sent?;
         }
         Ok(json!({ "queue": queue }))
+    }
+}
+
+// ---- scanners ----
+
+/// A scanner as an app finds it and scans from it: through WIA on Windows (where Windows'
+/// eSCL-over-USB driver made a WIA scanner of it) and through SANE on Linux (where ipp-usb
+/// shares it and sane-airscan finds it). The page comes back uncompressed, as BMP from WIA and
+/// PNM from scanimage, so the probe reads its pixels without an image library.
+mod scanning {
+    use serde_json::{json, Value};
+    use std::process::Command;
+
+    /// The pixels of a scanned page: RGB, top row first.
+    struct Page {
+        width: usize,
+        height: usize,
+        rgb: Vec<u8>,
+    }
+
+    impl Page {
+        /// The colour at `x`, `y` inches from the top left, at `dpi`.
+        fn at(&self, x: f64, y: f64, dpi: u32) -> Option<[u8; 3]> {
+            let (px, py) = ((x * f64::from(dpi)) as usize, (y * f64::from(dpi)) as usize);
+            if px >= self.width || py >= self.height {
+                return None;
+            }
+            let i = (py * self.width + px) * 3;
+            Some([self.rgb[i], self.rgb[i + 1], self.rgb[i + 2]])
+        }
+    }
+
+    fn u16_le(b: &[u8], at: usize) -> Option<u16> {
+        Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+    }
+
+    fn u32_le(b: &[u8], at: usize) -> Option<u32> {
+        Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+    }
+
+    /// A 24-bit BMP (BITMAPINFOHEADER): BGR rows padded to four bytes, bottom row first unless
+    /// the height is negative.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn bmp(data: &[u8]) -> Result<Page, String> {
+        let bad = || "WIA's page is not a 24-bit BMP".to_string();
+        if !data.starts_with(b"BM") {
+            return Err(bad());
+        }
+        let offset = u32_le(data, 10).ok_or_else(bad)? as usize;
+        let width = u32_le(data, 18).ok_or_else(bad)? as i32;
+        let height = u32_le(data, 22).ok_or_else(bad)? as i32;
+        if u16_le(data, 28) != Some(24) || width <= 0 || height == 0 {
+            return Err(bad());
+        }
+        let (width, rows) = (width as usize, height.unsigned_abs() as usize);
+        let stride = (width * 3).div_ceil(4) * 4;
+        let mut rgb = Vec::with_capacity(width * rows * 3);
+        for y in 0..rows {
+            let row = if height > 0 { rows - 1 - y } else { y };
+            let line = data.get(offset + row * stride..offset + row * stride + width * 3).ok_or_else(bad)?;
+            rgb.extend(line.chunks_exact(3).flat_map(|p| [p[2], p[1], p[0]]));
+        }
+        Ok(Page { width, height: rows, rgb })
+    }
+
+    /// A binary PPM (P6, 8 bits), which `scanimage --format=pnm` writes in colour.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    fn ppm(data: &[u8]) -> Result<Page, String> {
+        let bad = || "scanimage's page is not an 8-bit PPM".to_string();
+        let mut fields = Vec::new();
+        let mut i = 2;
+        if !data.starts_with(b"P6") {
+            return Err(bad());
+        }
+        while fields.len() < 3 {
+            match data.get(i) {
+                Some(b'#') => i += data[i..].iter().position(|&b| b == b'\n').ok_or_else(bad)?,
+                Some(b) if b.is_ascii_whitespace() => i += 1,
+                Some(_) => {
+                    let end = i + data[i..].iter().position(|b| b.is_ascii_whitespace()).ok_or_else(bad)?;
+                    fields.push(std::str::from_utf8(&data[i..end]).ok().and_then(|s| s.parse::<usize>().ok()).ok_or_else(bad)?);
+                    i = end;
+                }
+                None => return Err(bad()),
+            }
+        }
+        let (width, height) = (fields[0], fields[1]);
+        if fields[2] != 255 {
+            return Err(bad());
+        }
+        // One whitespace byte ends the header.
+        let rgb = data.get(i + 1..i + 1 + width * height * 3).ok_or_else(bad)?.to_vec();
+        Ok(Page { width, height, rgb })
+    }
+
+    fn run(cmd: &mut Command) -> Result<Vec<u8>, String> {
+        let what = format!("{cmd:?}");
+        let out = cmd.output().map_err(|e| format!("{what}: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("{what}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        Ok(out.stdout)
+    }
+
+    /// Scan one page through WIA's scripting API, as an app does: the WIA scanner named
+    /// `name`, from the glass or the feeder, saved as BMP.
+    #[cfg(windows)]
+    fn page(name: &str, source: &str, dpi: u32) -> Result<Page, String> {
+        let path = std::env::temp_dir().join("agent-hardware-probe-scan.bmp");
+        let _ = std::fs::remove_file(&path);
+        // WIA_DPS_DOCUMENT_HANDLING_SELECT (3088): 1 is the feeder, 2 the glass. 6147 and
+        // 6148 are the item's horizontal and vertical resolution. The format is wiaFormatBMP.
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'; $m = New-Object -ComObject WIA.DeviceManager; \
+             $info = @($m.DeviceInfos | Where-Object {{ $_.Type -eq 1 -and $_.Properties.Item('Name').Value -eq '{name}' }})[0]; \
+             if (-not $info) {{ throw 'WIA has no scanner named {name} yet' }}; $d = $info.Connect(); \
+             $d.Properties.Item('3088').Value = {handling}; $i = $d.Items.Item(1); \
+             $i.Properties.Item('6147').Value = {dpi}; $i.Properties.Item('6148').Value = {dpi}; \
+             $i.Transfer('{{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}}').SaveFile('{path}')",
+            name = name.replace('\'', "''"),
+            handling = if source == "feeder" { 1 } else { 2 },
+            path = path.display().to_string().replace('\'', "''"),
+        );
+        run(Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]))?;
+        let data = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let _ = std::fs::remove_file(&path);
+        bmp(&data)
+    }
+
+    /// Scan one page with scanimage, as simple-scan does through SANE: the sane-airscan device
+    /// whose name has `name` in it, from the glass (Flatbed) or the feeder (ADF).
+    #[cfg(unix)]
+    fn page(name: &str, source: &str, dpi: u32) -> Result<Page, String> {
+        let hint = " (ipp-usb, SANE and sane-airscan scan from the scanner: `agent-hardware setup --print` lists them)";
+        let listed = run(Command::new("scanimage").args(["-L"])).map_err(|e| format!("{e}{hint}"))?;
+        let listed = String::from_utf8_lossy(&listed);
+        // "device `airscan:e0:agent-hardware Scanner' is a eSCL agent-hardware Scanner ..."
+        let device = listed
+            .lines()
+            .filter(|l| l.contains(name))
+            .find_map(|l| l.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(d, _)| d.to_string()))
+            .filter(|d| d.starts_with("airscan:"))
+            .ok_or_else(|| format!("SANE has no airscan device for {name:?} yet: {}", listed.trim()))?;
+        let data = run(Command::new("scanimage").args([
+            "-d",
+            &device,
+            "--format=pnm",
+            "--mode",
+            "Color",
+            "--resolution",
+            &dpi.to_string(),
+            "--source",
+            if source == "feeder" { "ADF" } else { "Flatbed" },
+        ]))?;
+        ppm(&data)
+    }
+
+    /// Scan a page and read back the colours at the inch points `at` names, with its size.
+    pub fn scan(name: &str, source: &str, dpi: u32, at: &Value) -> Result<Value, String> {
+        let page = page(name, source, dpi)?;
+        let mut out = json!({ "width": page.width, "height": page.height });
+        for (key, point) in at.as_object().into_iter().flatten() {
+            let (x, y) = (point[0].as_f64().unwrap_or(-1.0), point[1].as_f64().unwrap_or(-1.0));
+            out[key] = json!(page.at(x, y, dpi));
+        }
+        Ok(out)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn reads_bmp_and_ppm() {
+            // 2x2: red, green / blue, white. BMP rows are bottom first and padded to 8 bytes.
+            let mut bmp_bytes = b"BM".to_vec();
+            bmp_bytes.resize(54, 0);
+            bmp_bytes[10] = 54;
+            bmp_bytes[18] = 2;
+            bmp_bytes[22] = 2;
+            bmp_bytes[28] = 24;
+            bmp_bytes.extend([255, 0, 0, 255, 255, 255, 0, 0]);
+            bmp_bytes.extend([0, 0, 255, 0, 255, 0, 0, 0]);
+            let page = bmp(&bmp_bytes).unwrap();
+            assert_eq!(page.rgb, [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]);
+            assert_eq!(page.at(1.0, 1.0, 1), Some([255, 255, 255]));
+            assert_eq!(page.at(2.0, 0.0, 1), None);
+
+            let mut ppm_bytes = b"P6\n# made by a test\n2 1\n255\n".to_vec();
+            ppm_bytes.extend([1, 2, 3, 4, 5, 6]);
+            let page = ppm(&ppm_bytes).unwrap();
+            assert_eq!((page.width, page.height, page.rgb.as_slice()), (2, 1, &[1, 2, 3, 4, 5, 6][..]));
+        }
     }
 }
 

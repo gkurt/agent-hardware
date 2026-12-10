@@ -42,7 +42,8 @@ also read it with `agent-hardware skills get`. Its details are in
 | `sensors` | `sensors1` | an accelerometer, gyroscope, compass, ambient light and orientation sensor |
 | `battery` | `bat1` | a battery. The OS sees it as a UPS |
 | `smartcard` | `card1` | a CCID reader with a PIV card in it |
-| `printer` | `prn1` | an IPP Everywhere printer over USB. `jobs` reads back what apps printed |
+| `printer` | `prn1` | an IPP Everywhere printer over USB. `jobs` reads back what apps printed. With `--scanner`, it scans too |
+| `scanner` | `scan1` | an eSCL scanner over USB, with a glass and a document feeder. `load` puts paper in, and `scans` reads back what apps scanned |
 | `midi` | `midi1` | a USB MIDI interface. Apps see a MIDI port both ways: `midi` and `play` send to them, and `read` and `expect` take what they send |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
@@ -170,6 +171,33 @@ converts:
 While the printer is stopped (out of paper, jammed or offline), a job it gets waits as
 `processing-stopped`. It completes when `printer prn1 ready` clears the condition. The host
 sees the conditions as IPP's `printer-state-reasons` and the USB port status.
+
+Scanning:
+
+```sh
+agent-hardware plug scanner                     # an eSCL scanner; plug printer --scanner for both in one
+agent-hardware load scan1 ./letter.pdf          # on the glass (a PDF's first page; PNG, JPEG, test-page, blank)
+agent-hardware load scan1 ./a.pdf ./b.png --adf # stacked in the document feeder, first on top
+agent-hardware wait scan1 --until observed.scans=1 --timeout-ms 60000   # an app scanned
+agent-hardware scans scan1 --out ./scanned      # each page as the host got it
+agent-hardware scanner scan1 jam                # cover-open, offline; ready clears them
+```
+
+The scanner is an eSCL scanner (Mopria's driverless scan protocol) behind IPP-over-USB
+interfaces, like a USB multifunction printer's. Windows 11 makes a WIA scanner of it, and on
+Linux ipp-usb and sane-airscan reach it. It starts with a test page on the glass: colour bars,
+grey steps, an inch grid and corner marks. A page on the glass stays there; pages in the
+feeder are used up, and an empty feeder refuses a scan. A picture fills as much of the glass
+as it can, keeping its shape, and a PDF page keeps its own size.
+
+Each page is rendered when the host fetches it, as the host asked: 75 to 600 dpi, in colour,
+grey or black and white, cut to its region, as JPEG, PNG or PDF. `scans` lists each scan with
+those settings and the pages delivered. `--out` saves each page as
+`scan-<id>-page-<n>.<ext>`, byte for byte as the host got it.
+
+A jam or an open cover stops the feeder, and the glass still scans. Offline stops both. The
+host sees them in the scanner's eSCL status. On a multifunction printer, `printer` and
+`scanner` set their own conditions, and `get` shows the scanner under `observed.scanner`.
 
 MIDI:
 
@@ -305,12 +333,17 @@ guest has an `agent-hardware` command that runs a subset of these commands.
 **Linux** (including WSL2) and **Windows 11**: every device works. Each was checked with
 [agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app.
 The headset is the exception: it is verified on Linux through the kernel and PipeWire, and
-not yet on Windows.
+not yet on Windows. The scanner is checked on Windows through WIA. On Linux it is checked
+through the kernel and an eSCL client over usbfs, as ipp-usb uses it, and not yet through
+sane-airscan.
 
 - On Linux, displays need the kernel's `gud` driver. WSL's kernel lacks it, so plug displays
   into a QEMU guest there.
 - On Linux, apps print to the printer through CUPS and ipp-usb. WSL has neither until you
   install them. Without them, `/dev/usb/lp0` still takes raw jobs.
+- On Linux, apps scan through ipp-usb, SANE and sane-airscan. WSL has none of them until you
+  install them (`setup --print` lists them). sane-airscan finds scanners through Avahi. Without
+  it, as in WSL, list the scanner in `/etc/sane.d/airscan.conf`.
 - On Linux, the MIDI device is an ALSA rawmidi port, `/dev/snd/midiC<n>D0`, with one
   subdevice per port. Apps that use the ALSA sequencer (aconnect, most DAWs) also need the
   kernel's `snd-seq`, which WSL's lacks. There the rawmidi port is verified, and the
@@ -327,8 +360,8 @@ not yet on Windows.
 
 Those need the HID entitlement, and Apple grants it to development builds only.
 
-The printer and the MIDI device have no macOS backend. They are USB devices, and
-agent-hardware has no way to add one to a Mac.
+The printer, the scanner and the MIDI device have no macOS backend. They are USB devices,
+and agent-hardware has no way to add one to a Mac.
 
 Cameras need an `AgentHardware.app` signed with a provisioning profile. The notarized app
 that releases ship has one.
