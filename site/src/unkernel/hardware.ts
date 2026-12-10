@@ -543,7 +543,9 @@ export class Hardware {
         'agent-hardware unplug <id>',
       );
     }
-    const usbSlot = await usb.attach(usbBackend(device));
+    // Its own speed: unkernel would guess it from the descriptors, and takes a USB 2.0 device with only small
+    // interrupt endpoints (a keyboard, a mouse) for high speed.
+    const usbSlot = await usb.attach(usbBackend(device), { speed: device.highSpeed ? 'high' : 'full' });
     const p: Plugged = { id: newId, device, usbSlot };
     this.#devices.set(newId, p);
     switch (device.kind) {

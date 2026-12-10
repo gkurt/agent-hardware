@@ -133,6 +133,12 @@ the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
 `wasm-bindgen` 0.2.121, the version the crate pins (`cargo install wasm-bindgen-cli --version
 0.2.121`). The page needs a browser with WebAssembly JSPI (Chrome or Edge 137+).
 
+`bun run --cwd site test:unkernel` boots the same guest in Node (24+) and plugs every device
+kind into it, one at a time: Linux must read the descriptors the device serves byte for byte
+(sysfs `descriptors`), set its configuration, make each interface and log no enumeration
+error, at the device's own speed. It needs no root, drivers or VM, so CI runs it on Linux,
+Windows and macOS; it checks enumeration only, as unkernel's kernel has no class drivers.
+
 To add a device to the demo, add its folder, list it in `devices/index.ts`, place it in
 `devices/layout.ts`, and add its `Graphic` (and `App`) to `components/demo/Scene.astro`. A step
 for it in `demo/tour.ts` puts it in the tour.

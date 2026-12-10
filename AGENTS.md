@@ -14,6 +14,7 @@ bun run lint       # Oxlint + format check (the probe page, scripts/ and site/)
 bun run fix        # Lint autofix + format
 bun check          # Type check scripts/ (Bun's built-in checker)
 bun run --cwd site typecheck   # Type check the site (astro check)
+bun run --cwd site test:unkernel   # Every device enumerated by Linux in unkernel (Node 24+)
 bun run checks     # Everything above
 bun run site       # Serve the homepage at http://localhost:4321/agent-hardware/
 bun run tegami     # Write a changelog entry (.tegami/<slug>.md)
@@ -53,7 +54,8 @@ through its own `#` alias (`#demo/dom.ts`, mapped to `site/src/`).
 - `agent-hardware-wasm` builds for `wasm32-unknown-unknown` (`bun run --cwd site wasm`), for the
   site's unkernel page: code in `agent-hardware-core` and `agent-hardware-usb` must keep building
   there, so no threads, files or `std::time` clock in what a device needs (`web-time` instead),
-  and no tokio `net` in `agent-hardware-usb`.
+  and no tokio `net` in `agent-hardware-usb`. `bun run --cwd site test:unkernel` has Linux enumerate
+  every kind there, byte for byte, on any OS: run it after changing a descriptor.
 - A workspace `cargo build` puts the camera DLLs beside `agent-hardware.exe`; `-p
   agent-hardware` alone leaves them in `deps\`, where the backends also look.
 - `cargo clippy --workspace` must be clean, on Linux (WSL) and on Windows.

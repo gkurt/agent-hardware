@@ -143,7 +143,11 @@ agent-hardware's devices into it, the same `UsbFunction`s, compiled to wasm by
 `USBDevice` methods, so each control and bulk transfer goes to the class function and the guest
 enumerates the device from its descriptors; `hiddenClasses: []` lets through the HID, audio,
 video, mass storage and smart card interfaces kwusb hides by default, as WebUSB does. The root
-hub has 8 ports, so at most 8 devices at once.
+hub has 8 ports, so at most 8 devices at once. Each is attached at its own speed: kwusb would
+derive it from the descriptors, and takes a USB 2.0 device with only small interrupt endpoints
+(a keyboard) for high speed. `site/test/unkernel.ts` plugs every kind into the guest from Node
+and checks that Linux read its descriptors byte for byte (sysfs `descriptors`), configured it
+and logged no error: enumeration by a real USB stack on any OS, with no root, driver or VM.
 
 The guest kernel has no USB class drivers (no usbhid, uvcvideo, snd-usb-audio, usb-storage or
 cdc-acm), so what a device does also goes to unkernel's paravirtual device for it, computed by

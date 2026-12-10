@@ -34,6 +34,31 @@ jobs:
       - run: bun run test
       - run: bun run --cwd site typecheck
 
+  # Every device kind enumerated by a real Linux USB stack: unkernel's kernel (WebAssembly) in Node, plugged
+  # with agent-hardware-wasm. Needs no root, drivers or VM, so it runs on each OS.
+  unkernel:
+    name: USB enumeration in unkernel (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.121
+      - run: bun i --frozen-lockfile
+      - run: bun run --cwd site test:unkernel
+
   linux:
     name: Linux build, clippy, tests
     runs-on: ubuntu-24.04
