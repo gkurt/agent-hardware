@@ -205,11 +205,11 @@ pub struct CgEventDevice {
 
 /// macOS's virtual key code for a key (`kVK_*`, <HIToolbox/Events.h>), and the flags a real
 /// Apple keyboard puts on it: arrows are keypad keys, and the navigation and function keys
-/// come through the Fn layer.
-fn key_code(key: Key) -> (u16, u64) {
+/// come through the Fn layer. `None` for F21 to F24, which macOS has no code for.
+fn key_code(key: Key) -> Option<(u16, u64)> {
     let fnk = kCGEventFlagMaskSecondaryFn;
     let arrow = kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad;
-    match key {
+    Some(match key {
         Key::A => (0x00, 0),
         Key::S => (0x01, 0),
         Key::D => (0x02, 0),
@@ -303,7 +303,17 @@ fn key_code(key: Key) -> (u16, u64) {
         Key::Right => (0x7C, arrow),
         Key::Down => (0x7D, arrow),
         Key::Up => (0x7E, arrow),
-    }
+        // F13 to F15 are the keys Print Screen, Scroll Lock and Pause already send.
+        Key::F13 => (0x69, fnk),
+        Key::F14 => (0x6B, fnk),
+        Key::F15 => (0x71, fnk),
+        Key::F16 => (0x6A, fnk),
+        Key::F17 => (0x40, fnk),
+        Key::F18 => (0x4F, fnk),
+        Key::F19 => (0x50, fnk),
+        Key::F20 => (0x5A, fnk),
+        Key::F21 | Key::F22 | Key::F23 | Key::F24 => return None,
+    })
 }
 
 /// The flags a held modifier sets, generic and side-specific; 0 for other keys.
@@ -360,7 +370,8 @@ impl CgEventDevice {
     }
 
     fn key(&self, key: Key, down: bool, held: &BTreeSet<Key>, inner: &mut Inner) -> Result<()> {
-        let (code, extra) = key_code(key);
+        let (code, extra) = key_code(key)
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, format!("macOS has no {key} key")))?;
         let mut flags = held.iter().map(|k| modifier_flags(*k)).fold(0, |a, b| a | b);
         // Caps Lock is a toggle the system keeps; carry its current state.
         // SAFETY: no preconditions.
@@ -546,11 +557,16 @@ mod tests {
     #[test]
     fn every_key_has_its_own_code() {
         let mut seen = std::collections::HashMap::new();
+        // A Mac keyboard's F13 to F15 are what a PC keyboard calls these.
+        let same = [(Key::F13, Key::PrintScreen), (Key::F14, Key::ScrollLock), (Key::F15, Key::Pause)];
         for key in Key::ALL {
-            let (code, _) = key_code(*key);
+            let Some((code, _)) = key_code(*key) else {
+                assert!(matches!(key, Key::F21 | Key::F22 | Key::F23 | Key::F24), "{key} has no virtual key code");
+                continue;
+            };
             assert!(code <= 0x7F, "{key} has no virtual key code");
             if let Some(other) = seen.insert(code, *key) {
-                panic!("{key} and {other} share key code {code:#x}");
+                assert!(same.contains(&(*key, other)) || same.contains(&(other, *key)), "{key} and {other} share key code {code:#x}");
             }
         }
     }

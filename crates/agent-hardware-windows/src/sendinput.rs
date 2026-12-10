@@ -136,6 +136,9 @@ fn scan_code(key: Key) -> u16 {
         ScrollLock => 0x46,
         Iso102 => 0x56,
         F11 => 0x57, F12 => 0x58,
+        // Set 1's codes for the keys Windows' HID keyboard driver maps usages 0x68-0x73 to.
+        F13 => 0x64, F14 => 0x65, F15 => 0x66, F16 => 0x67, F17 => 0x68, F18 => 0x69,
+        F19 => 0x6A, F20 => 0x6B, F21 => 0x6C, F22 => 0x6D, F23 => 0x6E, F24 => 0x76,
         RightCtrl => 0xE01D,
         PrintScreen => 0xE037,
         RightAlt => 0xE038,
@@ -292,7 +295,7 @@ mod tests {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyboardLayout, MapVirtualKeyExW, MAPVK_VSC_TO_VK_EX, VK_DELETE, VK_DOWN, VK_END, VK_F1, VK_F11, VK_F12, VK_HOME, VK_INSERT, VK_LCONTROL,
         VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SNAPSHOT, VK_UP, VK_APPS,
-        VK_ESCAPE, VK_RETURN, VK_BACK, VK_TAB, VK_SPACE, VK_F10,
+        VK_ESCAPE, VK_RETURN, VK_BACK, VK_TAB, VK_SPACE, VK_F10, VK_F13, VK_F16, VK_F20, VK_F24,
     };
 
     #[test]
@@ -315,6 +318,7 @@ mod tests {
         let keys = [
             (Key::Escape, VK_ESCAPE), (Key::Enter, VK_RETURN), (Key::Backspace, VK_BACK), (Key::Tab, VK_TAB), (Key::Space, VK_SPACE),
             (Key::CapsLock, VK_CAPITAL), (Key::F1, VK_F1), (Key::F10, VK_F10), (Key::F11, VK_F11), (Key::F12, VK_F12),
+            (Key::F13, VK_F13), (Key::F16, VK_F16), (Key::F20, VK_F20), (Key::F24, VK_F24),
             (Key::PrintScreen, VK_SNAPSHOT), (Key::ScrollLock, VK_SCROLL), (Key::Pause, VK_PAUSE), (Key::NumLock, VK_NUMLOCK),
             (Key::Insert, VK_INSERT), (Key::Home, VK_HOME), (Key::PageUp, VK_PRIOR), (Key::Delete, VK_DELETE), (Key::End, VK_END),
             (Key::PageDown, VK_NEXT), (Key::Right, VK_RIGHT), (Key::Left, VK_LEFT), (Key::Down, VK_DOWN), (Key::Up, VK_UP),

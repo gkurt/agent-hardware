@@ -408,7 +408,11 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   `details.index`). `press` names keys by their US position whatever the layout (`press kbd1
   y` is the key German keyboards label Z).
   `iso102` is the extra key beside the left Shift on ISO keyboards (`<>` on most
-  European ones).
+  European ones). `f13` to `f24` are on no ordinary keyboard, so pressing one disturbs no
+  app: the key to test with, and what macro pads and global shortcuts often bind. macOS
+  sends `f13` to `f15` as the Print Screen, Scroll Lock and Pause keys (a Mac keyboard's
+  F13 to F15) and has no `f21` to `f24` (`UNSUPPORTED`). A `press` or `hold` that fails part
+  way releases the keys it pressed.
 - A camera streams continuously at its own frame rate whenever an app has it open;
   `get cam1` shows `observed.streaming` and `frames_sent`. Feeding files needs `ffmpeg`;
   patterns don't.

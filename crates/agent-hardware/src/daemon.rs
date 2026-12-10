@@ -687,9 +687,7 @@ impl Hub {
                     if i > 0 {
                         tokio::time::sleep(hold).await;
                     }
-                    for b in &buttons {
-                        apply(&slot, b.event(true))?;
-                    }
+                    press_all(&slot, &buttons)?;
                     tokio::time::sleep(hold).await;
                     for b in buttons.iter().rev() {
                         apply(&slot, b.event(false))?;
@@ -701,9 +699,7 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 let buttons = targets(slot.kind, &target)?;
                 let _seq = slot.sequence.lock().await;
-                for b in &buttons {
-                    apply(&slot, b.event(true))?;
-                }
+                press_all(&slot, &buttons)?;
                 Ok(describe(&slot))
             }
             Request::Release { device, target } => {
@@ -1937,13 +1933,38 @@ fn platform() -> Value {
 }
 
 /// Apply one event: validate it against the state, render it, and only then commit the state,
-/// so a backend failure never leaves the reported state ahead of the OS.
-fn apply(slot: &Slot, event: InputEvent) -> Result<()> {
+/// so a backend failure never leaves the reported state ahead of the OS. `true` when it
+/// changed the state (a press of a key already down does not).
+fn apply(slot: &Slot, event: InputEvent) -> Result<bool> {
     let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
     let mut next = state.clone();
-    if next.apply(&event)? {
-        slot.device.send(&event, &next)?;
-        *state = next;
+    if !next.apply(&event)? {
+        return Ok(false);
+    }
+    slot.device.send(&event, &next)?;
+    *state = next;
+    Ok(true)
+}
+
+/// Press `buttons` in order. When one fails (a key this backend has no code for), what this
+/// call pressed is released again, so a failed chord leaves no modifier down; what was held
+/// before stays held.
+fn press_all(slot: &Slot, buttons: &[Pressable]) -> Result<()> {
+    let mut pressed = Vec::new();
+    for b in buttons {
+        match apply(slot, b.event(true)) {
+            Ok(changed) => {
+                if changed {
+                    pressed.push(*b);
+                }
+            }
+            Err(e) => {
+                for b in pressed.iter().rev() {
+                    let _ = apply(slot, b.event(false));
+                }
+                return Err(e);
+            }
+        }
     }
     Ok(())
 }
@@ -2288,7 +2309,8 @@ async fn touch_path(slot: &Slot, fingers: &[usize], frames: &[Vec<Point>]) -> Re
     for &f in fingers {
         now[f] = None;
     }
-    apply(slot, InputEvent::Touch { points: now })
+    apply(slot, InputEvent::Touch { points: now })?;
+    Ok(())
 }
 
 /// One device unit of a pen coordinate, as a screen fraction: both backends report 0..32767.
@@ -2312,7 +2334,8 @@ fn apply_pen(slot: &Slot, now: &PenState, next: PenState) -> Result<()> {
             }
         }
     }
-    apply(slot, InputEvent::Pen(next))
+    apply(slot, InputEvent::Pen(next))?;
+    Ok(())
 }
 
 /// Bring the pen over the first point, put it down at `pressure`, draw through the rest, lift,

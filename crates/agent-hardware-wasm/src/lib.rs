@@ -486,6 +486,8 @@ fn key_code(key: Key) -> u16 {
         RightCtrl => 97, PrintScreen => 99, RightAlt => 100, Home => 102, Up => 103, PageUp => 104,
         Left => 105, Right => 106, End => 107, Down => 108, PageDown => 109, Insert => 110, Delete => 111,
         Pause => 119, LeftMeta => 125, RightMeta => 126, Menu => 127,
+        F13 => 183, F14 => 184, F15 => 185, F16 => 186, F17 => 187, F18 => 188,
+        F19 => 189, F20 => 190, F21 => 191, F22 => 192, F23 => 193, F24 => 194,
     }
 }
 
