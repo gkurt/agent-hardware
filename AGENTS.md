@@ -127,7 +127,8 @@ When changing user-facing behaviour, update the docs in the same change:
 - API.md, which covers every device, backend and command, and setup.
 - CONTRIBUTING.md, which covers building and testing.
 - docs/DESIGN.md.
-- skills/agent-hardware/. Keep SKILL.md short, and put detail in references/.
+- skills/agent-hardware/. Keep SKILL.md short, and put detail in references/. A new device
+  gets its notes in references/devices.md, not in SKILL.md's "Before you rely on a device".
 - AGENTS.md.
 
 Documentation must not go stale. README.md ships in the npm package and the release

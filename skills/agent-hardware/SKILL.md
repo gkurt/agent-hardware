@@ -218,12 +218,6 @@ Decide what to do from `error.code`, not the message. Retry only when
 - Files saved to a stick show up only after the OS writes them out (eject, or `sync`).
 - On a serial port you are the device: wait for what the app sends, then answer.
 - A security key forgets its passkeys when unplugged.
-- A MIDI device carries MIDI 1.0 only. On Linux, apps that use the ALSA sequencer need
-  `snd-seq`, which WSL's kernel lacks.
-- A printer keeps a job as the OS sent it. PWG Raster and URF pages become PNG; PDF and
-  PostScript are saved as they are, not rendered.
-- A scanner scans what you loaded, the test page until then. The glass keeps its page; the
-  feeder's pages are used up.
 
 ## More
 
