@@ -3,7 +3,8 @@
   "about": "Web MIDI lists the device's first port both ways. A note and a SysEx `midi` sends arrive in the page as MIDI messages, and a note and a SysEx the page sends come back from `expect`.",
   "kind": "midi",
   "skip": {
-    "wsl:usb": "Chrome reads MIDI on Linux through the ALSA sequencer, which WSL's kernel is built without (no snd-seq), so no port appears; the rawmidi device is there (amidi)."
+    "wsl:usb": "Chrome reads MIDI on Linux through the ALSA sequencer, which WSL's kernel is built without (no snd-seq), so no port appears; the rawmidi device is there (amidi).",
+    "ci:usb": "the CI runner's kernel (7.0.0-1018-aws, seen 2026-12-10) has neither snd-usb-audio, which binds USB MIDI, nor snd-seq, which Chrome reads MIDI through."
   },
   "steps": [
     { "plug": "midi", "as": "m", "args": ["--name", "agent-hardware MIDI {run}"] },

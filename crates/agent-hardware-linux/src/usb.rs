@@ -253,8 +253,10 @@ impl UsbDevice {
                 // gud makes a DRM device; without the driver there is nothing to wait for.
                 DeviceKind::Display => !nodes.drm.is_empty() || !sys::has_module("gud"),
                 // usblp makes a node for the raw interface; the IPP-USB interfaces have no
-                // kernel driver (ipp-usb reaches them through usbfs).
-                DeviceKind::Printer => !nodes.lp.is_empty() || !sys::has_module("usblp"),
+                // kernel driver (ipp-usb reaches them through usbfs). ipp-usb detaches usblp
+                // as it takes the printer, often before the node is seen, so a printer it
+                // holds is ready too.
+                DeviceKind::Printer => !nodes.lp.is_empty() || !sys::has_module("usblp") || ipp_usb_holds(&sysfs),
                 // A scanner has no interface a kernel driver binds: ipp-usb reaches it through
                 // usbfs, so it is ready once enumerated.
                 DeviceKind::Scanner => true,
@@ -298,8 +300,9 @@ fn alsa(d: &mut Value, nodes: &sys::Nodes) {
 }
 
 /// ipp-usb has claimed the printer's first IPP-USB interface: it reaches it through usbfs.
-fn ipp_usb_holds(f: &Found) -> bool {
-    let driver = std::fs::read_link(f.sysfs.join(format!("{}:1.1", f.busid)).join("driver"));
+fn ipp_usb_holds(sysfs: &Path) -> bool {
+    let Some(busid) = sysfs.file_name() else { return false };
+    let driver = std::fs::read_link(sysfs.join(format!("{}:1.1", busid.to_string_lossy())).join("driver"));
     driver.is_ok_and(|d| d.file_name().is_some_and(|n| n == "usbfs"))
 }
 
@@ -376,7 +379,7 @@ impl Device for UsbDevice {
                     }
                     if self.kind == DeviceKind::Printer {
                         d["lp_nodes"] = json!(f.nodes.lp);
-                        if f.nodes.lp.is_empty() && ipp_usb_holds(&f) {
+                        if f.nodes.lp.is_empty() && ipp_usb_holds(&f.sysfs) {
                             d["lp_note"] = json!("ipp-usb holds this printer, and it detaches usblp from a printer it takes (a real one too), so there is no /dev/usb/lpN; plugged while ipp-usb is stopped, the printer keeps it");
                         }
                     }
