@@ -9,7 +9,7 @@
 
 use crate::sys::{self, Nodes, FIX};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Monitor, Recorder, Result, SecurityKey, SerialPort, State, Via,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, PlugSpec, Monitor, Printer, Recorder, Result, SecurityKey, SerialPort, State, Via,
     VideoSink,
 };
 use agent_hardware_usb::{serve, Speed, UsbFunction};
@@ -110,7 +110,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Headset => None,
+            | DeviceKind::Headset
+            | DeviceKind::Printer => None,
         }
     }
 
@@ -145,7 +146,7 @@ impl Backend for UsbBackend {
             task: Mutex::new(Some(task)),
             found: Mutex::new(None),
             image: spec.disk.as_ref().map(|d| d.path.clone()),
-            module: needed_module(spec.kind, spec.xinput),
+            module: needed_module(spec.kind, spec.model),
         };
         // A first camera loads uvcvideo, which takes longer than an already-loaded usbhid;
         // usb-storage waits a second (its delay_use) before it scans a new disk.
@@ -214,11 +215,20 @@ struct UsbDevice {
     module: Option<&'static str>,
 }
 
-/// The module a device needs where the backend's caveat cannot say so: an Xbox 360 controller
-/// is vendor-specific and only xpad binds it, but a gamepad is otherwise a HID gamepad that any
-/// kernel's usbhid binds, so `plug` succeeds and `get` says what is missing.
-fn needed_module(kind: DeviceKind, xinput: bool) -> Option<&'static str> {
-    (kind == DeviceKind::Gamepad && xinput).then_some("xpad")
+/// The module a device needs where the backend's caveat cannot say so: a controller model is
+/// bound only by its own driver (xpad, hid-playstation, hid-nintendo), but a gamepad is
+/// otherwise a HID gamepad that any kernel's usbhid binds, so `plug` succeeds and `get` says
+/// what is missing.
+fn needed_module(kind: DeviceKind, model: GamepadModel) -> Option<&'static str> {
+    if kind != DeviceKind::Gamepad {
+        return None;
+    }
+    match model {
+        GamepadModel::Generic => None,
+        GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 => Some("xpad"),
+        GamepadModel::DualSense | GamepadModel::DualShock4 => Some("hid-playstation"),
+        GamepadModel::SwitchPro => Some("hid-nintendo"),
+    }
 }
 
 impl UsbDevice {
@@ -240,6 +250,9 @@ impl UsbDevice {
                 DeviceKind::Smartcard => true,
                 // gud makes a DRM device; without the driver there is nothing to wait for.
                 DeviceKind::Display => !nodes.drm.is_empty() || !sys::has_module("gud"),
+                // usblp makes a node for the raw interface; the IPP-USB interfaces have no
+                // kernel driver (ipp-usb reaches them through usbfs).
+                DeviceKind::Printer => !nodes.lp.is_empty() || !sys::has_module("usblp"),
                 // Browsers and libfido2 reach a security key through its hidraw node.
                 DeviceKind::SecurityKey => !nodes.hidraw.is_empty(),
                 // snd-usb-audio's card and usbhid's node for the call controls: apps reach
@@ -327,10 +340,13 @@ impl Device for UsbDevice {
                     d["drm_nodes"] = json!(f.nodes.drm);
                     d["fb_nodes"] = json!(f.nodes.fb);
                 }
-                DeviceKind::Smartcard => {
+                DeviceKind::Smartcard | DeviceKind::Printer => {
                     let read = |name: &str| std::fs::read_to_string(f.sysfs.join(name)).ok().and_then(|s| s.trim().parse::<u32>().ok());
                     if let (Some(bus), Some(dev)) = (read("busnum"), read("devnum")) {
                         d["usb_node"] = json!(format!("/dev/bus/usb/{bus:03}/{dev:03}"));
+                    }
+                    if self.kind == DeviceKind::Printer {
+                        d["lp_nodes"] = json!(f.nodes.lp);
                     }
                 }
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
@@ -368,6 +384,10 @@ impl Device for UsbDevice {
 
     fn monitor(&self) -> Option<&dyn Monitor> {
         self.func.monitor()
+    }
+
+    fn printer(&self) -> Option<&dyn Printer> {
+        self.func.printer()
     }
 
     fn report(&self, state: &State) -> Result<()> {

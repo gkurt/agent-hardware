@@ -138,14 +138,17 @@ impl Items {
 /// Input reports beyond this many waiting are a host that stopped polling.
 const MAX_QUEUED: usize = 64;
 
+/// The interrupt OUT endpoint of a shell made [`HidShell::with_out`].
+pub const OUT_ENDPOINT: u8 = 2;
+
 struct Pipe {
     configured: bool,
     queue: VecDeque<Vec<u8>>,
     delivered: u64,
 }
 
-/// A HID interface with one interrupt IN endpoint, the descriptors that announce it, and the
-/// input reports waiting for the host.
+/// A HID interface with an interrupt IN endpoint (and an OUT one where the function asks for
+/// it), the descriptors that announce it, and the input reports waiting for the host.
 pub struct HidShell {
     identity: Identity,
     interface: HidInterface,
@@ -162,6 +165,19 @@ pub struct HidShell {
 impl HidShell {
     /// `interval` is the endpoint's polling interval in milliseconds (full speed frames).
     pub fn new(identity: Identity, report_descriptor: Vec<u8>, interval: u8, strings: Vec<String>) -> Self {
+        Self::build(identity, report_descriptor, interval, strings, None)
+    }
+
+    /// A shell with interrupt OUT endpoint [`OUT_ENDPOINT`] too, whose transfers the function
+    /// takes in its own [`crate::Function::bulk_out`]: a game controller's, whose driver
+    /// sends rumble and lights there and nowhere else.
+    pub fn with_out(identity: Identity, report_descriptor: Vec<u8>, interval: u8, bcd_device: u16) -> Self {
+        let mut shell = Self::build(identity, report_descriptor, interval, Vec::new(), Some(OUT_ENDPOINT));
+        shell.device_descriptor[12..14].copy_from_slice(&bcd_device.to_le_bytes());
+        shell
+    }
+
+    fn build(identity: Identity, report_descriptor: Vec<u8>, interval: u8, strings: Vec<String>, out_endpoint: Option<u8>) -> Self {
         let interface = HidInterface {
             subclass: 0,
             protocol: 0,
@@ -169,6 +185,7 @@ impl HidShell {
             endpoint: 1,
             max_packet: 64,
             interval,
+            out_endpoint,
         };
         HidShell {
             device_descriptor: descriptors::device(&identity, 64, 0, 0, 0),
@@ -221,6 +238,28 @@ impl HidShell {
             }
         }
         self.ready.notify_one();
+    }
+
+    /// Queue an input report behind those waiting. A game controller's reports carry
+    /// presses: a press and its release are both seen, even within one polling interval.
+    pub fn push(&self, report: Vec<u8>) {
+        {
+            let mut pipe = self.lock();
+            if pipe.queue.len() >= MAX_QUEUED {
+                pipe.queue.pop_front();
+            }
+            pipe.queue.push_back(report);
+        }
+        self.ready.notify_one();
+    }
+
+    /// Whether the host has an input report still to take.
+    pub fn pending(&self) -> bool {
+        !self.lock().queue.is_empty()
+    }
+
+    pub fn has_out(&self, ep: u32) -> bool {
+        self.interface.out_endpoint.is_some_and(|out| u32::from(out) == ep)
     }
 
     /// Answer a control transfer: descriptors, configuration and the HID class requests here,

@@ -21,9 +21,12 @@
 </p>
 
 agent-hardware plugs emulated keyboards, mice, gamepads, touchscreens, pens, webcams,
-microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion and light
-sensors, batteries, smart card readers and monitors into a computer, or into a virtual machine.
-The OS enumerates them and binds its own drivers, so apps can't tell them from hardware. An
+microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion
+and light sensors, batteries, smart card readers, printers and monitors into a computer, or into
+a virtual machine.
+The OS enumerates them and binds its own drivers, so apps can't tell them from hardware. A
+gamepad can be a DualSense, DualShock 4, Switch Pro or Xbox controller, with its motion
+sensors, touchpad, lights and battery. An
 agent drives them from the command line, one JSON envelope per command. There is no model
 inside: the loop lives in your agent.
 
@@ -94,17 +97,19 @@ agent-hardware timeline                    # what the OS did to each device, and
 | Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹ |
 | Webcam | usb | usb, mf, dshow | cmio¹ |
 | Microphone, speaker | usb, pulse | usb, cable | hal |
-| Headset | usb | usb⁴ | none |
+| Headset | usb | usb⁵ | none |
 | USB stick | usb | usb | diskimage |
 | Serial port, GPS receiver | usb, pty | usb, com0com | pty |
 | Security key, sensors, battery | usb | usb | iohid¹ |
 | Smart card reader | usb | usb | ifd |
+| Printer | usb | usb | ⁴ |
 | Monitor | usb³ | idd | cgvirtual |
 
 ¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
-⁴ Not yet verified.
+⁴ Not yet: macOS has no way here to add a USB device, which a printer is.
+⁵ Not yet verified.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),
@@ -149,7 +154,7 @@ arguments and returning its envelope:
 | Devices | `plug`, `unplug`, `list`, `get`, `configure` |
 | Input | `press`, `hold`, `release`, `type`, `move`, `click`, `scroll`, `stick`, `trigger`, `tap`, `swipe`, `pinch`, `touch`, `pen` |
 | Media | `feed`, `record`, `screenshot` |
-| Storage and serial | `files`, `send`, `read`, `expect`, `signal` |
+| Storage, serial and printing | `files`, `send`, `read`, `expect`, `signal`, `jobs`, `printer` |
 | Security, sensors, power | `approve`, `card`, `position`, `sensor`, `battery` |
 | Virtual machines | `vm start`, `vm list`, `vm wait`, `vm exec`, `vm screenshot`, `vm get`, `vm stop` |
 | Observe and script | `timeline`, `wait`, `batch` |

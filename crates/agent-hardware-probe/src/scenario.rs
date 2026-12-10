@@ -76,6 +76,7 @@ const FILES: &[(&str, &str)] = scenarios![
     "mouse-absolute.json",
     "gamepad.json",
     "gamepad-xinput.json",
+    "gamepad-dualsense.json",
     "camera.json",
     "microphone.json",
     "speaker.json",
@@ -91,6 +92,7 @@ const FILES: &[(&str, &str)] = scenarios![
     "gps.json",
     "storage.json",
     "smartcard.json",
+    "printer.json",
     "display.json",
 ];
 

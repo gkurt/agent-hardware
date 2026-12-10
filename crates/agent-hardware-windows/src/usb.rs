@@ -22,7 +22,7 @@
 use crate::broker;
 use crate::sys::{self, Node};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, Via,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PlugSpec, Printer, Recorder, Result, SecurityKey, SerialPort, State, Via,
     VideoSink,
 };
 use agent_hardware_usb::usbip_net::{self, Export, Handshake};
@@ -136,7 +136,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Headset => None,
+            | DeviceKind::Headset
+            | DeviceKind::Printer => None,
         }
     }
 
@@ -312,6 +313,8 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         DeviceKind::Smartcard => has("WUDFRd"),
         // No driver binds a GUD device on Windows.
         DeviceKind::Display => tree.started,
+        // usbprint binds the raw interface and makes its printer port.
+        DeviceKind::Printer => has("usbprint"),
     }
 }
 
@@ -385,7 +388,8 @@ impl Device for UsbDevice {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Headset => {}
+            | DeviceKind::Headset
+            | DeviceKind::Printer => {}
         }
         d["pnp"] = tree.to_json();
         d
@@ -417,6 +421,10 @@ impl Device for UsbDevice {
 
     fn monitor(&self) -> Option<&dyn Monitor> {
         self.func.monitor()
+    }
+
+    fn printer(&self) -> Option<&dyn Printer> {
+        self.func.printer()
     }
 
     fn report(&self, state: &State) -> Result<()> {

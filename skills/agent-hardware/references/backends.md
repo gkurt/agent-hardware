@@ -14,7 +14,8 @@ hardware. On Linux this uses the kernel's vhci-hcd. On Windows it uses usbip-win
 administrator has to install.
 
 - On Linux, `os.missing_module` names a kernel module the device needs but the kernel lacks,
-  such as xpad for `--xinput`. Without it, no driver takes the device.
+  such as xpad for an Xbox model or `hid-playstation` for a DualSense. Without it, no driver
+  takes the device.
 - On Windows, `get` shows:
   - `os.instance_id`: the device's PnP instance id.
   - `os.pnp`: the device tree, with each node's driver.
@@ -73,6 +74,9 @@ input devices only.
   warns. Plug them with `--vm` into a guest that has IIO sensor drivers.
 - A gamepad with `--battery` is refused, because evdev has no battery events. Over `usb`,
   WSL's kernel has no HID battery support either: plug it with `--vm` into a guest.
+- A gamepad `--model` is a USB device, so uinput refuses it. WSL's kernel has none of the
+  models' drivers (xpad, `hid-playstation`, `hid-nintendo`): plug them with `--vm` into a
+  guest whose kernel has them.
 - A display needs the `gud` driver (Linux 5.13 or later, in Ubuntu's `linux-modules-extra`).
   WSL's kernel has none. The display is found, but nothing draws on it, and `plug` warns. Plug
   it with `--vm` instead.
@@ -229,7 +233,8 @@ installs the plug-in. That restarts coreaudiod, so sound stops for a moment.
 ### `iohid`
 
 Keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and batteries as HID
-devices. They send the same reports as over USB. `--xinput` is refused.
+devices. They send the same reports as over USB. A gamepad `--model` is refused: only the
+generic HID gamepad is made there.
 
 It works only from an `AgentHardware.app` (built by `packaging/macos/build-app.sh`) signed with
 a profile that grants `com.apple.developer.hid.virtual.device`. Apple grants that only to
@@ -285,8 +290,8 @@ them to see what it would do without changing anything.
 
 ### `install`
 
-`install` lists the tools that backends and commands use, such as ffmpeg, QEMU, usbip-win2
-and pcscd. For each, it says whether it is installed and how to install it.
+`install` lists the tools that backends and commands use, such as ffmpeg, QEMU, usbip-win2,
+pcscd and ipp-usb. For each, it says whether it is installed and how to install it.
 
 `install <name>...`, or `install all`, installs them with the OS's package manager:
 

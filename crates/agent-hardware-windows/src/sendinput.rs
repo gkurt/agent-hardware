@@ -86,7 +86,8 @@ impl Backend for SendInputBackend {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Headset => {
+            | DeviceKind::Headset
+            | DeviceKind::Printer => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("SendInput injects keys and mouse input only; plug a {} --via usb", spec.kind.name())))
             }
         }
@@ -217,7 +218,8 @@ fn inputs(event: &InputEvent) -> Option<Vec<INPUT>> {
         | InputEvent::Trigger { .. }
         | InputEvent::HeadsetButton { .. }
         | InputEvent::Touch { .. }
-        | InputEvent::Pen(_) => {
+        | InputEvent::Pen(_)
+        | InputEvent::Motion(_) => {
             return None
         }
     })

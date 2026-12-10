@@ -1,0 +1,32 @@
+{
+  "name": "gamepad-dualsense",
+  "about": "A DualSense (--model dualsense) gets the browser's standard mapping, as the real controller does: cross is button 0, create (share) button 8, the left stick axes 0 and 1 (+y down), the right trigger button 7.",
+  "kind": "gamepad",
+  "via": ["usb"],
+  "skip": {
+    "wsl:usb": "WSL's kernel has no hid-playstation driver, so hid-generic takes the pad and the browser sees no DualSense (plug still succeeds; get names the missing module)."
+  },
+  "steps": [
+    { "plug": "gamepad", "as": "pad", "args": ["--model", "dualsense"] },
+    { "page": { "do": "focus-text" } },
+    { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
+    { "run": ["press", "$pad", "cross"] },
+    { "expect": { "type": "gamepad", "id": { "$contains": "Vendor: 054c" } }, "timeout_ms": 1000, "tries": 10 },
+    { "run": ["hold", "$pad", "cross"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [0] }, "timeout_ms": 10000 },
+    { "run": ["release", "$pad"] },
+    { "run": ["hold", "$pad", "share"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [8] } },
+    { "run": ["release", "$pad"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [] } },
+    { "run": ["stick", "$pad", "left", "0", "1"] },
+    {
+      "expect": {
+        "type": "gamepad",
+        "axes": [{ "$near": [0, 0.05] }, { "$near": [-1, 0.05] }, { "$near": [0, 0.05] }, { "$near": [0, 0.05] }]
+      }
+    },
+    { "run": ["trigger", "$pad", "rt", "1"] },
+    { "expect": { "type": "gamepad", "buttons": { "$contains": { "$near": [1, 0.02] } }, "pressed": [7] } }
+  ]
+}

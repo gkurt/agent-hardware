@@ -6,7 +6,7 @@
 //! saying so, without them. The tests take the cable one at a time.
 #![cfg(windows)]
 
-use agent_hardware_core::{
+use agent_hardware_core::{GamepadModel, 
     Backend, CardSpec, Device, DeviceKind, DisplayMode, ErrorCode, KeySpec, Player, PlugSpec, Sound, Via, VideoFormat, SAMPLE_RATE,
 };
 use serde_json::Value;
@@ -54,7 +54,7 @@ fn spec(kind: DeviceKind, id: &str) -> PlugSpec {
         key: KeySpec::default(),
         card: CardSpec::default(),
         display: DisplayMode::default(),
-        xinput: false,
+        model: GamepadModel::Generic,
         absolute: false,
         battery: false,
     }

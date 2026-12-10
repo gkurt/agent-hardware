@@ -43,6 +43,53 @@ main display. `click`, `hold` and `scroll` then act at that point. `state.at` is
 
 To click a UI element by its name, use agent-desktop.
 
+## Gamepad
+
+A plain `plug gamepad` is agent-hardware's own HID gamepad, which any OS reads. `--model`
+makes it a real controller instead, speaking that controller's USB protocol, so the OS binds
+the controller's own driver and games see what they expect:
+
+| Model | Linux driver | What it has beyond the basic buttons |
+|---|---|---|
+| `xbox360` (also `--xinput`) | xpad | nothing more; XInput on Windows |
+| `xbox-series` | xpad (GIP) | `share` |
+| `xbox-elite2` | xpad (GIP) | paddles `p1` to `p4` |
+| `dualsense` | hid-playstation | `mic`, `touchpad` (its click), a touchpad, motion, battery |
+| `dualshock4` | hid-playstation | `touchpad` (its click), a touchpad, motion, battery |
+| `switch-pro` | hid-nintendo | `share` (Capture), motion, battery |
+
+- Every model has a b x y, lb rb, back start guide, ls rs and the d-pad. Buttons go by place,
+  as the browser's standard mapping does: `a` is the bottom face button, which is Cross on a
+  PlayStation pad and B on a Switch pad. Aliases: `cross`, `circle`, `square`, `triangle`,
+  `options`, `create`, `ps`, `l`, `r`, `minus`, `plus`, `capture`.
+- On a PlayStation pad, `share` is its Share or Create button, which is `back`.
+- A button the model lacks is refused, with the list of the ones it has. The generic gamepad
+  has all of them: the extras are buttons 17 and up.
+- The models use the real controllers' vendor and product ids, because their drivers match
+  only those. They are USB devices: `--via usb` or `--vm`.
+- `sensor pad1 accel x y z` (m/s², or a pose such as `flat`) and `sensor pad1 gyro x y z`
+  (°/s) set the motion sensors, in the axes a sensor hub uses: x to the right, y away from the
+  player, z up out of the face. `state.motion` shows them. Linux shows them as a separate
+  "Motion Sensors" or "(IMU)" input device.
+- `touch`, `tap`, `swipe` and `pinch` work on a PlayStation pad's touchpad, with fingers 0
+  and 1. Points go from 0 to 1 across the pad. `state.touchpad` shows the fingers down.
+- `get` shows in `observed` what the host sent: `rumble` (0 to 1 per motor; GIP also gives
+  the triggers' motors), `lightbar` as `#rrggbb`, `player_leds`, `mic_led`, the DualSense's
+  `trigger_effects` (adaptive triggers: mode and raw bytes), and the Switch pad's `home_led`.
+- The DualSense, DualShock 4 and Switch Pro report their battery in their own format, so
+  they always have one: `battery pad1 40 --plugged` sets it. Linux shows it as
+  `ps-controller-battery-<mac>` or `nintendo_switch_controller_battery_<id>`, in tenths or in
+  levels (Full, High, Normal, Low, Critical), as the real controllers report it.
+- The Xbox models report no battery over USB, and refuse `--battery`.
+- On Windows, the Xbox Series and Elite 2 pads are not expected to work, though this is
+  untested. Windows' own Xbox controller driver waits for a controller to announce itself and
+  answer its identify request, and these pads do neither: they speak only what Linux's xpad
+  needs. `get` says so in `warning`. Use `--model xbox360` for XInput games. The PlayStation
+  and Switch pads are HID devices that Windows reads, but untested there.
+- The Switch pad streams a report every 15 ms once hid-nintendo starts it. A change goes out
+  in the next report, and changes quicker than that each get a report of their own, so a
+  short tap is still seen.
+
 ## Touchscreen and pen
 
 Points are `x,y`, from 0 to 1 across the whole screen, with 0,0 at the top left. So a point
@@ -268,8 +315,10 @@ cable. The OS shows it beside the device and never acts on it, so there is no cr
   Linux has no "full" state for these batteries.
 - WSL's kernel has no HID battery support (`CONFIG_HID_BATTERY_STRENGTH`). Plug the gamepad
   with `--vm` into a guest such as Ubuntu to see it.
-- `--via uinput` and `--xinput` refuse `--battery`: evdev has no battery events, and the wired
-  Xbox 360 protocol has no battery field.
+- `--via uinput` and the Xbox models refuse `--battery`: evdev has no battery events, and the
+  wired Xbox protocols have no battery field.
+- The DualSense, DualShock 4 and Switch Pro models have their battery in their own reports.
+  `battery` sets it the same way. See [Gamepad](#gamepad).
 
 ## Smart card reader
 
@@ -307,6 +356,58 @@ On Linux:
 - `sudo agent-hardware setup --pcsc` fixes that. It lets the `agent-hardware` group use every
   reader from any session, real readers included. Running setup without `--pcsc` takes that
   back.
+
+## Printer
+
+A printer is a USB printer (Printer Class 1.1) with three interfaces:
+
+- A raw, bidirectional one. Linux's `usblp` makes `/dev/usb/lpN` of it, and Windows's
+  `usbprint` a USB port.
+- Two IPP-over-USB ones. Through them the printer is an IPP Everywhere printer (PWG 5100.14).
+  It takes PDF, PWG Raster and Apple Raster (URF), A4 or Letter, at 300 dpi.
+
+The host prints to it like this:
+
+- Windows 11 adds a print queue named after the printer, with the Microsoft IPP Class Driver.
+  Apps print through it, and the job arrives as PDF.
+- On Linux, ipp-usb shares the printer, and CUPS makes a driverless queue of it, such as
+  `agent_hardware_Printer_USB`. Install them with `sudo apt install cups ipp-usb`. CUPS's queue
+  sends Apple Raster or PDF.
+- Bytes written to the raw interface are a job too. It ends when nothing more arrives for 2 s.
+  Its title comes from PJL's `JOB NAME` or PostScript's `%%Title`.
+
+`jobs prn1` lists every job, oldest first. `jobs prn1 --out ./printed` saves them; `--job 3`
+picks one. Each job is saved as the host sent it, and raster pages are also saved as PNG.
+PDF and PostScript are not rendered. A job's `state` is IPP's: `completed`, `canceled`,
+`aborted`, `pending` (Create-Job, waiting for its document) or `processing-stopped`. A pending job
+whose document stops coming for 120 s is aborted, and one canceled or aborted before its
+document was whole has none to save.
+
+`printer prn1 out-of-paper` sets a condition. The others are `jam`, `offline` and `toner-low`,
+and `name=off` clears one. `printer prn1 ready` clears them all.
+
+- The host sees them as `printer-state-reasons`, such as `media-empty-error` and
+  `media-jam-error`, and as the paper-empty and not-error bits of the USB port status.
+- With out-of-paper, jam or offline set, the printer is `stopped`. A job it gets then waits
+  as `processing-stopped` and completes when the condition clears. `toner-low` only warns.
+- Windows shows a printer's state only while a job is printing.
+
+`get prn1` shows:
+
+- `observed.state` (`idle` or `stopped`), `reasons` and `message`.
+- `jobs`, the number of jobs, and `last_job`. `wait prn1 --until observed.jobs=1` waits for a
+  job.
+- `port_status`, the USB port status the host reads: `paper_empty`, `selected` and `error`.
+- `ipp.requests`, the IPP requests the host sent, and `configured`.
+- On Linux, `os.lp_nodes`. `sudo agent-hardware setup` gives the `agent-hardware` group access
+  to them. Run it again after upgrading.
+
+A printer keeps up to 512 MiB of jobs. When it has more, it drops the oldest documents and
+keeps their entries. A job's document can be up to 256 MiB. A larger one is refused over IPP,
+and cut short on the raw interface.
+
+Windows keeps the print queue after the printer is unplugged, as it does for any USB printer.
+Remove it in Settings > Printers, or with `Remove-Printer`.
 
 ## Display
 

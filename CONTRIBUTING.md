@@ -73,6 +73,13 @@ WSL's kernel leaves out some drivers that distribution kernels have: HID battery
 devices in a VM guest instead (`vm start`, then `plug --vm`). `zcat /proc/config.gz` shows
 what a kernel has. The VM test's Ubuntu minimal image has all of them.
 
+The gamepad models need their own drivers: xpad, `hid-playstation` and `hid-nintendo`. WSL's
+kernel has none of them, and neither has the Ubuntu minimal image, whose kernel keeps them in
+`linux-modules-extra`. Make a copy of the image, start it once with `vm start <copy>
+--persist`, and install `linux-modules-extra-$(uname -r)` (and `evtest` and `joystick`, to
+read events and play rumble with `fftest`) through `vm exec`. Then plug each model with `--vm`
+into that copy.
+
 ### Windows
 
 ```powershell
@@ -164,10 +171,10 @@ on every OS.
 - It checks what a browser page sees: keys, pointers, touch and pen, gamepads, camera,
   microphone, speaker, headset audio, sensors, battery and WebAuthn.
 - It checks what a native app sees through the OS's own interfaces: a COM port or tty, NMEA
-  from a GPS, files on a stick, PC/SC and PIV, and display modes.
+  from a GPS, files on a stick, PC/SC and PIV, a print queue, and display modes.
 
 The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends the
-desktop. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
+desktop. The printer scenario leaves a print queue on Windows. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
 
 ## Adding a device kind
 

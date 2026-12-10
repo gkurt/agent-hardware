@@ -791,6 +791,10 @@ impl Device for VmDevice {
         self.func.monitor()
     }
 
+    fn printer(&self) -> Option<&dyn agent_hardware_core::Printer> {
+        self.func.printer()
+    }
+
     fn report(&self, state: &State) -> Result<()> {
         self.alive()?;
         self.func.report(state)

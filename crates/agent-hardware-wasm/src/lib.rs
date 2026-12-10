@@ -16,7 +16,7 @@
 //!   microphone's sounds and the GPS receiver's sentences, for kwcam, kwsnd and kwserial; a
 //!   storage device's medium is also the page's kwblk disk ([`Device::read_medium`]).
 
-use agent_hardware_core::{
+use agent_hardware_core::{GamepadModel, 
     parse_combo, CardSpec, DeviceKind, DisplayMode, Error, ErrorCode, Fix, GamepadButton, HeadsetButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout,
     MouseButton, Pattern, PlugSpec, Player, Sensor, Sound, State,
     VideoFormat, SAMPLE_RATE, VERSION,
@@ -82,7 +82,7 @@ impl Device {
         let spec = PlugSpec {
             id: id.into(),
             kind,
-            name: kind.default_name(false, false).into(),
+            name: kind.default_name(GamepadModel::Generic, false).into(),
             vendor_id,
             product_id,
             serial: format!("unkernel-{id}"),
@@ -91,7 +91,7 @@ impl Device {
             key: KeySpec::default(),
             card: CardSpec::default(),
             display: DisplayMode::default(),
-            xinput: false,
+            model: GamepadModel::Generic,
             absolute: false,
             battery: false,
         };
@@ -118,7 +118,8 @@ impl Device {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Headset => UsbFunction::new(&spec).map_err(js_error)?,
+            | DeviceKind::Headset
+            | DeviceKind::Printer => UsbFunction::new(&spec).map_err(js_error)?,
         };
         let function = usb.function();
         Ok(Device { usb, medium, function, state: State::new(kind), spec, speed })
@@ -247,7 +248,8 @@ impl Device {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => {
+            | DeviceKind::Display
+            | DeviceKind::Printer => {
                 return Err(js_error(Error::new(ErrorCode::WrongKind, format!("a {} has no keys or buttons", self.spec.kind.name()))))
             }
         };
@@ -355,7 +357,8 @@ impl Device {
     }
 
     /// What a device with its own clock does when it is due (a page has no threads): a GPS
-    /// receiver writes its epoch, a sensor hub reports the sensors due. Returns the
+    /// receiver writes its epoch, a sensor hub reports the sensors due, a printer ends a raw
+    /// job whose bytes stopped. Returns the
     /// milliseconds until it is due again, or `undefined` for a device without a clock.
     pub fn tick(&self) -> Option<u32> {
         match &self.usb {
@@ -367,6 +370,11 @@ impl Device {
                 Some(gps::EPOCH.saturating_sub(into).as_millis() as u32)
             }
             UsbFunction::Sensors(hub) => Some(hub.tick().as_millis() as u32),
+            // A raw job ends when its bytes stop coming; the printer looks four times a second.
+            UsbFunction::Printer(printer) => {
+                agent_hardware_usb::Function::tick(printer.as_ref());
+                Some(250)
+            }
             UsbFunction::Hid(_)
             | UsbFunction::Uvc(_)
             | UsbFunction::Uac(_)
@@ -377,7 +385,7 @@ impl Device {
             | UsbFunction::Battery(_)
             | UsbFunction::Smartcard(_)
             | UsbFunction::Display(_)
-            | UsbFunction::Xbox(_)
+            | UsbFunction::Pad(_)
             | UsbFunction::Headset(_) => None,
         }
     }
@@ -460,7 +468,7 @@ fn kwinput(event: &InputEvent) -> Vec<Value> {
             None => vec![json!({ "op": "tabletButton", "code": BTN_LEFT, "down": false })],
         },
         // kwinput has no gamepad, and no telephony keys for a headset.
-        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } | InputEvent::HeadsetButton { .. } => Vec::new(),
+        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } | InputEvent::Motion(_) | InputEvent::HeadsetButton { .. } => Vec::new(),
     }
 }
 

@@ -22,9 +22,11 @@ justification is below.
 
 ## Which ids, and why separate ones
 
-agent-hardware needs one product id per device kind, 16 in all. The kinds are keyboard,
+agent-hardware needs one product id per device kind, 17 in all. The kinds are keyboard,
 mouse, gamepad, camera, microphone, speaker, headset, storage, serial, touchscreen, pen,
-security key, GPS, sensors, battery and smart card reader. The display is not among them. The reasons for
+security key, GPS, sensors, battery, smart card reader and printer. The display is not among
+them. Today the printer uses 1209:0011 and the headset 1209:0012, past the test ids, as the
+absolute mouse uses 1209:0010. The reasons for
 separate ids:
 
 - The devices are real USB devices to the host. Operating systems keep state per VID:PID.
@@ -36,12 +38,18 @@ separate ids:
 - Several kinds share one class. Keyboard, mouse, gamepad, touchscreen, pen and sensors are
   all HID. Tools such as `lsusb` and Windows' Device Manager tell them apart by id.
 
-The Xbox 360 controller (`plug gamepad --xinput`) can keep the gamepad's id. xpad and Windows
-bind it by its interface class and the XUSB10 compatible id, not by VID:PID.
+The Xbox 360 controller (`plug gamepad --model xbox360`) can keep the gamepad's id. xpad and
+Windows bind it by its interface class and the XUSB10 compatible id, not by VID:PID.
+
+The other gamepad models (`dualsense`, `dualshock4`, `switch-pro`, `xbox-series`,
+`xbox-elite2`) use the real controllers' ids, Sony's, Nintendo's and Microsoft's. Their
+drivers (`hid-playstation`, `hid-nintendo`, xpad) bind them only by those ids, so no id of our
+own can stand in. A model is something the user asks for by name, so the default device stays
+on 0x1209.
 
 ## The pull request
 
-Pick 15 consecutive free numbers from <https://pid.codes/1209/>. Do not use 0x0xxx or 0x1xxx,
+Pick 16 consecutive free numbers from <https://pid.codes/1209/>. Do not use 0x0xxx or 0x1xxx,
 which are reserved. Then add these files.
 
 `org/<OrgName>/index.md`:

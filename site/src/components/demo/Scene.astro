@@ -24,6 +24,7 @@ import MouseGraphic from '#devices/mouse/Graphic.astro';
 import PenApp from '#devices/pen/App.astro';
 import PenGraphic from '#devices/pen/Graphic.astro';
 import SecurityKeyApp from '#devices/security-key/App.astro';
+import PrinterGraphic from '#devices/printer/Graphic.astro';
 import SecurityKeyGraphic from '#devices/security-key/Graphic.astro';
 import SensorsGraphic from '#devices/sensors/Graphic.astro';
 import SerialApp from '#devices/serial/App.astro';
@@ -47,6 +48,7 @@ const graphics: Record<string, (props: Record<string, never>) => unknown> = {
   microphone: MicrophoneGraphic,
   mouse: MouseGraphic,
   pen: PenGraphic,
+  printer: PrinterGraphic,
   'security-key': SecurityKeyGraphic,
   sensors: SensorsGraphic,
   serial: SerialGraphic,

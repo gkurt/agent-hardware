@@ -13,6 +13,7 @@ import keyboard from './keyboard/device.ts';
 import microphone from './microphone/device.ts';
 import mouse from './mouse/device.ts';
 import pen from './pen/device.ts';
+import printer from './printer/device.ts';
 import securityKey from './security-key/device.ts';
 import sensors from './sensors/device.ts';
 import serial from './serial/device.ts';
@@ -38,5 +39,6 @@ export const devices: Device[] = [
   sensors,
   battery,
   smartcard,
+  printer,
   display,
 ];

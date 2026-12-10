@@ -1,0 +1,25 @@
+{
+  "name": "printer",
+  "about": "An app prints a page through the OS: Out-Printer through the queue Windows made of the printer with its IPP class driver, or lp through the driverless queue CUPS made of it with ipp-usb. The job arrives over IPP, as `jobs` shows. Out of paper, the next job waits, as processing-stopped, until the agent loads paper again.",
+  "kind": "printer",
+  "skip": {
+    "wsl": "WSL comes without CUPS and ipp-usb, which print to a USB printer on Linux; the scenario runs on a Linux host or guest that has them."
+  },
+  "steps": [
+    { "plug": "printer", "as": "prn" },
+    { "native": { "do": "print-queue", "name": "$prn.name" }, "as": "q", "tries": 200 },
+    { "native": { "do": "print", "queue": "$q.queue", "text": "printed by a native app" } },
+    { "run": ["wait", "$prn", "--until", "observed.jobs=1", "--timeout-ms", "60000"] },
+    { "run": ["get", "$prn"], "check": { "observed": { "last_job": { "state": "completed", "pages": { "$gt": 0 } } } } },
+    {
+      "run": ["printer", "$prn", "out-of-paper"],
+      "check": { "observed": { "state": "stopped", "reasons": { "$contains": "media-empty-error" } } }
+    },
+    { "native": { "do": "print", "queue": "$q.queue", "text": "printed while out of paper" } },
+    { "run": ["wait", "$prn", "--until", "observed.jobs=2", "--timeout-ms", "60000"] },
+    { "run": ["get", "$prn"], "check": { "observed": { "last_job": { "state": "processing-stopped" } } } },
+    { "run": ["printer", "$prn", "ready"] },
+    { "run": ["wait", "$prn", "--until", "observed.last_job.state=completed", "--timeout-ms", "60000"] },
+    { "run": ["jobs", "$prn"], "check": { "jobs": { "$contains": { "id": 2, "state": "completed" } } } }
+  ]
+}

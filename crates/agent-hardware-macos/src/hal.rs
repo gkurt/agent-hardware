@@ -100,7 +100,8 @@ impl Backend for HalBackend {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Headset => {
+            | DeviceKind::Headset
+            | DeviceKind::Printer => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("the audio plug-in cannot make a {}", spec.kind.name())))
             }
         };

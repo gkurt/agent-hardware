@@ -52,6 +52,7 @@ const LEFT_OUT: &[&str] = &[
     "apdus",
     "recent",
     "line_coding",
+    "requests",
 ];
 
 pub struct Timeline {
@@ -137,12 +138,14 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Sensor { device, .. }
         | Request::Battery { device, .. }
         | Request::Card { device, .. }
+        | Request::Printer { device, .. }
         | Request::Configure { device, .. } => Some(device),
         Request::Status
         | Request::Plug { .. }
         | Request::List
         | Request::Get { .. }
         | Request::Files { .. }
+        | Request::Jobs { .. }
         | Request::Read { .. }
         | Request::Expect { .. }
         | Request::Screenshot { .. }

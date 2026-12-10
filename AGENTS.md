@@ -40,11 +40,15 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   `lsusb`, and read the `event_nodes` that `get` reports.
 - WSL's kernel lacks HID battery support, `hid-multitouch`, `hid-sensor-hub` and `gud`. Verify
   those in a VM guest (`plug --vm`), as CONTRIBUTING.md says.
+- The gamepad models (`--model`) need xpad, `hid-playstation` or `hid-nintendo`. WSL lacks
+  them, and so does the Ubuntu minimal image until `linux-modules-extra` is installed in a
+  persisted copy. CONTRIBUTING.md says how.
 - Check what apps see with `agent-hardware-probe run`. Its README explains it. It drives the
   CLI and checks the reports of a browser page. It also checks what a native app sees: serial,
-  GPS, storage, smart card and display. It runs the same scenarios on every OS.
+  GPS, storage, smart card, printer and display. It runs the same scenarios on every OS.
 - The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends
-  the desktop. Say so before running them.
+  the desktop. The printer scenario leaves a print queue on Windows. Say so before running
+  them.
 - The Windows backends build natively on Windows. They are `agent-hardware-windows` and the
   camera DLLs `agent-hardware-vcam` and `agent-hardware-mfcam`. Test them with `cargo test -p
   agent-hardware-windows`.

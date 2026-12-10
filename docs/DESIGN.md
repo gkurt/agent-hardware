@@ -92,7 +92,8 @@ transfer of `n` packets completes `n` packet times after the one before it. This
 audio stream at exactly its nominal rate.
 
 Standard classes need no driver on any OS. These are HID, UVC (camera), UAC (audio),
-CDC-ACM (serial), MSC (storage) and CCID (smartcards), plus FIDO (over HID). Displays are
+CDC-ACM (serial), MSC (storage), CCID (smartcards) and Printer, plus FIDO (over HID) and
+IPP over USB (over Printer). Displays are
 the exception, because USB has no display class. GUD (Generic USB Display) is a vendor
 protocol with a driver in Linux since 5.13. It is the one display protocol any stock kernel
 binds.
@@ -208,7 +209,7 @@ timer.
 |---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
 | mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
-| gamepad | usb (HID, or Xbox 360 with `--xinput`; `--battery` adds its own battery), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) |
+| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualShock 4, Switch Pro; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 for XInput (xusb22); the HID models | iohid (the HID gamepad, entitled builds only; no `--model`) |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
 | pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
@@ -222,6 +223,7 @@ timer.
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid (entitled) |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
+| printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | none (no way to add a USB device) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -507,6 +509,37 @@ documents for a new reader. pcsc-lite's polkit policy serves only active local s
 `setup --pcsc` adds a rule for the group. It is opt-in, because the rule opens every
 reader, not just this one.
 
+A printer is a Printer Class 1.1 device (1209:0011) with three interfaces:
+
+- 7/1/2, bidirectional. It answers GET_DEVICE_ID with an IEEE 1284 id, and GET_PORT_STATUS
+  with the paper-empty, select and not-error bits. Bytes written to it are a raw job, ended
+  when nothing arrives for 2 s.
+- Two 7/1/4 interfaces, IPP over USB (USB-IF's IPP USB 1.0). Each carries one HTTP/1.1
+  connection over its bulk pipes. ipp-usb wants two, so that a status query can run beside a
+  print job.
+
+Behind the IPP interfaces is a minimal IPP Everywhere printer (RFC 8010 and 8011, PWG
+5100.14). It supports Get-Printer-Attributes, Print-Job, Validate-Job, Create-Job,
+Send-Document, Cancel-Job, Get-Job-Attributes and Get-Jobs. It takes PDF, PWG Raster and
+Apple Raster, the three formats IPP Everywhere clients send. It keeps each document as it
+came. `jobs` decodes the two raster formats to PNG, because their run-length encoding is
+simple and fixed. Rendering PDF or PostScript would need an interpreter, and the files are
+already what a reader wants.
+
+The agent's conditions (out of paper, jam, offline, toner low) live in core's
+`PrinterState`. The printer reports them as `printer-state` and `printer-state-reasons`, and
+in the port status. A stopped printer accepts jobs and holds them as `processing-stopped`, as
+a real printer's queue does, so the host's spooler shows the job waiting rather than failed.
+
+The printer is verified end to end like this:
+
+- In WSL, usblp binds the raw interface, and an IPP client over usbfs gets the attributes and
+  prints a PWG Raster job.
+- In a QEMU Ubuntu guest, ipp-usb and CUPS make a driverless queue of it. `lp` prints, CUPS
+  sends Apple Raster, and `lpstat` shows a jam the agent set.
+- Windows 11 binds usbprint and makes a queue with the Microsoft IPP Class Driver. Apps print
+  PDF to it, and a paper-out condition shows as the printer's status.
+
 `--absolute` makes a mouse report where it is, as QEMU's usb-tablet does. It uses the boot
 mouse's report, with X and Y as absolute 16-bit items (Logical 0..32767, Input
 Data,Var,Abs, HID 1.11 §6.2.2.5). So the host needs no other driver.
@@ -532,6 +565,49 @@ for any vendor, 0x1209 included, and reports it as "Generic X-Box pad". In a Lin
 xpad reads the buttons, sticks and triggers, and lights the player LED. It also passes a
 game's force-feedback rumble back to the device, and `get` shows it. Windows binding is
 untested.
+
+`--model` makes a gamepad a real controller, so that the driver written for it binds: games
+and SDL treat these pads by name, read their motion sensors and touchpads, and set their
+lights. Each speaks its controller's USB protocol, as Linux's drivers read it, and uses the
+controller's vendor and product ids, since those drivers match nothing else. They share
+`UsbFunction::Pad`, a `Controller` that takes the whole pad state and gives back what the host
+set (`observed`).
+
+- `dualsense` and `dualshock4` are HID devices that `hid-playstation` drives. The 64-byte
+  input report carries sticks, buttons, triggers, the gyro and accelerometer, two touchpad
+  fingers and the battery. The driver reads the pairing, firmware and calibration feature
+  reports first, and refuses a pad that lacks one. The calibration makes the motion units
+  exact: 8192 per g, and 1024 per °/s after the driver's scaling. Output reports on the
+  interrupt OUT endpoint set rumble, lightbar, player LEDs, the mic LED and the adaptive
+  triggers' effects.
+- `switch-pro` is a HID device that `hid-nintendo` drives. The driver handshakes over USB
+  commands (0x80), then sends subcommands that the pad answers in 0x21 reports: device info,
+  SPI flash reads of the factory calibration, report mode, IMU and vibration enables and
+  LEDs. The pad then streams report 0x30 every 15 ms, so the function ticks. Nothing goes out
+  between the stream's reports: the driver dates the IMU samples by its average gap between
+  reports (15 ms to start with), not by their arrival, so an extra report would run motion
+  time fast. A change waits for the next report, and changes quicker than that queue, one
+  per report, so a short tap is still seen.
+- `xbox-series` and `xbox-elite2` speak GIP, the Xbox One protocol, on a vendor interface
+  (FF/47/D0) that xpad binds for Microsoft's vendor id. xpad's power-on packet starts the
+  input packets. xpad powers the pad on each time a program opens it, and polls only while it
+  is open, so each power-on drops the packets that waited and starts from the pad as it is.
+  The guide button has a packet of its own. The Elite 2 reports bcdDevice below 5.0, so xpad
+  reads its paddles where that firmware put them: P1 to P4 in bits 0 to 3.
+- On Windows, the GIP pads are not expected to work, though this is untested. Windows' own
+  driver for Xbox One controllers starts with GIP's announce and identify exchange: the
+  controller announces itself, and the host asks for its metadata. These pads send no
+  announce and ignore the identify request, because xpad needs neither. They implement no
+  GIP security handshake either. `plug` and `get` say so in `warning` there, and
+  `--model xbox360` is the one for XInput.
+- `xbox360` is the `--xinput` controller above.
+
+Battery formats follow the controller: the PlayStation pads give a level in tenths and a
+charging state, and the Switch pad a level of 0 to 4 with charging and powered bits. The Xbox
+pads have no battery field over USB, so they refuse `--battery`. Motion uses the sensor hub's
+frame (x right, y away from the player, z out of the face, accel as the pull of gravity), so
+`sensor` means the same on a hub and on a pad. Each function maps that frame onto its
+controller's axes.
 
 A display is a GUD device (include/drm/gud.h). Vendor requests on endpoint 0 describe the
 display: descriptor, formats, connectors, modes and EDID. They also carry the host's state:
@@ -802,8 +878,8 @@ URBs on the same connection, as the Linux backend serves vhci-hcd's socket.
 
 `plug` runs `usbip --tcp-port <p> attach --remote 127.0.0.1 --bus-id 1-2 --once`. It waits
 for the import. Then it waits for the PnP node `USB\VID_xxxx&PID_yyyy\<serial>` to start
-with the driver the kind expects: HidUsb, xusb22, usbvideo, usbaudio, disk, usbser, or
-WUDFRd for CCID. `get` reports the node tree, the COM port, and the disk number with its
+with the driver the kind expects: HidUsb, xusb22, usbvideo, usbaudio, disk, usbser,
+usbprint, or WUDFRd for CCID. `get` reports the node tree, the COM port, and the disk number with its
 drive letters. `unplug` detaches the port before closing the socket, because usbip-win2
 retries a dropped connection. Attaching needs an administrator. So an unelevated daemon has
 the broker attach and detach for it.
@@ -1332,3 +1408,8 @@ command's words. So the CLI and the MCP tools cannot drift apart.
 - **XInput on a Windows guest.** The Xbox 360 controller is verified with Linux's xpad. It
   is also verified on a Windows host over usbip-win2: xusb22 binds it, XInputGetState reads
   it, and Chrome maps it as a standard gamepad. A Windows guest is still unconfirmed.
+- **Gamepad models off Linux.** Every model is verified in an Ubuntu 24.04 guest (6.8, with
+  `linux-modules-extra`). Each binds its driver. Buttons, sticks, triggers, motion, touchpad
+  and the extra buttons reach evdev. The batteries show as power supplies, and rumble and
+  lights come back in `get`. The PlayStation and Switch pads are untested on Windows and
+  macOS hosts. The GIP pads are not expected to work on Windows.

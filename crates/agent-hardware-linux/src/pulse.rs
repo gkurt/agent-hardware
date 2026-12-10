@@ -114,7 +114,8 @@ impl Backend for PulseBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => Err(Error::new(ErrorCode::Unsupported, format!("a sound server cannot make a {}", spec.kind.name()))),
+            | DeviceKind::Display
+            | DeviceKind::Printer => Err(Error::new(ErrorCode::Unsupported, format!("a sound server cannot make a {}", spec.kind.name()))),
             // A null sink and a remapped source would carry the sound, but no call controls.
             DeviceKind::Headset => Err(Error::new(ErrorCode::Unsupported, "a sound server has no call controls; plug a headset --via usb, or a microphone and a speaker --via pulse")),
         };

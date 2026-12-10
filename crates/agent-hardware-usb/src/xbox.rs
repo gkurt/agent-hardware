@@ -11,8 +11,10 @@
 //! interface class for the vendors it lists, pid.codes' 0x1209 among them.
 
 use crate::descriptors::{self, Identity};
+use crate::pad::Controller;
 use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{GamepadButton, State};
+use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
@@ -140,6 +142,8 @@ pub fn report(state: &State) -> Vec<u8> {
             GamepadButton::B => 0x2000,
             GamepadButton::X => 0x4000,
             GamepadButton::Y => 0x8000,
+            // Not on a 360 pad: core refuses them for this model.
+            GamepadButton::Share | GamepadButton::MicMute | GamepadButton::Touchpad | GamepadButton::Paddle1 | GamepadButton::Paddle2 | GamepadButton::Paddle3 | GamepadButton::Paddle4 => 0,
         };
     }
     r[2..4].copy_from_slice(&buttons.to_le_bytes());
@@ -176,6 +180,39 @@ fn compat_id() -> Vec<u8> {
     d.extend_from_slice(&[0; 8]);
     d.extend_from_slice(&[0; 6]);
     d
+}
+
+impl Controller for XboxPad {
+    fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    fn configured(&self) -> bool {
+        self.view().configured
+    }
+
+    fn push(&self, state: &State) {
+        XboxPad::push(self, state);
+    }
+
+    fn observed(&self) -> Value {
+        let v = self.view();
+        json!({
+            "configured": v.configured,
+            "reports_delivered": v.reports_delivered,
+            // 0 to 1, the scale `trigger` takes.
+            "rumble": v.rumble.map(|[big, small]| json!({ "left": f64::from(big) / 255.0, "right": f64::from(small) / 255.0 })),
+            "led": v.led,
+        })
+    }
+
+    fn protocol(&self) -> &'static str {
+        "xinput"
+    }
+
+    fn function(self: std::sync::Arc<Self>) -> std::sync::Arc<dyn Function> {
+        self
+    }
 }
 
 impl Function for XboxPad {

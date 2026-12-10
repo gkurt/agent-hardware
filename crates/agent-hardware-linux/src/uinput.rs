@@ -63,9 +63,10 @@ impl Backend for UinputBackend {
         if !status.available {
             return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(FIX));
         }
-        if spec.xinput {
-            // XInput takes a USB Xbox 360 controller; uinput makes evdev devices only.
-            return Err(Error::new(ErrorCode::BackendUnavailable, "an XInput gamepad is a USB device").with_fix("plug it --via usb"));
+        if spec.model.usb_only() {
+            // A controller's own protocol (XInput's, a DualSense's) is spoken over USB to its
+            // driver; uinput makes evdev devices only.
+            return Err(Error::new(ErrorCode::BackendUnavailable, format!("a {} gamepad is a USB device", spec.model.name())).with_fix("plug it --via usb"));
         }
         if spec.battery {
             // evdev has no battery events, and a uinput device no HID reports to carry
@@ -171,7 +172,8 @@ impl Backend for UinputBackend {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Headset => {
+            | DeviceKind::Headset
+            | DeviceKind::Printer => {
                 return Err(Error::new(
                     ErrorCode::Unsupported,
                     format!("uinput creates input devices only; plug a {} --via usb", spec.kind.name()),
@@ -322,6 +324,8 @@ impl Device for UinputDevice {
             InputEvent::Pen(pen) => pen_frame(&pen),
             // plug refuses a headset: it is a USB audio device.
             InputEvent::HeadsetButton { .. } => return Err(Error::new(ErrorCode::WrongKind, "a uinput device is not a headset")),
+            // Only a controller model has motion sensors, and those are USB devices.
+            InputEvent::Motion(_) => return Err(Error::new(ErrorCode::WrongKind, "a uinput gamepad has no motion sensors")),
         };
         let mut guard = self.dev.lock().unwrap_or_else(|e| e.into_inner());
         let dev = guard.as_mut().ok_or_else(|| Error::new(ErrorCode::DeviceGone, "device was unplugged"))?;
@@ -403,6 +407,15 @@ fn pad_code(b: GamepadButton) -> Option<KeyCode> {
         Guide => KeyCode::BTN_MODE,
         LeftStick => KeyCode::BTN_THUMBL,
         RightStick => KeyCode::BTN_THUMBR,
+        // As the USB HID gamepad's buttons 17 on map (hid.rs, `gamepad_button_number`).
+        Share => KeyCode::BTN_TRIGGER_HAPPY1,
+        MicMute => KeyCode::BTN_TRIGGER_HAPPY2,
+        Touchpad => KeyCode::BTN_TRIGGER_HAPPY3,
+        // P1 to P4 as xpad reports an Elite pad's paddles (`xpad_btn_paddles`).
+        Paddle1 => KeyCode::BTN_TRIGGER_HAPPY5,
+        Paddle2 => KeyCode::BTN_TRIGGER_HAPPY6,
+        Paddle3 => KeyCode::BTN_TRIGGER_HAPPY7,
+        Paddle4 => KeyCode::BTN_TRIGGER_HAPPY8,
         DpadUp | DpadDown | DpadLeft | DpadRight => return None,
     })
 }

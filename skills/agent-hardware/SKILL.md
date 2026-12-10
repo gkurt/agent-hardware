@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints a document, talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -40,13 +40,17 @@ mouse
   plug mouse --absolute          # a tablet: move mouse2 --to 0.5,0.5 (0..1 of the main display)
 
 gamepad
-  plug gamepad                   # --xinput: an Xbox 360 controller, what most Windows games read
+  plug gamepad                   # a HID gamepad; --model xbox360 is what most Windows games read
+  plug gamepad --model dualsense # or dualshock4, switch-pro, xbox-series, xbox-elite2; USB only
   press pad1 a                   # a b x y lb rb back start guide ls rs up down left right
+                                 # share mic touchpad p1..p4, on the models that have them
   stick pad1 left 0 1            # -1..1, +y up; stays until moved
   trigger pad1 rt 0.5            # 0..1
   release pad1                   # buttons up, sticks centered
-  plug gamepad --battery         # its own battery, full; not with uinput or --xinput
+  plug gamepad --battery         # its own battery, full; not with uinput or an Xbox model
   battery pad2 15 --plugged      # its charge; --plugged is its cable, so it charges
+  sensor pad1 gyro 0 0 90        # dualsense, dualshock4, switch-pro: accel and gyro
+  touch pad1 down 0.5,0.5        # dualsense, dualshock4: the touchpad; tap, swipe; fingers 0-1
 
 touchscreen and pen              # points are x,y in 0..1, 0,0 top left
   plug touchscreen
@@ -111,6 +115,11 @@ battery
 smart card
   plug smartcard                 # PIV, PIN 123456; --algorithm rsa2048 (Windows); --pin, --cert, --key
   card card1 remove              # insert puts it back
+
+printer                          # IPP Everywhere over USB; Linux and Windows
+  plug printer
+  jobs prn1 --out ./printed      # what apps printed, as received; raster pages also as PNG
+  printer prn1 out-of-paper      # jam, offline, toner-low; ready clears them all
 
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd
@@ -195,6 +204,8 @@ Decide what to do from `error.code`, not the message. Retry only when
 - Files saved to a stick show up only after the OS writes them out (eject, or `sync`).
 - On a serial port you are the device: wait for what the app sends, then answer.
 - A security key forgets its passkeys when unplugged.
+- A printer keeps a job as the OS sent it. PWG Raster and URF pages become PNG; PDF and
+  PostScript are saved as they are, not rendered.
 
 ## More
 
