@@ -5,20 +5,14 @@
 // kernel resolves the link to the path inside the bundle. Windows keeps the Node launcher, which
 // npm's .cmd shim runs. Any failure leaves the launcher in place: it works, a little slower.
 //
-// Where no build runs here, the launcher stays too, to say why on every call: npm shows an
-// install script's output only when it fails, and failing would break the install of every
-// project that lists agent-hardware, on the systems that can't run it as on those that can.
+// Where no build runs here, the install still succeeds, so a project that lists agent-hardware
+// installs on every OS, and the launcher says why it can't run.
 import { renameSync, rmSync, symlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { executable, hasBuild, oldGlibc, PACKAGE_ROOT, unsupported } from '#lib/platform.js';
+import { executable, hasBuild, PACKAGE_ROOT, unsupported } from '#lib/platform.js';
 
 const reason = unsupported();
-if (reason !== undefined) {
-  console.error(`agent-hardware: ${reason}`);
-  process.exit(0);
-}
-const warning = oldGlibc();
-if (warning !== undefined) console.error(`agent-hardware: ${warning}`);
+if (reason !== undefined) console.error(`agent-hardware: ${reason}`);
 
 const exe = executable();
 if (process.platform !== 'win32' && hasBuild(exe)) {

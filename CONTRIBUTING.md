@@ -84,7 +84,16 @@ The `iohid` and `cmio` backends need entitlements, so they run only from `AgentH
 which [packaging/macos/build-app.sh](packaging/macos/build-app.sh) builds: with a development
 profile for your Mac (both entitlements), or with Developer ID profiles and `--notarize` for
 any Mac (cameras only, as Apple grants HID Virtual Device for development only). Releases
-build the notarized one in CI.
+build the notarized one in CI, with `--universal`: the CLI for Apple silicon and Intel in one
+binary, which needs `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
+
+### Release builds
+
+Releases build Linux for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, static,
+so one binary runs on every distribution. Nothing in agent-hardware is C, so `rustup target add
+x86_64-unknown-linux-musl` is all a local one needs (no musl-gcc), and in WSL it plugs devices
+as the glibc build does. Windows on Arm is `aarch64-pc-windows-msvc`, which builds on an x64
+machine too, given Visual Studio's ARM64 C++ tools.
 
 ## Check what apps see
 

@@ -26,8 +26,9 @@
 // link.exe warns (LNK4104) that `DllGetClassObject` and `DllCanUnloadNow` should be exported
 // PRIVATE, i.e. left out of the import library, as COM entry points are by convention.
 // rustc writes the export list itself and has no way to mark an export PRIVATE; an import
-// library nobody links against is harmless.
-#![allow(linker_messages)]
+// library nobody links against is harmless. Windows only: elsewhere nothing is exported, and on
+// musl, which builds no cdylib, the lint has no link to apply to (unused_attributes).
+#![cfg_attr(windows, allow(linker_messages))]
 #![cfg(windows)]
 
 use std::ffi::c_void;

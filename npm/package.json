@@ -36,6 +36,10 @@
     "linux",
     "win32"
   ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ],
   "engines": {
     "node": ">=18"
   },

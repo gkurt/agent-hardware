@@ -62,7 +62,12 @@ through its own `#` alias (`#demo/dom.ts`, mapped to `site/src/`).
 - macOS backends that need entitlements (`iohid`, `cmio`) run only from `AgentHardware.app`,
   which `packaging/macos/build-app.sh` builds: with a development profile for this machine
   (both entitlements), or with Developer ID profiles and `--notarize` for any Mac (cameras
-  only, HID being development-only). Releases build the notarized one in CI.
+  only, HID being development-only). Releases build the notarized one in CI, universal
+  (`--universal`).
+- Releases ship static musl Linux builds, Windows x64 and arm64, and the universal macOS app.
+  Keep the code free of C dependencies, so musl needs no C toolchain, and check a change to
+  the release targets with `cargo clippy --target <triple>` for each (CONTRIBUTING.md,
+  "Release builds").
 
 ## Conventions
 

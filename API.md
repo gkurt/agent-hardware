@@ -245,18 +245,23 @@ npm install -g agent-hardware --allow-scripts=agent-hardware
 agent-hardware status
 ```
 
-Bun, pnpm and Yarn install the same package. It carries the CLI for Linux (x86_64, arm64),
-Windows x86_64 and Apple silicon Macs, where it is the notarized `AgentHardware.app`. Its install
+Bun, pnpm and Yarn install the same package. It carries the CLI for Linux (x86_64 and arm64),
+Windows (x86_64 and arm64) and Macs, where it is the notarized `AgentHardware.app`, universal for
+Apple silicon and Intel. The Linux builds are static (musl), so they run on any distribution,
+Alpine and old glibc ones included. Its install
 script links the native executable in place of the Node launcher, so calls skip Node; without it
 (npm blocks install scripts unless allowed, Bun unless trusted) the launcher runs it, about
 30 ms slower.
 
-The Linux builds link against glibc 2.35 (Ubuntu 22.04, Debian 12, RHEL 10 and newer), and don't
-run on musl systems such as Alpine. Elsewhere (Intel Macs, Windows on Arm, musl Linux) the
-package still installs, so a project that lists it installs on every OS, and `agent-hardware`
-says there is no build for the system and exits 1; build from source there. The install script
-warns of a glibc older than 2.35, where the executable may fail to start, naming the missing
-`GLIBC_` version.
+On another OS or CPU the package still installs, so a project that lists it installs
+everywhere, and `agent-hardware` says there is no build for it and exits 1; build from source
+there.
+
+On Windows on Arm the camera DLLs are Arm64, and Windows loads a DLL only into a process of its
+own architecture: the `dshow` camera, which loads into each app, appears in Arm64 apps and not in
+x64 ones running under emulation, while the `mf` camera, served by the Frame Server, should
+appear in both (untested on Arm hardware). The third-party drivers other backends use need Arm64
+builds of their own; com0com publishes none, so `com0com` is not available there.
 
 [Releases](https://github.com/gkurt/agent-hardware/releases) carry the same builds as archives,
 with `checksums.txt` and build provenance (`gh attestation verify <file> --repo

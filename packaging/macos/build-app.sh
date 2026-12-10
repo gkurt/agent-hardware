@@ -22,7 +22,10 @@
 #
 # Options: --identity NAME, --profile FILE, --extension-profile FILE (the extension's own
 # profile, where the team requires one), --out DIR (default target/macos), --no-build
-# (package the existing target/release/agent-hardware), --notarize KEYCHAIN_PROFILE.
+# (package the existing target/release/agent-hardware), --notarize KEYCHAIN_PROFILE,
+# --universal (the CLI for Apple silicon and Intel Macs, from target/<triple>/release, both
+# triples' rustup targets installed; the drivers build.rs and this script compile are already
+# universal).
 #
 # To hand the app to other Macs: a Developer ID Application identity, Developer ID profiles
 # (a development profile lists the Macs it runs on), and --notarize with a notarytool
@@ -41,6 +44,7 @@ ext_profile=
 notary=
 out="$root/target/macos"
 build=1
+universal=
 while [ $# -gt 0 ]; do
   case "$1" in
     --identity) identity=$2; shift 2 ;;
@@ -49,6 +53,7 @@ while [ $# -gt 0 ]; do
     --out) out=$2; shift 2 ;;
     --no-build) build=; shift ;;
     --notarize) notary=$2; shift 2 ;;
+    --universal) universal=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -64,7 +69,12 @@ fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 # sysextd keeps an active extension of the same version, so each build is a newer one.
 stamp=$(date +%Y%m%d%H%M%S)
-if [ -n "$build" ]; then
+triples="aarch64-apple-darwin x86_64-apple-darwin"
+if [ -n "$build" ] && [ -n "$universal" ]; then
+  for triple in $triples; do
+    (cd "$root" && cargo build --release -p agent-hardware --target "$triple")
+  done
+elif [ -n "$build" ]; then
   (cd "$root" && cargo build --release -p agent-hardware)
 fi
 
@@ -107,7 +117,14 @@ app="$out/AgentHardware.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 sed -e "s/__BUNDLE_ID__/$bundle_id/" -e "s/__VERSION__/$version/" "$here/Info.plist" > "$app/Contents/Info.plist"
-cp "$root/target/release/agent-hardware" "$app/Contents/MacOS/agent-hardware"
+if [ -n "$universal" ]; then
+  # One Mach-O with both slices; macOS runs the one for its CPU.
+  lipo -create -output "$app/Contents/MacOS/agent-hardware" \
+    "$root/target/aarch64-apple-darwin/release/agent-hardware" "$root/target/x86_64-apple-darwin/release/agent-hardware"
+  lipo "$app/Contents/MacOS/agent-hardware" -verify_arch arm64 x86_64
+else
+  cp "$root/target/release/agent-hardware" "$app/Contents/MacOS/agent-hardware"
+fi
 
 # The camera extension, compiled as build.rs compiles it. A system extension's bundle is named
 # after its id.

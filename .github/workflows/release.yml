@@ -6,10 +6,13 @@
 # nothing here waits for a person.
 #
 # Assets, named by Rust target as agent-desktop's are:
-#   agent-hardware-<tag>-x86_64-unknown-linux-gnu.tar.gz, -aarch64-unknown-linux-gnu.tar.gz
-#   agent-hardware-<tag>-x86_64-pc-windows-msvc.zip   the CLI and its camera DLLs beside it
-#   AgentHardware-<tag>-aarch64-apple-darwin.zip      AgentHardware.app: the CLI with the camera
-#                                                     extension, Developer ID signed, notarized
+#   agent-hardware-<tag>-x86_64-unknown-linux-musl.tar.gz, -aarch64-unknown-linux-musl.tar.gz
+#                                                     static: any distribution, glibc or musl
+#   agent-hardware-<tag>-x86_64-pc-windows-msvc.zip, -aarch64-pc-windows-msvc.zip
+#                                                     the CLI and its camera DLLs beside it
+#   AgentHardware-<tag>-universal-apple-darwin.zip    AgentHardware.app, for Apple silicon and
+#                                                     Intel: the CLI with the camera extension,
+#                                                     Developer ID signed, notarized
 #   checksums.txt                                     their SHA-256s
 #
 # The npm package `agent-hardware` (npm/) carries all of them unpacked, behind a launcher. It is
@@ -64,10 +67,12 @@ jobs:
     needs: check
     strategy:
       matrix:
-        # The oldest Ubuntu runners, so the binary needs only their glibc (2.35), not a newer one.
+        # musl, linked statically: the binary needs no C library of the system's, so one runs on
+        # every distribution, Alpine and old glibc ones alike. Nothing in it is C, so Rust's own
+        # musl and linker build it with no musl-gcc.
         include:
-          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
-          - { runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -76,13 +81,25 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked -p agent-hardware
+      - run: cargo build --release --locked -p agent-hardware --target ${{ matrix.target }}
+      # A dynamic loader named in the binary (PT_INTERP) would tie it to a C library again.
+      - name: Check it is static
+        run: |
+          set -euo pipefail
+          bin=target/${{ matrix.target }}/release/agent-hardware
+          if readelf -l "$bin" | grep -q INTERP; then
+            echo "::error::$bin names a dynamic loader: $(readelf -l "$bin" | grep interpreter)"
+            exit 1
+          fi
+          "$bin" --version
       - name: Package
         run: |
           set -euo pipefail
           mkdir -p dist/files
-          cp target/release/agent-hardware LICENSE README.md dist/files/
+          cp target/${{ matrix.target }}/release/agent-hardware LICENSE README.md dist/files/
           tar -C dist/files -czf "dist/agent-hardware-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" .
       - uses: actions/attest-build-provenance@v4
         with:
@@ -94,9 +111,16 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows x86_64-pc-windows-msvc
+    name: Windows ${{ matrix.target }}
     needs: check
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        # Each on its own CPU, so the build's checks run what it built. The camera DLLs load into
+        # processes of the same architecture only.
+        include:
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       id-token: write
@@ -104,27 +128,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
       # The workspace build puts the camera DLLs beside agent-hardware.exe, where the backends
       # look for them; `-p agent-hardware` alone would leave them in deps\.
-      - run: cargo build --release --locked --workspace
+      - run: cargo build --release --locked --workspace --target ${{ matrix.target }}
       - name: Package
         shell: pwsh
         run: |
+          $out = "target/${{ matrix.target }}/release"
+          & "$out/agent-hardware.exe" --version
           New-Item -ItemType Directory -Force dist/files | Out-Null
-          Copy-Item target/release/agent-hardware.exe, target/release/agent_hardware_vcam.dll, target/release/agent_hardware_mfcam.dll, LICENSE, README.md dist/files/
-          Compress-Archive -Path dist/files/* -DestinationPath "dist/agent-hardware-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.zip"
+          Copy-Item "$out/agent-hardware.exe", "$out/agent_hardware_vcam.dll", "$out/agent_hardware_mfcam.dll", LICENSE, README.md dist/files/
+          Compress-Archive -Path dist/files/* -DestinationPath "dist/agent-hardware-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: release-x86_64-pc-windows-msvc
+          name: release-${{ matrix.target }}
           path: dist/*.zip
           if-no-files-found: error
 
   macos:
-    name: macOS aarch64-apple-darwin, signed and notarized
+    name: macOS universal-apple-darwin, signed and notarized
     needs: check
     runs-on: macos-latest
     permissions:
@@ -154,6 +182,8 @@ jobs:
           fi
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       # A keychain of the job's own, the default for this run, so codesign finds the identity and
       # notarytool the credentials it stores; deleted at the end.
@@ -184,17 +214,17 @@ jobs:
           set -euo pipefail
           identity=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*) \([0-9A-F]\{40\}\) "Developer ID Application.*/\1/p' | head -1)
           test -n "$identity" || { echo "::error::no Developer ID Application identity in the .p12"; exit 1; }
-          packaging/macos/build-app.sh --identity "$identity" \
+          packaging/macos/build-app.sh --universal --identity "$identity" \
             --profile "$RUNNER_TEMP/app.provisionprofile" --extension-profile "$RUNNER_TEMP/camera.provisionprofile" \
             --notarize agent-hardware-notary --out target/macos-dist
           mkdir -p dist
-          mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-aarch64-apple-darwin.zip"
+          mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-universal-apple-darwin.zip"
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: release-aarch64-apple-darwin
+          name: release-universal-apple-darwin
           path: dist/*.zip
           if-no-files-found: error
       - name: Remove the keychain
@@ -230,9 +260,10 @@ jobs:
           tarball=$(cd npm && npm pack --silent)
           mkdir -p "$RUNNER_TEMP/packed"
           tar -xzf "npm/$tarball" -C "$RUNNER_TEMP/packed"
-          app="$RUNNER_TEMP/packed/package/vendor/darwin-arm64/AgentHardware.app"
+          app="$RUNNER_TEMP/packed/package/vendor/darwin/AgentHardware.app"
           codesign --verify --deep --strict "$app"
           xcrun stapler validate "$app"
+          lipo "$app/Contents/MacOS/agent-hardware" -verify_arch arm64 x86_64
           "$app/Contents/MacOS/agent-hardware" --version
           ls -l "npm/$tarball"
       - name: Publish

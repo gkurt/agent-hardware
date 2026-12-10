@@ -67,10 +67,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The OS-independent crates, and the probe's own (scenario parsing, NMEA, ...).
       - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe
+      # What releases ship: static, with no dynamic loader named (release.yml checks the same).
+      - name: Static musl build
+        run: |
+          cargo build -p agent-hardware --target x86_64-unknown-linux-musl
+          bin=target/x86_64-unknown-linux-musl/debug/agent-hardware
+          if readelf -l "$bin" | grep -q INTERP; then echo "::error::$bin names a dynamic loader"; exit 1; fi
+          "$bin" status
+          "$bin" stop
 
   windows:
     name: Windows build, clippy, tests
@@ -91,6 +100,22 @@ jobs:
         env:
           AGENT_HARDWARE_VCAM_DLL: ${{ github.workspace }}\target\debug\agent_hardware_vcam.dll
 
+  # Windows on Arm: the CLI and camera DLLs releases ship for it, built and tested on its own CPU.
+  windows-arm64:
+    name: Windows arm64 build, clippy, tests
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo build -p agent-hardware-vcam
+      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-windows
+        env:
+          AGENT_HARDWARE_VCAM_DLL: ${{ github.workspace }}\target\debug\agent_hardware_vcam.dll
+
   macos:
     name: macOS build, clippy, tests
     runs-on: macos-latest
@@ -99,17 +124,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       # build.rs compiles the audio plug-in, the reader driver and the camera extension with
       # the runner's Xcode; clippy builds them too.
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-macos
-      # The app bundle, ad hoc: its layout and seal, and that its CLI finds its camera extension
-      # unactivated (cmio unavailable, saying why). Activating needs a provisioning profile.
+      # The app bundle, ad hoc and universal as releases are: its layout and seal, and that its
+      # CLI finds its camera extension unactivated (cmio unavailable, saying why). Activating
+      # needs a provisioning profile. The Intel slice runs under Rosetta where the runner has it.
       - name: AgentHardware.app (ad hoc)
         run: |
-          packaging/macos/build-app.sh
+          packaging/macos/build-app.sh --universal
           app=target/macos/AgentHardware.app
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "$app/Contents/MacOS/agent-hardware" --version
+          else
+            echo "no Rosetta on this runner: the x86_64 slice is not run"
+          fi
           test -x "$app/Contents/Library/SystemExtensions/dev.agent-hardware.cli.camera.systemextension/Contents/MacOS/AgentHardwareCamera"
           "$app/Contents/MacOS/agent-hardware" status | python3 -c "
           import json, sys
