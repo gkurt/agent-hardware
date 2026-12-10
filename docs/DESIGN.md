@@ -731,8 +731,9 @@ seqlock, with the mode the OS committed, whether a swapchain is assigned, and up
 The daemon maps the section read-only and pulls pictures from it as from the GUD display's
 framebuffer, so `screenshot`, `record` and `get` behave the same on both. No hardware cursor is
 set up, so the pointer is in the picture as a monitor would show it. An unelevated daemon has
-the broker create the device, with itself as the reader. Built, not yet installed on a test
-machine.
+the broker create the device, with itself as the reader. Verified on Windows 11 build 26300
+(test signing and Secure Boot off): the desktop extends onto the display, and screenshots match
+its pixels exactly.
 
 **The broker.** Two plugs need an administrator on every call, `usbip attach` and
 SwDeviceCreate, and the daemon holds every device, so without help the whole daemon would run
