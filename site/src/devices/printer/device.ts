@@ -6,10 +6,10 @@ import type { Device } from '#demo/types.ts';
 let paper = true;
 let jobs: { id: number; name: string; format: string; pages: number; state: string }[] = [];
 
-/** The light: steady while ready, blinking in the accent colour while out of paper. */
+/** The light: green while ready, blinking in the accent colour while out of paper. */
 function light() {
   const led = $('#prnLed');
-  led.classList.toggle('ink', paper);
+  led.classList.toggle('ok', paper);
   led.classList.toggle('acc', !paper);
   led.classList.toggle('blink', !paper);
 }
@@ -17,7 +17,7 @@ function light() {
 /** Slides the sheet out of the slot, or back behind the body. */
 async function sheet(out: boolean) {
   const move = (k: number) => {
-    $('#prnSheet').style.transform = `translateY(${(out ? k : 1 - k) * 14}px)`;
+    $('#prnSheet').style.transform = `translateY(${(out ? k : 1 - k) * 34}px)`;
   };
   await tween(out ? 700 : 1, move);
 }

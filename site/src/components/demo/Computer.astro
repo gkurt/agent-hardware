@@ -1,0 +1,35 @@
+---
+// The computer the peripherals plug into, 476 × 396: a body with a screen in it and a face under the screen. Its
+// screen, 400 × 250 at (38, 36), comes in through the slot (Screen.astro). face.ts moves the pupils and blinks the eyes;
+// the eyes' middles are in layout.ts.
+import { computer } from '#devices/layout.ts';
+---
+
+<g id="body">
+  <clipPath id="bodyClip"><rect width="476" height="396" rx="52"></rect></clipPath>
+  <rect class="c-fill" width="476" height="396" rx="52"></rect>
+  <rect class="c-under" y="372" width="476" height="24" clip-path="url(#bodyClip)"></rect>
+  <rect class="c-edge" width="476" height="396" rx="52"></rect>
+  <path class="c-shine" d="M19 96 V60 Q19 19 60 19 H128"></path>
+  <rect class="c-bezel" x="24" y="22" width="428" height="278" rx="26"></rect>
+</g>
+<slot />
+<g id="face">
+  <ellipse class="c-blush" cx="136" cy="358" rx="15" ry="8.5"></ellipse>
+  <ellipse class="c-blush" cx="340" cy="358" rx="15" ry="8.5"></ellipse>
+  {
+    computer.eyes.map(([x, y]) => (
+      <g class="eye" transform={`translate(${x} ${y})`}>
+        <g class="lid">
+          <circle class="eye-white" r="25" />
+          <g class="pupil">
+            <circle class="eye-dark" r="11.5" />
+            <circle class="eye-glint" cx="-4" cy="-4.5" r="3.6" />
+          </g>
+        </g>
+      </g>
+    ))
+  }
+  <path class="mouth smile" d="M227 363 Q238 374 249 363"></path>
+  <path class="mouth open" d="M227 361 Q238 383 249 361 Z"></path>
+</g>

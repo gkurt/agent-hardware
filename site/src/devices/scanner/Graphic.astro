@@ -1,11 +1,15 @@
 ---
-// A flatbed scanner, 124 × 50: a lid on a flat body, a strip of glass along the front where the scan light shows, a
-// light and the cable on the right. During a scan the light sweeps along the strip; the light blinks while jammed.
+// A flatbed scanner, 216 × 86: a lid on a flat body, and a strip of glass along the front where the scan light shows.
+// During a scan the light sweeps along the strip; the light on the right blinks while the feeder is jammed. The cord
+// goes in at the back of the lid.
 ---
 
-<rect class="fl" x="4" y="0" width="116" height="12" rx="3"></rect>
-<rect class="fl body" y="10" width="124" height="40" rx="7"></rect>
-<rect class="fl thin" x="12" y="20" width="84" height="14" rx="2"></rect>
-<rect id="scnBar" class="acc" x="14" y="21" width="4" height="12" style="opacity: 0; transform: translateX(0)"></rect>
-<line class="ln thin mu" x1="12" y1="42" x2="96" y2="42"></line>
-<circle id="scnLed" cx="110" cy="27" r="3" class="ink"></circle>
+<path class="tn" d="M8 24 L22 2 H194 L208 24 Z"></path>
+<rect class="dk ns" x="22" y="78" width="26" height="8" rx="2"></rect>
+<rect class="dk ns" x="168" y="78" width="26" height="8" rx="2"></rect>
+<rect class="sh body" y="22" width="216" height="58" rx="11"></rect>
+<rect class="gl thin" x="16" y="34" width="146" height="24" rx="5"></rect>
+<rect id="scnBar" class="scan" x="19" y="37" width="7" height="18" rx="2" style="opacity: 0; transform: translateX(0)"></rect>
+<path class="ln hair mu" d="M16 68 H162"></path>
+<rect class="tn thin" x="176" y="59" width="26" height="9" rx="4.5"></rect>
+<circle id="scnLed" class="led" cx="189" cy="44" r="4"></circle>

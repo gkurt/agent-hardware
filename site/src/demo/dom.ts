@@ -24,6 +24,11 @@ export function svg<K extends keyof SVGElementTagNameMap>(
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+let reduced: MediaQueryList | undefined;
+
+/** Whether the visitor asked for less motion. */
+export const calm = () => (reduced ??= matchMedia('(prefers-reduced-motion: reduce)')).matches;
+
 /** Lights an LED or button in the accent colour for a moment. */
 export function flash(e: Element, ms = 160) {
   e.classList.add('lit');

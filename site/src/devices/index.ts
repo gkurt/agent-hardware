@@ -1,6 +1,6 @@
 // Every device the demo shows, in the order the console lists them. Each folder holds the device's graphic
-// (Graphic.astro), the app it opens on the laptop's screen if any (App.astro), and its commands (device.ts); where it
-// floats around the laptop is in layout.ts.
+// (Graphic.astro), the app it opens on the computer's screen if any (App.astro), and its commands (device.ts); where it
+// sits around the computer is in layout.ts.
 
 import type { Device } from '#demo/types.ts';
 import battery from './battery/device.ts';

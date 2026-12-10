@@ -1,13 +1,39 @@
 :root {
-  --bg: #f5f3ee;
-  --surface: #ffffff;
-  --screen: #fbfaf7;
-  --ink: #17171a;
-  --mute: #57544e;
-  --line: #d3cfc5;
-  --soft: #ebe8e0;
-  --acc: #e4470f;
-  --acc-ink: #b3370a;
+  /* the page */
+  --bg: #f6f0e3;
+  --surface: #fffdf7;
+  --ink: #1f1b2e;
+  --mute: #5f586d;
+  --line: #dcd2be;
+  --soft: #ece3d1;
+  --acc: #e9482a;
+  --acc-ink: #bd3716;
+  /* a card's border, and the hard shadow it casts */
+  --edge: #1f1b2e;
+  --drop: #1f1b2e;
+
+  /* the illustration: one outline colour, a white shell, the computer's coral and four tones for the devices */
+  --stroke: #1f1b2e;
+  --shell: #fffdf7;
+  --coral: #ff6e4e;
+  --coral-deep: #e2502f;
+  --coral-pale: #ffc1b0;
+  --sun: #ffc93f;
+  --sky: #6cbcf7;
+  --mint: #5ed3a2;
+  --lilac: #b7a0ff;
+  /* a device that is not plugged in is drawn in these */
+  --ghost: #b9ae9a;
+  --ghost-fill: #fbf6ec;
+  --ghost-deep: #e6dcc9;
+  /* screens are dark in both themes */
+  --glass: #231f38;
+  --glass-surface: #302b4b;
+  --glass-ink: #f6f0e3;
+  --glass-mute: #a49ebb;
+  --glass-line: #4a4468;
+  --cast: rgb(31 27 46 / 0.16);
+
   --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
   color-scheme: light dark;
@@ -15,15 +41,26 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111113;
-    --surface: #1d1d21;
-    --screen: #0b0b0d;
-    --ink: #f1eee7;
-    --mute: #a9a59d;
-    --line: #36363c;
-    --soft: #232328;
-    --acc: #ff6a3d;
-    --acc-ink: #ff8a64;
+    --bg: #15131d;
+    --surface: #201d2b;
+    --ink: #f3ecdd;
+    --mute: #aaa3b9;
+    --line: #383447;
+    --soft: #292536;
+    --acc: #ff7a5c;
+    --acc-ink: #ff9d85;
+    --edge: #4d4861;
+    --drop: #08070c;
+
+    --stroke: #08070c;
+    --shell: #f3ecdd;
+    --ghost: #575168;
+    --ghost-fill: #1b1925;
+    --ghost-deep: #2b2738;
+    --glass: #0d0b14;
+    --glass-surface: #1d1a2b;
+    --glass-line: #37324d;
+    --cast: rgb(0 0 0 / 0.5);
   }
 }
 
@@ -59,7 +96,7 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--acc);
+  outline: 2.5px solid var(--acc);
   outline-offset: 2px;
 }
 
@@ -70,11 +107,19 @@ button {
 }
 
 h2 {
-  font-size: 28px;
+  font-size: 30px;
   line-height: 1.2;
   letter-spacing: -0.02em;
-  margin: 0 0 20px;
+  margin: 0 0 24px;
   text-align: center;
+}
+
+/* A panel drawn like the illustration: an outline and a hard shadow. */
+.card {
+  background: var(--surface);
+  border: 2.5px solid var(--edge);
+  border-radius: 18px;
+  box-shadow: 5px 6px 0 var(--drop);
 }
 
 @media (prefers-reduced-motion: reduce) {

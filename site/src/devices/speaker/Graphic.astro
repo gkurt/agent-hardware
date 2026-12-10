@@ -1,16 +1,17 @@
 ---
-// A speaker, 56 × 120, with sound waves above it while it records what apps play.
+// A speaker, 86 × 140: a tweeter over a woofer. While it records what apps play, a light blinks and sound waves leave
+// its left side. The cord goes in underneath.
 ---
 
-<rect class="fl body" width="56" height="120" rx="8"></rect>
-<circle class="ln thin" cx="28" cy="28" r="9"></circle>
-<circle class="ln thin" cx="28" cy="28" r="3"></circle>
-<circle class="ln" cx="28" cy="80" r="20"></circle>
-<circle class="ln thin" cx="28" cy="80" r="11"></circle>
-<circle class="ln thin" cx="28" cy="80" r="3.5"></circle>
-<circle id="spkRec" cx="47" cy="9" r="3" class="acc blink" style="opacity: 0"></circle>
+<rect class="tn body" width="86" height="140" rx="13"></rect>
+<circle class="sh" cx="43" cy="32" r="13"></circle>
+<circle class="dk ns" cx="43" cy="32" r="5"></circle>
+<circle class="dk" cx="43" cy="92" r="30"></circle>
+<circle class="ln thin lt" cx="43" cy="92" r="19"></circle>
+<circle class="sh thin" cx="43" cy="92" r="8"></circle>
+<circle id="spkRec" cx="73" cy="13" r="4" class="acc blink" style="opacity: 0"></circle>
 <g id="spkWaves" style="opacity: 0">
-  <path class="ln wave" d="M12 -8 Q28 -18 44 -8"></path>
-  <path class="ln wave" d="M12 -8 Q28 -18 44 -8" style="animation-delay: 0.4s"></path>
-  <path class="ln wave" d="M12 -8 Q28 -18 44 -8" style="animation-delay: 0.8s"></path>
+  <path class="ln wave" d="M-10 70 Q-22 92 -10 114"></path>
+  <path class="ln wave" d="M-10 70 Q-22 92 -10 114" style="animation-delay: 0.4s"></path>
+  <path class="ln wave" d="M-10 70 Q-22 92 -10 114" style="animation-delay: 0.8s"></path>
 </g>

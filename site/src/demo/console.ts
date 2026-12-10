@@ -1,9 +1,12 @@
 // The console under the scene: picks a device, lists its commands, runs them one at a time and prints each reply as
-// the CLI would, one JSON envelope per command.
+// the CLI would, one JSON envelope per command. The line above the scene shows the command as it is typed.
 
 import { devices } from '#devices/index.ts';
+import { extend, portOf, retract } from './arms.ts';
 import { $, sleep } from './dom.ts';
+import { lookAt, wow } from './face.ts';
 import { close, idle, startClock } from './screen.ts';
+import { reveal, startStage } from './stage.ts';
 import * as timeline from './timeline.ts';
 import { tour } from './tour.ts';
 import type { Command, Data, Device } from './types.ts';
@@ -18,20 +21,43 @@ let running: string | null = null;
 
 const byKind = new Map(devices.map((d) => [d.kind, d]));
 const graphic = (d: Device) => $(`#d-${CSS.escape(d.kind)}`);
-const cable = (d: Device) => document.querySelector(`#cables [data-kind="${CSS.escape(d.kind)}"]`);
 const lineOf = (c: Command) => (typeof c.line === 'function' ? c.line() : c.line);
 const plugLine = (d: Device) => (plugged.has(d) ? `unplug ${d.id}` : (d.plug ?? `plug ${d.kind}`));
 const describe = (d: Device) => ({ id: d.id, kind: d.kind, via: 'usb' });
 
 /* ---------- plugging ---------- */
 
+/** Fits a label's pill to its text. */
+function fit(label: Element) {
+  const box = $<SVGTextElement>('text', label).getBBox();
+  const pill = $('rect', label);
+  pill.setAttribute('x', String(box.x - 9));
+  pill.setAttribute('width', String(box.width + 18));
+}
+
+/** Draws the device as plugged in or not: in its colours or pale, and labelled with its id or its kind. */
+function turn(d: Device, on: boolean) {
+  const g = graphic(d);
+  // `shift` lets the colours turn over a moment; see Scene.astro
+  g.classList.add('shift');
+  setTimeout(() => g.classList.remove('shift'), 450);
+  g.classList.toggle('on', on);
+  const label = $('.label', g);
+  $('text', label).textContent = on ? d.id : d.kind;
+  fit(label);
+}
+
 async function plug(d: Device): Promise<Data> {
   timeline.byAgent(d.id, 'plug', [d.kind]);
   plugged.add(d);
-  graphic(d).classList.add('on');
-  cable(d)?.classList.add('on');
   idle(false);
-  await sleep(900);
+  // the computer looks at the device, reaches its cord out to it, and the device comes to life
+  const port = portOf(d.kind);
+  if (port) lookAt(port, 1500);
+  wow(900);
+  await extend(d.kind);
+  turn(d, true);
+  await sleep(350);
   timeline.byOs(d.id, 'bound', null, d.os['driver'] ?? 'usbhid');
   await d.onPlug?.();
   return { ...describe(d), name: `agent-hardware ${d.kind}`, os: d.os };
@@ -40,12 +66,12 @@ async function plug(d: Device): Promise<Data> {
 async function unplug(d: Device): Promise<Data> {
   timeline.byAgent(d.id, 'unplug', []);
   plugged.delete(d);
-  graphic(d).classList.remove('on');
-  cable(d)?.classList.remove('on');
+  turn(d, false);
   d.onUnplug?.();
   close(d.app);
   idle(plugged.size === 0);
-  await sleep(500);
+  await retract(d.kind);
+  await sleep(150);
   return { unplugged: [d.id] };
 }
 
@@ -81,14 +107,19 @@ async function exec(line: string, run: () => Promise<Data>) {
   const input = document.createElement('div');
   input.className = 'in';
   term.append(input);
+  const now = $<HTMLElement>('#now');
+  const nowLine = $<HTMLElement>('#nowLine');
+  now.classList.remove('done');
+  now.classList.add('busy');
   const full = `agent-hardware ${line}`;
   for (let i = 0; i <= full.length; i += 3) {
-    input.textContent = full.slice(0, i);
+    input.textContent = nowLine.textContent = full.slice(0, i);
     term.scrollTop = term.scrollHeight;
     await sleep(10);
   }
-  input.textContent = full;
+  input.textContent = nowLine.textContent = full;
   const data = await run();
+  now.classList.replace('busy', 'done');
   const reply = document.createElement('div');
   reply.className = 'env';
   reply.innerHTML = envelope(line.split(' ')[0] ?? line, data);
@@ -141,6 +172,7 @@ function user(work: () => Promise<void>) {
 function select(d: Device) {
   selected = d;
   for (const other of devices) graphic(other).classList.toggle('sel', other === d);
+  reveal(graphic(d));
   render();
 }
 
@@ -205,8 +237,11 @@ function stopTour() {
 }
 
 export function start() {
+  startStage();
   startClock();
   idle(true);
+  // the pills were drawn for a typical monospace font; fit them to this one
+  void document.fonts.ready.then(() => document.querySelectorAll('#scene .label').forEach(fit));
   for (const d of devices) {
     const g = graphic(d);
     g.addEventListener('click', () => pick(d));

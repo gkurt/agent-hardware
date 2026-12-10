@@ -18,11 +18,23 @@ const { command } = Astro.props;
     gap: 12px;
     max-width: 100%;
     padding: 12px 14px 12px 18px;
-    border: 2px solid var(--ink);
-    border-radius: 12px;
+    border: 2.5px solid var(--edge);
+    border-radius: 14px;
     background: var(--surface);
+    box-shadow: 4px 5px 0 var(--drop);
     cursor: pointer;
     font-size: 16px;
+    transition:
+      transform 0.1s,
+      box-shadow 0.1s;
+  }
+  .copy:hover {
+    transform: translate(-1px, -1px);
+    box-shadow: 5px 6px 0 var(--drop);
+  }
+  .copy:active {
+    transform: translate(3px, 4px);
+    box-shadow: 1px 1px 0 var(--drop);
   }
   .copy code {
     overflow: hidden;
@@ -49,8 +61,8 @@ const { command } = Astro.props;
     }
   }
   .copy:hover .hint {
-    background: var(--ink);
-    color: var(--bg);
+    background: var(--sun);
+    color: #1f1b2e;
   }
 </style>
 

@@ -203,13 +203,24 @@ publishes that.
 ```
 site/src/
 ├── pages/index.astro        # the page: hero, demo, how it works, quick start
-├── components/              # the page's sections; demo/ holds the scene, laptop and screen
-├── demo/                    # the demo's runtime: the console, the screen, the timeline, the tour
+├── components/              # the page's sections; demo/ holds the scene, computer and screen
+├── demo/                    # the demo's runtime: the console, the screen, the timeline, the
+│                            # tour, the computer's cords (arms.ts) and its face (face.ts)
 └── devices/<kind>/          # one folder per device
     ├── Graphic.astro        # how it looks, in its own coordinates
-    ├── App.astro            # the app it opens on the laptop's screen, if any
+    ├── App.astro            # the app it opens on the computer's screen, if any
     └── device.ts            # its id, blurb and commands, and what each does to the scene
 ```
+
+The demo is one drawing. The computer in the middle is a character: its eyes follow the
+pointer, and plugging a device in makes it reach a cord out to that device. An unplugged
+device is drawn pale, and a plugged one in full colour.
+
+A `Graphic` takes its colours from classes, not from values of its own. `sh` is the shell,
+`tn` the device's tone, `dk` a dark part, `gl` a glass screen and `ln` a line. The rules for
+these classes are in `components/demo/Scene.astro`, and the palette is in
+`styles/global.css`. So a new graphic follows the pale and coloured states, and both
+themes, without any code of its own.
 
 `pages/unkernel.astro` boots [unkernel](https://github.com/pithings/unkernel), which is Linux
 compiled to WebAssembly. It plugs agent-hardware's devices into it. `src/unkernel/` holds:
@@ -244,7 +255,10 @@ To add a device to the demo:
 
 1. Add its folder.
 2. List it in `devices/index.ts`.
-3. Place it in `devices/layout.ts`.
+3. Place it in `devices/layout.ts`. A placement gives its corner and size, its tone, where its
+   label goes, the port its cord plugs into, and where on the computer the cord leaves from.
+   Keep the sizes roughly true to each other, keep the device clear of the others, and route
+   its cord so that it crosses no device, label or other cord.
 4. Add its `Graphic` (and `App`) to `components/demo/Scene.astro`.
 
 To put it in the tour, add a step for it in `demo/tour.ts`.

@@ -1,9 +1,10 @@
 ---
-// The scene: a laptop with every peripheral floating around it. Unplugged ones are faint; clicking one plugs it in
-// and opens its commands. The graphics and the apps come from src/devices/<kind>/, the positions from layout.ts.
+// The scene: the computer, with every peripheral around it. A device that is not plugged in is drawn pale; clicking
+// one has the computer reach a cord out to it (arms.ts), and opens its commands. The graphics and the apps come from
+// src/devices/<kind>/, and the positions, sizes and cords from layout.ts.
 import { devices } from '#devices/index.ts';
-import { cablePath, layout, viewBox } from '#devices/layout.ts';
-import Laptop from './Laptop.astro';
+import { computer, labelAt, layout, viewBox } from '#devices/layout.ts';
+import Computer from './Computer.astro';
 import Screen from './Screen.astro';
 
 import BatteryGraphic from '#devices/battery/Graphic.astro';
@@ -64,34 +65,64 @@ const graphics: Record<string, (props: Record<string, never>) => unknown> = {
 };
 const apps = [KeyboardApp, GamepadApp, TouchscreenApp, PenApp, CameraApp, MicrophoneApp, SpeakerApp, HeadsetApp, MidiApp, StorageApp, SerialApp, SecurityKeyApp, GpsApp];
 
-// The laptop sits in the middle, so devices that sit on it (camera, touchscreen) are drawn after it.
+// The label's pill, before console.ts measures the text: a monospace letter is about 0.6 of its 12.5px size.
+const pill = (text: string, anchor: 'middle' | 'start') => {
+  const width = text.length * 7.6 + 18;
+  return { x: anchor === 'middle' ? -width / 2 : -9, y: -14.5, width, height: 21 };
+};
+
 const placed = devices.map((d) => {
   const place = layout[d.kind];
   const Graphic = graphics[d.kind];
   if (!place || !Graphic) throw new Error(`${d.kind}: missing from layout.ts or Scene.astro`);
-  return { device: d, place, Graphic, cable: cablePath(place) };
+  const label = labelAt(place);
+  return { device: d, place, Graphic, label, pill: pill(d.kind, label.anchor) };
 });
 ---
 
-<svg class="scene" id="scene" viewBox={viewBox} role="group" aria-label="A laptop with virtual peripherals around it">
-  <g id="cables">
-    {placed.map(({ device, cable }) => cable && <path class="cable" data-kind={device.kind} d={cable} pathLength="1" />)}
+<svg class="scene" id="scene" viewBox={viewBox} role="group" aria-label="A computer with virtual peripherals around it">
+  <!-- The cords are drawn first, so that they come out from behind the computer and go in behind each device. -->
+  <g id="arms">
+    {
+      placed.map(
+        ({ device, place }) =>
+          place.arm && (
+            <g class="arm" data-kind={device.kind} style="display: none">
+              <path class="arm-edge" />
+              <path class="arm-fill" />
+              <path class="arm-dots" />
+              <g class="arm-tip">
+                <rect class="cuff" x="-21" y="-8.5" width="18" height="17" rx="5" />
+                <rect class="plug" x="-4" y="-5" width="11" height="10" rx="1.5" />
+              </g>
+            </g>
+          ),
+      )
+    }
   </g>
-  <Laptop />
-  <Screen>{apps.map((App) => <App />)}</Screen>
+  <g id="computer" transform={`translate(${computer.at[0]} ${computer.at[1]})`}>
+    <Computer><Screen>{apps.map((App) => <App />)}</Screen></Computer>
+  </g>
   {
-    placed.map(({ device, place, Graphic }) => (
+    placed.map(({ device, place, Graphic, label, pill }) => (
       <g
         class="device"
         id={`d-${device.kind}`}
         data-kind={device.kind}
         transform={`translate(${place.at[0]} ${place.at[1]})`}
+        style={`--tone: var(--${place.tone})`}
         role="button"
         tabindex="0"
         aria-label={`${device.name}: plug in and show its commands`}
       >
-        <title>{device.name}</title>
-        <Graphic />
+        {device.kind !== 'touchscreen' && <rect class="hit" x="-8" y="-8" width={place.size[0] + 16} height={place.size[1] + 16} />}
+        <g class="pop">
+          <Graphic />
+        </g>
+        <g class="label" transform={`translate(${label.x} ${label.y})`}>
+          <rect rx="10.5" {...pill} />
+          <text text-anchor={label.anchor}>{device.kind}</text>
+        </g>
       </g>
     ))
   }
@@ -104,49 +135,103 @@ const placed = devices.map((d) => {
     height: auto;
     overflow: visible;
     user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    /* Every part takes its colours from these. The computer draws with them as they are; a device and a screen each
+       set their own. */
+    --o: var(--stroke); /* outlines */
+    --f: var(--shell); /* a shell */
+    --t: var(--coral); /* the coloured parts */
+    --d: var(--stroke); /* the dark parts */
+    --g: var(--glass); /* glass */
+    --m: #a8a1b3; /* quiet detail */
+    --a: var(--coral); /* what is lit */
+    --gold: var(--sun); /* contacts */
+    --rule: var(--ghost-deep);
+  }
+
+  /* ---------- drawing ---------- */
+  .scene .sh {
+    fill: var(--f);
+  }
+  .scene .tn {
+    fill: var(--t);
+  }
+  .scene .dk {
+    fill: var(--d);
+  }
+  .scene .gl {
+    fill: var(--g);
+  }
+  .scene .gold {
+    fill: var(--gold);
+  }
+  .scene :is(.sh, .tn, .dk, .gl, .gold) {
+    stroke: var(--o);
+    stroke-width: 3;
+    stroke-linejoin: round;
   }
   .scene .ln {
     fill: none;
-    stroke: var(--ink);
-    stroke-width: 2.5;
+    stroke: var(--o);
+    stroke-width: 3;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
   .scene .fl {
-    fill: var(--surface);
-    stroke: var(--ink);
+    fill: var(--f);
+    stroke: var(--o);
     stroke-width: 2.5;
     stroke-linejoin: round;
   }
   .scene .thin {
-    stroke-width: 1.6;
+    stroke-width: 2;
+  }
+  .scene .hair {
+    stroke-width: 1.5;
+  }
+  .scene .ns {
+    stroke: none;
   }
   .scene .mu {
-    stroke: var(--mute);
+    stroke: var(--m);
+  }
+  .scene .lt {
+    stroke: var(--f);
   }
   .scene .soft {
-    stroke: var(--line);
+    stroke: var(--rule);
   }
   .scene .acc-stroke {
-    stroke: var(--acc);
+    stroke: var(--a);
   }
   .scene .screen-bg {
-    fill: var(--screen);
+    fill: var(--g);
   }
   .scene .mute-fill {
-    fill: var(--mute);
+    fill: var(--m);
   }
   .scene .ink {
-    fill: var(--ink);
+    fill: var(--o);
   }
   .scene .acc {
-    fill: var(--acc);
+    fill: var(--a);
+  }
+  .scene .led {
+    fill: var(--d);
+  }
+  .scene .hole {
+    fill: var(--bg);
+    stroke: var(--o);
+    stroke-width: 2;
+  }
+  .scene .glint {
+    fill: #fff;
   }
   .scene .lit {
-    fill: var(--acc) !important;
+    fill: var(--a) !important;
   }
   .scene .lit-stroke {
-    stroke: var(--acc) !important;
+    stroke: var(--a) !important;
   }
   .scene .hidden {
     display: none;
@@ -155,15 +240,15 @@ const placed = devices.map((d) => {
     fill: transparent;
   }
   .scene .txt {
-    fill: var(--ink);
+    fill: var(--o);
     stroke: none;
     font: 500 11px var(--mono);
   }
   .scene .txt.m {
-    fill: var(--mute);
+    fill: var(--m);
   }
   .scene .txt.acc {
-    fill: var(--acc);
+    fill: var(--a);
   }
   .scene .txt.big {
     font-size: 13px;
@@ -174,9 +259,6 @@ const placed = devices.map((d) => {
   .scene .txt.tiny {
     font-size: 8px;
   }
-  .scene .key.down {
-    fill: var(--ink);
-  }
   .scene .blink {
     animation: blink 1s steps(1) infinite;
   }
@@ -186,41 +268,218 @@ const placed = devices.map((d) => {
     }
   }
 
-  /* devices: faint until plugged in */
+  /* ---------- the computer ---------- */
+  .scene .c-fill {
+    fill: var(--coral);
+  }
+  .scene .c-under {
+    fill: var(--coral-deep);
+  }
+  .scene .c-edge {
+    fill: none;
+    stroke: var(--stroke);
+    stroke-width: 4;
+  }
+  .scene .c-shine {
+    fill: none;
+    stroke: #fff;
+    stroke-opacity: 0.4;
+    stroke-width: 7;
+    stroke-linecap: round;
+  }
+  .scene .c-bezel {
+    fill: var(--stroke);
+    stroke: var(--stroke);
+    stroke-width: 3;
+  }
+  .scene .c-blush {
+    fill: #ff3d6e;
+    opacity: 0.4;
+  }
+  .scene .eye-white {
+    fill: #fffdf7;
+    stroke: var(--stroke);
+    stroke-width: 3.5;
+  }
+  .scene .eye-dark {
+    fill: var(--stroke);
+  }
+  .scene .eye-glint {
+    fill: #fff;
+  }
+  .scene .lid {
+    transition: transform 0.07s ease-in;
+  }
+  .scene #face.blink .lid {
+    transform: scaleY(0.07);
+  }
+  .scene .mouth {
+    fill: none;
+    stroke: var(--stroke);
+    stroke-width: 3.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: opacity 0.12s;
+  }
+  .scene .mouth.open {
+    fill: var(--stroke);
+    opacity: 0;
+  }
+  .scene #face.wow .smile {
+    opacity: 0;
+  }
+  .scene #face.wow .open {
+    opacity: 1;
+  }
+
+  /* its cords: an outlined tube in its own colour, with a row of dots along it */
+  .scene .arm path {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .scene .arm-edge {
+    stroke: var(--stroke);
+    stroke-width: 12;
+  }
+  .scene .arm-fill {
+    stroke: var(--coral);
+    stroke-width: 6.5;
+  }
+  .scene .arm-dots {
+    stroke: var(--coral-pale);
+    stroke-width: 2.6;
+    stroke-dasharray: 0.1 12;
+  }
+  .scene .arm-tip .cuff {
+    fill: var(--coral-deep);
+    stroke: var(--stroke);
+    stroke-width: 3;
+  }
+  .scene .arm-tip .plug {
+    fill: var(--shell);
+    stroke: var(--stroke);
+    stroke-width: 2.5;
+  }
+
+  /* ---------- devices: pale until plugged in ---------- */
   .scene .device {
+    --o: var(--ghost);
+    --f: var(--ghost-fill);
+    --t: var(--ghost-fill);
+    --d: var(--ghost-deep);
+    --g: var(--ghost-deep);
+    --m: var(--ghost);
+    --a: var(--ghost);
+    --gold: var(--ghost-deep);
     cursor: pointer;
-    opacity: 0.3;
-    transition: opacity 0.45s;
     outline: none;
   }
   .scene .device:hover,
   .scene .device:focus-visible {
-    opacity: 0.6;
+    --o: var(--mute);
   }
   .scene .device.on {
-    opacity: 1;
+    --o: var(--stroke);
+    --f: var(--shell);
+    --t: var(--tone);
+    --d: var(--stroke);
+    --g: var(--glass);
+    --m: #a8a1b3;
+    --a: var(--coral);
+    --gold: var(--sun);
   }
-  .scene .device.sel .body {
-    stroke: var(--acc);
+  /* console.ts sets `shift` while a device is being plugged in or out, so that its colours turn; at other times a
+     light or a key changes at once. */
+  .scene .device.shift .pop * {
+    transition:
+      fill 0.35s,
+      stroke 0.35s;
   }
-  .scene .device:focus-visible .body {
-    stroke: var(--acc);
-    stroke-dasharray: 5 4;
+  .scene .device .pop {
+    transform-box: fill-box;
+    transform-origin: center;
   }
-  .scene .cable {
-    fill: none;
-    stroke: var(--mute);
-    stroke-width: 2.5;
-    stroke-linecap: round;
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-    transition: stroke-dashoffset 0.9s ease-in-out;
+  .scene .device.on .pop {
+    animation: pop 0.45s ease-out;
+    filter: drop-shadow(0 5px 0 var(--cast));
   }
-  .scene .cable.on {
-    stroke-dashoffset: 0;
+  .scene .device[data-kind='touchscreen'] .pop {
+    animation: none;
+    filter: none;
+  }
+  @keyframes pop {
+    0% {
+      transform: scale(0.94);
+    }
+    50% {
+      transform: scale(1.07);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+  .scene .device.on .ok {
+    fill: var(--mint);
+  }
+  .scene .device:not(.on) .glint {
+    opacity: 0;
   }
 
-  /* the screen */
+  /* a device's name; its id once it is plugged in */
+  .scene .label rect {
+    fill: transparent;
+    stroke: transparent;
+    stroke-width: 2.5;
+    transition:
+      fill 0.3s,
+      stroke 0.3s;
+  }
+  .scene .label text {
+    font: 600 12.5px var(--mono);
+    fill: var(--mute);
+    transition: fill 0.3s;
+  }
+  .scene .device:hover .label text,
+  .scene .device:focus-visible .label text {
+    fill: var(--ink);
+  }
+  .scene .device[data-kind='touchscreen'] .label text {
+    fill: var(--stroke);
+  }
+  .scene .device.on .label rect {
+    fill: var(--shell);
+    stroke: var(--stroke);
+  }
+  .scene .device.sel .label rect {
+    fill: var(--sun);
+    stroke: var(--stroke);
+  }
+  .scene .device.on .label text,
+  .scene .device.sel .label text {
+    fill: var(--stroke);
+  }
+  .scene .device:focus-visible .label rect {
+    stroke: var(--acc);
+  }
+
+  /* ---------- screens: dark glass, drawn on in light ink ---------- */
+  .scene .screen {
+    --o: var(--glass-ink);
+    --f: var(--glass-surface);
+    --d: var(--glass-ink);
+    --g: var(--glass);
+    --m: var(--glass-mute);
+    --a: var(--coral);
+    --rule: var(--glass-line);
+  }
+  .scene .screen .ln,
+  .scene .screen .fl {
+    stroke-width: 2.5;
+  }
+  .scene .screen .thin {
+    stroke-width: 1.6;
+  }
   #idle {
     transition: opacity 0.3s;
   }
@@ -264,7 +523,7 @@ const placed = devices.map((d) => {
   }
   .scene .ripple {
     fill: none;
-    stroke: var(--acc);
+    stroke: var(--a);
     stroke-width: 2;
   }
   #photo {
@@ -278,11 +537,14 @@ const placed = devices.map((d) => {
   #ship {
     transition: transform 0.5s cubic-bezier(0.3, 0, 0.2, 1);
   }
+
+  /* ---------- device details ---------- */
+  .scene .key.down {
+    fill: var(--a);
+  }
   #padStick {
     transition: transform 0.4s;
   }
-
-  /* device details */
   #sensorsTilt {
     transform-box: fill-box;
     transform-origin: center;
@@ -300,18 +562,60 @@ const placed = devices.map((d) => {
     transform: translateY(-30px);
     opacity: 0;
   }
+  .scene .ring {
+    fill: none;
+    stroke: var(--coral);
+    stroke-width: 3;
+  }
+  .scene .slash {
+    fill: none;
+    stroke: var(--coral);
+    stroke-width: 4;
+    stroke-linecap: round;
+  }
+  .scene .band {
+    fill: none;
+    stroke: var(--t);
+    stroke-width: 5;
+    stroke-linecap: round;
+  }
+  .scene .tch {
+    fill: none;
+    stroke: var(--t);
+    stroke-width: 4.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .scene .cell {
+    fill: var(--rule);
+    stroke: var(--o);
+    stroke-width: 2;
+  }
+  .scene .device.on .cell.full {
+    fill: var(--mint);
+  }
+  .scene .device.on .cell.low {
+    fill: var(--coral);
+  }
+  .scene .silk {
+    font: 700 8px var(--mono);
+    fill: var(--o);
+  }
+  .scene .scan {
+    fill: #e2fff3;
+  }
   .scene .wave {
     animation: wave 1.2s ease-out infinite;
     transform-box: fill-box;
-    transform-origin: 50% 100%;
+    transform-origin: 100% 50%;
   }
   @keyframes wave {
     from {
-      transform: translateY(0) scale(0.6);
+      transform: translateX(0) scale(0.6);
       opacity: 1;
     }
     to {
-      transform: translateY(-24px) scale(1.4);
+      transform: translateX(-22px) scale(1.35);
       opacity: 0;
     }
   }

@@ -9,8 +9,8 @@ let low = false;
 function level(percent: number, charging: boolean) {
   const bars = percent >= 100 ? 4 : percent > 50 ? 3 : percent > 20 ? 2 : percent > 0 ? 1 : 0;
   [...$('#batBars').children].forEach((b, i) => {
-    b.classList.toggle('ink', i < bars && percent >= 10);
-    b.classList.toggle('acc', i < bars && percent < 10);
+    b.classList.toggle('full', i < bars && percent >= 10);
+    b.classList.toggle('low', i < bars && percent < 10);
   });
   $('#batBolt').style.opacity = charging ? '1' : '0';
   $('#trayBat').classList.remove('hidden');
@@ -29,7 +29,7 @@ const battery: Device = {
   onPlug: () => level(100, true),
   onUnplug: () => {
     low = false;
-    for (const b of $('#batBars').children) b.classList.remove('ink', 'acc');
+    for (const b of $('#batBars').children) b.classList.remove('full', 'low');
     $('#batBolt').style.opacity = '0';
     $('#trayBat').classList.add('hidden');
   },

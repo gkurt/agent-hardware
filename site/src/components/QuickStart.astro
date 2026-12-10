@@ -28,11 +28,14 @@ const lines: [string, string][] = [
     margin-top: 96px;
     text-align: center;
   }
+  /* a terminal, dark like the computer's screen */
   pre {
     text-align: left;
-    background: var(--surface);
-    border: 2px solid var(--line);
-    border-radius: 16px;
+    background: var(--glass);
+    color: var(--glass-ink);
+    border: 2.5px solid var(--edge);
+    border-radius: 18px;
+    box-shadow: 5px 6px 0 var(--drop);
     padding: 20px 24px;
     font-size: 15px;
     line-height: 1.8;
@@ -44,11 +47,11 @@ const lines: [string, string][] = [
   }
   .p,
   .c {
-    color: var(--mute);
+    color: var(--glass-mute);
   }
   p {
     color: var(--mute);
-    margin: 20px auto 0;
+    margin: 26px auto 0;
     max-width: 600px;
   }
   p code {

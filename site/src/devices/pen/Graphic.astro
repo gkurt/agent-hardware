@@ -1,8 +1,12 @@
 ---
-// A stylus, lying at an angle; it pairs without a cable.
+// A stylus, 150 long, lying at 20° in a 150 × 64 box: its tail is at the top left, where the cord holds it, and its
+// tip at the bottom right.
 ---
 
-<g transform="rotate(-14 65 12)">
-  <path class="fl body" d="M0 12 L14 6 H120 Q128 12 120 18 H14 Z"></path>
-  <path class="ln thin" d="M32 6 V18 M100 6 V18"></path>
+<g transform="rotate(20 75 32)">
+  <path class="tn" d="M0 32 Q0 25 7 25 H18 V39 H7 Q0 39 0 32 Z"></path>
+  <rect class="sh body" x="18" y="25" width="104" height="14"></rect>
+  <rect class="tn" x="98" y="25" width="24" height="14"></rect>
+  <rect class="dk ns" x="56" y="29.5" width="26" height="5" rx="2.5"></rect>
+  <path class="dk" d="M122 25 L146 30.5 Q150 32 146 33.5 L122 39 Z"></path>
 </g>

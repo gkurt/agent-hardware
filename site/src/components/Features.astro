@@ -3,14 +3,17 @@ import { links } from '#links.ts';
 
 const points = [
   {
+    tone: 'sun',
     title: 'Real to the OS',
     text: 'Each device is an emulated USB device. The OS binds its own drivers, so apps can’t tell it from hardware.',
   },
   {
+    tone: 'mint',
     title: 'One JSON reply',
     text: 'Every command prints one envelope. Devices stay plugged in between commands, until you unplug them.',
   },
   {
+    tone: 'sky',
     title: 'Linux, Windows, macOS',
     text: 'Also into QEMU virtual machines. `agent-hardware status` says what works here, and how to fix what doesn’t.',
   },
@@ -22,7 +25,7 @@ const points = [
   <div class="grid">
     {
       points.map((p) => (
-        <article>
+        <article class="card" style={`--tone: var(--${p.tone})`}>
           <h3>{p.title}</h3>
           <p set:html={p.text.replace(/`([^`]+)`/g, '<code>$1</code>')} />
         </article>
@@ -44,17 +47,25 @@ const points = [
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 20px;
+    gap: 24px;
   }
   article {
-    background: var(--surface);
-    border: 2px solid var(--line);
-    border-radius: 16px;
-    padding: 22px 24px;
+    padding: 22px 24px 24px;
   }
   h3 {
     font-size: 19px;
     margin: 0 0 8px;
+  }
+  /* each card's title carries one of the illustration's colours */
+  h3::before {
+    content: '';
+    display: block;
+    width: 34px;
+    height: 12px;
+    margin-bottom: 14px;
+    border: 2.5px solid var(--edge);
+    border-radius: 99px;
+    background: var(--tone);
   }
   article p {
     margin: 0;

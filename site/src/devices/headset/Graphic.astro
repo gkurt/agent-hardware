@@ -1,18 +1,16 @@
 ---
-// A USB headset, 77 × 88 (drawn at 96 × 110 and scaled to fit above the printer): a headband, two ear cups and a boom
-// microphone, cable from the right cup. The left cup's light is the off-hook LED the host sets during a call; the slash
-// over the boom is its mute LED.
+// A USB headset, 116 × 130: a headband, two ear cups and a boom microphone from the left cup. The cord goes into the
+// right cup. The left cup's light is the off-hook LED the host sets during a call; the slash over the boom is its mute
+// LED.
 ---
 
-<g transform="scale(0.8)">
-
-  <rect class="hit" width="96" height="110"></rect>
-  <path class="ln" d="M14 54 Q14 6 48 6 Q82 6 82 54"></path>
-  <rect class="fl body" x="2" y="46" width="24" height="40" rx="10"></rect>
-  <rect class="fl body" x="70" y="46" width="24" height="40" rx="10"></rect>
-  <path class="ln" d="M12 84 Q14 104 40 104"></path>
-  <circle class="fl" cx="44" cy="104" r="4"></circle>
-  <path class="ln thin" d="M82 86 V110"></path>
-  <circle id="hsLed" cx="14" cy="58" r="3" class="mute-fill"></circle>
-  <path id="hsMute" class="ln acc-stroke" d="M36 96 L52 112" style="opacity: 0"></path>
-</g>
+<path class="ln" d="M17 68 Q17 9 58 9 Q99 9 99 68" style="stroke-width: 11"></path>
+<path class="band" d="M17 68 Q17 9 58 9 Q99 9 99 68"></path>
+<rect class="tn body" x="2" y="56" width="30" height="56" rx="14"></rect>
+<rect class="tn body" x="84" y="56" width="30" height="56" rx="14"></rect>
+<rect class="dk ns" x="27" y="64" width="8" height="40" rx="4"></rect>
+<rect class="dk ns" x="81" y="64" width="8" height="40" rx="4"></rect>
+<path class="ln" d="M17 110 Q19 123 44 123"></path>
+<rect class="dk" x="42" y="118" width="16" height="10" rx="5"></rect>
+<circle id="hsLed" class="led" cx="16" cy="72" r="3.5"></circle>
+<path id="hsMute" class="slash" d="M41 113 L59 131" style="opacity: 0"></path>

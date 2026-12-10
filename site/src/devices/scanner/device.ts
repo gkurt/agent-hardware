@@ -7,10 +7,10 @@ let jammed = false;
 let loaded = 0;
 let scans: { id: number; source: string; format: string; color_mode: string; resolution: number[]; pages: number; state: string }[] = [];
 
-/** The light: steady while ready, blinking in the accent colour while the feeder is jammed. */
+/** The light: green while ready, blinking in the accent colour while the feeder is jammed. */
 function light() {
   const led = $('#scnLed');
-  led.classList.toggle('ink', !jammed);
+  led.classList.toggle('ok', !jammed);
   led.classList.toggle('acc', jammed);
   led.classList.toggle('blink', jammed);
 }
@@ -21,7 +21,7 @@ async function sweep(pages: number) {
   bar.style.opacity = '1';
   for (let page = 0; page < pages; page++) {
     await tween(650, (k) => {
-      bar.style.transform = `translateX(${k * 76}px)`;
+      bar.style.transform = `translateX(${k * 133}px)`;
     });
   }
   bar.style.opacity = '0';

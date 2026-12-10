@@ -1,14 +1,15 @@
 ---
-// A sensor hub board, 74 × 44: accelerometer and light sensor. It turns when the accelerometer says so.
+// A sensor hub board, 66 × 48: a chip, an arrow for the accelerometer's axis and a light sensor. It turns when the
+// accelerometer says so. The cord goes in underneath.
 ---
 
 <g id="sensorsTilt">
-  <rect class="fl body" width="74" height="44" rx="4"></rect>
-  <circle class="ln thin" cx="7" cy="7" r="2"></circle>
-  <circle class="ln thin" cx="67" cy="7" r="2"></circle>
-  <circle class="ln thin" cx="7" cy="37" r="2"></circle>
-  <circle class="ln thin" cx="67" cy="37" r="2"></circle>
-  <rect class="fl thin" x="22" y="10" width="24" height="24" rx="2"></rect>
-  <path class="ln thin" d="M58 32 V14 M54 18 L58 14 L62 18"></path>
-  <circle id="lightLed" class="ln thin lit" cx="64" cy="37" r="2"></circle>
+  <rect class="tn body" width="66" height="48" rx="6"></rect>
+  <circle class="hole" cx="8" cy="8" r="2.6"></circle>
+  <circle class="hole" cx="58" cy="8" r="2.6"></circle>
+  <circle class="hole" cx="8" cy="40" r="2.6"></circle>
+  <path class="ln hair" d="M17 18 h-4 M17 24 h-4 M17 30 h-4 M39 18 h4 M39 24 h4 M39 30 h4"></path>
+  <rect class="dk thin" x="17" y="13" width="22" height="22" rx="2.5"></rect>
+  <path class="ln thin" d="M52 31 V17 M48 21 L52 17 L56 21"></path>
+  <circle id="lightLed" class="led lit" cx="57" cy="40" r="3.4"></circle>
 </g>

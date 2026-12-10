@@ -1,13 +1,18 @@
 ---
-// A microcontroller board on a USB serial port, 132 × 60, connector on the left.
-const pins = Array.from({ length: 14 }, (_, i) => 10 + i * 8.6);
+// A microcontroller board on a USB serial port, 124 × 84: a pin header, a chip, and the lights that flash as it sends
+// and receives. Its USB socket, where the cord goes in, is on its bottom edge.
+const pins = Array.from({ length: 11 }, (_, i) => 18 + i * 8.8);
 ---
 
-<rect class="fl" x="-10" y="24" width="12" height="12"></rect>
-<rect class="fl body" width="132" height="60" rx="4"></rect>
-{pins.map((x) => <rect class="ln thin" x={x} y="5" width="4" height="4" />)}
-<rect class="fl" x="22" y="22" width="34" height="24" rx="2"></rect>
-<circle id="txLed" class="ln thin" cx="86" cy="30" r="2.5"></circle>
-<circle id="rxLed" class="ln thin" cx="108" cy="30" r="2.5"></circle>
-<text class="txt tiny m" x="86" y="48" text-anchor="middle">TX</text>
-<text class="txt tiny m" x="108" y="48" text-anchor="middle">RX</text>
+<rect class="sh" x="51" y="64" width="22" height="20" rx="2.5"></rect>
+<rect class="tn body" width="124" height="74" rx="7"></rect>
+<rect class="dk ns" x="12" y="7" width="100" height="9" rx="2"></rect>
+{pins.map((x) => <circle class="gold ns" cx={x} cy="11.5" r="1.7" />)}
+<path class="ln hair" d="M16 32 h-4 M16 40 h-4 M16 48 h-4 M54 32 h4 M54 40 h4 M54 48 h4"></path>
+<rect class="dk thin" x="16" y="26" width="38" height="28" rx="3"></rect>
+<circle id="txLed" class="led" cx="78" cy="34" r="4"></circle>
+<circle id="rxLed" class="led" cx="102" cy="34" r="4"></circle>
+<text class="silk" x="78" y="52" text-anchor="middle">TX</text>
+<text class="silk" x="102" y="52" text-anchor="middle">RX</text>
+<circle class="hole" cx="9" cy="65" r="2.6"></circle>
+<circle class="hole" cx="115" cy="65" r="2.6"></circle>

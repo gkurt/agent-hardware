@@ -1,4 +1,4 @@
-// The laptop's screen: which app is open, notifications, the pointer, touch marks. Coordinates are the screen's own,
+// The computer's screen: which app is open, notifications, the pointer, touch marks. Coordinates are the screen's own,
 // 400 × 250 (see Screen.astro); touch and pen take 0..1 across the whole screen.
 
 import { $, svg } from './dom.ts';
