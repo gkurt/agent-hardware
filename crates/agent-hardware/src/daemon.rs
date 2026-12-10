@@ -5,8 +5,8 @@
 use crate::gesture::{self, FRAME};
 use crate::{capture, disk, feed, host, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -896,7 +896,16 @@ impl Hub {
             Request::Battery { device, level, plugged, charging, minutes, allow_critical } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
-                let State::Battery(now) = current(&slot) else { return Err(wrong_kind(&slot, "battery takes a battery")) };
+                let state = current(&slot);
+                let State::Battery(now) = state else {
+                    // A peripheral's own battery: the OS shows it and never acts on it, so
+                    // there is no critical level to guard.
+                    if minutes.is_some() && state.battery().is_some() {
+                        return Err(Error::invalid("--minutes is for a battery device: a peripheral reports only its charge"));
+                    }
+                    set_battery(&slot, |was| was.with(level, plugged, charging))?;
+                    return Ok(describe(&slot));
+                };
                 let next = now.with(level, plugged, charging, minutes)?;
                 // In a VM the guest sleeps or shuts down, which is what testing that is for; on
                 // this computer it is the agent's own host going down.
@@ -1155,7 +1164,7 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, absolute, default, role, placement } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, absolute, battery, default, role, placement } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1191,6 +1200,12 @@ impl Hub {
         }
         if kind != DeviceKind::Gamepad && xinput {
             return Err(Error::invalid("--xinput is for gamepads"));
+        }
+        if battery && !kind.carries_battery() {
+            return Err(Error::invalid(format!("--battery is for {}: a {} has no battery of its own", battery_kinds(), kind.name())));
+        }
+        if battery && xinput {
+            return Err(Error::new(ErrorCode::Unsupported, "an Xbox 360 controller (--xinput) reports no battery over USB: plug the HID gamepad --battery"));
         }
         if kind != DeviceKind::Mouse && absolute {
             return Err(Error::invalid("--absolute is for mice: touchscreens and pens are absolute already"));
@@ -1252,7 +1267,7 @@ impl Hub {
         let (backend, warning) = match target_vm {
             Some(_) => (None, None),
             None => {
-                let (b, caveat) = self.choose_backend(kind, via)?;
+                let (b, caveat) = self.choose_backend(kind, via, battery)?;
                 (Some(b), caveat)
             }
         };
@@ -1292,6 +1307,7 @@ impl Hub {
             display,
             xinput,
             absolute,
+            battery,
         };
 
         // Backends block while the OS enumerates the device.
@@ -1318,7 +1334,7 @@ impl Hub {
                 DeviceKind::SecurityKey => State::SecurityKey { presence: key.presence },
                 DeviceKind::Display => State::Display { native: display, recording: false },
                 DeviceKind::Mouse if absolute => State::Mouse { held: Default::default(), absolute: true, at: None },
-                _ => State::new(kind),
+                _ => State::plugged(kind, battery)?,
             }),
             sequence: tokio::sync::Mutex::new(()),
             feeding: Mutex::new(None),
@@ -1492,9 +1508,19 @@ impl Hub {
 
     /// The backend for `kind`: the one named, or the most faithful available one, passing over
     /// one with a caveat when another can do it. Returns the caveat of the one chosen, if any.
-    fn choose_backend(&self, kind: DeviceKind, via: Option<Via>) -> Result<(Arc<dyn Backend>, Option<String>)> {
-        let candidates: Vec<_> =
+    /// The backend that plugs `kind`: `via` if given, else the first usable one, preferring
+    /// one with no caveat. With `battery`, only a backend that can carry the device's battery.
+    fn choose_backend(&self, kind: DeviceKind, via: Option<Via>, battery: bool) -> Result<(Arc<dyn Backend>, Option<String>)> {
+        let mut candidates: Vec<_> =
             self.backends.iter().filter(|b| b.kinds().contains(&kind) && via.is_none_or(|v| b.via() == v)).collect();
+        if battery && !candidates.is_empty() {
+            let without: Vec<_> = candidates.iter().filter(|b| !b.battery(kind)).map(|b| b.via().name()).collect();
+            candidates.retain(|b| b.battery(kind));
+            if candidates.is_empty() {
+                return Err(Error::new(ErrorCode::Unsupported, format!("{} cannot give a {} a battery of its own: it has no HID reports to carry one", without.join(", "), kind.name()))
+                    .with_details(json!({ "platform": platform() })));
+            }
+        }
         if candidates.is_empty() {
             let what = via.map(|v| format!(" through {}", v.name())).unwrap_or_default();
             return Err(Error::new(ErrorCode::Unsupported, format!("this OS has no backend for a {}{what} yet", kind.name()))
@@ -1944,6 +1970,18 @@ fn apply(slot: &Slot, event: InputEvent) -> Result<bool> {
     slot.device.send(&event, &next)?;
     *state = next;
     Ok(true)
+}
+
+/// Change the battery of a device plugged with one, and have the device report it. As with
+/// `apply`, the state changes only once the backend has sent it.
+fn set_battery(slot: &Slot, change: impl FnOnce(PeripheralBattery) -> Result<PeripheralBattery>) -> Result<()> {
+    let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+    let mut next = state.clone();
+    // A device without one is refused by set_battery, whatever the change.
+    next.set_battery(change(next.battery().unwrap_or_default())?)?;
+    slot.device.report(&next)?;
+    *state = next;
+    Ok(())
 }
 
 /// Press `buttons` in order. When one fails (a key this backend has no code for), what this

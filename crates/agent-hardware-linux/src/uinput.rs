@@ -67,6 +67,11 @@ impl Backend for UinputBackend {
             // XInput takes a USB Xbox 360 controller; uinput makes evdev devices only.
             return Err(Error::new(ErrorCode::BackendUnavailable, "an XInput gamepad is a USB device").with_fix("plug it --via usb"));
         }
+        if spec.battery {
+            // evdev has no battery events, and a uinput device no HID reports to carry
+            // Battery Strength: the kernel would never register a power_supply for it.
+            return Err(Error::new(ErrorCode::Unsupported, "a uinput device cannot carry a battery: evdev has no battery events").with_fix("plug it --via usb"));
+        }
         let io = |e: std::io::Error| Error::from_io("creating uinput device", &e).with_fix(FIX);
         let id = InputId::new(BusType::BUS_VIRTUAL, spec.vendor_id, spec.product_id, 1);
         let builder = VirtualDevice::builder().map_err(io)?.name(&spec.name).input_id(id);

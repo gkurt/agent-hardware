@@ -28,7 +28,7 @@ also read it with `agent-hardware skills get`. Its details are in
 |---|---|---|
 | `keyboard` | `kbd1` | a keyboard. `get` shows the LEDs the OS set |
 | `mouse` | `mouse1` | a relative mouse. With `--absolute`, a USB tablet that moves to a point |
-| `gamepad` | `pad1` | a HID gamepad, or an Xbox 360 controller with `--xinput`. `get` shows rumble |
+| `gamepad` | `pad1` | a HID gamepad, or an Xbox 360 controller with `--xinput`. `get` shows rumble. With `--battery`, it has a battery of its own |
 | `touchscreen` | `touch1` | a ten-finger touchscreen |
 | `pen` | `pen1` | a stylus with pressure, tilt, hover, barrel button and eraser |
 | `camera` | `cam1` | a webcam playing a pattern, a color, an image or a video |
@@ -121,6 +121,9 @@ agent-hardware sensor sensors1 accel landscape-left   # the screen rotates
 agent-hardware sensor sensors1 light 5          # lux: a dark room
 
 agent-hardware battery bat1 4 --unplugged       # ...and the low-battery warning shows
+
+agent-hardware plug gamepad --battery           # a gamepad with its own battery
+agent-hardware battery pad1 15 --plugged        # its charge, charging on its cable
 ```
 
 Displays:

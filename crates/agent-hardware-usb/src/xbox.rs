@@ -119,7 +119,7 @@ fn configuration() -> Vec<u8> {
 pub fn report(state: &State) -> Vec<u8> {
     let mut r = vec![0u8; REPORT_LEN];
     r[1] = REPORT_LEN as u8;
-    let State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger } = state else {
+    let State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } = state else {
         return r;
     };
     let mut buttons = 0u16;

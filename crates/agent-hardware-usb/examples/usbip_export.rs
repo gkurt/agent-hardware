@@ -29,6 +29,7 @@ async fn main() -> std::io::Result<()> {
         display: DisplayMode::default(),
         xinput: false,
         absolute: false,
+        battery: false,
     };
     let (func, speed) = UsbFunction::new(&spec).map_err(|e| std::io::Error::other(e.message))?;
     let export = Export::new(1, 2, speed);

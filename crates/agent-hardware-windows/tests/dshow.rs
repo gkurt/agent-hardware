@@ -43,6 +43,7 @@ fn spec(tag: &str) -> PlugSpec {
         display: DisplayMode::default(),
         xinput: false,
         absolute: false,
+        battery: false,
     }
 }
 

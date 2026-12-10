@@ -68,6 +68,11 @@ Device tests need a one-time `sudo agent-hardware setup` in WSL. Verify a device
 kernel, not just through the envelope. Check `/proc/bus/input/devices` and `lsusb`, and read
 the `event_nodes` that `get` reports.
 
+WSL's kernel leaves out some drivers that distribution kernels have: HID battery support
+(`CONFIG_HID_BATTERY_STRENGTH`), `hid-multitouch`, `hid-sensor-hub` and `gud`. Verify those
+devices in a VM guest instead (`vm start`, then `plug --vm`). `zcat /proc/config.gz` shows
+what a kernel has. The VM test's Ubuntu minimal image has all of them.
+
 ### Windows
 
 ```powershell

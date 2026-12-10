@@ -38,6 +38,8 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
 - Device tests need a one-time `sudo agent-hardware setup` in WSL. Verify a device end to
   end through the kernel, not just through the envelope. Check `/proc/bus/input/devices` and
   `lsusb`, and read the `event_nodes` that `get` reports.
+- WSL's kernel lacks HID battery support, `hid-multitouch`, `hid-sensor-hub` and `gud`. Verify
+  those in a VM guest (`plug --vm`), as CONTRIBUTING.md says.
 - Check what apps see with `agent-hardware-probe run`. Its README explains it. It drives the
   CLI and checks the reports of a browser page. It also checks what a native app sees: serial,
   GPS, storage, smart card and display. It runs the same scenarios on every OS.

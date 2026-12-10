@@ -129,6 +129,11 @@ impl Backend for IoHidBackend {
         }
     }
 
+    /// The bridge serves the USB function's report descriptor, battery report included.
+    fn battery(&self, kind: DeviceKind) -> bool {
+        kind.carries_battery()
+    }
+
     /// What macOS makes of each kind, as seen on macOS 27 (2026-12-09): the device always
     /// appears to apps that read HID devices, but macOS itself acts on some kinds only.
     fn caveat(&self, kind: DeviceKind) -> Option<String> {
@@ -447,7 +452,7 @@ mod tests {
             product: "Keyboard".into(),
             serial: "AH-test".into(),
         };
-        let keyboard = agent_hardware_usb::HidDevice::new(DeviceKind::Keyboard, identity).unwrap();
+        let keyboard = agent_hardware_usb::HidDevice::new(DeviceKind::Keyboard, identity, None).unwrap();
         let bridge = Arc::new(HidBridge::new(keyboard).unwrap());
         let properties = Owned::dictionary(&[("ReportDescriptor", &Owned::data(bridge.report_descriptor()))]);
         let refused = UserDevice::create(&properties, bridge, "kbd1").err().expect("an unsigned process gets no HID device");

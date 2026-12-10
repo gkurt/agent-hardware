@@ -62,6 +62,9 @@ pub enum Request {
         /// Mouse: absolute positions (a USB tablet) instead of relative motion.
         #[serde(default)]
         absolute: bool,
+        /// Gamepad: a battery of its own, whose charge `battery` sets and the host reads.
+        #[serde(default)]
+        battery: bool,
         /// Microphone or speaker: make it the OS's default once plugged (see `Configure`).
         #[serde(default)]
         default: bool,

@@ -67,6 +67,8 @@ input devices only.
   `plug --via usb` warns about that.
 - Without `hid-sensor-hub`, as in WSL's kernel, sensors get only a raw HID node, and `plug`
   warns. Plug them with `--vm` into a guest that has IIO sensor drivers.
+- A gamepad with `--battery` is refused, because evdev has no battery events. Over `usb`,
+  WSL's kernel has no HID battery support either: plug it with `--vm` into a guest.
 - A display needs the `gud` driver (Linux 5.13 or later, in Ubuntu's `linux-modules-extra`).
   WSL's kernel has none. The display is found, but nothing draws on it, and `plug` warns. Plug
   it with `--vm` instead.

@@ -14,7 +14,8 @@
 //! on each axis, with the physical size of a 15.6" 16:9 panel.
 
 use crate::descriptors::HidInterface;
-use agent_hardware_core::{DeviceKind, GamepadButton, Key, MouseButton, PenState, Point, State, MAX_TOUCHES};
+use crate::hid_reports::{Items, DATA_VAR, CONST_VAR};
+use agent_hardware_core::{DeviceKind, GamepadButton, Key, MouseButton, PenState, PeripheralBattery, Point, State, MAX_TOUCHES};
 use std::sync::LazyLock;
 
 /// Logical maximum of a touch or pen coordinate: the screen's far edge.
@@ -151,6 +152,87 @@ pub const GAMEPAD_REPORT_DESCRIPTOR: &[u8] = &[
 pub const KEYBOARD_REPORT_LEN: usize = 8;
 pub const MOUSE_REPORT_LEN: usize = 7;
 pub const GAMEPAD_REPORT_LEN: usize = 15;
+
+/// The report ID a device's own input report takes once a battery numbers its reports (HID
+/// 1.11 §6.2.2.7: when one report has an ID, every report has one).
+pub const MAIN_REPORT_ID: u8 = 1;
+/// The report ID of a peripheral battery's input report. Apart from the IDs any kind's
+/// descriptor already uses, so a kind keeps its own numbering.
+pub const BATTERY_REPORT_ID: u8 = 0x0B;
+/// A battery report's length: its ID, the charge and the charging flag.
+pub const BATTERY_REPORT_LEN: usize = 3;
+
+/// `descriptor` (an unnumbered one) with a battery of the device's own: the device's reports
+/// become report [`MAIN_REPORT_ID`], and the application collection gains report
+/// [`BATTERY_REPORT_ID`]. That report holds Battery Strength (HID Usage Tables 1.5, Generic
+/// Device Controls 0x06:0x20, 0..100 percent) and Charging (Battery System 0x85:0x44, one
+/// bit), as input items. Linux's hid-input maps both to `EV_PWR` and registers a
+/// `power_supply` of scope Device (`hidinput_setup_battery`). Before the first input report
+/// it reads the charge with GET_REPORT, taking the byte after the report ID
+/// (`hidinput_query_battery_capacity`), which is why the battery has a report of its own with
+/// the charge first. The battery goes in the descriptor's first application collection.
+pub fn with_battery(descriptor: &[u8]) -> Vec<u8> {
+    const REPORT_ID: u8 = 0x84;
+    const COLLECTION: u8 = 0xA0;
+    const END_COLLECTION: u8 = 0xC0;
+    // Item offsets, walked as a host's parser does (HID 1.11 §6.2.2.2: the low two bits of
+    // a short item's prefix give its data size, 3 meaning four bytes).
+    let mut items = Vec::new();
+    let mut i = 0;
+    while i < descriptor.len() {
+        let size = match descriptor[i] & 0b11 {
+            3 => 4,
+            n => n as usize,
+        };
+        items.push((i, descriptor[i] & 0xFC, descriptor.get(i + 1).copied()));
+        i += 1 + size;
+    }
+    assert!(items.iter().all(|&(_, tag, _)| tag != REPORT_ID), "a battery numbers an unnumbered descriptor");
+    let (open, _, _) = *items.iter().find(|&&(_, tag, data)| tag == COLLECTION && data == Some(super::hid_reports::APPLICATION)).expect("an application collection");
+    // The End Collection that closes it: the first one back at depth zero.
+    let mut depth = 0;
+    let close = items
+        .iter()
+        .filter(|&&(at, _, _)| at > open)
+        .find_map(|&(at, tag, _)| {
+            match tag {
+                COLLECTION => depth += 1,
+                END_COLLECTION if depth == 0 => return Some(at),
+                END_COLLECTION => depth -= 1,
+                _ => {}
+            }
+            None
+        })
+        .expect("the application collection is closed");
+    let mut battery = Items::default();
+    battery
+        .report_id(BATTERY_REPORT_ID)
+        .usage_page(0x06)
+        .usage(0x20)
+        .logical(0, 100)
+        .fields(8, 1)
+        .input(DATA_VAR)
+        .usage_page(0x85)
+        .usage(0x44)
+        .logical(0, 1)
+        .fields(1, 1)
+        .input(DATA_VAR)
+        .fields(7, 1)
+        .input(CONST_VAR);
+    let after_open = open + 2;
+    let mut out = Vec::with_capacity(descriptor.len() + 2 + battery.0.len());
+    out.extend_from_slice(&descriptor[..after_open]);
+    out.extend_from_slice(&[REPORT_ID | 1, MAIN_REPORT_ID]);
+    out.extend_from_slice(&descriptor[after_open..close]);
+    out.extend_from_slice(&battery.0);
+    out.extend_from_slice(&descriptor[close..]);
+    out
+}
+
+/// The battery's input report, as [`with_battery`] lays it out.
+pub fn battery_report(battery: &PeripheralBattery) -> Vec<u8> {
+    vec![BATTERY_REPORT_ID, battery.level.min(100), battery.charging as u8]
+}
 
 /// The report descriptor for a HID kind; `None` for kinds that are not HID (cameras).
 pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
@@ -325,7 +407,7 @@ pub fn report(state: &State) -> Vec<u8> {
             r
         }
         State::Mouse { .. } => mouse_report(state, 0, 0, 0, 0),
-        State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger } => {
+        State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } => {
             let mut r = vec![0u8; GAMEPAD_REPORT_LEN];
             let mut buttons = 0u16;
             for &b in held {
@@ -532,6 +614,26 @@ mod tests {
         assert_eq!(i, d.len(), "items end on the last byte");
         assert_eq!((depth, stack.len()), (0, 0), "every collection and push is closed");
         bits
+    }
+
+    #[test]
+    fn a_battery_numbers_the_reports_and_adds_its_own() {
+        let d = with_battery(GAMEPAD_REPORT_DESCRIPTOR);
+        let bits = report_bits(&d);
+        assert_eq!(bits[&(0x80, MAIN_REPORT_ID)], GAMEPAD_REPORT_LEN as u32 * 8, "the pad's report, unchanged");
+        assert_eq!(bits[&(0x80, BATTERY_REPORT_ID)], (BATTERY_REPORT_LEN as u32 - 1) * 8);
+        assert!(!bits.contains_key(&(0x80, 0)), "every report is numbered");
+        // The ID leads the collection's items, and the battery closes it.
+        assert_eq!(&d[..8], &[0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x85, MAIN_REPORT_ID]);
+        assert_eq!(*d.last().unwrap(), 0xC0);
+        let charging = PeripheralBattery { level: 40, plugged: true, charging: true };
+        assert_eq!(battery_report(&charging), vec![BATTERY_REPORT_ID, 40, 1]);
+        // Any unnumbered kind can take one.
+        for d in [KEYBOARD_REPORT_DESCRIPTOR, MOUSE_REPORT_DESCRIPTOR, ABSOLUTE_MOUSE_REPORT_DESCRIPTOR, &PEN_REPORT_DESCRIPTOR] {
+            let bits = report_bits(&with_battery(d));
+            assert_eq!(bits[&(0x80, BATTERY_REPORT_ID)], 16);
+            assert_eq!(bits[&(0x80, MAIN_REPORT_ID)], report_bits(d)[&(0x80, 0)]);
+        }
     }
 
     #[test]

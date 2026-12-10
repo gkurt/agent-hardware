@@ -214,9 +214,9 @@ finds no USB sensor, but its Compass reads the orientation sensor.
 
 ## Battery
 
-A battery is a UPS to the OS (a USB HID Power Device). That is the only kind of battery a USB
-device can be. Windows shows it as the system battery. On Linux, UPower (after `setup`) and
-NUT show it as a UPS.
+A battery is a UPS to the OS (a USB HID Power Device). It is the host's own battery: Windows
+shows it as the system battery. On Linux, UPower (after `setup`) and NUT show it as a UPS. For
+a peripheral's own battery, such as a wireless gamepad's, see the end of this section.
 
 - `battery` sets the charge, and `--plugged` or `--unplugged`. Charging and minutes left
   follow from those, unless you set `--charging` or `--minutes`.
@@ -226,6 +226,25 @@ NUT show it as a UPS.
 - On the host (not in a VM), a critical level on battery power fails with `DISRUPTIVE`,
   because the OS would sleep, hibernate or shut down. `--allow-critical` does it anyway. Use it
   only if the user said so.
+
+### A gamepad's own battery
+
+`plug gamepad --battery` gives a gamepad a battery of its own. It starts full and off its
+cable. The OS shows it beside the device and never acts on it, so there is no critical level.
+
+- `battery pad1 15` sets its charge. `--plugged` means its charging cable is in, so it
+  charges below full. `--charging false` holds the charge. `--minutes` is refused, because the
+  report has no time left.
+- `get pad1` shows `state.battery` and `os.battery`, the report the host reads.
+- Linux shows it as a `power_supply` of scope Device, named `hid-<serial>-battery`. That is
+  the kind of supply UPower lists as a device's battery. Linux reads the charge at any time. It hears the charging
+  state only in input reports, which it takes only while a program has the gamepad open (a
+  game, or anything reading its event node). At 100% it says Discharging even on the cable:
+  Linux has no "full" state for these batteries.
+- WSL's kernel has no HID battery support (`CONFIG_HID_BATTERY_STRENGTH`). Plug the gamepad
+  with `--vm` into a guest such as Ubuntu to see it.
+- `--via uinput` and `--xinput` refuse `--battery`: evdev has no battery events, and the wired
+  Xbox 360 protocol has no battery field.
 
 ## Smart card reader
 

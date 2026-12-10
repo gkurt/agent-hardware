@@ -1,5 +1,5 @@
 use crate::{
-    BatteryState, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
+    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
     Pattern, PenState, Monitor, Point, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
@@ -105,6 +105,30 @@ impl DeviceKind {
             DeviceKind::Smartcard => 0x000F,
         };
         (PID_CODES, product)
+    }
+
+    /// Whether a device of this kind can run on a battery of its own (`plug <kind>
+    /// --battery`): a HID kind whose backend can add the battery's report. A kind opts in by
+    /// listing itself here and carrying a `battery` in its [`State`].
+    pub fn carries_battery(self) -> bool {
+        match self {
+            DeviceKind::Gamepad => true,
+            DeviceKind::Keyboard
+            | DeviceKind::Mouse
+            | DeviceKind::Camera
+            | DeviceKind::Microphone
+            | DeviceKind::Speaker
+            | DeviceKind::Storage
+            | DeviceKind::Serial
+            | DeviceKind::Touchscreen
+            | DeviceKind::Pen
+            | DeviceKind::SecurityKey
+            | DeviceKind::Gps
+            | DeviceKind::Sensors
+            | DeviceKind::Battery
+            | DeviceKind::Smartcard
+            | DeviceKind::Display => false,
+        }
     }
 
     /// Kinds driven by input events.
@@ -325,6 +349,10 @@ pub struct PlugSpec {
     /// A mouse that reports absolute positions (a USB tablet, as QEMU calls it) instead of
     /// relative motion. Ignored by other kinds.
     pub absolute: bool,
+    /// A device with a battery of its own, whose charge the host sees (`plug gamepad
+    /// --battery`). Only for kinds that [`DeviceKind::carries_battery`], on a backend whose
+    /// [`Backend::battery`] says it can.
+    pub battery: bool,
 }
 
 /// Who touches a security key when a site asks for it.
@@ -499,6 +527,11 @@ pub trait Backend: Send + Sync {
     fn caveat(&self, _kind: DeviceKind) -> Option<String> {
         None
     }
+    /// Whether this backend can give a `kind` device a battery of its own that the host
+    /// reads (`plug --battery`). A backend without HID reports (uinput) cannot.
+    fn battery(&self, _kind: DeviceKind) -> bool {
+        false
+    }
 }
 
 /// The logical state of a device: what is held down and where the analog controls sit.
@@ -525,6 +558,9 @@ pub enum State {
         left_trigger: f32,
         #[serde(serialize_with = "crate::input::serialize_f32")]
         right_trigger: f32,
+        /// Its own battery, when plugged with one (`--battery`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        battery: Option<PeripheralBattery>,
     },
     /// `source` is what the camera shows: a pattern name or the fed file.
     Camera { source: String },
@@ -587,6 +623,7 @@ impl State {
                 right_stick: [0.0; 2],
                 left_trigger: 0.0,
                 right_trigger: 0.0,
+                battery: None,
             },
             DeviceKind::Camera => State::Camera { source: Pattern::Bars.name() },
             DeviceKind::Microphone => State::Microphone { source: Sound::Silence.name() },
@@ -623,6 +660,77 @@ impl State {
             State::Battery(_) => DeviceKind::Battery,
             State::Smartcard { .. } => DeviceKind::Smartcard,
             State::Display { .. } => DeviceKind::Display,
+        }
+    }
+
+    /// A device of `kind` at rest, with a full battery of its own when `battery`: what a
+    /// device is when plugged.
+    pub fn plugged(kind: DeviceKind, battery: bool) -> Result<Self> {
+        let mut state = State::new(kind);
+        if battery {
+            match state.battery_slot() {
+                Some(slot) => *slot = Some(PeripheralBattery::default()),
+                None => return Err(Error::invalid(format!("a {} has no battery of its own; --battery is for {}", kind.name(), battery_kinds()))),
+            }
+        }
+        Ok(state)
+    }
+
+    /// The device's own battery, if it was plugged with one.
+    pub fn battery(&self) -> Option<PeripheralBattery> {
+        match self {
+            State::Gamepad { battery, .. } => *battery,
+            State::Keyboard { .. }
+            | State::Mouse { .. }
+            | State::Camera { .. }
+            | State::Microphone { .. }
+            | State::Speaker { .. }
+            | State::Storage { .. }
+            | State::Serial(_)
+            | State::Touchscreen { .. }
+            | State::Pen(_)
+            | State::SecurityKey { .. }
+            | State::Gps(_)
+            | State::Sensors(_)
+            | State::Battery(_)
+            | State::Smartcard { .. }
+            | State::Display { .. } => None,
+        }
+    }
+
+    /// Set the device's own battery. Refused for a device plugged without one, which the host
+    /// would never hear about.
+    pub fn set_battery(&mut self, next: PeripheralBattery) -> Result<()> {
+        let kind = self.kind();
+        match self.battery_slot() {
+            Some(Some(b)) => {
+                *b = next;
+                Ok(())
+            }
+            Some(None) => Err(Error::invalid(format!("this {} was plugged without a battery: plug {} --battery", kind.name(), kind.name()))),
+            None => Err(Error::new(ErrorCode::WrongKind, format!("a {} has no battery; battery takes a battery, or a device plugged --battery", kind.name()))),
+        }
+    }
+
+    /// Where a kind that can carry a battery keeps it.
+    fn battery_slot(&mut self) -> Option<&mut Option<PeripheralBattery>> {
+        match self {
+            State::Gamepad { battery, .. } => Some(battery),
+            State::Keyboard { .. }
+            | State::Mouse { .. }
+            | State::Camera { .. }
+            | State::Microphone { .. }
+            | State::Speaker { .. }
+            | State::Storage { .. }
+            | State::Serial(_)
+            | State::Touchscreen { .. }
+            | State::Pen(_)
+            | State::SecurityKey { .. }
+            | State::Gps(_)
+            | State::Sensors(_)
+            | State::Battery(_)
+            | State::Smartcard { .. }
+            | State::Display { .. } => None,
         }
     }
 
@@ -712,7 +820,7 @@ impl State {
                 keys.into_iter().map(|key| InputEvent::Key { key, down: false }).collect()
             }
             State::Mouse { held, .. } => held.iter().map(|&button| InputEvent::MouseButton { button, down: false }).collect(),
-            State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger } => {
+            State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } => {
                 let mut events: Vec<_> =
                     held.iter().map(|&button| InputEvent::PadButton { button, down: false }).collect();
                 for (stick, at) in [(Stick::Left, left_stick), (Stick::Right, right_stick)] {
@@ -758,6 +866,11 @@ impl State {
             | State::Display { .. } => Vec::new(),
         }
     }
+}
+
+/// The kinds that take `--battery`, for messages.
+pub fn battery_kinds() -> String {
+    DeviceKind::ALL.iter().filter(|k| k.carries_battery()).map(|k| k.name()).collect::<Vec<_>>().join(", ")
 }
 
 /// A screen point, checked to be on the screen.
@@ -901,5 +1014,23 @@ mod tests {
             s.apply(e).unwrap();
         }
         assert_eq!(s, State::new(DeviceKind::Gamepad));
+    }
+
+    #[test]
+    fn a_battery_is_set_only_on_a_device_plugged_with_one() {
+        for &kind in DeviceKind::ALL {
+            assert_eq!(State::plugged(kind, true).is_ok(), kind.carries_battery(), "{kind:?}");
+            assert_eq!(State::plugged(kind, false).unwrap(), State::new(kind));
+        }
+        let low = PeripheralBattery { level: 15, plugged: false, charging: false };
+        let mut pad = State::plugged(DeviceKind::Gamepad, true).unwrap();
+        assert_eq!(pad.battery(), Some(PeripheralBattery::default()));
+        pad.set_battery(low).unwrap();
+        assert_eq!(pad.battery(), Some(low));
+        assert_eq!(serde_json::to_value(&pad).unwrap()["battery"]["level"], 15);
+        let mut plain = State::new(DeviceKind::Gamepad);
+        assert_eq!(plain.set_battery(low).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert!(serde_json::to_value(&plain).unwrap().get("battery").is_none(), "no battery, no field");
+        assert_eq!(State::new(DeviceKind::Mouse).set_battery(low).unwrap_err().code, ErrorCode::WrongKind);
     }
 }

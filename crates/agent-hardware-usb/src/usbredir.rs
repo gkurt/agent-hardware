@@ -739,7 +739,7 @@ mod tests {
 
     #[tokio::test]
     async fn keyboard_reports_flow_once_receiving_starts() {
-        let dev = HidDevice::new(DeviceKind::Keyboard, identity("Keyboard")).unwrap();
+        let dev = HidDevice::new(DeviceKind::Keyboard, identity("Keyboard"), None).unwrap();
         let (mut host, ours) = tokio::io::duplex(1 << 16);
         tokio::spawn(serve_redir(ours, dev.clone(), Speed::Full));
         connect(&mut host).await;

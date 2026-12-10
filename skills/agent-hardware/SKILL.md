@@ -45,6 +45,8 @@ gamepad
   stick pad1 left 0 1            # -1..1, +y up; stays until moved
   trigger pad1 rt 0.5            # 0..1
   release pad1                   # buttons up, sticks centered
+  plug gamepad --battery         # its own battery, full; not with uinput or --xinput
+  battery pad2 15 --plugged      # its charge; --plugged is its cable, so it charges
 
 touchscreen and pen              # points are x,y in 0..1, 0,0 top left
   plug touchscreen

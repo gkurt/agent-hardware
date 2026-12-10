@@ -4,7 +4,9 @@
 
 use crate::descriptors::Identity;
 use crate::{hid, BatteryDevice, CardReader, CdcAcm, FidoKey, FileStore, Function, GpsDevice, GudDisplay, HidDevice, MscDevice, SensorHub, Speed, UacDevice, UacSpeaker, UvcDevice, XboxPad};
-use agent_hardware_core::{AudioSink, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, VideoSink};
+use agent_hardware_core::{
+    AudioSink, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PeripheralBattery, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, VideoSink,
+};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -67,12 +69,21 @@ impl UsbFunction {
     /// The function for `spec`, and the bus speed it needs.
     pub fn new(spec: &PlugSpec) -> Result<(UsbFunction, Speed)> {
         let identity = identity(spec);
+        if spec.battery && !spec.kind.carries_battery() {
+            return Err(Error::invalid(format!("a {} has no battery of its own", spec.kind.name())));
+        }
+        // The wired Xbox 360 protocol has no battery field: only the wireless receiver's
+        // protocol reports one.
+        if spec.battery && spec.xinput {
+            return Err(Error::new(ErrorCode::Unsupported, "an Xbox 360 controller (--xinput) reports no battery over USB: plug the HID gamepad --battery"));
+        }
+        let battery = spec.battery.then(PeripheralBattery::default);
         Ok(match spec.kind {
             // Full speed, as the controller: a 20-byte report each 4 ms poll.
             DeviceKind::Gamepad if spec.xinput => (UsbFunction::Xbox(XboxPad::new(identity)), Speed::Full),
             DeviceKind::Mouse if spec.absolute => (UsbFunction::Hid(HidDevice::absolute_mouse(identity)), Speed::Full),
             DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
-                let hid = HidDevice::new(spec.kind, identity).ok_or_else(|| Error::internal("not a HID kind"))?;
+                let hid = HidDevice::new(spec.kind, identity, battery).ok_or_else(|| Error::internal("not a HID kind"))?;
                 (UsbFunction::Hid(hid), Speed::Full)
             }
             // Uncompressed video needs USB 2.0 high speed: 640x480 YUY2 at 30 fps is 18 MB/s.
@@ -217,6 +228,12 @@ impl UsbFunction {
         if let UsbFunction::Xbox(_) = self {
             d["protocol"] = json!("xinput");
         }
+        if let UsbFunction::Hid(h) = self {
+            if h.has_battery() {
+                // How the host hears the charge: the report `hid::with_battery` adds.
+                d["battery"] = json!({ "report": "HID Battery Strength and Charging", "report_id": hid::BATTERY_REPORT_ID });
+            }
+        }
         d
     }
 
@@ -360,6 +377,11 @@ impl UsbFunction {
             (UsbFunction::Sensors(s), State::Sensors(readings)) => s.set(readings),
             (UsbFunction::Battery(b), State::Battery(battery)) => b.set(battery),
             (UsbFunction::Smartcard(c), State::Smartcard { inserted }) => c.insert(*inserted),
+            // A device's own battery: the rest of its state goes by input events.
+            (UsbFunction::Hid(h), state) if h.has_battery() => {
+                let battery = state.battery().ok_or_else(|| Error::internal("the device has a battery and its state none"))?;
+                h.push_battery(&battery);
+            }
             _ => return Err(Error::new(ErrorCode::WrongKind, format!("this device cannot report a {}", state.kind().name()))),
         }
         Ok(())

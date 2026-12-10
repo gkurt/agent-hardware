@@ -208,7 +208,7 @@ timer.
 |---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
 | mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
-| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) |
+| gamepad | usb (HID, or Xbox 360 with `--xinput`; `--battery` adds its own battery), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
 | pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
@@ -404,6 +404,28 @@ trip the policy with `DISRUPTIVE`, unless the request says `allow_critical`. In 
 guest is what goes down, which is the point, so nothing is refused there. An agent testing
 low batteries on its own host once hibernated it. That is why the guard is the honest
 default.
+
+A peripheral can have a battery of its own (`plug gamepad --battery`). That battery is not the
+host's, so it is not a Power Device: a wireless controller or headset reports its charge with
+HID Battery Strength (Generic Device Controls page 0x06, usage 0x20). Core keeps it in the
+kind's `State` as a `PeripheralBattery` (level, plugged, charging), and
+`DeviceKind::carries_battery` lists the kinds that may have one. `battery <id>` sets it, as it
+sets a battery device, and the daemon hands the new state to `Device::report`.
+
+`hid::with_battery` adds the battery to an unnumbered report descriptor. The device's own
+reports become report 1, and report 11 holds Battery Strength (0..100) and Battery System
+Charging (0x85:0x44, one bit). The battery has a report of its own because Linux reads the
+charge with a GET_REPORT before any input report arrives, and takes the byte after the report
+ID (`hidinput_query_battery_capacity`). hid-input registers a `power_supply` of scope Device,
+`hid-<serial>-battery`, the kind of supply UPower lists as a device's battery (the guest below
+had no UPower to check). It updates the charging state
+only from input reports, which usbhid polls only while a program has the device open, as with
+a real controller. It has no "full" state, so a full battery on its cable reads Discharging.
+This is verified in an Ubuntu 24.04 guest (Linux 6.8): the charge followed each change at
+once, and the charging state followed while a reader held the event node open. WSL's kernel
+lacks `CONFIG_HID_BATTERY_STRENGTH`, so there it is only a HID report. uinput cannot carry a
+battery (evdev has no battery events), and the wired Xbox 360 protocol has no battery field.
+So both refuse `--battery`, and `plug` without `--via` picks a backend that can carry it.
 
 A smart card reader is CCID 1.1, the class every OS has a driver for. It has one slot, short
 APDU exchange, and T=1. Behind it is a PIV card (NIST SP 800-73-4). The card supports:

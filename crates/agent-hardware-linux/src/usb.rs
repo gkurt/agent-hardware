@@ -65,6 +65,11 @@ impl Backend for UsbBackend {
         }
     }
 
+    /// A HID device's battery is a report of its own: hid-input makes it a power_supply.
+    fn battery(&self, kind: DeviceKind) -> bool {
+        kind.carries_battery()
+    }
+
     fn caveat(&self, kind: DeviceKind) -> Option<String> {
         // Without hid-multitouch, hid-generic binds a touchscreen and reads one finger's worth
         // of its report: the device enumerates, but multi-touch is lost. Distribution kernels

@@ -93,6 +93,7 @@ impl Device {
             display: DisplayMode::default(),
             xinput: false,
             absolute: false,
+            battery: false,
         };
         let mut medium = None;
         let (usb, speed) = match kind {

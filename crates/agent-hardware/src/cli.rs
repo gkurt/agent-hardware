@@ -115,6 +115,11 @@ pub enum Command {
         /// `move --to x,y` puts the pointer at a point of the screen; it no longer moves by counts.
         #[arg(long)]
         absolute: bool,
+        /// Gamepad: a battery of its own, full when plugged. `battery <id> <percent>` sets its
+        /// charge, and the host shows it beside the device (Linux: a power_supply of scope
+        /// Device, where the kernel has HID battery support; WSL's has none). Needs a backend with HID reports: usb, iohid or a VM, not uinput.
+        #[arg(long)]
+        battery: bool,
         /// Microphone or speaker: make it this computer's default once plugged, as
         /// `configure --default` does. If that fails, the device is unplugged again.
         #[arg(long)]
@@ -372,6 +377,8 @@ pub enum Command {
 
     /// Set a battery: its charge in percent, and whether the charger is plugged in. Charging
     /// follows (plugged in and not full) unless set; time left follows the charge unless set.
+    /// Also sets the battery of a device plugged with one (`plug gamepad --battery`), where
+    /// --plugged means its charging cable; such a battery has no time left (--minutes).
     Battery {
         device: String,
         /// Percent, 0 to 100.
@@ -778,6 +785,7 @@ impl Command {
                 algorithm,
                 xinput,
                 absolute: absolute_mouse,
+                battery,
                 default,
                 role,
                 placement,
@@ -802,6 +810,7 @@ impl Command {
                 refresh: *refresh,
                 xinput: *xinput,
                 absolute: *absolute_mouse,
+                battery: *battery,
                 default: *default,
                 role: role.clone(),
                 placement: placement.args(),

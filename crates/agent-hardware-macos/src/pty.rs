@@ -530,6 +530,7 @@ mod tests {
             display: Default::default(),
             xinput: false,
             absolute: false,
+            battery: false,
         }
     }
 }
