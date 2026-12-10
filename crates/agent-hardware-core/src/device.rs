@@ -1,5 +1,5 @@
 use crate::{
-    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GamepadModel, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
+    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GamepadModel, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent, MidiPort, MidiState, ModemLines, MouseButton,
     Pattern, PenState, Monitor, Motion, PadBattery, Point, Printer, PrinterState, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES, PAD_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,7 @@ pub enum DeviceKind {
     Display,
     Headset,
     Printer,
+    Midi,
 }
 
 impl DeviceKind {
@@ -52,6 +53,7 @@ impl DeviceKind {
         DeviceKind::Display,
         DeviceKind::Headset,
         DeviceKind::Printer,
+        DeviceKind::Midi,
     ];
     /// The product name the OS shows when the agent gives none: each gamepad model and an
     /// absolute mouse have their own.
@@ -78,6 +80,7 @@ impl DeviceKind {
             // the headset form factor (78-sound-card.rules, SOUND_FORM_FACTOR).
             DeviceKind::Headset => "agent-hardware Headset",
             DeviceKind::Printer => "agent-hardware Printer",
+            DeviceKind::Midi => "agent-hardware MIDI",
         }
     }
 
@@ -113,6 +116,7 @@ impl DeviceKind {
             DeviceKind::Smartcard => 0x000F,
             DeviceKind::Printer => 0x0011,
             DeviceKind::Headset => 0x0012,
+            DeviceKind::Midi => 0x0014,
         };
         (PID_CODES, product)
     }
@@ -140,7 +144,8 @@ impl DeviceKind {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Printer => false,
+            | DeviceKind::Printer
+            | DeviceKind::Midi => false,
         }
     }
 
@@ -168,6 +173,7 @@ impl DeviceKind {
             DeviceKind::Display => "display",
             DeviceKind::Headset => "headset",
             DeviceKind::Printer => "printer",
+            DeviceKind::Midi => "midi",
         }
     }
 
@@ -192,6 +198,7 @@ impl DeviceKind {
             DeviceKind::Display => "display",
             DeviceKind::Headset => "hs",
             DeviceKind::Printer => "prn",
+            DeviceKind::Midi => "midi",
         }
     }
 
@@ -215,6 +222,7 @@ impl DeviceKind {
             "display" | "monitor" | "screen" | "gud" => Ok(DeviceKind::Display),
             "headset" | "hs" | "earset" => Ok(DeviceKind::Headset),
             "printer" | "prn" | "lp" | "ipp" => Ok(DeviceKind::Printer),
+            "midi" | "synth" | "synthesizer" | "instrument" | "midi-keyboard" => Ok(DeviceKind::Midi),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -372,6 +380,9 @@ pub struct PlugSpec {
     /// --battery`). Only for kinds that [`DeviceKind::carries_battery`], on a backend whose
     /// [`Backend::battery`] says it can.
     pub battery: bool,
+    /// How many MIDI ports (USB-MIDI cables) a MIDI device has, 1 to [`crate::MAX_PORTS`].
+    /// Ignored by other kinds.
+    pub ports: u8,
 }
 
 /// Who touches a security key when a site asks for it.
@@ -501,6 +512,11 @@ pub trait Device: Send + Sync {
 
     /// The jobs the host printed, if it is a printer.
     fn printer(&self) -> Option<&dyn Printer> {
+        None
+    }
+
+    /// The device's ports, if it is a MIDI device.
+    fn midi(&self) -> Option<&dyn MidiPort> {
         None
     }
 
@@ -644,6 +660,9 @@ pub enum State {
     /// The conditions the agent put the printer in; the jobs the host sent are in `observed`,
     /// and `jobs` lists them.
     Printer(PrinterState),
+    /// Its ports, and the notes the agent holds down on them; what the host played is in
+    /// `observed`, and `read` takes it.
+    Midi(MidiState),
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -700,6 +719,7 @@ impl State {
             DeviceKind::Display => State::Display { native: DisplayMode::default(), recording: false },
             DeviceKind::Headset => State::Headset { held: BTreeSet::new(), source: Sound::Silence.name(), recording: false, battery: None },
             DeviceKind::Printer => State::Printer(PrinterState::default()),
+            DeviceKind::Midi => State::Midi(MidiState::default()),
         }
     }
 
@@ -723,6 +743,7 @@ impl State {
             State::Display { .. } => DeviceKind::Display,
             State::Headset { .. } => DeviceKind::Headset,
             State::Printer(_) => DeviceKind::Printer,
+            State::Midi(_) => DeviceKind::Midi,
         }
     }
 
@@ -781,7 +802,8 @@ impl State {
             | State::Battery(_)
             | State::Smartcard { .. }
             | State::Display { .. }
-            | State::Printer(_) => None,
+            | State::Printer(_)
+            | State::Midi(_) => None,
         }
     }
 
@@ -829,7 +851,8 @@ impl State {
             | State::Battery(_)
             | State::Smartcard { .. }
             | State::Display { .. }
-            | State::Printer(_) => None,
+            | State::Printer(_)
+            | State::Midi(_) => None,
         }
     }
 
@@ -1010,7 +1033,8 @@ impl State {
             | State::Battery(_)
             | State::Smartcard { .. }
             | State::Display { .. }
-            | State::Printer(_) => Vec::new(),
+            | State::Printer(_)
+            | State::Midi(_) => Vec::new(),
         }
     }
 }

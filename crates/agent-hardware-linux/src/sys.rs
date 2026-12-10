@@ -110,6 +110,8 @@ pub struct Nodes {
     pub cards: Vec<(u32, String)>,
     /// ALSA PCM nodes, `/dev/snd/pcmC<card>D<device><c or p>`.
     pub pcm: Vec<PathBuf>,
+    /// ALSA rawmidi nodes, `/dev/snd/midiC<card>D<device>`.
+    pub midi: Vec<PathBuf>,
     /// Whole-disk block devices (`/dev/sdX`), from `.../block/<name>` in sysfs.
     pub block: Vec<PathBuf>,
     /// TTY nodes (`/dev/ttyACM0`), from `.../tty/<name>` in sysfs.
@@ -156,6 +158,8 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.cards.push((name[4..].parse().unwrap_or(0), id));
         } else if name.starts_with("pcmC") && (name.ends_with('c') || name.ends_with('p')) {
             nodes.pcm.push(PathBuf::from("/dev/snd").join(name));
+        } else if name.starts_with("midiC") && name[5..].split_once('D').is_some_and(|(c, d)| numbered(c, "") && numbered(d, "")) {
+            nodes.midi.push(PathBuf::from("/dev/snd").join(name));
         } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "block") {
             nodes.block.push(PathBuf::from("/dev").join(name));
         } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "tty") {
@@ -167,7 +171,7 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
     });
     nodes.cards.sort();
     nodes.cards.dedup();
-    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block, &mut nodes.tty, &mut nodes.iio, &mut nodes.hiddev, &mut nodes.drm, &mut nodes.fb, &mut nodes.lp] {
+    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.midi, &mut nodes.block, &mut nodes.tty, &mut nodes.iio, &mut nodes.hiddev, &mut nodes.drm, &mut nodes.fb, &mut nodes.lp] {
         list.sort();
         list.dedup();
     }

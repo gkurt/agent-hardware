@@ -3,10 +3,10 @@
 //! open.
 
 use crate::gesture::{self, FRAME};
-use crate::{capture, disk, feed, host, paths, serial, timeline, vm};
+use crate::{capture, disk, feed, host, midi, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -592,6 +592,10 @@ impl Hub {
             }
             Request::Read { device, wait_ms, max } => {
                 let slot = self.slot(&device)?;
+                if let Some(port) = slot.device.midi() {
+                    let _seq = slot.sequence.lock().await;
+                    return midi::read(port, wait_ms, max).await;
+                }
                 let port = serial_port(&slot)?;
                 // Readers take turns, so each byte is reported once.
                 let _seq = slot.sequence.lock().await;
@@ -599,6 +603,10 @@ impl Hub {
             }
             Request::Expect { device, pattern, regex, timeout_ms } => {
                 let slot = self.slot(&device)?;
+                if let Some(port) = slot.device.midi() {
+                    let _seq = slot.sequence.lock().await;
+                    return midi::expect(port, &pattern, regex, timeout_ms).await;
+                }
                 let port = serial_port(&slot)?;
                 let _seq = slot.sequence.lock().await;
                 serial::expect(port, &pattern, regex, timeout_ms).await
@@ -709,6 +717,10 @@ impl Hub {
             Request::Release { device, target } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
+                if slot.kind == DeviceKind::Midi {
+                    release_notes(&slot, target.as_deref())?;
+                    return Ok(describe(&slot));
+                }
                 let events = match target {
                     Some(t) => targets(slot.kind, &t)?.iter().rev().map(|b| b.event(false)).collect(),
                     None => slot.state.lock().unwrap_or_else(|e| e.into_inner()).release_all(),
@@ -934,6 +946,44 @@ impl Hub {
                 }
                 report(&slot, State::Battery(next))?;
                 Ok(describe(&slot))
+            }
+            Request::Midi { device, message, channel, velocity, port } => {
+                let slot = self.slot(&device)?;
+                let midi = midi_port(&slot)?;
+                let channel = agent_hardware_core::parse_channel(channel.unwrap_or(1))?;
+                let velocity = agent_hardware_core::parse_velocity(velocity.unwrap_or(agent_hardware_core::DEFAULT_VELOCITY))?;
+                let port = agent_hardware_core::parse_port(port.unwrap_or(1), midi.ports())?;
+                let messages = agent_hardware_core::parse_command(&message, channel, velocity)?;
+                let _seq = slot.sequence.lock().await;
+                send_midi(&slot, port, &messages)?;
+                Ok(json!({ "sent": messages.iter().map(MidiMessage::json).collect::<Vec<_>>(), "port": port, "device": describe(&slot) }))
+            }
+            Request::Play { device, score, ms, channel, velocity, port } => {
+                let slot = self.slot(&device)?;
+                let midi = midi_port(&slot)?;
+                let channel = agent_hardware_core::parse_channel(channel.unwrap_or(1))?;
+                let velocity = agent_hardware_core::parse_velocity(velocity.unwrap_or(agent_hardware_core::DEFAULT_VELOCITY))?;
+                let port = agent_hardware_core::parse_port(port.unwrap_or(1), midi.ports())?;
+                let steps = agent_hardware_core::parse_score(&score, ms, velocity)?;
+                let total: u64 = steps.iter().map(|s| s.ms).sum();
+                if total > serial::MAX_WAIT_MS {
+                    return Err(Error::invalid(format!("the score lasts {total} ms; play at most {} ms at once", serial::MAX_WAIT_MS)));
+                }
+                let _seq = slot.sequence.lock().await;
+                let started = tokio::time::Instant::now();
+                let mut at = Duration::ZERO;
+                for step in &steps {
+                    let on: Vec<_> = step.notes.iter().map(|&(note, velocity)| MidiMessage::NoteOn { channel, note, velocity }).collect();
+                    send_midi(&slot, port, &on)?;
+                    // Each step ends at its time from the start, so the sleeps' lateness does
+                    // not add up over a long score.
+                    at += Duration::from_millis(step.ms);
+                    tokio::time::sleep_until(started + at).await;
+                    let off: Vec<_> = step.notes.iter().map(|&(note, _)| MidiMessage::NoteOff { channel, note, velocity: 64 }).collect();
+                    send_midi(&slot, port, &off)?;
+                }
+                let notes: usize = steps.iter().map(|s| s.notes.len()).sum();
+                Ok(json!({ "steps": steps.len(), "notes": notes, "ms": started.elapsed().as_millis() as u64, "port": port, "device": describe(&slot) }))
             }
             Request::Card { device, action } => {
                 let slot = self.slot(&device)?;
@@ -1190,7 +1240,7 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, default, role, placement } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, default, role, placement } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1242,6 +1292,13 @@ impl Hub {
             DeviceKind::Gamepad => State::gamepad(model, battery)?,
             _ => State::plugged(kind, battery)?,
         };
+        if kind != DeviceKind::Midi && ports.is_some() {
+            return Err(Error::invalid("--ports is for MIDI devices"));
+        }
+        let ports = ports.unwrap_or(1);
+        if !(1..=agent_hardware_core::MAX_PORTS).contains(&ports) {
+            return Err(Error::invalid(format!("--ports is 1 to {}: a USB-MIDI cable number is four bits", agent_hardware_core::MAX_PORTS)));
+        }
         if kind != DeviceKind::Mouse && absolute {
             return Err(Error::invalid("--absolute is for mice: touchscreens and pens are absolute already"));
         }
@@ -1353,6 +1410,7 @@ impl Hub {
             model,
             absolute,
             battery,
+            ports,
         };
 
         // Backends block while the OS enumerates the device.
@@ -1379,6 +1437,7 @@ impl Hub {
                 DeviceKind::SecurityKey => State::SecurityKey { presence: key.presence },
                 DeviceKind::Display => State::Display { native: display, recording: false },
                 DeviceKind::Mouse if absolute => State::Mouse { held: Default::default(), absolute: true, at: None },
+                DeviceKind::Midi => State::Midi(MidiState { ports, held: Default::default() }),
                 _ => rest,
             }),
             sequence: tokio::sync::Mutex::new(()),
@@ -2193,6 +2252,39 @@ fn extension(format: &str) -> &'static str {
     }
 }
 
+fn midi_port(slot: &Slot) -> Result<&dyn MidiPort> {
+    slot.device.midi().ok_or_else(|| Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a MIDI device", slot.id, slot.kind.name())))
+}
+
+/// Send `messages` on `port`, then follow the notes they hold or let go of in the state, as
+/// `apply` commits a state only once the backend has sent it.
+fn send_midi(slot: &Slot, port: u8, messages: &[MidiMessage]) -> Result<()> {
+    if messages.is_empty() {
+        return Ok(());
+    }
+    let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+    let State::Midi(midi) = &mut *state else { return Err(Error::internal("a MIDI device without MIDI state")) };
+    midi_port(slot)?.send(port, messages)?;
+    for m in messages {
+        agent_hardware_core::track_notes(&mut midi.held, port, m);
+    }
+    Ok(())
+}
+
+/// `release` on a MIDI device: a note-off for each note held, or for the notes named
+/// (`C4+E4`, on any port and channel).
+fn release_notes(slot: &Slot, target: Option<&str>) -> Result<()> {
+    let notes = target.map(|t| t.split('+').map(agent_hardware_core::parse_note).collect::<Result<Vec<_>>>()).transpose()?;
+    let held: Vec<_> = match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+        State::Midi(midi) => midi.held.iter().copied().filter(|h| notes.as_ref().is_none_or(|n| n.contains(&h.note))).collect(),
+        _ => return Err(Error::internal("a MIDI device without MIDI state")),
+    };
+    for h in held {
+        send_midi(slot, h.port, &[h.release()])?;
+    }
+    Ok(())
+}
+
 fn serial_port(slot: &Slot) -> Result<&dyn agent_hardware_core::SerialPort> {
     slot.device
         .serial()
@@ -2269,6 +2361,7 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Display => Err(Error::new(ErrorCode::WrongKind, "a display has nothing to press; use screenshot or record")),
         DeviceKind::Headset => input.split('+').map(|p| HeadsetButton::parse(p).map(Pressable::Headset)).collect(),
         DeviceKind::Printer => Err(Error::new(ErrorCode::WrongKind, "a printer has nothing to press; use printer to set its conditions, jobs to read what it printed")),
+        DeviceKind::Midi => Err(Error::new(ErrorCode::WrongKind, "a MIDI device plays with midi (note-on C4, cc 7 100, ...) or play (a score); release lets go of held notes")),
     }
 }
 

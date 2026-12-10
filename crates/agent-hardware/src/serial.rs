@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::Instant;
 
-const POLL: Duration = Duration::from_millis(10);
+pub(crate) const POLL: Duration = Duration::from_millis(10);
 /// The longest any wait may be: ten minutes.
 pub const MAX_WAIT_MS: u64 = 600_000;
 /// How much of the unread data a timed-out `expect` reports.
@@ -65,14 +65,30 @@ pub async fn read(port: &dyn SerialPort, wait_ms: u64, max: Option<usize>) -> Re
     }
 }
 
-enum Matcher {
+/// A literal (with C escapes) or a regular expression, as `expect` takes it.
+pub(crate) enum Matcher {
     Literal(Vec<u8>),
     Regex(regex::bytes::Regex),
 }
 
 impl Matcher {
-    /// Start and end of the first match.
-    fn find(&self, hay: &[u8]) -> Option<(usize, usize, Vec<Value>)> {
+    pub(crate) fn new(pattern: &str, regex: bool) -> Result<Matcher> {
+        if regex {
+            let re = regex::bytes::RegexBuilder::new(pattern)
+                .size_limit(REGEX_SIZE_LIMIT)
+                .build()
+                .map_err(|e| Error::invalid(format!("bad regex: {e}")))?;
+            return Ok(Matcher::Regex(re));
+        }
+        let needle = unescape(pattern)?;
+        if needle.is_empty() {
+            return Err(Error::invalid("expect needs a non-empty pattern"));
+        }
+        Ok(Matcher::Literal(needle))
+    }
+
+    /// Start and end of the first match, and a regex's groups.
+    pub(crate) fn find(&self, hay: &[u8]) -> Option<(usize, usize, Vec<Value>)> {
         match self {
             Matcher::Literal(needle) => find(hay, needle).map(|at| (at, at + needle.len(), Vec::new())),
             Matcher::Regex(re) => re.captures(hay).map(|c| {
@@ -90,19 +106,7 @@ pub async fn expect(port: &dyn SerialPort, pattern: &str, regex: bool, timeout_m
     if timeout_ms > MAX_WAIT_MS {
         return Err(Error::invalid(format!("--timeout is at most {MAX_WAIT_MS} ms")));
     }
-    let matcher = if regex {
-        let re = regex::bytes::RegexBuilder::new(pattern)
-            .size_limit(REGEX_SIZE_LIMIT)
-            .build()
-            .map_err(|e| Error::invalid(format!("bad regex: {e}")))?;
-        Matcher::Regex(re)
-    } else {
-        let needle = unescape(pattern)?;
-        if needle.is_empty() {
-            return Err(Error::invalid("expect needs a non-empty pattern"));
-        }
-        Matcher::Literal(needle)
-    };
+    let matcher = Matcher::new(pattern, regex)?;
     let started = Instant::now();
     let deadline = started + Duration::from_millis(timeout_ms);
     // Search again only when something new arrived.

@@ -32,9 +32,9 @@ pub enum Command {
     /// Plug in a new virtual device: keyboard, mouse, gamepad, touchscreen, pen, camera,
     /// microphone, speaker, headset (earphones, a microphone and call controls), storage (a USB
     /// stick), serial (a USB serial port), security-key, gps, sensors, battery, smartcard (a
-    /// reader with a PIV card), display (a monitor) or printer.
+    /// reader with a PIV card), display (a monitor), printer or midi (a USB MIDI interface).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | midi
         kind: String,
         /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | sendinput |
         /// pointer | diskimage | cgvirtual | hal | cgevent | vm. `usb` is an emulated USB device the OS's own driver binds to;
@@ -130,6 +130,10 @@ pub enum Command {
         /// Device, where the kernel has HID battery support; WSL's has none). Needs a backend with HID reports: usb, iohid or a VM, not uinput.
         #[arg(long)]
         battery: bool,
+        /// MIDI: how many ports (USB-MIDI cables), 1-16; default 1. Each is an input and an
+        /// output the host lists, and --port picks one.
+        #[arg(long)]
+        ports: Option<u8>,
         /// Microphone or speaker: make it this computer's default once plugged, as
         /// `configure --default` does. If that fails, the device is unplugged again.
         #[arg(long)]
@@ -281,19 +285,22 @@ pub enum Command {
         hex: bool,
     },
 
-    /// What the host wrote to a serial port since the last read or expect.
+    /// What the host wrote to a serial port, or the MIDI messages it played to a MIDI device,
+    /// since the last read or expect.
     Read {
         device: String,
-        /// Wait up to this long for the first byte if there is none yet.
+        /// Wait up to this long for the first byte (or message) if there is none yet.
         #[arg(long, default_value_t = 0)]
         wait_ms: u64,
-        /// Take at most this many bytes, leaving the rest.
+        /// Take at most this many bytes (or messages), leaving the rest.
         #[arg(long)]
         max: Option<usize>,
     },
 
-    /// Wait until the host writes something matching a pattern; consume up to its end.
-    /// Fails with TIMEOUT, consuming nothing, if it doesn't come in time.
+    /// Wait until the host writes something matching a pattern; consume up to its end. On a
+    /// MIDI device, until it plays a message whose text matches ("note-on C4", "cc 7 ",
+    /// "sysex f0 7e"): ignoring case, or a regular expression with --regex; consume through
+    /// that message. Fails with TIMEOUT, consuming nothing, if it doesn't come in time.
     Expect {
         device: String,
         /// Text (with the same escapes as send) or, with --regex, a regular expression.
@@ -434,6 +441,48 @@ pub enum Command {
         /// Only this job.
         #[arg(long)]
         job: Option<u32>,
+    },
+
+    /// Send MIDI messages to the host from a MIDI device: note-on <note> [velocity], note-off
+    /// <note>, cc <controller> <value>, program <0-127>, bend <-8192..8191>, aftertouch
+    /// [<note>] <pressure>, sysex <hex>, raw <hex> (any whole messages), or clock, start,
+    /// continue, stop, active-sensing, reset, tune-request, song-position <beats>,
+    /// song-select <n>, time-code <byte>. Notes are numbers or names (C4 is 60, middle C).
+    /// What the host sends back: read and expect.
+    Midi {
+        device: String,
+        /// The message's words; a negative bend is a number, not an option.
+        #[arg(required = true, num_args = 1.., allow_negative_numbers = true)]
+        message: Vec<String>,
+        /// 1-16.
+        #[arg(long)]
+        channel: Option<u8>,
+        /// A note-on's velocity when the message gives none (default 100).
+        #[arg(long)]
+        velocity: Option<u8>,
+        /// Which port, 1-based (plug midi --ports N).
+        #[arg(long)]
+        port: Option<u8>,
+    },
+
+    /// Play a score on a MIDI device and return when it ends: notes (C4, 60), chords
+    /// (C4+E4+G4) and rests (r), separated by spaces or commas. Each lasts --ms unless it
+    /// says :<ms>; each note sounds at --velocity unless it says @<velocity>: "C4 E4 G4:500 r
+    /// C4+E4+G4@80:1000".
+    Play {
+        device: String,
+        score: String,
+        /// How long a step lasts when it does not say.
+        #[arg(long, default_value_t = 250)]
+        ms: u64,
+        /// 1-16.
+        #[arg(long)]
+        channel: Option<u8>,
+        #[arg(long)]
+        velocity: Option<u8>,
+        /// Which port, 1-based.
+        #[arg(long)]
+        port: Option<u8>,
     },
 
     /// Put the card into a smart card reader, or take it out.
@@ -825,6 +874,7 @@ impl Command {
                 model,
                 absolute: absolute_mouse,
                 battery,
+                ports,
                 default,
                 role,
                 placement,
@@ -851,6 +901,7 @@ impl Command {
                 model: model.clone(),
                 absolute: *absolute_mouse,
                 battery: *battery,
+                ports: *ports,
                 default: *default,
                 role: role.clone(),
                 placement: placement.args(),
@@ -892,6 +943,12 @@ impl Command {
                 allow_critical: *allow_critical,
             },
             Command::Card { device, action } => Request::Card { device: device.clone(), action: action.clone() },
+            Command::Midi { device, message, channel, velocity, port } => {
+                Request::Midi { device: device.clone(), message: message.clone(), channel: *channel, velocity: *velocity, port: *port }
+            }
+            Command::Play { device, score, ms, channel, velocity, port } => {
+                Request::Play { device: device.clone(), score: score.clone(), ms: *ms, channel: *channel, velocity: *velocity, port: *port }
+            }
             Command::Printer { device, conditions } => Request::Printer { device: device.clone(), conditions: conditions.clone() },
             Command::Jobs { device, out, job } => Request::Jobs { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Vm { action } => match action {

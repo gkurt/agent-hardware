@@ -42,7 +42,8 @@ impl AudioDirection {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Printer => None,
+            | DeviceKind::Printer
+            | DeviceKind::Midi => None,
         }
     }
 

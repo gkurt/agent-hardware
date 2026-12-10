@@ -173,7 +173,8 @@ impl Backend for UinputBackend {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => {
+            | DeviceKind::Printer
+            | DeviceKind::Midi => {
                 return Err(Error::new(
                     ErrorCode::Unsupported,
                     format!("uinput creates input devices only; plug a {} --via usb", spec.kind.name()),

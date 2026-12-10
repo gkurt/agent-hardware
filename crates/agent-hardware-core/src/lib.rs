@@ -16,6 +16,7 @@ mod host;
 #[macro_use]
 mod input;
 mod layout;
+mod midi;
 mod placement;
 mod printer;
 mod protocol;
@@ -36,6 +37,7 @@ pub use gps::*;
 pub use host::*;
 pub use input::*;
 pub use layout::*;
+pub use midi::*;
 pub use placement::*;
 pub use printer::*;
 pub use protocol::*;

@@ -137,7 +137,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Headset
-            | DeviceKind::Printer => None,
+            | DeviceKind::Printer
+            | DeviceKind::Midi => None,
         }
     }
 
@@ -315,6 +316,9 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         DeviceKind::Display => tree.started,
         // usbprint binds the raw interface and makes its printer port.
         DeviceKind::Printer => has("usbprint"),
+        // usbaudio.sys has the USB MIDI 1.0 class; Windows MIDI Services binds its own
+        // usbmidi2.sys to the same devices where it is installed.
+        DeviceKind::Midi => has("usbaudio") || has("usbmidi2"),
     }
 }
 
@@ -389,7 +393,8 @@ impl Device for UsbDevice {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => {}
+            | DeviceKind::Printer
+            | DeviceKind::Midi => {}
         }
         d["pnp"] = tree.to_json();
         d
@@ -425,6 +430,10 @@ impl Device for UsbDevice {
 
     fn printer(&self) -> Option<&dyn Printer> {
         self.func.printer()
+    }
+
+    fn midi(&self) -> Option<&dyn agent_hardware_core::MidiPort> {
+        self.func.midi()
     }
 
     fn report(&self, state: &State) -> Result<()> {

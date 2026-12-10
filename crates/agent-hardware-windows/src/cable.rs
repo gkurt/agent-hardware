@@ -252,7 +252,8 @@ impl Backend for CableBackend {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => {
+            | DeviceKind::Printer
+            | DeviceKind::Midi => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("an audio cable cannot make a {}", spec.kind.name())))
             }
         }

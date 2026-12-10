@@ -43,6 +43,7 @@ fn spec() -> PlugSpec {
         model: GamepadModel::Generic,
         absolute: false,
         battery: false,
+        ports: 1,
     }
 }
 

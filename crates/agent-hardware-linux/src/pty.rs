@@ -461,6 +461,7 @@ mod tests {
             model: agent_hardware_core::GamepadModel::Generic,
             absolute: false,
             battery: false,
+            ports: 1,
         }
     }
 

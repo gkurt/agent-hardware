@@ -139,6 +139,8 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Battery { device, .. }
         | Request::Card { device, .. }
         | Request::Printer { device, .. }
+        | Request::Midi { device, .. }
+        | Request::Play { device, .. }
         | Request::Configure { device, .. } => Some(device),
         Request::Status
         | Request::Plug { .. }

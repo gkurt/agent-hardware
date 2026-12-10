@@ -21,6 +21,7 @@
 //! - [`battery`] and [`BatteryDevice`]: a HID Power Device battery.
 //! - [`ccid`] and [`CardReader`]: a smart card reader (CCID) holding a PIV card ([`piv`]).
 //! - [`gud`] and [`GudDisplay`]: a monitor (Generic USB Display).
+//! - [`midi`] and [`UsbMidi`]: a MIDI interface (USB MIDI 1.0), one or more ports both ways.
 //! - [`printer`] and [`UsbPrinter`]: a printer (Printer Class, IPP over USB), with [`ipp`] its
 //!   protocol.
 //! - [`pad`]: game controllers that speak their own protocol: [`xbox`] (Xbox 360, XInput),
@@ -50,6 +51,7 @@ pub mod xbox;
 pub mod hid;
 pub mod hid_bridge;
 pub mod hid_reports;
+pub mod midi;
 pub mod msc;
 pub mod piv;
 pub mod printer;
@@ -83,6 +85,7 @@ pub use battery::BatteryDevice;
 pub use ccid::CardReader;
 pub use printer::{PrintService, UsbPrinter};
 pub use class::{identity, UsbFunction};
+pub use midi::{MidiView, UsbMidi};
 pub use msc::{BlockStore, FileStore, MemStore, MscDevice, MscView};
 pub use speaker::{SpeakerView, UacSpeaker};
 pub use uac::{MicrophoneView, UacDevice};

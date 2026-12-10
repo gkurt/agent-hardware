@@ -154,6 +154,13 @@ export const demos: Demo[] = [
     lines: ['agent-hardware plug printer | grep -E \'"(id|usb_port)"\''],
   },
   {
+    kind: 'midi',
+    label: 'MIDI',
+    about:
+      'A USB MIDI interface (USB MIDI 1.0): an audio control interface and a MIDIStreaming one with a bulk endpoint each way. The guest enumerates it; snd-usb-audio would make it an ALSA MIDI port.',
+    lines: ['agent-hardware plug midi | grep -E \'"(id|usb_port)"\''],
+  },
+  {
     kind: 'display',
     label: 'Display',
     about: 'A Generic USB Display (gud). The guest enumerates it; the screen beside the terminal is kwfb, /dev/fb0.',

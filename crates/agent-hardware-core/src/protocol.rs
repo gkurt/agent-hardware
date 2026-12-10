@@ -69,6 +69,9 @@ pub enum Request {
         /// Gamepad: a battery of its own, whose charge `battery` sets and the host reads.
         #[serde(default)]
         battery: bool,
+        /// MIDI: how many ports, 1-16 (default 1).
+        #[serde(default)]
+        ports: Option<u8>,
         /// Microphone or speaker: make it the OS's default once plugged (see `Configure`).
         #[serde(default)]
         default: bool,
@@ -270,6 +273,33 @@ pub enum Request {
         #[serde(default)]
         job: Option<u32>,
     },
+    /// Send MIDI messages for the host to read, from words: `note-on C4 [velocity]`,
+    /// `note-off C4`, `cc 7 100`, `program 5`, `bend 2000`, `aftertouch 64`, `sysex f0 .. f7`,
+    /// `raw 90 3c 64`, `clock`, ... (`agent_hardware_core::parse_command`). `channel` is
+    /// 1-16 and `port` 1-based; both default to 1.
+    Midi {
+        device: String,
+        message: Vec<String>,
+        #[serde(default)]
+        channel: Option<u8>,
+        #[serde(default)]
+        velocity: Option<u8>,
+        #[serde(default)]
+        port: Option<u8>,
+    },
+    /// Play a score on a MIDI device: notes, chords and rests, each `ms` long unless it says
+    /// otherwise (`agent_hardware_core::parse_score`).
+    Play {
+        device: String,
+        score: String,
+        ms: u64,
+        #[serde(default)]
+        channel: Option<u8>,
+        #[serde(default)]
+        velocity: Option<u8>,
+        #[serde(default)]
+        port: Option<u8>,
+    },
     /// Put the card into a smart card reader, or take it out: `insert` or `remove`.
     Card {
         device: String,
@@ -435,6 +465,8 @@ impl Request {
             Request::Sensor { .. } => "sensor",
             Request::Battery { .. } => "battery",
             Request::Card { .. } => "card",
+            Request::Midi { .. } => "midi",
+            Request::Play { .. } => "play",
             Request::Printer { .. } => "printer",
             Request::Jobs { .. } => "jobs",
             Request::VmStart { .. } => "vm start",

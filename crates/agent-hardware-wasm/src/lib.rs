@@ -94,6 +94,7 @@ impl Device {
             model: GamepadModel::Generic,
             absolute: false,
             battery: false,
+            ports: 1,
         };
         let mut medium = None;
         let (usb, speed) = match kind {
@@ -119,7 +120,8 @@ impl Device {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => UsbFunction::new(&spec).map_err(js_error)?,
+            | DeviceKind::Printer
+            | DeviceKind::Midi => UsbFunction::new(&spec).map_err(js_error)?,
         };
         let function = usb.function();
         Ok(Device { usb, medium, function, state: State::new(kind), spec, speed })
@@ -249,7 +251,8 @@ impl Device {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Printer => {
+            | DeviceKind::Printer
+            | DeviceKind::Midi => {
                 return Err(js_error(Error::new(ErrorCode::WrongKind, format!("a {} has no keys or buttons", self.spec.kind.name()))))
             }
         };
@@ -386,7 +389,8 @@ impl Device {
             | UsbFunction::Smartcard(_)
             | UsbFunction::Display(_)
             | UsbFunction::Pad(_)
-            | UsbFunction::Headset(_) => None,
+            | UsbFunction::Headset(_)
+            | UsbFunction::Midi(_) => None,
         }
     }
 

@@ -795,6 +795,10 @@ impl Device for VmDevice {
         self.func.printer()
     }
 
+    fn midi(&self) -> Option<&dyn agent_hardware_core::MidiPort> {
+        self.func.midi()
+    }
+
     fn report(&self, state: &State) -> Result<()> {
         self.alive()?;
         self.func.report(state)

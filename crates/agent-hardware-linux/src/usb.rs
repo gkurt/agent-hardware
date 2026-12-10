@@ -111,7 +111,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => None,
+            | DeviceKind::Printer
+            | DeviceKind::Midi => None,
         }
     }
 
@@ -258,6 +259,9 @@ impl UsbDevice {
                 // snd-usb-audio's card and usbhid's node for the call controls: apps reach
                 // those through hidraw (WebHID, Teams) and the volume keys through evdev.
                 DeviceKind::Headset => !nodes.pcm.is_empty() && !nodes.hidraw.is_empty(),
+                // snd-usb-audio's card with a rawmidi device; the sequencer's ports for it come
+                // with the card (snd-seq-midi).
+                DeviceKind::Midi => !nodes.midi.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                     !nodes.events.is_empty()
                 }
@@ -325,6 +329,16 @@ impl Device for UsbDevice {
                     d["event_nodes"] = json!(f.nodes.events);
                     d["hidraw_nodes"] = json!(f.nodes.hidraw);
                 }
+                DeviceKind::Midi => {
+                    // amidi and other rawmidi programs open hw:CARD=<id>,DEV=0 (a port is a
+                    // subdevice of it); the sequencer (aconnect, DAWs, browsers) lists a
+                    // client named after the card, with a port per USB-MIDI cable.
+                    if let Some((number, id)) = f.nodes.cards.first() {
+                        d["alsa_card"] = json!(number);
+                        d["alsa_rawmidi"] = json!(format!("hw:CARD={id},DEV=0"));
+                    }
+                    d["rawmidi_nodes"] = json!(f.nodes.midi);
+                }
                 DeviceKind::Storage => d["block_nodes"] = json!(f.nodes.block),
                 DeviceKind::Serial | DeviceKind::Gps => d["tty_nodes"] = json!(f.nodes.tty),
                 DeviceKind::SecurityKey => d["hidraw_nodes"] = json!(f.nodes.hidraw),
@@ -388,6 +402,10 @@ impl Device for UsbDevice {
 
     fn printer(&self) -> Option<&dyn Printer> {
         self.func.printer()
+    }
+
+    fn midi(&self) -> Option<&dyn agent_hardware_core::MidiPort> {
+        self.func.midi()
     }
 
     fn report(&self, state: &State) -> Result<()> {

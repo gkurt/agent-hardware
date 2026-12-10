@@ -20,6 +20,8 @@ mod gesture;
 #[cfg(any(unix, windows))]
 mod paths;
 #[cfg(any(unix, windows))]
+mod midi;
+#[cfg(any(unix, windows))]
 mod serial;
 #[cfg(any(unix, windows))]
 mod timeline;
