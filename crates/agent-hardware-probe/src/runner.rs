@@ -211,6 +211,10 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
                 out.push_str(&grab_state(event));
                 out.push_str(&joystick_state(event));
             }
+            #[cfg(target_os = "linux")]
+            if d["kind"] == "gamepad" {
+                out.push_str(&pad_liveness(cli, d, page_of));
+            }
         }
     }
     if cfg!(target_os = "linux") {
@@ -224,6 +228,83 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
         }
     }
     out
+}
+
+/// The joystick node beside an event node, as `js0`, where the event node's input device
+/// has one.
+#[cfg(target_os = "linux")]
+fn js_beside(event: &str) -> Option<String> {
+    let name = event.rsplit('/').next().unwrap_or_default();
+    std::fs::read_dir(format!("/sys/class/input/{name}/device"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with("js"))
+}
+
+/// What one more report from a pad reaches: `release` it with its first joystick node and its
+/// hidraw nodes open, and count what each gets. hidraw has every report the HID core takes,
+/// before the driver parses it, and joydev every event the driver makes of it. A pad whose
+/// reports reach hidraw and no joystick event follows is one whose driver stopped making
+/// events; events a new reader gets while the browser's reader gets none are joydev's; and
+/// the page's state after it says whether the browser saw it.
+#[cfg(target_os = "linux")]
+fn pad_liveness(cli: &Cli, device: &Value, page_of: Option<&Shared>) -> String {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    // Each read of a hidraw node gives one report; a joystick node gives 8-byte events.
+    let drain = |file: &mut std::fs::File| -> Vec<usize> {
+        let mut reads = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = file.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            reads.push(n);
+        }
+        reads
+    };
+    let open = |path: &str| std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path);
+    let Some(id) = device["id"].as_str() else { return String::new() };
+    let first_event = device["os"]["event_nodes"][0].as_str().unwrap_or_default();
+    let mut nodes: Vec<(String, std::fs::File)> = Vec::new();
+    for path in js_beside(first_event).map(|js| format!("/dev/input/{js}")).into_iter().chain(
+        device["os"]["hidraw_nodes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(String::from),
+    ) {
+        match open(&path) {
+            Ok(file) => nodes.push((path, file)),
+            Err(e) => return format!("\n      after `release {id}`: {path}: {e}"),
+        }
+    }
+    // The joystick node's replay comes at the first read; take it now, so what follows
+    // counts only the release.
+    for (_, file) in &mut nodes {
+        drain(file);
+    }
+    let before = device["observed"]["reports_delivered"].as_u64();
+    if let Err(e) = cli.ok(&["release".to_string(), id.to_string()]) {
+        return format!("\n      after `release {id}`: {e}");
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let mut got = Vec::new();
+    for (path, file) in &mut nodes {
+        let reads = drain(file);
+        got.push(match path.starts_with("/dev/input/js") {
+            true => format!("{path} got {} events", reads.iter().sum::<usize>() / 8),
+            false => format!("{path} got {} reports", reads.len()),
+        });
+    }
+    let after = cli.ok(&["get".to_string(), id.to_string()]).ok().and_then(|d| d["observed"]["reports_delivered"].as_u64());
+    let delivered = match (before, after) {
+        (Some(b), Some(a)) => format!("the device delivered {} more reports", a.saturating_sub(b)),
+        _ => "the device's reports unknown".to_string(),
+    };
+    let page_now = page_of.map(|shared| {
+        let now = page(shared, json!({"do": "state"}), PAGE_TIMEOUT).map(|done| done["result"].clone());
+        format!("; page now: {}", now.unwrap_or_else(|e| json!(e)))
+    });
+    format!("\n      after `release {id}`: {delivered}; {}{}", got.join("; "), page_now.unwrap_or_default())
 }
 
 /// Whether another program holds an event node's input device grabbed (EVIOCGRAB): while
@@ -260,9 +341,7 @@ fn joystick_state(event: &str) -> String {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let name = event.rsplit('/').next().unwrap_or_default();
-    let Some(js) = std::fs::read_dir(format!("/sys/class/input/{name}/device")).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| n.starts_with("js")) else {
-        return String::new();
-    };
+    let Some(js) = js_beside(event) else { return String::new() };
     // O_NONBLOCK, and read a second after opening: joydev replays the state as of the first
     // read, and a driver that polls the device only while it is open (hid-generic) has its
     // first report by then (about a second over USB/IP in WSL).
