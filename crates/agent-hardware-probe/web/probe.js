@@ -549,6 +549,22 @@ async function handle(cmd) {
     case 'reset':
       reset();
       return {};
+    // What the page has now, for a failed run's report: its focus, and each pad as the
+    // Gamepad API gives it (a timestamp that stopped moving is a pad the browser stopped
+    // updating).
+    case 'state':
+      return {
+        ...focusState(),
+        pads: Array.from(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [])
+          .filter(Boolean)
+          .map((gp) => ({
+            index: gp.index,
+            id: gp.id,
+            connected: gp.connected,
+            timestamp: round(gp.timestamp),
+            pressed: gp.buttons.flatMap((b, i) => (b.pressed ? [i] : [])),
+          })),
+      };
     case 'focus-text':
       window.focus();
       $('text').focus();

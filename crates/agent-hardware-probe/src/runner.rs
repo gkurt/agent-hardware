@@ -187,7 +187,7 @@ pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() 
     let _ = cli.envelope(&["stop".to_string()]);
     // A failure says what the devices and the OS had at that moment, before the session
     // unplugs them: what a CI log needs when the run cannot be watched.
-    let result = steps(run, cli, shared, restart, verbose).map_err(|e| format!("{e}{}", state_at_failure(cli)));
+    let result = steps(run, cli, shared, restart, verbose).map_err(|e| format!("{e}{}", state_at_failure(cli, run.scenario.uses_page().then_some(shared))));
     if run.scenario.uses_page() {
         let _ = page(shared, json!({"do": "reset"}), PAGE_TIMEOUT);
     }
@@ -195,10 +195,14 @@ pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() 
     result
 }
 
-/// The session's devices as `list` reports them (what each observed, its OS nodes), and on
-/// Linux the input and hidraw nodes the browser has open.
-fn state_at_failure(cli: &Cli) -> String {
+/// The session's devices as `list` reports them (what each observed, its OS nodes), on Linux
+/// the input and hidraw nodes the browser has open, and the page's focus and pads.
+fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
     let mut out = String::new();
+    if let Some(shared) = page_of {
+        let now = page(shared, json!({"do": "state"}), PAGE_TIMEOUT).map(|done| done["result"].clone());
+        out.push_str(&format!("\n      page now: {}", now.unwrap_or_else(|e| json!(e))));
+    }
     if let Ok(data) = cli.ok(&["list".to_string()]) {
         for d in data["devices"].as_array().into_iter().flatten() {
             out.push_str(&format!("\n      device {}: observed {} os {}", d["id"], d["observed"], d["os"]));
