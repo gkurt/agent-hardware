@@ -1,0 +1,20 @@
+{
+  "name": "midi",
+  "about": "Web MIDI lists the device's first port both ways. A note and a SysEx `midi` sends arrive in the page as MIDI messages, and a note and a SysEx the page sends come back from `expect`.",
+  "kind": "midi",
+  "skip": {
+    "wsl:usb": "Chrome reads MIDI on Linux through the ALSA sequencer, which WSL's kernel is built without (no snd-seq), so no port appears; the rawmidi device is there (amidi)."
+  },
+  "steps": [
+    { "plug": "midi", "as": "m", "args": ["--name", "agent-hardware MIDI {run}"] },
+    { "page": { "do": "midi", "match": ["$m.name"] }, "timeout_ms": 30000 },
+    { "run": ["midi", "$m", "note-on", "C4", "90"] },
+    { "expect": { "type": "midi", "data": [144, 60, 90] }, "timeout_ms": 10000 },
+    { "run": ["midi", "$m", "sysex", "7e", "7f", "06", "01"] },
+    { "expect": { "type": "midi", "data": [240, 126, 127, 6, 1, 247] }, "timeout_ms": 10000 },
+    { "page": { "do": "midi-send", "data": [145, 64, 100] } },
+    { "run": ["expect", "$m", "note-on E4 100 channel=2", "--timeout-ms", "10000"] },
+    { "page": { "do": "midi-send", "data": [240, 125, 1, 2, 3, 247] } },
+    { "run": ["expect", "$m", "sysex f0 7d 01 02 03 f7", "--timeout-ms", "10000"] }
+  ]
+}

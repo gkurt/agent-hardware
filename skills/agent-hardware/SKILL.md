@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints a document, talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers, MIDI keyboards and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints a document, plays or listens to MIDI, talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -121,6 +121,14 @@ printer                          # IPP Everywhere over USB; Linux and Windows
   jobs prn1 --out ./printed      # what apps printed, as received; raster pages also as PNG
   printer prn1 out-of-paper      # jam, offline, toner-low; ready clears them all
 
+midi                             # USB MIDI 1.0; Linux and Windows
+  plug midi                      # --ports 2: two ports each way
+  midi midi1 note-on C4          # note-off cc program bend aftertouch sysex raw clock start stop ...
+                                 # --channel 1..16, --velocity, --port
+  play midi1 "C4 E4 G4+B4:500 r" # steps: + chord, @velocity, :ms, r rest; --ms 250
+  release midi1                  # note-off for every held note
+  expect midi1 "note-on A4"      # what the app sent; read midi1 --wait-ms 500
+
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd
   plug display --position right-of:primary --mode 1280x720
@@ -204,6 +212,8 @@ Decide what to do from `error.code`, not the message. Retry only when
 - Files saved to a stick show up only after the OS writes them out (eject, or `sync`).
 - On a serial port you are the device: wait for what the app sends, then answer.
 - A security key forgets its passkeys when unplugged.
+- A MIDI device carries MIDI 1.0 only. On Linux, apps that use the ALSA sequencer need
+  `snd-seq`, which WSL's kernel lacks.
 - A printer keeps a job as the OS sent it. PWG Raster and URF pages become PNG; PDF and
   PostScript are saved as they are, not rendered.
 

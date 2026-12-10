@@ -3,7 +3,7 @@
 End-to-end checks from an app's side. A web page reports what a browser sees of each virtual
 device. That covers key events, pointer motion, touch and pen pointer events, the Gamepad API,
 camera frames, microphone levels, what plays to a speaker, both halves of a headset, the Generic Sensor and Battery
-Status APIs, and WebAuthn.
+Status APIs, WebAuthn, and Web MIDI both ways.
 
 A browser cannot reach some kinds of device. For those, native steps do what an app does
 through the OS's own interfaces:
@@ -32,7 +32,7 @@ agent-hardware-probe serve --open              # the page alone, its events on s
 
 `run` launches Chrome, Chromium or Edge. Use `--browser` to choose one. Use `--no-browser` to
 open the page yourself, for example in Safari. The browser gets a throwaway profile, and its
-camera and microphone prompts are granted automatically. The probe never uses Chrome's fake
+camera, microphone and MIDI prompts are granted automatically. The probe never uses Chrome's fake
 devices.
 
 Each run gets its own daemon session, named `probe-<scenario>-<backend>`. The session is
@@ -63,7 +63,7 @@ narrows the backends. Each step is one of these:
 |---|---|
 | `{"plug": "<kind>", "as": "<alias>", "args": [...]}` | Plugs a device. `{run}` in an argument becomes a word unique to the run within an invocation. That word is its session's name. |
 | `{"run": ["<command>", "$alias", ...], "check": <pattern>, "as": "<alias>"}` | Runs a CLI command. `$alias` is the device's id. `$alias.a.b` is a field of what that step returned. `check` matches the command's data. |
-| `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | Asks the page to do something, and waits for it. The commands are `focus-text`, `arm-pointer-lock`, `zero-motion`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get` and `reset`. `$alias.result.x` is its result. |
+| `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | Asks the page to do something, and waits for it. The commands are `focus-text`, `arm-pointer-lock`, `zero-motion`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `midi` (`name`: open the MIDI ports of that name), `midi-send` (`data`) and `reset`. `$alias.result.x` is its result. |
 | `{"native": {"do": "<command>", "os": "$alias.os", ...}, "check": <pattern>, "as": "<alias>", "tries": n}` | Does what a native app does (see below), in this process. `tries` runs it again, 300 ms apart, while it fails or until `check` matches. |
 | `{"expect": <pattern>, "timeout_ms": n}` | Waits for a page event that matches the pattern. It waits after the last plug, run or page step. |
 | `{"restart_browser": "why"}` | Closes the browser and opens a new one. This is for what a browser takes in only once. |
@@ -176,3 +176,8 @@ backend of it there.
   nothing to the page. So the scenario moves twice.
 - When Synergy (or another mouse-sharing app) sends the pointer to another computer, injected
   and USB mouse motion goes there too. The local cursor is held at the screen's center.
+- midi (usb) passes. Chrome lists the device's ports through WinMM, which cuts a name to 31
+  characters, so the page also takes a port whose name is the start of the one asked for.
+  Notes and SysEx pass both ways. Chrome asks before it gives a page MIDI, so the probe grants
+  `midi` and `midi_sysex` for its own origin in the throwaway profile. WSL's kernel has no
+  `snd-seq`, which Chrome's Linux Web MIDI needs, so the scenario is skipped there.

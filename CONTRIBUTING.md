@@ -169,7 +169,7 @@ app: its signature, its notarization, both architectures and `--version`.
 on every OS.
 
 - It checks what a browser page sees: keys, pointers, touch and pen, gamepads, camera,
-  microphone, speaker, headset audio, sensors, battery and WebAuthn.
+  microphone, speaker, headset audio, sensors, battery, WebAuthn and Web MIDI.
 - It checks what a native app sees through the OS's own interfaces: a COM port or tty, NMEA
   from a GPS, files on a stick, PC/SC and PIV, a print queue, and display modes.
 

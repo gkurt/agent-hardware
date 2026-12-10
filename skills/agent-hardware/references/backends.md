@@ -25,6 +25,8 @@ administrator has to install.
   a microphone and call buttons that belong together. Linux and a Linux guest are verified. On
   Windows, usbaudio and HidUsb should take it under usbccgp, but this is not yet verified.
   macOS has no backend for it.
+- A MIDI device is USB only. Linux's snd-usb-audio and Windows' usbaudio.sys bind it. macOS
+  has no backend for it.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on
   the display. Use `--via idd` instead.
 

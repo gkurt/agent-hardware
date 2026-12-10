@@ -409,6 +409,52 @@ and cut short on the raw interface.
 Windows keeps the print queue after the printer is unplugged, as it does for any USB printer.
 Remove it in Settings > Printers, or with `Remove-Printer`.
 
+## MIDI
+
+A MIDI device is a USB MIDI 1.0 interface. `--ports N` (1 to 16, default 1) gives it N ports
+each way, as a multi-port interface has. Each port is a USB-MIDI cable.
+
+- On Linux, snd-usb-audio makes it an ALSA card with a rawmidi device. `get` shows
+  `os.alsa_rawmidi` (`hw:CARD=MIDI,DEV=0`) and `os.rawmidi_nodes` (`/dev/snd/midiC<n>D0`).
+  Each port is a subdevice. Apps that use the ALSA sequencer, as most DAWs and Chrome do, see
+  it only where the kernel has `snd-seq`. WSL's kernel lacks it.
+- On Windows, `usbaudio.sys` binds it. WinMM and Web MIDI list one input and one output per
+  port. With more than one port, Windows names them `MIDIIN2 (name)`, `MIDIOUT2 (name)` and so
+  on. WinMM cuts names to 31 characters.
+- macOS has no backend for it.
+
+Into the host, `midi` sends one message:
+
+- `note-on C4`, `note-off C4`. A note is a name (`C4` is 60, `F#3`, `Bb5`) or a number.
+  `--velocity` is 1 to 127, 100 by default.
+- `cc 64 127`, `program 5`, `bend -8192` (to 8191), `aftertouch 40`, or `aftertouch C4 40` for
+  one note.
+- `sysex 7e 7f 06 01`. The F0 and F7 are added. A SysEx can be up to 64 KiB.
+- `clock`, `start`, `continue`, `stop`, `active-sensing`, `reset`, `tune-request`,
+  `song-position 16`, `song-select 2` and `time-code 0x21`.
+- `raw 90 3c 64`: whole messages written as hex.
+
+`--channel` (1 to 16) and `--port` default to 1. `play` sends a score in time. Steps are
+separated by spaces. `+` joins a chord, `@` sets a note's velocity, `:` sets the step's length
+in ms (`--ms` otherwise, 250 by default), and `r` is a rest. Each note gets its note-off at the
+end of its step. `release midi1` sends note-off for every note still held.
+
+Out of the host, the device decodes what apps send. `read midi1` returns every message since
+the last read, with `ms` since plug, `port`, `type`, its fields, `hex` and a `text` such as
+`note-on E4 100 channel=2` or `sysex f0 7d 01 f7`. `expect midi1 "note-on A4"` waits for a
+message whose text contains this, ignoring case. A port other than 1 adds ` port=N` to the
+text it searches. `--regex`
+takes a pattern. Up to 100,000 unread messages are kept, and the oldest are dropped past that.
+
+`get midi1` shows:
+
+- `state.held`, the notes held, by port and channel.
+- `observed.received`, `unread`, `dropped`, `delivered` (messages sent to the host) and
+  `pending` (USB-MIDI packets the host has not read yet).
+- `observed.last` and `recent`, the last messages the host sent.
+
+MIDI 2.0 (Universal MIDI Packets) is not offered.
+
 ## Display
 
 A display is a USB monitor (Generic USB Display). Linux's `gud` driver makes it an output like

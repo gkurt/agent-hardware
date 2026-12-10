@@ -92,7 +92,7 @@ transfer of `n` packets completes `n` packet times after the one before it. This
 audio stream at exactly its nominal rate.
 
 Standard classes need no driver on any OS. These are HID, UVC (camera), UAC (audio),
-CDC-ACM (serial), MSC (storage), CCID (smartcards) and Printer, plus FIDO (over HID) and
+CDC-ACM (serial), MSC (storage), CCID (smartcards), Printer and MIDI, plus FIDO (over HID) and
 IPP over USB (over Printer). Displays are
 the exception, because USB has no display class. GUD (Generic USB Display) is a vendor
 protocol with a driver in Linux since 5.13. It is the one display protocol any stock kernel
@@ -224,6 +224,7 @@ timer.
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | none (no way to add a USB device) |
+| midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | none (no way to add a USB device) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -635,6 +636,46 @@ mode is scaled to fit and letterboxed. A blank screen is black. So a recording s
 mode changes, and its time is wall-clock time. Between updates, the picture the OS last
 sent is held, as a panel does. Windows has no GUD driver. There, a display is a monitor on
 agent-hardware's own IddCx driver (`--via idd`, see [Windows](#windows)).
+
+A MIDI device is a USB MIDI 1.0 device (USB Device Class Definition for MIDI Devices 1.0,
+1209:0014). It has two interfaces:
+
+- An Audio Control interface (class 1, subclass 1) with only its header, which names the
+  MIDIStreaming interface. The MIDI spec requires it, and every host's audio driver looks
+  for it.
+- A MIDIStreaming interface (1/3) with one bulk endpoint each way. Each port (`--ports`, 1 to
+  16) is a cable. A cable has four jacks, as in the spec's Appendix B: an embedded IN and an
+  external OUT jack for what the device sends, and an external IN and an embedded OUT jack
+  for what the host sends. The bulk endpoints' class-specific descriptors list the embedded
+  jacks, one per cable.
+
+Both ways carry 4-byte USB-MIDI event packets: a cable number and a Code Index Number,
+then up to three MIDI bytes (spec §4). The device splits a SysEx into CIN 4 packets of
+three bytes and ends it with CIN 5, 6 or 7. It reads the host's packets the same way. It
+feeds the bytes into a MIDI 1.0 parser for each cable, so running status and a real-time
+byte inside another message come out right, as they would from a 5-pin DIN port.
+
+MIDI messages are not `InputEvent`s. A SysEx has any length, so a message cannot be `Copy`.
+Like a serial port, the device has its own trait, `MidiPort`, with `send` and an inbox that
+`read` and `expect` use. Core's `MidiState` keeps the notes held on each port and channel,
+so `release` lets go of them. The inbox keeps up to 100,000 unread messages and drops the
+oldest past that, and `get` counts what it dropped.
+
+MIDI 2.0 is not offered. USB MIDI 2.0 puts Universal MIDI Packets on alternate setting 1 of
+the same interface, and hosts fall back to MIDI 1.0 when it is absent.
+
+Non-USB backends are possible but not built: an ALSA sequencer client on Linux, a
+CoreMIDI virtual source and destination on macOS, and the Windows MIDI Services loopback on
+Windows. Each would show apps a port without a device behind it.
+
+The MIDI device is verified end to end like this:
+
+- In WSL, snd-usb-audio binds it and makes `/dev/snd/midiC<n>D0` with a subdevice for each
+  port. Bytes written there, with running status and SysEx, come back from `read` on the
+  right port. What `midi` and `play` send arrives on the right subdevice. WSL's kernel has no
+  `snd-seq`, so the ALSA sequencer is not verified.
+- Windows 11 binds `usbaudio.sys`. WinMM lists its ports both ways, and messages pass both
+  ways on each port, SysEx included. Chrome's Web MIDI passes the probe's scenario.
 
 ## Host settings
 

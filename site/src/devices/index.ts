@@ -11,6 +11,7 @@ import gps from './gps/device.ts';
 import headset from './headset/device.ts';
 import keyboard from './keyboard/device.ts';
 import microphone from './microphone/device.ts';
+import midi from './midi/device.ts';
 import mouse from './mouse/device.ts';
 import pen from './pen/device.ts';
 import printer from './printer/device.ts';
@@ -40,5 +41,6 @@ export const devices: Device[] = [
   battery,
   smartcard,
   printer,
+  midi,
   display,
 ];

@@ -44,8 +44,9 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   them, and so does the Ubuntu minimal image until `linux-modules-extra` is installed in a
   persisted copy. CONTRIBUTING.md says how.
 - Check what apps see with `agent-hardware-probe run`. Its README explains it. It drives the
-  CLI and checks the reports of a browser page. It also checks what a native app sees: serial,
-  GPS, storage, smart card, printer and display. It runs the same scenarios on every OS.
+  CLI and checks the reports of a browser page, Web MIDI included. It also checks what a
+  native app sees: serial, GPS, storage, smart card, printer and display. It runs the same
+  scenarios on every OS.
 - The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends
   the desktop. The printer scenario leaves a print queue on Windows. Say so before running
   them.

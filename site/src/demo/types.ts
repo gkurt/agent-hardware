@@ -9,7 +9,8 @@ export interface Command {
 }
 
 /** The screen apps; a device that owns one closes it when unplugged. */
-export type AppName = 'notes' | 'game' | 'photo' | 'sketch' | 'camera' | 'voice' | 'music' | 'call' | 'files' | 'term' | 'browser' | 'map';
+export type AppName =
+  'notes' | 'game' | 'photo' | 'sketch' | 'camera' | 'voice' | 'music' | 'call' | 'synth' | 'files' | 'term' | 'browser' | 'map';
 
 export interface Device {
   /** The kind, as `plug <kind>` takes it. */

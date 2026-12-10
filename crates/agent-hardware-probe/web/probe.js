@@ -488,6 +488,49 @@ async function webauthnGet(cmd) {
   return { id: b64(cred.rawId), signature_bytes: cred.response.signature.byteLength };
 }
 
+// ---- Web MIDI: a port by name, both ways ----
+
+let midi = null;
+async function openMidi(cmd, timeoutMs = 15000) {
+  if (!('requestMIDIAccess' in navigator)) throw new Error('no Web MIDI here');
+  const wanted = (cmd.match || []).filter((m) => typeof m === 'string' && m).map((m) => m.toLowerCase());
+  if (!wanted.length) throw new Error('no name to match');
+  // SysEx asks for more than plain MIDI; the probe's profile grants both.
+  const access = await navigator.requestMIDIAccess({ sysex: true });
+  // WinMM cuts a port's name to 31 characters (MAXPNAMELEN is 32 with its NUL), so a name
+  // may be the start of the one asked for.
+  const like = (p) => {
+    const name = (p.name || '').toLowerCase();
+    return wanted.some((w) => name.includes(w) || (name.length >= 24 && w.startsWith(name)));
+  };
+  const names = (ports) => [...ports.values()].map((p) => p.name);
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    // The first port of the device each way: Windows names the others MIDIIN2 (...) and
+    // MIDIOUT2 (...), ALSA "<card> MIDI 2".
+    const input = [...access.inputs.values()].find(like);
+    const output = [...access.outputs.values()].find(like);
+    if (input && output) {
+      input.onmidimessage = (e) => emit({ type: 'midi', data: [...e.data], port: input.name });
+      await input.open();
+      await output.open();
+      midi = { input, output };
+      media.push({
+        stop: () => {
+          input.onmidimessage = null;
+          void input.close();
+          void output.close();
+          midi = null;
+        },
+      });
+      return { input: input.name, output: output.name, inputs: names(access.inputs), outputs: names(access.outputs) };
+    }
+    const listed = `inputs ${JSON.stringify(names(access.inputs))}, outputs ${JSON.stringify(names(access.outputs))}`;
+    if (performance.now() > deadline) throw new Error(`no MIDI port named like ${JSON.stringify(wanted)}; the browser lists ${listed}`);
+    await sleep(250);
+  }
+}
+
 // ---- commands ----
 
 function reset() {
@@ -544,6 +587,12 @@ async function handle(cmd) {
       return webauthnCreate();
     case 'webauthn-get':
       return webauthnGet(cmd);
+    case 'midi':
+      return openMidi(cmd);
+    case 'midi-send':
+      if (!midi) throw new Error('no MIDI port open: do midi first');
+      midi.output.send(cmd.data);
+      return {};
     case 'devices':
       return { devices: (await listDevices()).map((d) => ({ kind: d.kind, label: d.label })) };
     default:

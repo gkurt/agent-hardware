@@ -33,6 +33,7 @@ export const layout: Record<string, Placement> = {
   battery: { at: [990, 100], cable: { from: [0, 26], route: 'H950 V260 H700' } },
   smartcard: { at: [990, 250], cable: { from: [0, 62], route: 'H700' } },
   storage: { at: [742, 357] },
+  midi: { at: [830, 340], cable: { from: [0, 8], route: 'H700' } },
   mouse: { at: [720, 408], cable: { from: [22, 0], route: 'V368' } },
   pen: { at: [990, 430] },
 };

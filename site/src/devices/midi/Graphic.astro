@@ -1,0 +1,20 @@
+---
+// A USB MIDI keyboard controller, 150 × 44: two knobs and an octave of keys, C4 to C5, which light as they sound.
+// Cable from the top left.
+const white = [60, 62, 64, 65, 67, 69, 71, 72];
+// Each black key sits after the white key it follows.
+const black: [number, number][] = [
+  [61, 0],
+  [63, 1],
+  [66, 3],
+  [68, 4],
+  [70, 5],
+];
+---
+
+<rect class="hit" width="150" height="44"></rect>
+<rect class="fl body" width="150" height="44" rx="6"></rect>
+<circle class="ln thin" cx="13" cy="14" r="5"></circle>
+<circle class="ln thin" cx="13" cy="31" r="5"></circle>
+{white.map((n, i) => <rect id={`mk${n}`} class="fl thin" x={26 + i * 15} y="6" width="15" height="33" rx="1.5" />)}
+{black.map(([n, i]) => <rect id={`mk${n}`} class="ink" x={26 + i * 15 + 10} y="6" width="10" height="20" rx="1" />)}

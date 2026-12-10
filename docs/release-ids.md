@@ -22,10 +22,11 @@ justification is below.
 
 ## Which ids, and why separate ones
 
-agent-hardware needs one product id per device kind, 17 in all. The kinds are keyboard,
+agent-hardware needs one product id per device kind, 18 in all. The kinds are keyboard,
 mouse, gamepad, camera, microphone, speaker, headset, storage, serial, touchscreen, pen,
-security key, GPS, sensors, battery, smart card reader and printer. The display is not among
-them. Today the printer uses 1209:0011 and the headset 1209:0012, past the test ids, as the
+security key, GPS, sensors, battery, smart card reader, printer and MIDI interface. The
+display is not among them. Today the printer uses 1209:0011, the headset 1209:0012 and the
+MIDI interface 1209:0014, past the test ids, as the
 absolute mouse uses 1209:0010. The reasons for
 separate ids:
 
@@ -49,7 +50,7 @@ on 0x1209.
 
 ## The pull request
 
-Pick 16 consecutive free numbers from <https://pid.codes/1209/>. Do not use 0x0xxx or 0x1xxx,
+Pick 17 consecutive free numbers from <https://pid.codes/1209/>. Do not use 0x0xxx or 0x1xxx,
 which are reserved. Then add these files.
 
 `org/<OrgName>/index.md`:

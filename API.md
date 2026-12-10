@@ -43,6 +43,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `battery` | `bat1` | a battery. The OS sees it as a UPS |
 | `smartcard` | `card1` | a CCID reader with a PIV card in it |
 | `printer` | `prn1` | an IPP Everywhere printer over USB. `jobs` reads back what apps printed |
+| `midi` | `midi1` | a USB MIDI interface. Apps see a MIDI port both ways: `midi` and `play` send to them, and `read` and `expect` take what they send |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
 ## Commands
@@ -170,6 +171,37 @@ While the printer is stopped (out of paper, jammed or offline), a job it gets wa
 `processing-stopped`. It completes when `printer prn1 ready` clears the condition. The host
 sees the conditions as IPP's `printer-state-reasons` and the USB port status.
 
+MIDI:
+
+```sh
+agent-hardware plug midi --ports 2              # a USB MIDI interface with two ports each way
+agent-hardware midi midi1 note-on C4 --velocity 90   # into the host: what a DAW hears
+agent-hardware midi midi1 cc 64 127 --channel 2      # a sustain pedal, on channel 2
+agent-hardware midi midi1 sysex 7e 7f 06 01 --port 2 # F0 and F7 are added
+agent-hardware play midi1 "C4 E4 G4 C4+E4+G4:1000" --ms 250   # notes in time; r is a rest
+agent-hardware release midi1                    # note-off for every note still held
+agent-hardware expect midi1 "note-on A4"        # out of the host: wait for what the app sent
+agent-hardware read midi1 --wait-ms 500         # every message since the last read
+```
+
+`midi` sends one message per command: `note-on`, `note-off`, `cc`, `program`, `bend` (-8192
+to 8191), `aftertouch` (channel pressure, or poly pressure with a note), `sysex`, the system
+common and real-time messages (`clock`, `start`, `stop`, `song-position` and others), and
+`raw` for whole messages written as hex bytes. Notes are names (`C4` is 60, `F#3`, `Bb5`) or
+numbers. Channels are 1 to 16 and ports are 1 to `--ports`; both default to 1.
+
+A `play` score is steps separated by spaces. `+` joins the notes of a chord, `@` gives a note
+its velocity and `:` gives a step its length in milliseconds, which is `--ms` otherwise. Each
+note is let go at the end of its step.
+
+What the host sends is decoded into messages, with running status and SysEx split across
+packets put back together. `read` and `expect` work as for serial ports. `expect` matches a
+line such as `note-on E4 100 channel=2` or `sysex f0 7d 01 f7`, and `--regex` takes a
+pattern. `get` shows the notes held, the last messages and the counts both ways.
+
+It is a USB MIDI 1.0 device (USB Device Class Definition for MIDI Devices 1.0), so it carries
+MIDI 1.0 messages. MIDI 2.0 and its Universal MIDI Packets are not offered.
+
 Displays:
 
 ```sh
@@ -192,7 +224,7 @@ available.
 `--via usb` is the default when it is available. With it, the device is an emulated USB
 device. The kernel enumerates it on a virtual host controller (vhci-hcd). Then the kernel binds
 its own driver: `usbhid`, `hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`,
-`usb-storage`, `cdc_acm`, `usblp` or `gud`. The smart card reader is driven by pcscd, and the
+`usb-storage`, `cdc_acm`, `usblp` or `gud`. A MIDI device gets `snd-usb-audio` too. The smart card reader is driven by pcscd, and the
 printer by ipp-usb and CUPS. So nothing above the controller can tell the device from hardware.
 
 Lighter backends need less setup, or none:
@@ -279,6 +311,12 @@ not yet on Windows.
   into a QEMU guest there.
 - On Linux, apps print to the printer through CUPS and ipp-usb. WSL has neither until you
   install them. Without them, `/dev/usb/lp0` still takes raw jobs.
+- On Linux, the MIDI device is an ALSA rawmidi port, `/dev/snd/midiC<n>D0`, with one
+  subdevice per port. Apps that use the ALSA sequencer (aconnect, most DAWs) also need the
+  kernel's `snd-seq`, which WSL's lacks. There the rawmidi port is verified, and the
+  sequencer is not.
+- On Windows, `usbaudio.sys` binds the MIDI device and WinMM lists its ports. WinMM cuts a
+  port name to 31 characters.
 - QEMU guests are verified on Linux hosts. On Windows hosts they are untested.
 
 **macOS**: every device works except these:
@@ -289,8 +327,8 @@ not yet on Windows.
 
 Those need the HID entitlement, and Apple grants it to development builds only.
 
-The printer has no macOS backend. It is a USB device, and agent-hardware has no way to add one
-to a Mac.
+The printer and the MIDI device have no macOS backend. They are USB devices, and
+agent-hardware has no way to add one to a Mac.
 
 Cameras need an `AgentHardware.app` signed with a provisioning profile. The notarized app
 that releases ship has one.
