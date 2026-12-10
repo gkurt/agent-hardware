@@ -14,6 +14,8 @@ import GamepadApp from '#devices/gamepad/App.astro';
 import GamepadGraphic from '#devices/gamepad/Graphic.astro';
 import GpsApp from '#devices/gps/App.astro';
 import GpsGraphic from '#devices/gps/Graphic.astro';
+import HeadsetApp from '#devices/headset/App.astro';
+import HeadsetGraphic from '#devices/headset/Graphic.astro';
 import KeyboardApp from '#devices/keyboard/App.astro';
 import KeyboardGraphic from '#devices/keyboard/Graphic.astro';
 import MicrophoneApp from '#devices/microphone/App.astro';
@@ -40,6 +42,7 @@ const graphics: Record<string, (props: Record<string, never>) => unknown> = {
   display: DisplayGraphic,
   gamepad: GamepadGraphic,
   gps: GpsGraphic,
+  headset: HeadsetGraphic,
   keyboard: KeyboardGraphic,
   microphone: MicrophoneGraphic,
   mouse: MouseGraphic,
@@ -52,7 +55,7 @@ const graphics: Record<string, (props: Record<string, never>) => unknown> = {
   storage: StorageGraphic,
   touchscreen: TouchscreenGraphic,
 };
-const apps = [KeyboardApp, GamepadApp, TouchscreenApp, PenApp, CameraApp, MicrophoneApp, SpeakerApp, StorageApp, SerialApp, SecurityKeyApp, GpsApp];
+const apps = [KeyboardApp, GamepadApp, TouchscreenApp, PenApp, CameraApp, MicrophoneApp, SpeakerApp, HeadsetApp, StorageApp, SerialApp, SecurityKeyApp, GpsApp];
 
 // The laptop sits in the middle, so devices that sit on it (camera, touchscreen) are drawn after it.
 const placed = devices.map((d) => {

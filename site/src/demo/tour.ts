@@ -14,6 +14,7 @@ export const tour: Step[] = [
   ...steps('camera', 0),
   ...steps('microphone', 0),
   ...steps('speaker', 0, 0),
+  ...steps('headset', 0, 1, 0),
   ...steps('storage', 0),
   ...steps('serial', 0, 1),
   ...steps('security-key', 0),

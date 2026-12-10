@@ -18,6 +18,7 @@ export const layout: Record<string, Placement> = {
   display: { at: [-150, 60], cable: { from: [190, 64], route: 'H320' } },
   speaker: { at: [70, 150], cable: { from: [56, 50], route: 'H320' } },
   microphone: { at: [150, 230], cable: { from: [42, 116], route: 'H300' } },
+  headset: { at: [-20, 250], cable: { from: [82, 110], route: 'V382 H270 V368' } },
   'security-key': { at: [186, 357] },
   sensors: { at: [160, 396], cable: { from: [74, 22], route: 'H280 V368' } },
   gamepad: { at: [-130, 430], cable: { from: [130, 32], route: 'H310 V368' } },

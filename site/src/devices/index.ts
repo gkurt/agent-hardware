@@ -8,6 +8,7 @@ import camera from './camera/device.ts';
 import display from './display/device.ts';
 import gamepad from './gamepad/device.ts';
 import gps from './gps/device.ts';
+import headset from './headset/device.ts';
 import keyboard from './keyboard/device.ts';
 import microphone from './microphone/device.ts';
 import mouse from './mouse/device.ts';
@@ -29,6 +30,7 @@ export const devices: Device[] = [
   camera,
   microphone,
   speaker,
+  headset,
   storage,
   serial,
   securityKey,
