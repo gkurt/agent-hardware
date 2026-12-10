@@ -185,12 +185,50 @@ pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() 
     // The session's name repeats between invocations, so a probe killed mid-run left its daemon
     // and devices under it: stop that first, so the run starts with nothing plugged.
     let _ = cli.envelope(&["stop".to_string()]);
-    let result = steps(run, cli, shared, restart, verbose);
+    // A failure says what the devices and the OS had at that moment, before the session
+    // unplugs them: what a CI log needs when the run cannot be watched.
+    let result = steps(run, cli, shared, restart, verbose).map_err(|e| format!("{e}{}", state_at_failure(cli)));
     if run.scenario.uses_page() {
         let _ = page(shared, json!({"do": "reset"}), PAGE_TIMEOUT);
     }
     let _ = cli.envelope(&["stop".to_string()]);
     result
+}
+
+/// The session's devices as `list` reports them (what each observed, its OS nodes), and on
+/// Linux the input and hidraw nodes the browser has open.
+fn state_at_failure(cli: &Cli) -> String {
+    let mut out = String::new();
+    if let Ok(data) = cli.ok(&["list".to_string()]) {
+        for d in data["devices"].as_array().into_iter().flatten() {
+            out.push_str(&format!("\n      device {}: observed {} os {}", d["id"], d["observed"], d["os"]));
+        }
+    }
+    if cfg!(target_os = "linux") {
+        out.push_str(&format!("\n      browser has open: {}", browser_nodes().join(" ")));
+    }
+    out
+}
+
+/// The `/dev/input` and `/dev/hidraw` nodes that Chrome, Chromium or Edge processes have
+/// open, each once: a pad the browser does not read shows here as a node it lacks.
+fn browser_nodes() -> Vec<String> {
+    let mut nodes = std::collections::BTreeSet::new();
+    for proc in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let comm = std::fs::read_to_string(proc.path().join("comm")).unwrap_or_default();
+        if !["chrome", "chromium", "msedge"].iter().any(|b| comm.trim().starts_with(b)) {
+            continue;
+        }
+        for fd in std::fs::read_dir(proc.path().join("fd")).into_iter().flatten().flatten() {
+            if let Ok(target) = std::fs::read_link(fd.path()) {
+                let t = target.to_string_lossy();
+                if t.starts_with("/dev/input/") || t.starts_with("/dev/hidraw") {
+                    nodes.insert(t.into_owned());
+                }
+            }
+        }
+    }
+    nodes.into_iter().collect()
 }
 
 fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {

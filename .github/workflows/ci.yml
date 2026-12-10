@@ -292,6 +292,9 @@ jobs:
           cat "$RUNNER_TEMP/probe-report.json" || true
           echo "--- Xorg input devices"
           grep -E "Adding input device|Using input driver" "$RUNNER_TEMP/Xorg.log" | tail -40 || true
+          # What the drivers said about the devices: binds, a driver's errors, disconnects.
+          echo "--- kernel log (HID, USB, input)"
+          sudo dmesg | grep -E "hid|usb |input|playstation|xpad|nintendo" | tail -150 || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
