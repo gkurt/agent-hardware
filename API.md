@@ -333,17 +333,18 @@ guest has an `agent-hardware` command that runs a subset of these commands.
 **Linux** (including WSL2) and **Windows 11**: every device works. Each was checked with
 [agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app.
 The headset is the exception: it is verified on Linux through the kernel and PipeWire, and
-not yet on Windows. The scanner is checked on Windows through WIA. On Linux it is checked
-through the kernel and an eSCL client over usbfs, as ipp-usb uses it, and not yet through
-sane-airscan.
+not yet on Windows. The scanner is checked on Windows through WIA, and on Linux through
+ipp-usb and sane-airscan's `scanimage`.
 
 - On Linux, displays need the kernel's `gud` driver. WSL's kernel lacks it, so plug displays
   into a QEMU guest there.
 - On Linux, apps print to the printer through CUPS and ipp-usb. WSL has neither until you
-  install them. Without them, `/dev/usb/lp0` still takes raw jobs.
+  install them. Without them, `/dev/usb/lp0` still takes raw jobs. ipp-usb detaches usblp
+  from a printer it takes, as it does from a real one. So with ipp-usb running there is no
+  `/dev/usb/lp0`, and `get` says why in `lp_note`.
 - On Linux, apps scan through ipp-usb, SANE and sane-airscan. WSL has none of them until you
-  install them (`setup --print` lists them). sane-airscan finds scanners through Avahi. Without
-  it, as in WSL, list the scanner in `/etc/sane.d/airscan.conf`.
+  install them (`setup --print` lists them). sane-airscan finds scanners through Avahi, which
+  ipp-usb announces them to. Without Avahi, list the scanner in `/etc/sane.d/airscan.conf`.
 - On Linux, the MIDI device is an ALSA rawmidi port, `/dev/snd/midiC<n>D0`, with one
   subdevice per port. Apps that use the ALSA sequencer (aconnect, most DAWs) also need the
   kernel's `snd-seq`, which WSL's lacks. There the rawmidi port is verified, and the

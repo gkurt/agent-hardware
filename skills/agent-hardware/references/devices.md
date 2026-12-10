@@ -362,7 +362,8 @@ On Linux:
 A printer is a USB printer (Printer Class 1.1) with three interfaces:
 
 - A raw, bidirectional one. Linux's `usblp` makes `/dev/usb/lpN` of it, and Windows's
-  `usbprint` a USB port.
+  `usbprint` a USB port. ipp-usb detaches usblp from a printer it takes, a real one too, so
+  while ipp-usb runs there is no `/dev/usb/lpN`. `get` then says so in `lp_note`.
 - Two IPP-over-USB ones. Through them the printer is an IPP Everywhere printer (PWG 5100.14).
   It takes PDF, PWG Raster and Apple Raster (URF), A4 or Letter, at 300 dpi.
 

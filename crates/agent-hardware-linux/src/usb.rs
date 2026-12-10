@@ -297,6 +297,12 @@ fn alsa(d: &mut Value, nodes: &sys::Nodes) {
     d["pcm_nodes"] = json!(nodes.pcm);
 }
 
+/// ipp-usb has claimed the printer's first IPP-USB interface: it reaches it through usbfs.
+fn ipp_usb_holds(f: &Found) -> bool {
+    let driver = std::fs::read_link(f.sysfs.join(format!("{}:1.1", f.busid)).join("driver"));
+    driver.is_ok_and(|d| d.file_name().is_some_and(|n| n == "usbfs"))
+}
+
 fn find_by_serial(serial: &str) -> Option<PathBuf> {
     std::fs::read_dir("/sys/bus/usb/devices").ok()?.flatten().find_map(|entry| {
         let path = entry.path();
@@ -325,6 +331,11 @@ impl Device for UsbDevice {
         if let Some(f) = found.as_ref() {
             d["busid"] = json!(f.busid);
             d["sysfs"] = json!(f.sysfs);
+            // Read again rather than reported from enumeration: a driver can let go of an
+            // interface later (ipp-usb detaches usblp from a printer as it takes it), and a
+            // node that is gone must not be reported.
+            let nodes = if f.sysfs.exists() { sys::device_nodes(&f.sysfs) } else { f.nodes.clone() };
+            let f = Found { busid: f.busid.clone(), sysfs: f.sysfs.clone(), nodes };
             match self.kind {
                 DeviceKind::Camera => d["video_nodes"] = json!(f.nodes.video),
                 DeviceKind::Microphone | DeviceKind::Speaker => alsa(&mut d, &f.nodes),
@@ -365,6 +376,9 @@ impl Device for UsbDevice {
                     }
                     if self.kind == DeviceKind::Printer {
                         d["lp_nodes"] = json!(f.nodes.lp);
+                        if f.nodes.lp.is_empty() && ipp_usb_holds(&f) {
+                            d["lp_note"] = json!("ipp-usb holds this printer, and it detaches usblp from a printer it takes (a real one too), so there is no /dev/usb/lpN; plugged while ipp-usb is stopped, the printer keeps it");
+                        }
                     }
                 }
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {

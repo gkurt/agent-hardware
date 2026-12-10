@@ -315,7 +315,7 @@ fn record(alsa: &str, samples: usize) -> (Vec<i16>, Duration) {
     let _ = child.kill();
     let _ = child.wait();
     let (bytes, took) = got.expect("recording timed out").unwrap_or_else(|e| panic!("recording {alsa}: {e}"));
-    (bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect(), took)
+    (bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect(), took)
 }
 
 fn rising_crossings(samples: &[i16]) -> usize {
@@ -433,7 +433,7 @@ fn usb_speaker() {
     // The WAV: a 44-byte PCM header, then left/right pairs of the same 1 kHz tone.
     let bytes = std::fs::read(&wav).unwrap();
     assert_eq!((&bytes[0..4], &bytes[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
-    let samples: Vec<i16> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let samples: Vec<i16> = bytes[44..].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     assert!(samples.chunks(2).all(|f| f[0] == f[1]), "left and right differ");
     let left: Vec<i16> = samples.iter().step_by(2).copied().collect();
     let hz = rising_crossings(&left) as f64 / (left.len() as f64 / 48_000.0);
@@ -1059,7 +1059,7 @@ fn pulse_record(source: &str, samples: usize) -> Vec<i16> {
     let _ = child.kill();
     let _ = child.wait();
     read.unwrap_or_else(|e| panic!("recording {source}: {e}"));
-    bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
+    bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect()
 }
 
 /// The samples from the first sound on: the microphone stays silent until the server tells
@@ -1156,7 +1156,7 @@ fn pulse_speaker() {
     let peak = r["peak_dbfs"].as_f64().unwrap();
     assert!((-22.0..=-20.0).contains(&peak), "peak {peak}");
     let bytes = std::fs::read(&wav).unwrap();
-    let samples: Vec<i16> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let samples: Vec<i16> = bytes[44..].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     assert!(samples.chunks(2).all(|f| f[0] == f[1]), "left and right differ");
     let left: Vec<i16> = samples.iter().step_by(2).copied().collect();
     let left = from_first_sound(&left);
@@ -1844,7 +1844,7 @@ fn open_rw(node: &str) -> std::fs::File {
 }
 
 fn i32s(report: &[u8], from: usize) -> Vec<i32> {
-    report[from..].chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()
+    report[from..].as_chunks::<4>().0.iter().map(|c| i32::from_le_bytes(*c)).collect()
 }
 
 #[test]

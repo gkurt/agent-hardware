@@ -100,7 +100,7 @@ pub fn wait_for<T>(limit: Duration, mut probe: impl FnMut() -> Option<T>) -> Opt
 }
 
 /// The `/dev` nodes drivers created for one device.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Nodes {
     pub events: Vec<PathBuf>,
     pub hidraw: Vec<PathBuf>,

@@ -539,6 +539,10 @@ The printer is verified end to end like this:
   prints a PWG Raster job.
 - In a QEMU Ubuntu guest, ipp-usb and CUPS make a driverless queue of it. `lp` prints, CUPS
   sends Apple Raster, and `lpstat` shows a jam the agent set.
+- In WSL with cups and ipp-usb installed, the same: `lp` prints a text file, which arrives as
+  a one-page PDF that reads what was sent. Out of paper shows in `lpstat`, and the next job
+  waits until `printer ready`. ipp-usb detaches usblp as it takes the printer, as it does a
+  real one, so `/dev/usb/lp0` lasts only until ipp-usb starts.
 - Windows 11 binds usbprint and makes a queue with the Microsoft IPP Class Driver. Apps print
   PDF to it, and a paper-out condition shows as the printer's status.
 
@@ -592,7 +596,11 @@ The scanner is verified end to end like this:
   scans: a loaded PNG comes back pixel for pixel at 100 dpi, and regions, grey, black and
   white, PDF and a two-page feeder job are right. A jam refuses a feeder scan with 409, and
   offline shows as `Stopped` with 503. The multifunction printer does the same beside usblp's
-  `/dev/usb/lp0`. ipp-usb and sane-airscan themselves are not yet checked.
+  `/dev/usb/lp0`.
+- In WSL with ipp-usb and sane-airscan installed, `scanimage` finds the scanner through
+  Avahi. It scans the test page in colour, and a three-page feeder batch in grey that stops
+  with "Document feeder out of documents". The feeder's first page was a page just printed
+  through CUPS, so this also checks printing and scanning back.
 - Windows 11 binds usbprint, and its eSCL-over-USB driver (`SWD\ESCLUSB`) makes a WIA
   scanner. WIA scans the loaded picture pixel for pixel, and the feeder's pages. WIA's
   scripting `Transfer` returns one page, although the driver fetches the whole feeder in one
