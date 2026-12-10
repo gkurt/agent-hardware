@@ -411,15 +411,43 @@ source.
 
 ## Setup
 
-`install` and `setup` change the machine. So both take `--print`, which shows what they would
-do without doing it.
+Two commands get a machine ready, and they do different jobs:
 
-```sh
-agent-hardware install                     # what backends need, whether it's installed, and how
-sudo agent-hardware install ffmpeg qemu    # the OS's package manager (Windows: winget, no sudo; add usbip-win2)
-sudo agent-hardware setup --print          # agent-hardware's own machine-wide steps
-sudo agent-hardware setup                  # Windows: from an elevated PowerShell
-```
+- `install` installs other programs that some backends need, such as ffmpeg and QEMU. It uses
+  the OS's package manager.
+- `setup` makes agent-hardware's own changes to the machine, such as giving you access to the
+  virtual device drivers. You run it once, and again after upgrading.
+
+Both change the machine. So both take `--print`, which shows what they would do without doing
+it.
+
+1. See what is missing. This lists each program a backend needs, whether this machine has it,
+   and how it would be installed. It changes nothing.
+
+   ```sh
+   agent-hardware install
+   ```
+
+2. Install the programs you need, by the names the list gives. `all` installs every missing
+   one.
+
+   ```sh
+   sudo agent-hardware install ffmpeg qemu
+   ```
+
+   On Windows, leave out `sudo`, because winget asks for permission itself. Add `usbip-win2`
+   to the names if you want devices plugged as real USB devices (`--via usb`).
+
+3. Review what `setup` would do, then run it.
+
+   ```sh
+   agent-hardware setup --print
+   sudo agent-hardware setup
+   ```
+
+   On Windows, run `setup` from an elevated PowerShell instead of with `sudo`.
+
+The sections below say what `setup` does on each OS.
 
 ### Linux
 
