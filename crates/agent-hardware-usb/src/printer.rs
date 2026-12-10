@@ -27,14 +27,14 @@
 //! [`UsbPrinter::http`], sends each request to the service it is for.
 
 use crate::descriptors::{self, Identity};
-use crate::escl::ScanService;
+use crate::escl::{Answer, ScanService};
 use crate::ipp::{self, status, HttpConnection, HttpEvent, HttpRequest, Request, Writer};
 use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{count_pages, sniff, JobState, PrintChannel, PrintJob, Printer, PrinterState, ScannerState, OCTET_STREAM, PDF, PWG_RASTER, URF};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::Notify;
 use web_time::{Duration, Instant};
 
@@ -703,12 +703,31 @@ pub fn descriptors(identity: &Identity, raw: bool) -> (Vec<u8>, Vec<u8>) {
     (device, configuration)
 }
 
+impl UsbInner {
+    /// Start connection `i` afresh: nothing half-received, queued or left to answer.
+    fn restart(&mut self, i: usize) {
+        self.connections[i].reset();
+        self.responses[i].clear();
+        self.waiting[i].clear();
+        self.answering[i] = false;
+        self.generation[i] += 1;
+    }
+}
+
 struct UsbInner {
     configured: bool,
     /// The HTTP connection on each IPP-USB interface, and the response bytes it has for the
     /// host.
     connections: [HttpConnection; 2],
     responses: [VecDeque<u8>; 2],
+    /// What each connection asked and is not yet answered, in order, and whether it is being
+    /// answered (a page may be rendering on its own thread). HTTP/1.1 answers in order, so
+    /// a request waits behind a page; the other connection does not.
+    waiting: [VecDeque<HttpEvent>; 2],
+    answering: [bool; 2],
+    /// Counts each connection's restarts, so a page that finishes rendering after one is
+    /// dropped instead of answering the new connection.
+    generation: [u64; 2],
     /// The raw interface's job so far, and when its last bytes came.
     raw: Vec<u8>,
     raw_last: Option<Instant>,
@@ -726,6 +745,10 @@ pub struct UsbPrinter {
     scanner: Option<Arc<ScanService>>,
     inner: Mutex<UsbInner>,
     ready: Notify,
+    /// Itself, for a page rendering on its own thread to answer through. wasm32 renders in
+    /// place, having no threads.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    me: Weak<UsbPrinter>,
 }
 
 impl UsbPrinter {
@@ -746,7 +769,7 @@ impl UsbPrinter {
 
     fn build(identity: Identity, service: Option<Arc<PrintService>>, scanner: Option<Arc<ScanService>>) -> Arc<Self> {
         let (device_descriptor, configuration) = descriptors(&identity, service.is_some());
-        Arc::new(UsbPrinter {
+        Arc::new_cyclic(|me| UsbPrinter {
             identity,
             device_descriptor,
             configuration,
@@ -756,11 +779,15 @@ impl UsbPrinter {
                 configured: false,
                 connections: [HttpConnection::new(MAX_DOCUMENT + 64 * 1024), HttpConnection::new(MAX_DOCUMENT + 64 * 1024)],
                 responses: [VecDeque::new(), VecDeque::new()],
+                waiting: [VecDeque::new(), VecDeque::new()],
+                answering: [false; 2],
+                generation: [0; 2],
                 raw: Vec::new(),
                 raw_last: None,
                 raw_bytes: 0,
             }),
             ready: Notify::new(),
+            me: me.clone(),
         })
     }
 
@@ -830,11 +857,16 @@ impl UsbPrinter {
     /// and the status page to the printer. A service the device lacks answers 404, as
     /// IPP-USB devices do for what they don't offer (ipp-usb then leaves that service out).
     pub fn http(&self, req: HttpRequest) -> Vec<u8> {
+        self.answer(req).now()
+    }
+
+    /// [`UsbPrinter::http`]'s answer, with a scanned page left to render.
+    fn answer(&self, req: HttpRequest) -> Answer {
         let not_found = || ipp::http_response(404, "Not Found", "text/plain", b"not found\n");
         if req.path.starts_with("/eSCL/") {
-            return self.scanner.as_ref().map_or_else(not_found, |s| s.http(&req));
+            return self.scanner.as_ref().map_or_else(|| Answer::Now(not_found()), |s| s.answer(&req));
         }
-        match (&self.service, &self.scanner) {
+        Answer::Now(match (&self.service, &self.scanner) {
             (Some(service), _) => service.http(req),
             (None, Some(scanner)) if req.method == "GET" && req.path == "/" => {
                 let page = format!(
@@ -845,7 +877,62 @@ impl UsbPrinter {
                 ipp::http_response(200, "OK", "text/html; charset=utf-8", page.as_bytes())
             }
             _ => not_found(),
+        })
+    }
+
+    /// Answer connection `i`'s waiting requests in order, until none is left or a page has
+    /// to render. A page renders on a thread of its own, which goes on answering after it,
+    /// so the USB device keeps serving the other connection and its control requests
+    /// meanwhile. wasm32 has no threads: there the page renders here.
+    fn answer_waiting(&self, i: usize) {
+        loop {
+            let (event, generation) = {
+                let mut s = self.lock();
+                let Some(event) = s.waiting[i].pop_front() else {
+                    s.answering[i] = false;
+                    return;
+                };
+                (event, s.generation[i])
+            };
+            let answer = match event {
+                HttpEvent::Continue => Answer::Now(b"HTTP/1.1 100 Continue\r\n\r\n".to_vec()),
+                HttpEvent::Request(req) => self.answer(req),
+                HttpEvent::Malformed => Answer::Now(ipp::http_response(400, "Bad Request", "text/plain", b"malformed request\n")),
+            };
+            let bytes = match answer {
+                Answer::Now(bytes) => bytes,
+                #[cfg(not(target_arch = "wasm32"))]
+                Answer::Render(render) => {
+                    let Some(me) = self.me.upgrade() else { return };
+                    std::thread::spawn(move || {
+                        if me.respond(i, generation, render()) {
+                            me.answer_waiting(i);
+                        }
+                    });
+                    return;
+                }
+                #[cfg(target_arch = "wasm32")]
+                Answer::Render(render) => render(),
+            };
+            if !self.respond(i, generation, bytes) {
+                return;
+            }
         }
+    }
+
+    /// Queue `bytes` for the host on connection `i`, unless the connection restarted since
+    /// `generation` (its new client asked nothing of them, and answering it is the caller
+    /// of the restart's job now). Whether it was queued.
+    fn respond(&self, i: usize, generation: u64, bytes: Vec<u8>) -> bool {
+        {
+            let mut s = self.lock();
+            if s.generation[i] != generation {
+                return false;
+            }
+            s.responses[i].extend(bytes);
+        }
+        self.ready.notify_one();
+        true
     }
 
     /// The IEEE 1284 device id GET_DEVICE_ID returns: the printer's, or a scanner's.
@@ -901,8 +988,7 @@ impl Function for UsbPrinter {
                     let mut s = self.lock();
                     s.configured = setup.value == 1;
                     for i in 0..IPP_EPS.len() {
-                        s.connections[i].reset();
-                        s.responses[i].clear();
+                        s.restart(i);
                     }
                 }
                 self.flush_raw(true);
@@ -927,8 +1013,7 @@ impl Function for UsbPrinter {
                     self.flush_raw(true);
                 } else if let Some(i) = interface.checked_sub(first_ipp).filter(|i| *i < 2) {
                     let mut s = self.lock();
-                    s.connections[i].reset();
-                    s.responses[i].clear();
+                    s.restart(i);
                 }
                 ControlReply::Ack
             }
@@ -975,17 +1060,16 @@ impl Function for UsbPrinter {
         if events.is_empty() {
             return true;
         }
-        // Answered outside the lock: the service has its own.
-        let mut out = Vec::new();
-        for e in events {
-            match e {
-                HttpEvent::Continue => out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n"),
-                HttpEvent::Request(req) => out.extend(self.http(req)),
-                HttpEvent::Malformed => out.extend(ipp::http_response(400, "Bad Request", "text/plain", b"malformed request\n")),
+        {
+            let mut s = self.lock();
+            s.waiting[i].extend(events);
+            if s.answering[i] {
+                // Behind a page that is rendering: its thread answers these after it.
+                return true;
             }
+            s.answering[i] = true;
         }
-        self.lock().responses[i].extend(out);
-        self.ready.notify_one();
+        self.answer_waiting(i);
         true
     }
 
@@ -1261,5 +1345,65 @@ mod tests {
         assert!(p.service().unwrap().state().jam);
         assert!(p.scan_service().unwrap().state().cover_open);
         assert_eq!(p.view()["scanner"]["adf"], "cover-open");
+    }
+    /// SET_CONFIGURATION 1 (USB 2.0 §9.4.7), as the host sends it on enumeration.
+    fn configure(p: &UsbPrinter) {
+        p.control(Setup { request_type: 0, request: 0x09, value: 1, index: 0, length: 0 }, &[]);
+    }
+
+    /// Everything queued on bulk IN `ep`, waiting up to 30 s for `n` responses' status lines.
+    fn read_responses(p: &UsbPrinter, ep: u32, n: usize) -> String {
+        let mut got = Vec::new();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while String::from_utf8_lossy(&got).matches("HTTP/1.1 ").count() < n && std::time::Instant::now() < until {
+            match p.poll_in(ep, 1 << 20) {
+                Some(d) => got.extend(d),
+                None => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+        String::from_utf8_lossy(&got).into_owned()
+    }
+
+    #[test]
+    fn a_page_renders_while_the_other_connection_answers() {
+        let p = UsbPrinter::scanner(identity());
+        configure(&p);
+        let settings = "<scan:ScanSettings><pwg:InputSource>Platen</pwg:InputSource><scan:XResolution>600</scan:XResolution>\
+                        <scan:YResolution>600</scan:YResolution><pwg:DocumentFormat>image/png</pwg:DocumentFormat></scan:ScanSettings>";
+        let post = format!("POST /eSCL/ScanJobs HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{settings}", settings.len());
+        assert!(p.bulk_out(2, post.as_bytes()));
+        let created = read_responses(&p, 2, 1);
+        let location = created.lines().find_map(|l| l.strip_prefix("Location: http://localhost")).expect("a Location").to_string();
+        // A 600 dpi page, then a status request behind it on the same connection.
+        let next = format!("GET {location}/NextDocument HTTP/1.1\r\nHost: localhost\r\n\r\nGET /eSCL/ScannerStatus HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(p.bulk_out(2, next.as_bytes()));
+        // The other connection answers at once, the page still rendering or not.
+        assert!(p.bulk_out(3, b"GET /eSCL/ScannerStatus HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+        assert!(p.poll_in(3, 1 << 20).is_some_and(|d| d.starts_with(b"HTTP/1.1 200 OK")));
+        // On the first connection, in the order asked: the page, then the status.
+        let answers = read_responses(&p, 2, 2);
+        let page = answers.find("Content-Type: image/png").expect("the page");
+        let status = answers.find("<scan:ScannerStatus").expect("the status");
+        assert!(page < status, "answers in the order asked");
+        assert_eq!(agent_hardware_core::Scanner::scans(p.scan_service().unwrap())[0].pages[0].pixels, [5100, 7016]);
+    }
+
+    #[test]
+    fn a_restart_drops_the_page_it_interrupted() {
+        let p = UsbPrinter::scanner(identity());
+        configure(&p);
+        let settings = "<scan:ScanSettings><scan:XResolution>600</scan:XResolution><scan:YResolution>600</scan:YResolution></scan:ScanSettings>";
+        let post = format!("POST /eSCL/ScanJobs HTTP/1.1\r\nContent-Length: {}\r\n\r\n{settings}", settings.len());
+        assert!(p.bulk_out(2, post.as_bytes()));
+        let created = read_responses(&p, 2, 1);
+        let location = created.lines().find_map(|l| l.strip_prefix("Location: http://localhost")).expect("a Location").to_string();
+        assert!(p.bulk_out(2, format!("GET {location}/NextDocument HTTP/1.1\r\n\r\n").as_bytes()));
+        // ipp-usb restarts while the page renders: the new client's answers come alone.
+        configure(&p);
+        assert!(p.bulk_out(2, b"GET /eSCL/ScannerStatus HTTP/1.1\r\n\r\n"));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let answers = read_responses(&p, 2, 1);
+        assert!(answers.starts_with("HTTP/1.1 200 OK") && answers.contains("<scan:ScannerStatus"), "{}", &answers[..answers.len().min(200)]);
+        assert!(!answers.contains("image/jpeg"), "the old page is not sent");
     }
 }

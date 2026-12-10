@@ -22,6 +22,9 @@ pub const SCAN_BED: [u32; 2] = [2550, 3508];
 /// are refused, rather than held at gigabytes each.
 pub const MAX_PAGE_PIXELS: u64 = 64_000_000;
 
+/// The sheets the document feeder holds.
+pub const FEEDER_CAPACITY: usize = 50;
+
 /// The conditions the agent set. With none set the scanner is ready. `jam` and `cover-open`
 /// stop the feeder only: the glass still scans. `offline` stops everything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]

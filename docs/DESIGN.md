@@ -563,17 +563,26 @@ port status. The scanner's conditions (jam, cover open, offline) live in core's
 `ScannerState`. On a multifunction printer they sit beside the printer's in `PrinterState`,
 because a printer jam does not stop the glass.
 
-What the agent loads is decoded by the daemon: PNG with `png`, JPEG with `zune-jpeg` and
-PDF with `hayro`, all pure Rust. The `agent-hardware` crate therefore needs Rust 1.92, which
+What the agent loads is decoded by the daemon, and bounded before it is: one page for the
+glass, 50 for the feeder, 64 megapixels a page and 256 megapixels a load, each counted from the
+file's headers or a PDF's page count and MediaBox before anything is decoded or rendered. A
+PDF page larger than the glass is rendered at the scale that fits it, as it is shrunk to fit
+anyway, so a MediaBox of any size costs at most the glass at 200 dpi. The decoders are `png`,
+`zune-jpeg` and `hayro` for PDF, all pure Rust. The `agent-hardware` crate therefore needs Rust 1.92, which
 hayro does; the other crates keep 1.85. Decoding stays out of `agent-hardware-usb`, so the
 wasm build carries no PDF renderer. A page is kept as RGB at its own size. Rendering what the
 host asked for happens when it fetches the page with `NextDocument`: area-averaged to the
 resolution, cut to the region, turned to grey or thresholded to black and white, and
 encoded as JPEG (`jpeg-encoder`), PNG (`png`) or a one-image PDF written by hand. Doing it
-then, rather than when the job is made, keeps a job that is never fetched cheap. It runs where
-the USB request is handled, as in the printer, because wasm has no threads to hand it to; in
-the daemon, other devices go on meanwhile on the runtime's other workers. A 600 dpi colour
-page (36 megapixels) takes about half a second. That is fast enough only optimized, so the
+then, rather than when the job is made, keeps a job that is never fetched cheap. The eSCL
+service answers `NextDocument` with the rendering still to do, and the device runs it on a
+thread of its own. Meanwhile the device keeps answering control requests and the other
+IPP-USB connection, as ipp-usb expects of a scanner it polls for status. Requests behind the
+page on the same connection wait for it, as HTTP/1.1 answers in order. A connection that
+restarts while a page renders (a new configuration, or SOFT_RESET) drops it, so the new
+client never reads an answer to a request it did not send. wasm has no threads, so there the
+page renders where the request is handled. A 600 dpi colour page (36 megapixels) takes about
+half a second. That is fast enough only optimized, so the
 workspace builds `agent-hardware-usb` and the codecs optimized in dev builds too.
 
 The scanner is verified end to end like this:

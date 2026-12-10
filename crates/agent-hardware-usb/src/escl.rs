@@ -17,20 +17,42 @@
 //! Rust, so the service builds for wasm32 as the rest of this crate does.
 
 use crate::ipp::{self, HttpRequest};
-use agent_hardware_core::{ColorMode, ScanJob, ScanPage, ScanState, ScannedPage, Scanner, ScannerState, Tray, JPEG, PDF, PNG, SCAN_BED, SCAN_UNITS_PER_INCH};
+use agent_hardware_core::{ColorMode, ScanJob, ScanPage, ScanState, ScannedPage, Scanner, ScannerState, Tray, FEEDER_CAPACITY, JPEG, PDF, PNG, SCAN_BED, SCAN_UNITS_PER_INCH};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 use web_time::{Duration, Instant};
 
-/// The formats served, in the order offered. sane-airscan asks for JPEG or PNG; PDF is what
-/// Windows' and Apple's scan apps save.
-pub const FORMATS: &[&str] = &[JPEG, PDF, PNG];
+/// The document formats served. sane-airscan asks for JPEG or PNG; PDF is what Windows' and
+/// Apple's scan apps save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Jpeg,
+    Pdf,
+    Png,
+}
+
+impl Format {
+    /// In the order offered.
+    pub const ALL: [Format; 3] = [Format::Jpeg, Format::Pdf, Format::Png];
+
+    /// Its MIME type, as eSCL names it and HTTP's Content-Type carries it.
+    pub fn mime(self) -> &'static str {
+        match self {
+            Format::Jpeg => JPEG,
+            Format::Pdf => PDF,
+            Format::Png => PNG,
+        }
+    }
+
+    pub fn parse(mime: &str) -> Option<Format> {
+        Format::ALL.into_iter().find(|f| f.mime() == mime)
+    }
+}
+
 /// Resolutions offered, dots per inch, the same across and down.
 pub const RESOLUTIONS: &[u32] = &[75, 100, 150, 200, 300, 600];
-/// The feeder's capacity, sheets.
-const FEEDER_CAPACITY: usize = 50;
 /// The smallest region, three-hundredths of an inch (a sixth of an inch).
 const MIN_SIZE: u32 = 50;
 /// Scanned pages kept in all, to be saved; the oldest are dropped first.
@@ -45,12 +67,63 @@ const QUALITY: u8 = 85;
 const NS_SCAN: &str = "http://schemas.hp.com/imaging/escl/2011/05/03";
 const NS_PWG: &str = "http://www.pwg.org/schemas/2010/12/sm";
 
+/// The answer to one eSCL request.
+pub enum Answer {
+    /// Ready now.
+    Now(Vec<u8>),
+    /// A page still to render: seconds of work at 600 dpi unoptimized, a fraction of one
+    /// optimized. The caller runs it off the thread that serves the USB device, where it can.
+    Render(Box<dyn FnOnce() -> Vec<u8> + Send>),
+}
+
+impl Answer {
+    /// The answer, rendering it here if need be.
+    pub fn now(self) -> Vec<u8> {
+        match self {
+            Answer::Now(bytes) => bytes,
+            Answer::Render(render) => render(),
+        }
+    }
+}
+
+/// The document feeder's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdfState {
+    Loaded,
+    Empty,
+    Jam,
+    HatchOpen,
+}
+
+impl AdfState {
+    /// Its `scan:AdfState`. `ScannerAdfHatchOpen` is the specification's name for an open
+    /// cover (eSCL 2.x, AdfState).
+    fn escl(self) -> &'static str {
+        match self {
+            AdfState::Loaded => "ScannerAdfLoaded",
+            AdfState::Empty => "ScannerAdfEmpty",
+            AdfState::Jam => "ScannerAdfJam",
+            AdfState::HatchOpen => "ScannerAdfHatchOpen",
+        }
+    }
+
+    /// Its name in `get`.
+    fn name(self) -> &'static str {
+        match self {
+            AdfState::Loaded => "loaded",
+            AdfState::Empty => "empty",
+            AdfState::Jam => "jammed",
+            AdfState::HatchOpen => "cover-open",
+        }
+    }
+}
+
 /// What a `ScanSettings` asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub source: Tray,
     pub color: ColorMode,
-    pub format: String,
+    pub format: Format,
     pub resolution: [u32; 2],
     pub region: [u32; 4],
     pub intent: Option<String>,
@@ -76,10 +149,8 @@ impl Settings {
         };
         // DocumentFormatExt is the format itself; DocumentFormat may name a container (eSCL
         // 2.x §8.1.3).
-        let format = text("DocumentFormatExt").or_else(|| text("DocumentFormat")).unwrap_or(JPEG).to_string();
-        if !FORMATS.contains(&format.as_str()) {
-            return Err(format!("no document format '{format}'"));
-        }
+        let mime = text("DocumentFormatExt").or_else(|| text("DocumentFormat")).unwrap_or(JPEG);
+        let format = Format::parse(mime).ok_or_else(|| format!("no document format '{mime}'"))?;
         let x = number("XResolution")?.unwrap_or(300);
         let y = number("YResolution")?.unwrap_or(x);
         for r in [x, y] {
@@ -146,17 +217,16 @@ impl Inner {
         self.jobs.iter().any(|r| r.job.state == ScanState::Processing)
     }
 
-    /// The feeder's `scan:AdfState`. `ScannerAdfHatchOpen` is the specification's name for an
-    /// open cover (eSCL 2.x, AdfState).
-    fn adf_state(&self) -> &'static str {
+    /// The feeder's state.
+    fn adf_state(&self) -> AdfState {
         if self.state.jam {
-            "ScannerAdfJam"
+            AdfState::Jam
         } else if self.state.cover_open {
-            "ScannerAdfHatchOpen"
+            AdfState::HatchOpen
         } else if self.feeder.is_empty() {
-            "ScannerAdfEmpty"
+            AdfState::Empty
         } else {
-            "ScannerAdfLoaded"
+            AdfState::Loaded
         }
     }
 
@@ -226,12 +296,7 @@ impl ScanService {
         let s = self.lock();
         json!({
             "state": if s.state.offline { "stopped" } else if s.busy() { "processing" } else { "idle" },
-            "adf": match s.adf_state() {
-                "ScannerAdfJam" => "jammed",
-                "ScannerAdfHatchOpen" => "cover-open",
-                "ScannerAdfEmpty" => "empty",
-                _ => "loaded",
-            },
+            "adf": s.adf_state().name(),
             "message": s.state.message(),
             "platen": s.platen.summary(),
             "feeder": { "pages": s.feeder.len(), "next": s.feeder.front().map(|p| p.summary()) },
@@ -246,18 +311,24 @@ impl ScanService {
     }
 
     /// Answer one HTTP request under `/eSCL/`.
-    pub fn http(&self, req: &HttpRequest) -> Vec<u8> {
+    pub fn http(self: &Arc<Self>, req: &HttpRequest) -> Vec<u8> {
+        self.answer(req).now()
+    }
+
+    /// Answer one request: at once, or, for a page, with the work that renders it, so the
+    /// caller can run it where it holds nothing else up.
+    pub fn answer(self: &Arc<Self>, req: &HttpRequest) -> Answer {
         self.lock().requests += 1;
         let host = req.header("host").filter(|h| !h.is_empty()).unwrap_or("localhost");
         let path = req.path.split('?').next().unwrap_or("");
         let job = path.strip_prefix("/eSCL/ScanJobs/").map(|rest| rest.trim_end_matches('/'));
         match (req.method.as_str(), path, job) {
-            ("GET", "/eSCL/ScannerCapabilities", _) => xml_response(&self.capabilities(host)),
-            ("GET", "/eSCL/ScannerStatus", _) => xml_response(&self.status()),
-            ("POST", "/eSCL/ScanJobs", _) => self.create(&String::from_utf8_lossy(&req.body), host),
+            ("GET", "/eSCL/ScannerCapabilities", _) => Answer::Now(xml_response(&self.capabilities(host))),
+            ("GET", "/eSCL/ScannerStatus", _) => Answer::Now(xml_response(&self.status())),
+            ("POST", "/eSCL/ScanJobs", _) => Answer::Now(self.create(&String::from_utf8_lossy(&req.body), host)),
             ("GET", _, Some(job)) if job.ends_with("/NextDocument") => self.next_document(job.trim_end_matches("/NextDocument")),
-            ("DELETE", _, Some(job)) => self.delete(job),
-            _ => ipp::http_response(404, "Not Found", "text/plain", b"not found\n"),
+            ("DELETE", _, Some(job)) => Answer::Now(self.delete(job)),
+            _ => Answer::Now(ipp::http_response(404, "Not Found", "text/plain", b"not found\n")),
         }
     }
 
@@ -299,13 +370,15 @@ impl ScanService {
         let mut x = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<scan:ScannerStatus xmlns:scan=\"{NS_SCAN}\" xmlns:pwg=\"{NS_PWG}\">\
              <pwg:Version>2.63</pwg:Version><pwg:State>{state}</pwg:State><scan:AdfState>{}</scan:AdfState><scan:Jobs>",
-            s.adf_state()
+            s.adf_state().escl()
         );
         for r in s.jobs.iter().rev().take(16) {
-            let left = match (r.job.state, r.settings.source) {
-                (ScanState::Processing, Tray::Platen) => 1,
-                (ScanState::Processing, Tray::Feeder) => s.feeder.len(),
-                _ => 0,
+            let left = match r.job.state {
+                ScanState::Processing => match r.settings.source {
+                    Tray::Platen => 1,
+                    Tray::Feeder => s.feeder.len(),
+                },
+                ScanState::Completed | ScanState::Canceled | ScanState::Aborted => 0,
             };
             let reason = match r.job.state {
                 ScanState::Processing => "JobScanning",
@@ -367,7 +440,7 @@ impl ScanService {
                 id,
                 uuid: uuid.clone(),
                 source: settings.source,
-                format: settings.format.clone(),
+                format: settings.format.mime().into(),
                 color_mode: settings.color,
                 resolution: settings.resolution,
                 region: settings.region,
@@ -385,54 +458,61 @@ impl ScanService {
         ipp::http_response_with(201, "Created", &[("Location", &location)], None)
     }
 
-    /// `GET <job>/NextDocument`: render and deliver the job's next page.
-    fn next_document(&self, uuid: &str) -> Vec<u8> {
-        let not_found = || ipp::http_response(404, "Not Found", "text/plain", b"no more pages\n");
-        let (page, settings) = {
-            let mut s = self.lock();
-            let Some(i) = s.jobs.iter().position(|r| r.job.uuid == uuid) else { return not_found() };
-            s.jobs[i].active = Instant::now();
-            if s.jobs[i].job.state.done() {
-                return not_found();
-            }
-            if s.state.offline {
-                s.end(i, ScanState::Aborted, Some("the scanner went offline"));
-                return ipp::http_response(503, "Service Unavailable", "text/plain", b"the scanner is offline\n");
-            }
-            let page = match s.jobs[i].settings.source {
-                Tray::Platen => s.platen.clone(),
-                Tray::Feeder => {
-                    if let Some(fault) = s.feeder_fault() {
-                        // The sheet stays in the feeder, as a jammed one does until cleared.
-                        s.end(i, ScanState::Aborted, Some(fault));
-                        return ipp::http_response(409, "Conflict", "text/plain", format!("{fault}\n").as_bytes());
-                    }
-                    let Some(page) = s.feeder.pop_front() else {
-                        // The stack ran out: the job is done, and 404 says so (sane-airscan
-                        // then reads ScannerAdfEmpty and ends the batch).
-                        s.end(i, ScanState::Completed, None);
-                        return not_found();
-                    };
-                    page
-                }
-            };
-            (page, s.jobs[i].settings.clone())
-        };
-        // Rendered outside the lock: status requests on the other interface go on meanwhile.
-        let (width, height, samples) = render(&page, &settings);
-        let document = encode(&settings, width, height, &samples);
+    /// `GET <job>/NextDocument`: the job's next page, taken off the glass or the feeder now,
+    /// and rendered by the [`Answer::Render`] this returns.
+    fn next_document(self: &Arc<Self>, uuid: &str) -> Answer {
+        let not_found = || Answer::Now(ipp::http_response(404, "Not Found", "text/plain", b"no more pages\n"));
         let mut s = self.lock();
         let Some(i) = s.jobs.iter().position(|r| r.job.uuid == uuid) else { return not_found() };
-        let document = Arc::new(document);
-        let r = &mut s.jobs[i];
-        r.job.pages.push(ScannedPage { pixels: [width, height], bytes: document.len() as u64, of: page.source.clone(), kept: true });
-        r.images.push(Some(document.clone()));
-        if r.settings.source == Tray::Platen {
-            // The glass holds one page: the job is done once it is delivered.
-            s.end(i, ScanState::Completed, None);
+        s.jobs[i].active = Instant::now();
+        if s.jobs[i].job.state.done() {
+            return not_found();
         }
-        Self::drop_oldest(&mut s);
-        ipp::http_response(200, "OK", &settings.format, &document)
+        if s.state.offline {
+            s.end(i, ScanState::Aborted, Some("the scanner went offline"));
+            return Answer::Now(ipp::http_response(503, "Service Unavailable", "text/plain", b"the scanner is offline\n"));
+        }
+        let page = match s.jobs[i].settings.source {
+            Tray::Platen => s.platen.clone(),
+            Tray::Feeder => {
+                if let Some(fault) = s.feeder_fault() {
+                    // The sheet stays in the feeder, as a jammed one does until cleared.
+                    s.end(i, ScanState::Aborted, Some(fault));
+                    return Answer::Now(ipp::http_response(409, "Conflict", "text/plain", format!("{fault}\n").as_bytes()));
+                }
+                let Some(page) = s.feeder.pop_front() else {
+                    // The stack ran out: the job is done, and 404 says so (sane-airscan then
+                    // reads ScannerAdfEmpty and ends the batch).
+                    s.end(i, ScanState::Completed, None);
+                    return not_found();
+                };
+                page
+            }
+        };
+        let settings = s.jobs[i].settings.clone();
+        let (me, uuid) = (self.clone(), uuid.to_string());
+        Answer::Render(Box::new(move || me.deliver(&uuid, &page, &settings)))
+    }
+
+    /// Render `page` as `settings` ask, record it in its job and answer with it. Runs
+    /// without the lock: requests from the host's other connection go on meanwhile.
+    fn deliver(&self, uuid: &str, page: &ScanPage, settings: &Settings) -> Vec<u8> {
+        let (width, height, samples) = render(page, settings);
+        let document = Arc::new(encode(settings, width, height, &samples));
+        let mut s = self.lock();
+        // A job canceled while its page rendered still gets the page it asked for, as a
+        // scanner finishes the sheet under its lamp.
+        if let Some(i) = s.jobs.iter().position(|r| r.job.uuid == uuid) {
+            let r = &mut s.jobs[i];
+            r.job.pages.push(ScannedPage { pixels: [width, height], bytes: document.len() as u64, of: page.source.clone(), kept: true });
+            r.images.push(Some(document.clone()));
+            if r.settings.source == Tray::Platen && r.job.state == ScanState::Processing {
+                // The glass holds one page: the job is done once it is delivered.
+                s.end(i, ScanState::Completed, None);
+            }
+            Self::drop_oldest(&mut s);
+        }
+        ipp::http_response(200, "OK", settings.format.mime(), &document)
     }
 
     /// `DELETE <job>`: a job still processing is canceled; a finished one stays listed.
@@ -523,7 +603,7 @@ fn input_caps() -> String {
         let _ = write!(x, "<scan:ColorMode>{c}</scan:ColorMode>");
     }
     x.push_str("</scan:ColorModes><scan:DocumentFormats>");
-    for f in FORMATS {
+    for f in Format::ALL.map(Format::mime) {
         let _ = write!(x, "<pwg:DocumentFormat>{f}</pwg:DocumentFormat><scan:DocumentFormatExt>{f}</scan:DocumentFormatExt>");
     }
     x.push_str("</scan:DocumentFormats><scan:SupportedResolutions><scan:DiscreteResolutions>");
@@ -604,7 +684,8 @@ pub fn render(page: &ScanPage, s: &Settings) -> (u32, u32, Vec<u8>) {
                     let n = u64::from((y1 - y0) * (x1 - x0));
                     [(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8]
                 }
-                _ => [0xFF; 3],
+                // Past the paper's edge: the white of the lid.
+                (None, _) | (_, None) => [0xFF; 3],
             };
             match s.color {
                 ColorMode::Rgb24 => out.extend_from_slice(&rgb),
@@ -623,10 +704,10 @@ fn luma([r, g, b]: [u8; 3]) -> u8 {
 
 /// Encode rendered samples in the format asked for, carrying the resolution.
 pub fn encode(s: &Settings, width: u32, height: u32, samples: &[u8]) -> Vec<u8> {
-    match s.format.as_str() {
-        PNG => png(s, width, height, samples),
-        PDF => pdf(s, width, height, &jpeg(s, width, height, samples)),
-        _ => jpeg(s, width, height, samples),
+    match s.format {
+        Format::Png => png(s, width, height, samples),
+        Format::Pdf => pdf(s, width, height, &jpeg(s, width, height, samples)),
+        Format::Jpeg => jpeg(s, width, height, samples),
     }
 }
 
@@ -761,7 +842,7 @@ mod tests {
         ScanService::new("Scanner", "AH-scan1", "urn:uuid:00000000-0000-5000-8000-000000000000")
     }
 
-    fn start(s: &ScanService, body: &str) -> (u16, Option<String>) {
+    fn start(s: &Arc<ScanService>, body: &str) -> (u16, Option<String>) {
         let (status, location, _) = split(&s.http(&request("POST", "/eSCL/ScanJobs", body)), "location");
         (status, location.map(|l| l.trim_start_matches("http://localhost:60000").to_string()))
     }
@@ -769,11 +850,11 @@ mod tests {
     #[test]
     fn parses_settings() {
         let s = Settings::parse(&settings("Feeder", "Grayscale8", "image/png")).unwrap();
-        assert_eq!((s.source, s.color, s.format.as_str(), s.resolution, s.region), (Tray::Feeder, ColorMode::Grayscale8, PNG, [75, 75], [0, 0, 2550, 3300]));
+        assert_eq!((s.source, s.color, s.format, s.resolution, s.region), (Tray::Feeder, ColorMode::Grayscale8, Format::Png, [75, 75], [0, 0, 2550, 3300]));
         assert_eq!(s.intent.as_deref(), Some("Document"));
         // Ext wins; defaults fill what is left out.
         let s = Settings::parse("<scan:ScanSettings><pwg:DocumentFormat>application/octet-stream</pwg:DocumentFormat><scan:DocumentFormatExt>application/pdf</scan:DocumentFormatExt></scan:ScanSettings>").unwrap();
-        assert_eq!((s.format.as_str(), s.source, s.resolution, s.region), (PDF, Tray::Platen, [300, 300], [0, 0, 2550, 3508]));
+        assert_eq!((s.format, s.source, s.resolution, s.region), (Format::Pdf, Tray::Platen, [300, 300], [0, 0, 2550, 3508]));
         assert!(Settings::parse(&settings("Platen", "RGB24", "image/tiff")).is_err());
         assert!(Settings::parse(&settings("Platen", "Sepia", "image/jpeg")).is_err());
         assert!(Settings::parse("<x><scan:XResolution>1200</scan:XResolution></x>").is_err());
@@ -800,7 +881,7 @@ mod tests {
         assert_eq!(status, 201);
         let job = job.unwrap();
         assert!(job.starts_with("/eSCL/ScanJobs/"));
-        let status_xml = |s: &ScanService| String::from_utf8(split(&s.http(&request("GET", "/eSCL/ScannerStatus", "")), "").2).unwrap();
+        let status_xml = |s: &Arc<ScanService>| String::from_utf8(split(&s.http(&request("GET", "/eSCL/ScannerStatus", "")), "").2).unwrap();
         assert!(status_xml(&s).contains("<pwg:State>Processing</pwg:State>"));
         let (status, kind, body) = split(&s.http(&request("GET", &format!("{job}/NextDocument"), "")), "content-type");
         assert_eq!((status, kind.as_deref()), (200, Some("image/jpeg")));

@@ -550,11 +550,12 @@ impl Hub {
                 if slot.device.scanner().is_none() {
                     return Err(wrong_kind(&slot, "load takes a scanner, or a printer plugged with --scanner"));
                 }
-                let pages = tokio::task::spawn_blocking(move || crate::paper::pages(&sources))
+                let tray = if adf { Tray::Feeder } else { Tray::Platen };
+                let pages = tokio::task::spawn_blocking(move || crate::paper::pages(&sources, tray))
                     .await
                     .map_err(|e| Error::internal(format!("loading task failed: {e}")))??;
                 let scanner = slot.device.scanner().ok_or_else(|| Error::internal("the scanner went away"))?;
-                scanner.load(if adf { Tray::Feeder } else { Tray::Platen }, pages)?;
+                scanner.load(tray, pages)?;
                 Ok(describe(&slot))
             }
             Request::Files { device, out } => {

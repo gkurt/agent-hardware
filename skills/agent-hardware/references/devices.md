@@ -438,8 +438,10 @@ PDF), `test-page` or `blank`.
 - With `--adf`, the pages are stacked in the feeder, first on top, replacing what was there.
   Each scan takes them off until it is empty. It holds 50. `load scan1 --adf` empties it.
 - A picture fills as much of the glass as it can, keeping its shape, from the top left
-  corner. A PDF page keeps its own size, and is rendered at 200 dpi. The rest of the glass is
-  white.
+  corner. A PDF page keeps its own size, and is rendered at 200 dpi; one larger than the
+  glass is shrunk to fit it. The rest of the glass is white.
+- A page holds up to 64 megapixels, and one `load` up to 256 megapixels in all. More is
+  refused before it is read, as are more pages than the tray holds.
 
 What the host asks for is rendered when it fetches each page: at its resolution and colour
 mode, cut to its region and encoded in its format. A 600 dpi colour page takes about half a second.
