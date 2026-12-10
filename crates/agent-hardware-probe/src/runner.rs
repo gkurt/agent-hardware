@@ -166,6 +166,9 @@ pub fn page(shared: &Shared, command: Value, timeout: Duration) -> Result<Value,
 /// Run one scenario on one backend. The page is reset and the session stopped afterwards,
 /// whatever happened.
 pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
+    // The session's name repeats between invocations, so a probe killed mid-run left its daemon
+    // and devices under it: stop that first, so the run starts with nothing plugged.
+    let _ = cli.envelope(&["stop".to_string()]);
     let result = steps(run, cli, shared, restart, verbose);
     if run.scenario.uses_page() {
         let _ = page(shared, json!({"do": "reset"}), PAGE_TIMEOUT);
@@ -325,6 +328,18 @@ pub struct Report {
     pub failed: usize,
 }
 
+/// A run's daemon session: its scenario and backend, the same on every probe invocation. The
+/// daemon makes a device's serial from the session (`usb_serial`), and Windows keeps a device
+/// node for every serial it has seen, so a session named per invocation (by pid, as it was)
+/// left a new display adapter and monitor in Device Manager on every run. Unique within an
+/// invocation, as a scenario runs once per backend, so `{run}` names still tell runs apart.
+/// Two probes at once would share sessions; they would fight over the foreground window anyway.
+fn session_name(run: &Run) -> String {
+    let name = format!("probe-{}-{}", run.scenario.name, run.via.as_deref().unwrap_or("default"));
+    // The daemon takes 1-64 letters, digits, '-' or '_' (`validate_session`).
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).take(64).collect()
+}
+
 /// Run every planned run, printing a line per run on stderr. `restart` relaunches the
 /// browser, for `restart_browser` steps.
 pub fn run_all(runs: &[Run], skipped: &[(&Scenario, String)], cli: &Cli, shared: &Arc<Shared>, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Report {
@@ -334,9 +349,9 @@ pub fn run_all(runs: &[Run], skipped: &[(&Scenario, String)], cli: &Cli, shared:
         eprintln!("SKIP {} : {why}", s.name);
         results.push(json!({"scenario": s.name, "via": null, "result": "skip", "reason": why}));
     }
-    for (n, run) in runs.iter().enumerate() {
+    for run in runs {
         let label = format!("{} [{}]", run.scenario.name, run.via.as_deref().unwrap_or("default"));
-        let session = cli.with_session(format!("probe-{}-{n}", std::process::id()));
+        let session = cli.with_session(session_name(run));
         let start = Instant::now();
         let outcome = execute(run, &session, shared, restart, verbose);
         let ms = start.elapsed().as_millis() as u64;
@@ -374,6 +389,20 @@ mod tests {
         assert!(!runs_here(&tags(&["!linux:usb"]), &env, Some("usb")));
         assert!(!runs_here(&tags(&["linux", "!ci"]), &env, Some("usb")));
         assert!(runs_here(&tags(&["windows", "linux"]), &env, Some("usb")));
+    }
+
+    #[test]
+    fn sessions_are_named_by_scenario_and_backend() {
+        let scenarios: Vec<Scenario> = serde_json::from_value(json!([
+            {"name": "mouse-absolute", "about": "", "kind": "mouse", "steps": []},
+            {"name": "x".repeat(80), "about": "", "kind": "mouse", "steps": []},
+        ]))
+        .unwrap();
+        let run = |s, via: Option<&str>| session_name(&Run { scenario: &scenarios[s], via: via.map(str::to_string) });
+        assert_eq!(run(0, Some("sendinput")), "probe-mouse-absolute-sendinput", "the same on every invocation");
+        assert_eq!(run(0, None), "probe-mouse-absolute-default");
+        assert_eq!(run(0, Some("a.b")), "probe-mouse-absolute-a-b");
+        assert_eq!(run(1, Some("usb")).len(), 64);
     }
 
     #[test]

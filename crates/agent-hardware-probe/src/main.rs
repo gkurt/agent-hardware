@@ -142,7 +142,7 @@ fn run(args: RunArgs) -> i32 {
         scenarios.retain(|s| only.contains(&s.name));
     }
 
-    let cli = runner::Cli::find(cli, format!("probe-{}", std::process::id()));
+    let cli = runner::Cli::find(cli, "probe".to_string());
     let status = match cli.ok(&["status".to_string()]) {
         Ok(s) => s,
         Err(e) => return fail(&format!("{} status: {e}", cli.exe().display())),

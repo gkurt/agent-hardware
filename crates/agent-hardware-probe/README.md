@@ -24,8 +24,10 @@ agent-hardware-probe serve --open              # the page alone, its events on s
 `run` launches Chrome, Chromium or Edge (`--browser` to choose; `--no-browser` to open the
 page yourself, e.g. in Safari) with a throwaway profile and camera/microphone prompts
 auto-granted, never Chrome's fake devices. Each run gets its own daemon session, stopped
-afterwards. Lines go to stderr; a JSON report goes to stdout; the exit code is 1 if a run
-failed.
+before and after, named `probe-<scenario>-<backend>`: the same on every invocation, so the
+OS knows the devices again (the daemon makes their serials from the session) instead of
+keeping a new device node for each run, as Windows does. Run one probe at a time. Lines go
+to stderr; a JSON report goes to stdout; the exit code is 1 if a run failed.
 
 **Keyboard, mouse, touch and pen input is real input.** Keys and motion go to the foreground
 window; taps and pen strokes go to whatever window is on top at their point (the touch and
@@ -44,7 +46,7 @@ of:
 
 | step | does |
 |---|---|
-| `{"plug": "<kind>", "as": "<alias>", "args": [...]}` | plugs a device; `{run}` in an argument becomes a word unique to the run |
+| `{"plug": "<kind>", "as": "<alias>", "args": [...]}` | plugs a device; `{run}` in an argument becomes a word unique to the run within an invocation (its session's name) |
 | `{"run": ["<command>", "$alias", ...], "check": <pattern>, "as": "<alias>"}` | runs a CLI command; `$alias` is the device's id, `$alias.a.b` a field of what that step returned; `check` matches the command's data |
 | `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | asks the page to do something and waits for it (`focus-text`, `arm-pointer-lock`, `zero-motion`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `reset`); `$alias.result.x` is its result |
 | `{"native": {"do": "<command>", "os": "$alias.os", ...}, "check": <pattern>, "as": "<alias>", "tries": n}` | does what a native app does (below), in this process; `tries` runs it again, 300 ms apart, while it fails or until `check` matches |
