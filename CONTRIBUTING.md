@@ -95,6 +95,41 @@ x86_64-unknown-linux-musl` is all a local one needs (no musl-gcc), and in WSL it
 as the glibc build does. Windows on Arm is `aarch64-pc-windows-msvc`, which builds on an x64
 machine too, given Visual Studio's ARM64 C++ tools.
 
+### Check a published release
+
+Once a release is on npm, check that each way of installing it runs, on each OS you have, with
+its install script allowed and blocked. The script only swaps `bin/agent-hardware`, the Node
+launcher, for a link to the native executable on Linux and macOS; blocked, the launcher runs
+it. Install into temporary folders, so nothing of yours changes:
+
+```sh
+npx -y agent-hardware@<version> --version                 # with npm_config_ignore_scripts=true too
+npm install -g agent-hardware@<version> --prefix "$tmp" --allow-scripts=agent-hardware   # and --ignore-scripts
+npm install agent-hardware@<version> && npx agent-hardware --version   # in an empty project
+bunx agent-hardware@<version> --version
+bun add -g agent-hardware@<version>                       # blocked; --trust runs the script
+```
+
+Run each through what the install made (the global bin, `node_modules/.bin`, and on Windows
+its `.cmd` and `.ps1`), then `status` and `stop`. Where the script ran, `bin/agent-hardware`
+is a link into `vendor/`; where it was blocked, it is the launcher.
+
+Two behaviours to expect, both from the package managers:
+
+- **npm 11 refuses `--allow-scripts` in a project** (`EALLOWSCRIPTS`); it is for `-g` only. A
+  project approves the script with `npm install-scripts approve agent-hardware`, which writes
+  `allowScripts` into package.json, then `npm rebuild agent-hardware`. Unapproved, it still
+  runs, through the launcher.
+- **Bun without Node** blocks the script, as it does for any package it doesn't trust, and the
+  launcher's `#!/usr/bin/env node` then finds no `node`: running the installed
+  `agent-hardware` directly fails, while `bunx` and `bun run` work, as Bun stands in for
+  `node` there. `bun add -g --trust agent-hardware` links the executable instead. The launcher
+  can't fall back to Bun itself: npm's Windows shims run whatever its shebang names.
+
+0.3.0 passed all of these on Windows with npm 11 and on Linux (WSL) with Bun 1.4.5. Linux
+with npm and macOS were not checked by hand; the release job checks the packed macOS app (its
+signature, notarization, both architectures and `--version`).
+
 ## Check what apps see
 
 `agent-hardware-probe run` drives the CLI and checks what a browser page sees (keys, pointers,
