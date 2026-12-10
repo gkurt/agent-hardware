@@ -73,6 +73,13 @@ WSL's kernel leaves out some drivers that distribution kernels have: HID battery
 devices in a VM guest instead (`vm start`, then `plug --vm`). `zcat /proc/config.gz` shows
 what a kernel has. The VM test's Ubuntu minimal image has all of them.
 
+The gamepad models need their own drivers: xpad, `hid-playstation` and `hid-nintendo`. WSL's
+kernel has none of them, and neither has the Ubuntu minimal image, whose kernel keeps them in
+`linux-modules-extra`. Make a copy of the image, start it once with `vm start <copy>
+--persist`, and install `linux-modules-extra-$(uname -r)` (and `evtest` and `joystick`, to
+read events and play rumble with `fftest`) through `vm exec`. Then plug each model with `--vm`
+into that copy.
+
 ### Windows
 
 ```powershell

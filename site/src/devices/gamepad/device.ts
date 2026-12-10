@@ -31,7 +31,7 @@ const gamepad: Device = {
   kind: 'gamepad',
   id: 'pad1',
   name: 'Gamepad',
-  blurb: 'An XInput-style pad: sticks, triggers and buttons, as games read them.',
+  blurb: 'A pad with sticks, triggers and buttons, as games read them; or a DualSense, Switch Pro or Xbox controller, with its own driver.',
   os: { event_nodes: ['/dev/input/event10'], js_nodes: ['/dev/input/js0'] },
   app: 'game',
   onUnplug: () => void release(),

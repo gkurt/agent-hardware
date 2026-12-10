@@ -43,6 +43,51 @@ main display. `click`, `hold` and `scroll` then act at that point. `state.at` is
 
 To click a UI element by its name, use agent-desktop.
 
+## Gamepad
+
+A plain `plug gamepad` is agent-hardware's own HID gamepad, which any OS reads. `--model`
+makes it a real controller instead, speaking that controller's USB protocol, so the OS binds
+the controller's own driver and games see what they expect:
+
+| Model | Linux driver | What it has beyond the basic buttons |
+|---|---|---|
+| `xbox360` (also `--xinput`) | xpad | nothing more; XInput on Windows |
+| `xbox-series` | xpad (GIP) | `share` |
+| `xbox-elite2` | xpad (GIP) | paddles `p1` to `p4` |
+| `dualsense` | hid-playstation | `mic`, `touchpad` (its click), a touchpad, motion, battery |
+| `dualshock4` | hid-playstation | `touchpad` (its click), a touchpad, motion, battery |
+| `switch-pro` | hid-nintendo | `share` (Capture), motion, battery |
+
+- Every model has a b x y, lb rb, back start guide, ls rs and the d-pad. Buttons go by place,
+  as the browser's standard mapping does: `a` is the bottom face button, which is Cross on a
+  PlayStation pad and B on a Switch pad. Aliases: `cross`, `circle`, `square`, `triangle`,
+  `options`, `create`, `ps`, `l`, `r`, `minus`, `plus`, `capture`.
+- On a PlayStation pad, `share` is its Share or Create button, which is `back`.
+- A button the model lacks is refused, with the list of the ones it has. The generic gamepad
+  has all of them: the extras are buttons 17 and up.
+- The models use the real controllers' vendor and product ids, because their drivers match
+  only those. They are USB devices: `--via usb` or `--vm`.
+- `sensor pad1 accel x y z` (m/s², or a pose such as `flat`) and `sensor pad1 gyro x y z`
+  (°/s) set the motion sensors, in the axes a sensor hub uses: x to the right, y away from the
+  player, z up out of the face. `state.motion` shows them. Linux shows them as a separate
+  "Motion Sensors" or "(IMU)" input device.
+- `touch`, `tap`, `swipe` and `pinch` work on a PlayStation pad's touchpad, with fingers 0
+  and 1. Points go from 0 to 1 across the pad. `state.touchpad` shows the fingers down.
+- `get` shows in `observed` what the host sent: `rumble` (0 to 1 per motor; GIP also gives
+  the triggers' motors), `lightbar` as `#rrggbb`, `player_leds`, `mic_led`, the DualSense's
+  `trigger_effects` (adaptive triggers: mode and raw bytes), and the Switch pad's `home_led`.
+- The DualSense, DualShock 4 and Switch Pro report their battery in their own format, so
+  they always have one: `battery pad1 40 --plugged` sets it. Linux shows it as
+  `ps-controller-battery-<mac>` or `nintendo_switch_controller_battery_<id>`, in tenths or in
+  levels (Full, High, Normal, Low, Critical), as the real controllers report it.
+- The Xbox models report no battery over USB, and refuse `--battery`.
+- On Windows, the Xbox Series and Elite 2 pads are not expected to work: Windows' own GIP
+  driver asks a controller for identification and security data that agent-hardware does not
+  answer. Use `--model xbox360` for XInput games. The PlayStation and Switch pads are HID
+  devices that Windows reads, but untested there.
+- The Switch pad streams a report every 8 ms once hid-nintendo starts it, as the controller
+  does. The driver times its commands by that stream.
+
 ## Touchscreen and pen
 
 Points are `x,y`, from 0 to 1 across the whole screen, with 0,0 at the top left. So a point
@@ -243,8 +288,10 @@ cable. The OS shows it beside the device and never acts on it, so there is no cr
   Linux has no "full" state for these batteries.
 - WSL's kernel has no HID battery support (`CONFIG_HID_BATTERY_STRENGTH`). Plug the gamepad
   with `--vm` into a guest such as Ubuntu to see it.
-- `--via uinput` and `--xinput` refuse `--battery`: evdev has no battery events, and the wired
-  Xbox 360 protocol has no battery field.
+- `--via uinput` and the Xbox models refuse `--battery`: evdev has no battery events, and the
+  wired Xbox protocols have no battery field.
+- The DualSense, DualShock 4 and Switch Pro models have their battery in their own reports.
+  `battery` sets it the same way. See [Gamepad](#gamepad).
 
 ## Smart card reader
 

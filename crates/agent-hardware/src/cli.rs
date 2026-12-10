@@ -374,7 +374,8 @@ pub enum Command {
 
     /// Set what one sensor of a sensor hub reads: accel x y z in m/s² (or a pose: flat,
     /// face-down, portrait, portrait-flipped, landscape-left, landscape-right), gyro x y z in
-    /// degrees a second, magnet x y z in microtesla, light in lux.
+    /// degrees a second, magnet x y z in microtesla, light in lux. A gamepad with motion
+    /// sensors (--model dualsense, dualshock4, switch-pro) takes accel and gyro.
     #[command(allow_negative_numbers = true)]
     Sensor {
         device: String,
@@ -416,7 +417,8 @@ pub enum Command {
         action: String,
     },
 
-    /// Tap a touchscreen or a pen at a point: x,y from 0,0 (top left) to 1,1 (bottom right).
+    /// Tap a touchscreen, a gamepad's touchpad or a pen at a point: x,y from 0,0 (top left) to
+    /// 1,1 (bottom right).
     Tap {
         device: String,
         #[arg(value_parser = parse_point)]
@@ -467,14 +469,15 @@ pub enum Command {
         angle: f32,
     },
 
-    /// One touchscreen finger: down at x,y, move to x,y, or up. It stays down between commands.
+    /// One finger on a touchscreen or a gamepad's touchpad (--model dualsense, dualshock4): down
+    /// at x,y, move to x,y, or up. It stays down between commands.
     Touch {
         device: String,
         /// down | move | up
         action: String,
         #[arg(value_parser = parse_point)]
         at: Option<Point>,
-        /// Which finger, 0 to 9: several can be down at once.
+        /// Which finger, 0 to 9 (0 or 1 on a touchpad): several can be down at once.
         #[arg(long, default_value_t = 0)]
         finger: u8,
     },
