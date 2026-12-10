@@ -3,7 +3,7 @@
   "about": "An app scans the built-in test page: through WIA, from the scanner Windows' eSCL-over-USB driver made of it, or with scanimage through ipp-usb and sane-airscan. The colour bars come back where the test page has them. Then it scans the first of two pages stacked in the feeder, and `scans` lists both scans. A jam shows as the feeder's state.",
   "kind": "scanner",
   "skip": {
-    "wsl": "WSL comes without ipp-usb, SANE and sane-airscan, which scan from a USB scanner on Linux; the scenario runs on a Linux host or guest that has them."
+    "no-scan": "ipp-usb, SANE's scanimage and sane-airscan scan from a USB scanner on Linux, and this machine lacks one of them: `agent-hardware install sane-airscan` installs them."
   },
   "steps": [
     { "plug": "scanner", "as": "scn" },

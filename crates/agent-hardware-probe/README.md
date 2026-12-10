@@ -89,7 +89,10 @@ A pattern matches an event when each of its keys matches. The operators are `$gt
 substring, or an element of an array. A step's `hint` is added to its failure message.
 
 `skip: {"wsl": "why"}` skips a scenario in an environment. `{"wsl:usb": "why"}` skips one
-backend of it there.
+backend of it there. The environment tags are the OS (`linux`, `windows`, `macos`), `wsl`,
+`ci`, and on Linux `no-print` and `no-scan`. Those two apply where CUPS and ipp-usb, or
+ipp-usb, `scanimage` and sane-airscan, are not installed. The printer and scanner scenarios
+skip on them, so they run on any Linux machine that has the packages, WSL included.
 
 ## What it found (2026-12-08, Windows 11, Chrome 158)
 

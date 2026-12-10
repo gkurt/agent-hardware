@@ -79,12 +79,28 @@ pub fn environment() -> Vec<&'static str> {
         if release.contains("microsoft") || release.contains("wsl") {
             tags.push("wsl");
         }
+        // Linux prints to a USB printer and scans from a USB scanner through user-space
+        // packages a machine may not have (WSL and CI runners come without them); a scenario
+        // skips on these rather than fail on what is missing.
+        let ipp_usb = installed("ipp-usb");
+        if !(ipp_usb && installed("lp")) {
+            tags.push("no-print");
+        }
+        if !(ipp_usb && installed("scanimage") && std::path::Path::new("/etc/sane.d/airscan.conf").exists()) {
+            tags.push("no-scan");
+        }
     }
     // A CI runner: no desktop session, so nothing a session starts (udisks' automount).
     if std::env::var_os("GITHUB_ACTIONS").is_some() || std::env::var("CI").is_ok_and(|v| v == "true") {
         tags.push("ci");
     }
     tags
+}
+
+/// A program in the system's bin directories, where a package installs it (ipp-usb is in
+/// sbin, which a user's PATH may leave out).
+fn installed(program: &str) -> bool {
+    ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin"].iter().any(|d| std::path::Path::new(d).join(program).is_file())
 }
 
 /// Whether a step's `only` list lets it run here: one of its tags applies (or it has only

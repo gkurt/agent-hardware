@@ -1357,12 +1357,14 @@ mod scanning {
         let hint = " (ipp-usb, SANE and sane-airscan scan from the scanner: `agent-hardware setup --print` lists them)";
         let listed = run(Command::new("scanimage").args(["-L"])).map_err(|e| format!("{e}{hint}"))?;
         let listed = String::from_utf8_lossy(&listed);
-        // "device `airscan:e0:agent-hardware Scanner' is a eSCL agent-hardware Scanner ..."
+        // "device `airscan:e0:agent-hardware Scanner' is a eSCL agent-hardware Scanner ...".
+        // SANE's own escl backend lists the scanner too, often first; sane-airscan's line is
+        // the one an app on a desktop uses.
         let device = listed
             .lines()
             .filter(|l| l.contains(name))
-            .find_map(|l| l.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(d, _)| d.to_string()))
-            .filter(|d| d.starts_with("airscan:"))
+            .filter_map(|l| l.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(d, _)| d.to_string()))
+            .find(|d| d.starts_with("airscan:"))
             .ok_or_else(|| format!("SANE has no airscan device for {name:?} yet: {}", listed.trim()))?;
         let data = run(Command::new("scanimage").args([
             "-d",

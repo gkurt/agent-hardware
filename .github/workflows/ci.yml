@@ -256,13 +256,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)" \
             || echo "::warning::no linux-modules-extra package for kernel $(uname -r)"
           for m in vhci-hcd uinput usbhid hid-generic hid-multitouch xpad hid-sensor-hub hid-sensor-accel-3d \
-                   gud uvcvideo snd-usb-audio usb-storage cdc-acm; do
+                   gud uvcvideo snd-usb-audio snd-seq usb-storage cdc-acm usblp; do
             if modinfo "$m" > /dev/null 2>&1; then echo "module $m: yes"; else echo "module $m: MISSING"; fi
           done
           sudo apt-get install -y --no-install-recommends \
             xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-libinput \
             pulseaudio pulseaudio-utils alsa-utils \
             pcscd libccid upower usbutils acl xinput
+          # What prints to a USB printer and scans from a USB scanner on Linux: ipp-usb shares
+          # them over localhost and announces them through Avahi, where CUPS and sane-airscan
+          # find them. Their services start on install and when the device appears.
+          sudo apt-get install -y --no-install-recommends \
+            avahi-daemon cups cups-client ipp-usb sane-utils sane-airscan
       - name: agent-hardware setup
         run: |
           sudo target/debug/agent-hardware setup --pcsc
