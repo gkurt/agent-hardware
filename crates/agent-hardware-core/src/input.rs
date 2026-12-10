@@ -260,6 +260,16 @@ impl GamepadModel {
         }
     }
 
+    /// The button `button` names on this model. A PlayStation pad's Share (DualShock 4) or
+    /// Create (DualSense) button is its select button, which hid-playstation reports as
+    /// BTN_SELECT, as it does `back`.
+    pub fn resolve(self, button: GamepadButton) -> GamepadButton {
+        match (self, button) {
+            (GamepadModel::DualSense | GamepadModel::DualShock4, GamepadButton::Share) => GamepadButton::Back,
+            _ => button,
+        }
+    }
+
     /// Whether the model has an accelerometer and a gyroscope.
     pub fn has_motion(self) -> bool {
         match self {

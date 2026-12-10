@@ -814,6 +814,7 @@ impl State {
                 Ok(*dx != 0 || *dy != 0)
             }
             (State::Gamepad { model, held, .. }, InputEvent::PadButton { button, down }) => {
+                let button = &model.resolve(*button);
                 if !model.has(*button) {
                     let valid: Vec<_> = GamepadButton::ALL.iter().filter(|b| model.has(**b)).map(|b| b.name()).collect();
                     return Err(Error::invalid(format!("a {} gamepad has no {} button", model.name(), button.name())).with_details(json!({ "valid": valid })));
@@ -1121,6 +1122,8 @@ mod tests {
         let mut ds = State::gamepad(GamepadModel::DualSense, false).unwrap();
         assert_eq!(ds.battery(), Some(PeripheralBattery::default()), "a DualSense always has its battery");
         assert!(ds.apply(&InputEvent::PadButton { button: GamepadButton::MicMute, down: true }).unwrap());
+        ds.apply(&InputEvent::PadButton { button: GamepadButton::Share, down: true }).unwrap();
+        assert!(matches!(&ds, State::Gamepad { held, .. } if held.contains(&GamepadButton::Back)), "a PlayStation pad's share is its select button");
         assert_eq!(ds.apply(&InputEvent::PadButton { button: GamepadButton::Paddle1, down: true }).unwrap_err().code, ErrorCode::InvalidArgs);
         let mut points = [None; MAX_TOUCHES];
         points[1] = Some([0.25, 0.5]);
