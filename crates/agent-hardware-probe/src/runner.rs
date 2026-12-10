@@ -208,6 +208,7 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
             out.push_str(&format!("\n      device {}: observed {} os {}", d["id"], d["observed"], d["os"]));
             #[cfg(target_os = "linux")]
             for event in d["os"]["event_nodes"].as_array().into_iter().flatten().filter_map(|e| e.as_str()) {
+                out.push_str(&grab_state(event));
                 out.push_str(&joystick_state(event));
             }
         }
@@ -223,6 +224,32 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
         }
     }
     out
+}
+
+/// Whether another program holds an event node's input device grabbed (EVIOCGRAB): while
+/// one does, the kernel sends the device's events to that program alone, so joydev and every
+/// other reader get none, though the device's state still changes. EVIOCGRAB fails with
+/// EBUSY when another program has the grab; a grab taken here is released at once.
+#[cfg(target_os = "linux")]
+fn grab_state(event: &str) -> String {
+    use std::os::fd::AsRawFd;
+    // _IOW('E', 0x90, int), linux/input.h.
+    const EVIOCGRAB: u32 = 0x4004_4590;
+    let file = match std::fs::File::open(event) {
+        Ok(f) => f,
+        Err(e) => return format!("\n      {event}: {e}"),
+    };
+    // SAFETY: EVIOCGRAB takes an int by value; the descriptor is open for the whole call.
+    let taken = unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB as _, 1 as libc::c_int) };
+    if taken == 0 {
+        // SAFETY: as above; 0 releases the grab just taken.
+        unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB as _, 0 as libc::c_int) };
+        return format!("\n      {event}: not grabbed");
+    }
+    match std::io::Error::last_os_error() {
+        e if e.raw_os_error() == Some(libc::EBUSY) => format!("\n      {event}: GRABBED by another program, so no other reader gets its events"),
+        e => format!("\n      {event}: grab test failed: {e}"),
+    }
 }
 
 /// The kernel's state of the joystick node beside an event node, as joydev replays it to a
