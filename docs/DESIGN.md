@@ -290,7 +290,8 @@ all three devices from the same terminal, unit and interface builders. The captu
 
 The HID interface has two reports. Report 1 is a Telephony Headset collection (HID Usage
 Tables, page 0x0B). It has Hook Switch (0x20) and Flash (0x21) as absolute bits, and Phone
-Mute (0x2F) as a relative bit. Its output report holds the LED page's Off-Hook (0x17),
+Mute (0x2F) as a relative bit. A relative bit counts as a press in every report that sets
+it, so only the report for mute going down sets it, and holding mute is one press. Its output report holds the LED page's Off-Hook (0x17),
 Ring (0x18), Mute (0x09) and Hold (0x20). Report 2 is Consumer Control, with Volume
 Increment, Volume Decrement and Play/Pause. These are the usages that headsets send, so each
 OS treats them as call buttons rather than as a keyboard. The hook switch is a level: holding

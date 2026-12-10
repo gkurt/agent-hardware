@@ -109,7 +109,8 @@ with its earphones. It works over `usb` and `--vm` only.
 
 - `feed hs1` and `record hs1` work as they do on a microphone and a speaker. `get hs1` shows
   both halves under `observed.microphone` and `observed.speaker`.
-- `press hs1 mute` presses the phone mute button. `flash`, `volume-up`, `volume-down` and
+- `press hs1 mute` presses the phone mute button. Each press toggles mute in the app, and
+  holding it is a single press. `flash`, `volume-up`, `volume-down` and
   `play-pause` are the other buttons.
 - `hook` is the hook switch, and it is a level. `hold hs1 hook` takes the headset off hook,
   which answers or starts a call. `release hs1 hook` puts it back, which hangs up. `press hs1

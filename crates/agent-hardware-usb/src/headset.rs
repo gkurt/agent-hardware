@@ -77,8 +77,10 @@ pub fn report_descriptor(battery: bool) -> Vec<u8> {
     d.report_id(TELEPHONY_REPORT_ID).logical(0, 1);
     // Hook Switch (0x20) and Flash (0x21): levels the host reads.
     d.usage(0x20).usage(0x21).fields(1, 2).input(DATA_VAR);
-    // Phone Mute (0x2F): relative, one toggle per press. Linux turns each press into a
-    // KEY_MICMUTE press and release (hid-input, HID_MAIN_ITEM_RELATIVE).
+    // Phone Mute (0x2F): relative, one toggle per press. The host counts every report that
+    // has the bit set as another press (HID 1.11 §5.6: a relative value is a change), and
+    // Linux turns each one into a KEY_MICMUTE press and release (hid-input,
+    // HID_MAIN_ITEM_RELATIVE). So only the report for mute going down sets it: `reports`.
     d.usage(0x2F).fields(1, 1).input(DATA_VAR_REL);
     d.fields(1, 5).input(CONST_VAR);
     // LEDs (page 0x08): Off-Hook (0x17), Ring (0x18), Mute (0x09), Hold (0x20).
@@ -97,14 +99,16 @@ pub fn report_descriptor(battery: bool) -> Vec<u8> {
     d.0
 }
 
-/// The two input reports that describe the buttons held: Telephony, then Consumer.
+/// The two input reports that describe the buttons held: Telephony, then Consumer. Phone
+/// Mute is relative, so it is never a level: holding it sets no bit. `push_button` adds the
+/// bit to the one report that presses it.
 pub fn reports(held: &BTreeSet<HeadsetButton>) -> [Vec<u8>; 2] {
     let (mut telephony, mut consumer) = (0u8, 0u8);
     for &b in held {
         match b {
             HeadsetButton::Hook => telephony |= HOOK,
             HeadsetButton::Flash => telephony |= FLASH,
-            HeadsetButton::Mute => telephony |= MUTE,
+            HeadsetButton::Mute => {}
             HeadsetButton::VolumeUp => consumer |= VOLUME_UP,
             HeadsetButton::VolumeDown => consumer |= VOLUME_DOWN,
             HeadsetButton::PlayPause => consumer |= PLAY_PAUSE,
@@ -189,12 +193,18 @@ struct Inner {
 const MAX_QUEUED: usize = 256;
 
 impl Inner {
-    /// Queue `report` as it goes on the wire, led by its report ID.
+    /// Queue `report` as it goes on the wire, led by its report ID. GET_REPORT answers with
+    /// it from now on.
     fn queue(&mut self, report: Vec<u8>) {
+        self.current.insert(report[0], report.clone());
+        self.send(report);
+    }
+
+    /// Queue `report` for the interrupt endpoint only, leaving GET_REPORT's answer alone.
+    fn send(&mut self, report: Vec<u8>) {
         if self.queue.len() >= MAX_QUEUED {
             self.queue.pop_front();
         }
-        self.current.insert(report[0], report.clone());
         self.queue.push_back(report);
     }
 }
@@ -269,11 +279,26 @@ impl UacHeadset {
         }
     }
 
-    /// Queue the report that carries `button`, for the buttons `held` now.
-    pub fn push_button(&self, button: HeadsetButton, held: &BTreeSet<HeadsetButton>) {
+    /// Queue the report that carries `button` going `down` or up, for the buttons `held` now.
+    ///
+    /// Phone Mute going down is the one report with the mute bit set. It is not kept for
+    /// GET_REPORT, which would otherwise read as a second press. Mute going up sends nothing,
+    /// because a relative field has no release.
+    pub fn push_button(&self, button: HeadsetButton, down: bool, held: &BTreeSet<HeadsetButton>) {
         let id = report_of(button);
         let report = reports(held).into_iter().find(|r| r[0] == id).expect("one report per id");
-        self.lock().queue(report);
+        let mut s = self.lock();
+        match (button, down) {
+            (HeadsetButton::Mute, true) => {
+                let mut press = report.clone();
+                press[1] |= MUTE;
+                s.current.insert(id, report);
+                s.send(press);
+            }
+            (HeadsetButton::Mute, false) => return,
+            (HeadsetButton::Hook | HeadsetButton::Flash | HeadsetButton::VolumeUp | HeadsetButton::VolumeDown | HeadsetButton::PlayPause, _) => s.queue(report),
+        }
+        drop(s);
         self.ready.notify_one();
     }
 
@@ -349,6 +374,11 @@ impl Function for UacHeadset {
                 s.configured = setup.value == 1;
                 s.playback.set_streaming(false);
                 s.capture.streaming = false;
+                // A new host, or the same one starting over: the LEDs it set are gone, and
+                // button reports it never took are stale. The battery's report stays, since
+                // it is the charge now.
+                s.leds = None;
+                s.queue.retain(|r| r[0] == hid::BATTERY_REPORT_ID);
                 ControlReply::Ack
             }
             (0, 1, SET_INTERFACE) if interface == SPEAKER_INTERFACE => {
@@ -476,7 +506,8 @@ mod tests {
         }
         let mut held = BTreeSet::new();
         held.extend([HeadsetButton::Hook, HeadsetButton::Mute, HeadsetButton::VolumeDown]);
-        assert_eq!(reports(&held), [vec![TELEPHONY_REPORT_ID, HOOK | MUTE], vec![CONSUMER_REPORT_ID, VOLUME_DOWN]]);
+        // Mute is relative, so holding it is no level.
+        assert_eq!(reports(&held), [vec![TELEPHONY_REPORT_ID, HOOK], vec![CONSUMER_REPORT_ID, VOLUME_DOWN]]);
     }
 
     async fn start(headset: &Arc<UacHeadset>) -> DuplexStream {
@@ -499,9 +530,9 @@ mod tests {
 
         // Off hook: the battery's report first, then the hook switch.
         let mut held = BTreeSet::from([HeadsetButton::Hook]);
-        headset.push_button(HeadsetButton::Hook, &held);
+        headset.push_button(HeadsetButton::Hook, true, &held);
         held.insert(HeadsetButton::VolumeUp);
-        headset.push_button(HeadsetButton::VolumeUp, &held);
+        headset.push_button(HeadsetButton::VolumeUp, true, &held);
         let mut got = Vec::new();
         for seq in 4..7 {
             host.write_all(&cmd_submit(seq, true, HID_EP as u32, 16, [0; 8], &[])).await.unwrap();
@@ -514,6 +545,49 @@ mod tests {
         assert_eq!(control_out(&mut host, 7, [0x21, 0x09, TELEPHONY_REPORT_ID, 2, 3, 0, 2, 0], &[TELEPHONY_REPORT_ID, 0b0101]).await.status, 0);
         assert_eq!(headset.view().leds, Some(Leds { off_hook: true, ring: false, mute: true, hold: false }));
         assert_eq!(headset.view().reports_delivered, 3);
+    }
+
+    #[tokio::test]
+    async fn mute_presses_once_and_a_new_configuration_forgets_the_leds() {
+        let headset = UacHeadset::new(identity(), None);
+        let mut host = start(&headset).await;
+        assert_eq!(control_out(&mut host, 1, [0, 9, 1, 0, 0, 0, 0, 0], &[]).await.status, 0);
+
+        // press mute+hook, then hold mute and press flash: mute down, hook down and up, mute
+        // up, mute down, flash down and up. Only the two mute presses carry the mute bit.
+        let mut held = BTreeSet::new();
+        for (button, down) in [
+            (HeadsetButton::Mute, true),
+            (HeadsetButton::Hook, true),
+            (HeadsetButton::Hook, false),
+            (HeadsetButton::Mute, false),
+            (HeadsetButton::Mute, true),
+            (HeadsetButton::Flash, true),
+            (HeadsetButton::Flash, false),
+        ] {
+            if down {
+                held.insert(button);
+            } else {
+                held.remove(&button);
+            }
+            headset.push_button(button, down, &held);
+        }
+        let mut got = Vec::new();
+        for seq in 2..8 {
+            host.write_all(&cmd_submit(seq, true, HID_EP as u32, 16, [0; 8], &[])).await.unwrap();
+            got.push(reply_dir(&mut host, true).await.data[1]);
+        }
+        assert_eq!(got, vec![MUTE, HOOK, 0, MUTE, FLASH, 0]);
+        // GET_REPORT(input, 1) reads the levels, without a press of mute in them.
+        let current = control_in(&mut host, 8, [0xA1, 0x01, TELEPHONY_REPORT_ID, 1, 3, 0, 8, 0]).await.data;
+        assert_eq!(current, vec![TELEPHONY_REPORT_ID, 0]);
+
+        // The host sets the LEDs, and a button report waits; then it configures again.
+        assert_eq!(control_out(&mut host, 9, [0x21, 0x09, TELEPHONY_REPORT_ID, 2, 3, 0, 2, 0], &[TELEPHONY_REPORT_ID, 0b0101]).await.status, 0);
+        headset.push_button(HeadsetButton::Hook, true, &BTreeSet::from([HeadsetButton::Hook]));
+        assert_eq!(control_out(&mut host, 10, [0, 9, 1, 0, 0, 0, 0, 0], &[]).await.status, 0);
+        assert_eq!(headset.view().leds, None);
+        assert!(headset.lock().queue.is_empty());
     }
 
     #[tokio::test]

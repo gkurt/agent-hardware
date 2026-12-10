@@ -186,10 +186,10 @@ impl UsbFunction {
             return Ok(());
         }
         if let UsbFunction::Headset(headset) = self {
-            let (InputEvent::HeadsetButton { button, .. }, State::Headset { held, .. }) = (event, state) else {
+            let (InputEvent::HeadsetButton { button, down }, State::Headset { held, .. }) = (event, state) else {
                 return Err(Error::new(ErrorCode::WrongKind, "a headset takes headset buttons"));
             };
-            headset.push_button(*button, held);
+            headset.push_button(*button, *down, held);
             return Ok(());
         }
         let UsbFunction::Hid(hid) = self else {
