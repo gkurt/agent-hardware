@@ -12,6 +12,8 @@ import { tour } from './tour.ts';
 import type { Command, Data, Device } from './types.ts';
 
 const VERSION = '0.2.0';
+/** The tour's pace, in ms: each character of a command as it is typed, and the rests after a plug and after a command. */
+const TOUR = { key: 14, afterPlug: 500, afterCommand: 1000 };
 const plugged = new Set<Device>();
 let selected: Device = devices[0]!;
 let queue = Promise.resolve();
@@ -85,10 +87,27 @@ function escape(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 }
 
-/** The envelope, with `ok` and the ids picked out. */
-function envelope(command: string, data: Data) {
-  const json = escape(JSON.stringify({ version: VERSION, ok: true, command, data }));
-  return json.replace(/("ok":)(true)/, '$1<i>$2</i>').replace(/"(id|kind|command)":"([^"]*)"/g, '"$1":"<b>$2</b>"');
+/** The reply as the output shows it: the envelope on one faint line, which opens to all of it with `ok` and the ids picked out. */
+function reply(command: string, data: Data) {
+  const json = JSON.stringify({ version: VERSION, ok: true, command, data });
+  const box = document.createElement('details');
+  box.className = 'env';
+  const line = document.createElement('summary');
+  const peek = document.createElement('span');
+  peek.textContent = json;
+  line.append(peek);
+  const whole = document.createElement('div');
+  whole.innerHTML = escape(json)
+    .replace(/("ok":)(true)/, '$1<i>$2</i>')
+    .replace(/"(id|kind|command)":"([^"]*)"/g, '"$1":"<b>$2</b>"');
+  box.append(line, whole);
+  // opened at the foot of the output, the envelope would run off the bottom
+  box.addEventListener('toggle', () => {
+    const term = out();
+    const over = box.getBoundingClientRect().bottom - term.getBoundingClientRect().bottom;
+    if (box.open && over > 0) term.scrollTop += over;
+  });
+  return box;
 }
 
 /** Empties the output; commands already queued still print their replies. */
@@ -114,18 +133,16 @@ async function exec(line: string, run: () => Promise<Data>) {
   now.classList.remove('done');
   now.classList.add('busy');
   const full = `agent-hardware ${line}`;
-  for (let i = 0; i <= full.length; i += 3) {
+  // the tour types a character at a time, slowly enough to read; a visitor's own command is typed almost at once
+  for (let i = 0; i < full.length; i += touring ? 1 : 3) {
     input.textContent = nowLine.textContent = full.slice(0, i);
     term.scrollTop = term.scrollHeight;
-    await sleep(10);
+    await sleep(touring ? TOUR.key : 10);
   }
   input.textContent = nowLine.textContent = full;
   const data = await run();
   now.classList.replace('busy', 'done');
-  const reply = document.createElement('div');
-  reply.className = 'env';
-  reply.innerHTML = envelope(line.split(' ')[0] ?? line, data);
-  term.append(reply);
+  term.append(reply(line.split(' ')[0] ?? line, data));
   while (term.children.length > 30) term.firstElementChild?.remove();
   term.scrollTop = term.scrollHeight;
   running = null;
@@ -234,9 +251,15 @@ async function playTour() {
       const c = d?.commands[step.command];
       if (!d || !c) continue;
       select(d);
+      // the tour plugs a device in as a step of its own, and rests before the device's first command
+      if (!plugged.has(d)) {
+        await enqueue(() => togglePlug(d));
+        await sleep(TOUR.afterPlug);
+        if (mine !== tourNo) return;
+      }
       await enqueue(() => act(d, c));
     }
-    await sleep(400);
+    await sleep(TOUR.afterCommand);
   }
   if (mine === tourNo) stopTour();
 }

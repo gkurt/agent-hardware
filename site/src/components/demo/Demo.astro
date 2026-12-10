@@ -352,7 +352,47 @@ import Scene from './Scene.astro';
     content: '$ ';
     color: var(--glass-mute);
   }
-  .out :global(.env) {
+  /* a reply is one faint line under its command, so the commands stand out; clicking it opens the whole envelope */
+  .out :global(.env summary) {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--glass-mute);
+    opacity: 0.45;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  .out :global(.env summary::-webkit-details-marker) {
+    display: none;
+  }
+  .out :global(.env summary::before) {
+    content: '▸';
+    display: inline-block;
+    width: 2ch;
+  }
+  .out :global(.env summary:hover),
+  .out :global(.env summary:focus-visible) {
+    opacity: 0.9;
+  }
+  /* open, the line is only its marker, in the margin beside the envelope */
+  .out :global(.env[open]) {
+    position: relative;
+  }
+  .out :global(.env[open] summary) {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 2ch;
+    opacity: 0.9;
+  }
+  .out :global(.env[open] summary::before) {
+    content: '▾';
+  }
+  .out :global(.env[open] summary span) {
+    display: none;
+  }
+  .out :global(.env div) {
+    padding-left: 2ch;
     color: var(--glass-mute);
     overflow-wrap: anywhere;
   }
