@@ -288,10 +288,16 @@ fn browser_nodes() -> Vec<String> {
 }
 
 /// The browser's gamepad polling threads, and any of its threads waiting in the kernel
-/// uninterruptibly, each with its state and the kernel function it waits in. Chrome reads a
-/// pad's joystick node on its gamepad polling thread only: a pad whose timestamp stopped
-/// moving while the kernel still sends events points to that thread.
+/// uninterruptibly, each with its state, the kernel function it waits in and how often it
+/// woke in half a second. Chrome reads a pad's joystick node on its gamepad polling thread
+/// only, every 4 ms while it polls: a pad whose timestamp stopped moving while the kernel
+/// still sends events points to that thread, and the wakeups tell a thread that still polls
+/// from one that paused.
 fn browser_threads() -> Vec<String> {
+    let switches = |task: &Path| -> Option<u64> {
+        let status = std::fs::read_to_string(task.join("status")).ok()?;
+        status.lines().find_map(|l| l.strip_prefix("voluntary_ctxt_switches:")).and_then(|n| n.trim().parse().ok())
+    };
     let mut threads = Vec::new();
     for proc in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
         let comm = std::fs::read_to_string(proc.path().join("comm")).unwrap_or_default();
@@ -300,7 +306,7 @@ fn browser_threads() -> Vec<String> {
         }
         for task in std::fs::read_dir(proc.path().join("task")).into_iter().flatten().flatten() {
             let name = std::fs::read_to_string(task.path().join("comm")).unwrap_or_default();
-            let name = name.trim();
+            let name = name.trim().to_string();
             // The state is the field after the parenthesised name, which may hold spaces.
             let stat = std::fs::read_to_string(task.path().join("stat")).unwrap_or_default();
             let state = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()).unwrap_or("?").to_string();
@@ -309,10 +315,21 @@ fn browser_threads() -> Vec<String> {
             }
             let wchan = std::fs::read_to_string(task.path().join("wchan")).unwrap_or_default();
             let wchan = if wchan.is_empty() || wchan == "0" { "-".to_string() } else { wchan };
-            threads.push(format!("{} {} \"{name}\" {state} in {wchan}", proc.file_name().to_string_lossy(), task.file_name().to_string_lossy()));
+            let id = format!("{} {}", proc.file_name().to_string_lossy(), task.file_name().to_string_lossy());
+            threads.push((task.path(), switches(&task.path()), format!("{id} \"{name}\" {state} in {wchan}")));
         }
     }
+    if threads.is_empty() {
+        return Vec::new();
+    }
+    std::thread::sleep(Duration::from_millis(500));
     threads
+        .into_iter()
+        .map(|(task, before, line)| match (before, switches(&task)) {
+            (Some(before), Some(after)) => format!("{line}, woke {} times in 0.5 s", after.saturating_sub(before)),
+            _ => line,
+        })
+        .collect()
 }
 
 fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
