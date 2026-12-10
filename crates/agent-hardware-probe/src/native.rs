@@ -1,8 +1,9 @@
 //! Native checks: what an app sees of a device through the OS's own interfaces, for the kinds
 //! a browser cannot reach. A serial port or GPS is opened as a COM port or tty, a USB stick
 //! is read and written where the OS mounted it, a smart card is read over PC/SC, a display's
-//! mode is read from the OS's display settings. A step names the device by the `os` object
-//! `plug` returned, so one scenario finds a COM port on Windows and a tty on Linux.
+//! mode is read from the OS's display settings, and a printer is printed to through the
+//! spooler or CUPS. A step names the device by the `os` object `plug` returned, so one
+//! scenario finds a COM port on Windows and a tty on Linux.
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -99,6 +100,8 @@ impl Native {
             "card-present" => pcsc::present(text(cmd, "reader")?).map(|p| json!({ "present": p })),
             "piv-certificate" => pcsc::piv_certificate(text(cmd, "reader")?),
             "display-mode" => display::mode(&cmd["os"]),
+            "print-queue" => printing::queue(text(cmd, "name")?),
+            "print" => printing::print(text(cmd, "queue")?, text(cmd, "text")?),
             other => Err(format!("unknown native command {other:?}")),
         }
     }
@@ -1144,6 +1147,79 @@ mod display {
             return Ok(json!({ "name": name, "status": read("status"), "enabled": read("enabled"), "modes": modes, "width": width, "height": height }));
         }
         Err(format!("no DRM connector under {sysfs}: no driver (gud) bound the display"))
+    }
+}
+
+// ---- printers ----
+
+/// A printer as an app finds it and prints to it: through the spooler on Windows (where the
+/// Microsoft IPP Class Driver made a queue of it) and through CUPS on Linux (where ipp-usb
+/// shares it and CUPS makes a driverless queue). Both are the tools an app or a user prints
+/// with, run as commands, so the probe needs no printing API of its own.
+mod printing {
+    use serde_json::{json, Value};
+    use std::process::Command;
+
+    fn run(cmd: &mut Command) -> Result<String, String> {
+        let what = format!("{cmd:?}");
+        let out = cmd.output().map_err(|e| format!("{what}: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("{what}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    #[cfg(windows)]
+    fn powershell(script: &str) -> Result<String, String> {
+        run(Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]))
+    }
+
+    /// PowerShell's single-quoted string: a quote is doubled.
+    #[cfg(windows)]
+    fn quoted(s: &str) -> String {
+        format!("'{}'", s.replace('\'', "''"))
+    }
+
+    /// The queue Windows made of the printer named `name`. Windows names a queue after the
+    /// printer's model and keeps it after the printer is unplugged, so a later printer of the
+    /// same name gets "name (Copy 1)": the queue taken is the one whose USB port is there.
+    #[cfg(windows)]
+    pub fn queue(name: &str) -> Result<Value, String> {
+        let script = format!(
+            "Get-Printer | Where-Object {{ $_.Name -eq {n} -or $_.Name -like ({n} + ' (Copy *)') }} | Where-Object {{ $_.PrinterStatus -ne 'Offline' -and (Get-PrinterPort -Name $_.PortName -ErrorAction SilentlyContinue) }} | Select-Object -ExpandProperty Name",
+            n = quoted(name)
+        );
+        let found = powershell(&script)?;
+        let queue = found.lines().map(str::trim).find(|l| !l.is_empty()).ok_or_else(|| format!("Windows has no ready print queue named {name:?} yet"))?;
+        Ok(json!({ "queue": queue }))
+    }
+
+    /// The queue CUPS made of the printer named `name`: ipp-usb advertises it by its model, and
+    /// CUPS names the driverless queue after that, with each other character an underscore
+    /// ("agent_hardware_Printer_USB").
+    #[cfg(unix)]
+    pub fn queue(name: &str) -> Result<Value, String> {
+        let plain = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
+        let want = plain(name);
+        let listed = run(Command::new("lpstat").arg("-e")).map_err(|e| format!("{e} (CUPS and ipp-usb print to the printer: `agent-hardware setup --print` lists them)"))?;
+        let queue = listed.lines().map(str::trim).find(|q| plain(q).starts_with(&want)).ok_or_else(|| format!("CUPS has no queue for {name:?} yet: {}", listed.trim()))?;
+        Ok(json!({ "queue": queue }))
+    }
+
+    /// Print `text` on `queue`, as an app does: Out-Printer renders it through the spooler,
+    /// `lp` hands it to CUPS, which filters it to a format the printer takes.
+    pub fn print(queue: &str, text: &str) -> Result<Value, String> {
+        #[cfg(windows)]
+        powershell(&format!("{} | Out-Printer -Name {}", quoted(text), quoted(queue)))?;
+        #[cfg(unix)]
+        {
+            let path = std::env::temp_dir().join("agent-hardware-probe-print.txt");
+            std::fs::write(&path, text).map_err(|e| format!("write {}: {e}", path.display()))?;
+            let sent = run(Command::new("lp").args(["-d", queue, "-t", "agent-hardware-probe"]).arg(&path));
+            let _ = std::fs::remove_file(&path);
+            sent?;
+        }
+        Ok(json!({ "queue": queue }))
     }
 }
 

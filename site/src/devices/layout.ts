@@ -20,6 +20,7 @@ export const layout: Record<string, Placement> = {
   microphone: { at: [150, 230], cable: { from: [42, 116], route: 'H300' } },
   'security-key': { at: [186, 357] },
   sensors: { at: [160, 396], cable: { from: [74, 22], route: 'H280 V368' } },
+  printer: { at: [-130, 330], cable: { from: [130, 56], route: 'H262 V368' } },
   gamepad: { at: [-130, 430], cable: { from: [130, 32], route: 'H310 V368' } },
   // on and under the laptop
   camera: { at: [470, 50] },
