@@ -244,6 +244,15 @@ impl Function for XboxPad {
         Some(r)
     }
 
+    fn unpoll_in(&self, ep: u32, report: Vec<u8>) {
+        if ep != EP_IN as u32 {
+            return;
+        }
+        let mut inner = self.lock();
+        inner.queue.push_front(report);
+        inner.view.reports_delivered -= 1;
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == EP_IN as u32
     }

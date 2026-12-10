@@ -260,6 +260,15 @@ impl Function for GipPad {
         Some(p)
     }
 
+    fn unpoll_in(&self, ep: u32, packet: Vec<u8>) {
+        if ep != u32::from(EP_IN) {
+            return;
+        }
+        let mut inner = self.lock();
+        inner.queue.push_front(packet);
+        inner.delivered -= 1;
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == u32::from(EP_IN)
     }

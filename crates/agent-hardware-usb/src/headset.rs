@@ -407,6 +407,15 @@ impl Function for UacHeadset {
         Some(report)
     }
 
+    fn unpoll_in(&self, ep: u32, report: Vec<u8>) {
+        if ep != HID_EP as u32 {
+            return;
+        }
+        let mut s = self.lock();
+        s.queue.push_front(report);
+        s.delivered -= 1;
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == HID_EP as u32
     }

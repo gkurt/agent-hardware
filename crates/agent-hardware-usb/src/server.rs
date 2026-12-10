@@ -62,6 +62,11 @@ pub trait Function: Send + Sync + 'static {
     /// any now. `None` holds the transfer, as a device NAKs until it has something to say.
     fn poll_in(&self, ep: u32, max_len: usize) -> Option<Vec<u8>>;
 
+    /// Take back what `poll_in` gave for a transfer the host then discarded: it unlinked the
+    /// transfer before our answer reached it. Send it first again. A device whose IN data
+    /// carries events (a press and its release) implements this, so none is lost.
+    fn unpoll_in(&self, _ep: u32, _data: Vec<u8>) {}
+
     /// Whether `ep` is one of this device's IN endpoints.
     fn has_in(&self, ep: u32) -> bool;
 
@@ -147,10 +152,17 @@ pub fn standard(setup: Setup, identity: &Identity, device: &[u8], configuration:
     })
 }
 
+/// How many answered IN transfers `serve` remembers: an unlink names one of the last few.
+const ANSWERED_KEPT: usize = 32;
+
 /// Serve `device` over `stream` until the host detaches or the stream fails.
 ///
 /// IN transfers wait until the device has data; one the host unlinks meanwhile is answered
-/// with `RET_UNLINK` and never completed.
+/// with `RET_UNLINK` and never completed. One the host unlinks after we answered it lost our
+/// answer: vhci sends CMD_UNLINK only for a transfer it still holds, and completes it with the
+/// unlink's status when our RET_SUBMIT comes, so usbhid drops the report (Linux kills an
+/// interrupt IN transfer when the last reader of the device closes it). The data goes back to
+/// the device to be sent again.
 ///
 /// The host controller (vhci) does not time isochronous transfers, so this does: each
 /// endpoint has a clock, and a transfer of `n` packets completes `n` packet times after the
@@ -184,6 +196,8 @@ where
         t
     });
     let mut pending: VecDeque<Submit> = VecDeque::new();
+    // The latest IN transfers answered with data, by seqnum, for an unlink that comes after.
+    let mut answered: VecDeque<(u32, u32, Vec<u8>)> = VecDeque::new();
     let mut iso: Vec<(Instant, Submit)> = Vec::new();
     // Keyed by (IN, endpoint number): endpoint 1 IN and endpoint 1 OUT are different pipes.
     let mut clocks: BTreeMap<(bool, u32), Instant> = BTreeMap::new();
@@ -203,6 +217,10 @@ where
                     Some(data) => {
                         let urb = pending.remove(i).expect("index in range");
                         wr.write_all(&usbip::ret_submit(&urb, 0, &data)).await?;
+                        if answered.len() == ANSWERED_KEPT {
+                            answered.pop_front();
+                        }
+                        answered.push_back((urb.seqnum, urb.ep, data));
                     }
                     None => {
                         blocked.push(ep);
@@ -270,6 +288,10 @@ where
                         // An endpoint with nothing queued starts its clock afresh.
                         clocks.retain(|&(dir_in, ep), _| iso.iter().any(|(_, u)| (u.dir_in, u.ep) == (dir_in, ep)));
                         let status = if pending.len() + iso.len() < before { usbip::STATUS_UNLINKED } else { 0 };
+                        if let Some(at) = answered.iter().position(|(seq, _, _)| *seq == unlink_seqnum) {
+                            let (_, ep, data) = answered.remove(at).expect("index in range");
+                            device.unpoll_in(ep, data);
+                        }
                         wr.write_all(&usbip::ret_unlink(seqnum, status)).await?;
                     }
                 },

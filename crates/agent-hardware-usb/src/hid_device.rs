@@ -255,6 +255,15 @@ impl Function for HidDevice {
         Some(report)
     }
 
+    fn unpoll_in(&self, ep: u32, report: Vec<u8>) {
+        if ep != self.interface.endpoint as u32 {
+            return;
+        }
+        let mut inner = self.lock();
+        inner.queue.push_front(report);
+        inner.host.reports_delivered -= 1;
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == self.interface.endpoint as u32
     }
@@ -324,6 +333,20 @@ mod tests {
         host.write_all(&cmd_unlink(10, 9)).await.unwrap();
         let r = reply_dir(&mut host, true).await;
         assert_eq!((r.command, r.seqnum, r.status), (RET_UNLINK, 10, STATUS_UNLINKED));
+
+        // Unlinking one already answered means the host dropped our answer, as vhci does when
+        // the unlink crosses it: the report is sent again, and counted once.
+        state.apply(&InputEvent::Key { key: Key::B, down: true }).unwrap();
+        device.push_report(hid::report(&state));
+        host.write_all(&cmd_submit(11, true, 1, 8, [0; 8], &[])).await.unwrap();
+        assert_eq!(reply_dir(&mut host, true).await.data[2], 0x05);
+        host.write_all(&cmd_unlink(12, 11)).await.unwrap();
+        let r = reply_dir(&mut host, true).await;
+        assert_eq!((r.command, r.seqnum, r.status), (RET_UNLINK, 12, 0));
+        host.write_all(&cmd_submit(13, true, 1, 8, [0; 8], &[])).await.unwrap();
+        let r = reply_dir(&mut host, true).await;
+        assert_eq!((r.seqnum, r.data[2]), (13, 0x05));
+        assert_eq!(device.host_view().reports_delivered, 3);
 
         // Detach: the host closes its end and serve returns cleanly.
         drop(host);

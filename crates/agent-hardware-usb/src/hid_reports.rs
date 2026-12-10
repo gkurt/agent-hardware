@@ -302,6 +302,17 @@ impl HidShell {
         Some(report)
     }
 
+    /// A report the host discarded (`Function::unpoll_in`): first in line again, and not
+    /// delivered.
+    pub fn unpoll_in(&self, ep: u32, report: Vec<u8>) {
+        if ep != self.interface.endpoint as u32 {
+            return;
+        }
+        let mut pipe = self.lock();
+        pipe.queue.push_front(report);
+        pipe.delivered -= 1;
+    }
+
     pub fn has_in(&self, ep: u32) -> bool {
         ep == self.interface.endpoint as u32
     }

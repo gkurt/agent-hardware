@@ -426,6 +426,10 @@ impl Function for SwitchPro {
         self.shell.poll_in(ep, max_len)
     }
 
+    fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
+        self.shell.unpoll_in(ep, data);
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         self.shell.has_in(ep)
     }
