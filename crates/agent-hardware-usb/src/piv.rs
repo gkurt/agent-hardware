@@ -26,7 +26,7 @@ use rsa::{BigUint, RsaPrivateKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use web_time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The PIV application's AID: the RID of NIST, PIX 0000 1000 01 00 (SP 800-73-4 Part 1 §2.2).
 pub const PIV_AID: [u8; 11] = [0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x01, 0x00];

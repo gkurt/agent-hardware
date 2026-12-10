@@ -19,12 +19,6 @@ use tokio::sync::Notify;
 /// With no devices plugged and no requests, the daemon exits after this long.
 const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 const MAX_REQUEST: usize = 1024 * 1024;
-/// pid.codes, the open-source USB vendor id. Its product ids 0x0001-0x000F are for testing;
-/// a released build should use a product id allocated to the project.
-const DEFAULT_VENDOR_ID: u16 = 0x1209;
-/// The id the Linux gud driver binds in every kernel since 5.13 (gud_drv.c's id table).
-const GUD_VENDOR_ID: u16 = 0x1d50;
-const GUD_PRODUCT_ID: u16 = 0x614d;
 /// How long `plug --default` waits for the OS's sound system to list a new USB microphone or
 /// speaker: Windows installs its endpoint a few seconds after enumeration.
 const USB_ENDPOINT_WAIT: Duration = Duration::from_secs(10);
@@ -1288,62 +1282,13 @@ impl Hub {
         } else {
             (None, String::new())
         };
-        let default_name = match kind {
-            DeviceKind::Keyboard => "agent-hardware Keyboard",
-            DeviceKind::Mouse => "agent-hardware Mouse",
-            DeviceKind::Gamepad => "agent-hardware Gamepad",
-            DeviceKind::Camera => "agent-hardware Camera",
-            DeviceKind::Microphone => "agent-hardware Microphone",
-            DeviceKind::Speaker => "agent-hardware Speaker",
-            DeviceKind::Storage => "agent-hardware Storage",
-            DeviceKind::Serial => "agent-hardware Serial",
-            DeviceKind::Touchscreen => "agent-hardware Touchscreen",
-            DeviceKind::Pen => "agent-hardware Pen",
-            DeviceKind::SecurityKey => "agent-hardware Security Key",
-            DeviceKind::Gps => "agent-hardware GPS",
-            DeviceKind::Sensors => "agent-hardware Sensors",
-            DeviceKind::Battery => "agent-hardware Battery",
-            DeviceKind::Smartcard => "agent-hardware Smart Card Reader",
-            DeviceKind::Display => "agent-hardware Display",
-        };
-        let default_name = if xinput {
-            "agent-hardware Xbox 360 Controller"
-        } else if absolute {
-            "agent-hardware Absolute Mouse"
-        } else {
-            default_name
-        };
         let spec = PlugSpec {
             serial: usb_serial(&std::env::var(USER_VAR).unwrap_or_default(), &self.session, &id),
             id: id.clone(),
             kind,
-            name: name.unwrap_or_else(|| default_name.to_string()),
-            // The gud driver matches its devices by id (OpenMoko's 1d50:614d, the protocol's
-            // reference device), not by interface class alone.
-            vendor_id: vendor_id.unwrap_or(if kind == DeviceKind::Display { GUD_VENDOR_ID } else { DEFAULT_VENDOR_ID }),
-            product_id: product_id.unwrap_or(match kind {
-                DeviceKind::Keyboard => 0x0001,
-                // An absolute mouse has another report descriptor, so another id: hosts
-                // keep quirks and settings per id.
-                DeviceKind::Mouse if absolute => 0x0010,
-                DeviceKind::Mouse => 0x0002,
-                // The Xbox 360 controller as well: xpad and Windows bind it by its class
-                // and compatible id, not by this id.
-                DeviceKind::Gamepad => 0x0003,
-                DeviceKind::Camera => 0x0004,
-                DeviceKind::Microphone => 0x0005,
-                DeviceKind::Speaker => 0x0006,
-                DeviceKind::Storage => 0x0007,
-                DeviceKind::Serial => 0x0008,
-                DeviceKind::Touchscreen => 0x0009,
-                DeviceKind::Pen => 0x000A,
-                DeviceKind::SecurityKey => 0x000B,
-                DeviceKind::Gps => 0x000C,
-                DeviceKind::Sensors => 0x000D,
-                DeviceKind::Battery => 0x000E,
-                DeviceKind::Smartcard => 0x000F,
-                DeviceKind::Display => GUD_PRODUCT_ID,
-            }),
+            name: name.unwrap_or_else(|| kind.default_name(xinput, absolute).to_string()),
+            vendor_id: vendor_id.unwrap_or(kind.default_usb_ids(absolute).0),
+            product_id: product_id.unwrap_or(kind.default_usb_ids(absolute).1),
             video,
             disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
             key: key.clone(),

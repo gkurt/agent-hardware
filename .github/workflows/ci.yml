@@ -18,6 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
+      # The unkernel page's devices: agent-hardware-wasm, built by the site's scripts.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.121
       - run: bun i --frozen-lockfile
       - run: bun run lint
       - run: bun check

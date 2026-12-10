@@ -1,0 +1,24 @@
+[package]
+name = "agent-hardware-wasm"
+description = "agent-hardware's devices in a web page, for unkernel (Linux compiled to WebAssembly): the USB class functions, typing, camera patterns, sounds and NMEA."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+agent-hardware-core.workspace = true
+agent-hardware-usb.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "=0.2.121"
+web-time = "1"
+
+# The security key's and smart card's keys come from getrandom, which in a page asks the
+# browser's crypto.getRandomValues.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }

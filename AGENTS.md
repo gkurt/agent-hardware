@@ -50,6 +50,10 @@ through its own `#` alias (`#demo/dom.ts`, mapped to `site/src/`).
   `--print` unasked: say what would verify a backend and let them do it.
 - A new requirement of a backend goes into `requirements()` of its OS crate, with how it
   is installed, so `install` and `setup --print` list it.
+- `agent-hardware-wasm` builds for `wasm32-unknown-unknown` (`bun run --cwd site wasm`), for the
+  site's unkernel page: code in `agent-hardware-core` and `agent-hardware-usb` must keep building
+  there, so no threads, files or `std::time` clock in what a device needs (`web-time` instead),
+  and no tokio `net` in `agent-hardware-usb`.
 - A workspace `cargo build` puts the camera DLLs beside `agent-hardware.exe`; `-p
   agent-hardware` alone leaves them in `deps\`, where the backends also look.
 - `cargo clippy --workspace` must be clean, on Linux (WSL) and on Windows.

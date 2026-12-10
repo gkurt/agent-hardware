@@ -20,7 +20,9 @@ agent-hardware-vcam = { path = "crates/agent-hardware-vcam" }
 agent-hardware-mfcam = { path = "crates/agent-hardware-mfcam" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time", "signal"] }
+# No features here: each crate names its own, so agent-hardware-usb leaves out `net`, which
+# wasm32 lacks (agent-hardware-wasm).
+tokio = "1"
 clap = { version = "4.5", features = ["derive", "env"] }
 libc = "0.2"
 evdev = "0.13"

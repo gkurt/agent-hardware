@@ -16,6 +16,7 @@ crates/
 ├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty
 ├── agent-hardware-vcam/     # the DirectShow camera's COM server (DLL)
 ├── agent-hardware-mfcam/    # the Media Foundation camera's source (DLL)
+├── agent-hardware-wasm/     # the devices in a web page, for the site's unkernel page (wasm32)
 └── agent-hardware-probe/    # checks what a browser page or a native app sees
 drivers/idd/                 # the Windows Indirect Display driver
 packaging/macos/             # AgentHardware.app, signing and notarization
@@ -122,6 +123,15 @@ site/src/
     ├── App.astro            # the app it opens on the laptop's screen, if any
     └── device.ts            # its id, blurb and commands, and what each does to the scene
 ```
+
+`pages/unkernel.astro` boots [unkernel](https://github.com/pithings/unkernel), Linux compiled to
+WebAssembly, and plugs agent-hardware's devices into it; `src/unkernel/` has the device routing
+(`hardware.ts`), the guest's `agent-hardware` command, and each device's demo (`demos.ts`).
+Its devices are `agent-hardware-wasm`, which `bun run --cwd site wasm` builds into
+`src/unkernel/wasm/` (not committed). `dev`, `build` and `typecheck` run it first, so they need
+the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and
+`wasm-bindgen` 0.2.121, the version the crate pins (`cargo install wasm-bindgen-cli --version
+0.2.121`). The page needs a browser with WebAssembly JSPI (Chrome or Edge 137+).
 
 To add a device to the demo, add its folder, list it in `devices/index.ts`, place it in
 `devices/layout.ts`, and add its `Graphic` (and `App`) to `components/demo/Scene.astro`. A step

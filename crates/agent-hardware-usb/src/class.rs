@@ -51,17 +51,22 @@ fn product_string(spec: &PlugSpec) -> String {
     }
 }
 
+/// The ids and strings `spec`'s device reports in its descriptors.
+pub fn identity(spec: &PlugSpec) -> Identity {
+    Identity {
+        vendor_id: spec.vendor_id,
+        product_id: spec.product_id,
+        bcd_device: 0x0100,
+        manufacturer: "agent-hardware".into(),
+        product: product_string(spec),
+        serial: spec.serial.clone(),
+    }
+}
+
 impl UsbFunction {
     /// The function for `spec`, and the bus speed it needs.
     pub fn new(spec: &PlugSpec) -> Result<(UsbFunction, Speed)> {
-        let identity = Identity {
-            vendor_id: spec.vendor_id,
-            product_id: spec.product_id,
-            bcd_device: 0x0100,
-            manufacturer: "agent-hardware".into(),
-            product: product_string(spec),
-            serial: spec.serial.clone(),
-        };
+        let identity = identity(spec);
         Ok(match spec.kind {
             // Full speed, as the controller: a 20-byte report each 4 ms poll.
             DeviceKind::Gamepad if spec.xinput => (UsbFunction::Xbox(XboxPad::new(identity)), Speed::Full),

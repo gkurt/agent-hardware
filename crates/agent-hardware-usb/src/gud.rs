@@ -15,7 +15,7 @@ use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{DisplayMode, Monitor, Picture};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use web_time::Instant;
 use tokio::sync::Notify;
 
 const BULK_EP: u8 = 1;

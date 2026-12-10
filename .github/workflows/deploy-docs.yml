@@ -1,5 +1,5 @@
-# Deploys the homepage (site/, an Astro project) to GitHub Pages: built with Bun, then the static
-# output in site/dist is uploaded.
+# Deploys the homepage (site/, an Astro project) to GitHub Pages: built with Bun (and the unkernel
+# page's devices with Rust, for wasm32), then the static output in site/dist is uploaded.
 
 name: Deploy site to GitHub Pages
 
@@ -8,6 +8,12 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      # The unkernel page's devices (agent-hardware-wasm) and what they are built from.
+      - 'crates/agent-hardware-core/**'
+      - 'crates/agent-hardware-usb/**'
+      - 'crates/agent-hardware-wasm/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'package.json'
       - 'bun.lock'
       - '.github/workflows/deploy-docs.yml'
@@ -29,6 +35,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
+      # The unkernel page's devices: agent-hardware-wasm, built by the site's scripts.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.121
       - run: bun i --frozen-lockfile
       - run: bun run --cwd site build
       - uses: actions/configure-pages@v6

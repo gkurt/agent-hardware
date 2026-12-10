@@ -134,6 +134,33 @@ a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-
 queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
 emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows guest in CI.
 
+### In a web page: unkernel
+
+[unkernel](https://github.com/pithings/unkernel) is a Linux kernel compiled to WebAssembly,
+booted in a browser tab. The website's `/unkernel` page (`site/src/unkernel/`) plugs
+agent-hardware's devices into it, the same `UsbFunction`s, compiled to wasm by
+`agent-hardware-wasm`. unkernel's USB host controller (kwusb) takes any object with WebUSB's
+`USBDevice` methods, so each control and bulk transfer goes to the class function and the guest
+enumerates the device from its descriptors; `hiddenClasses: []` lets through the HID, audio,
+video, mass storage and smart card interfaces kwusb hides by default, as WebUSB does. The root
+hub has 8 ports, so at most 8 devices at once.
+
+The guest kernel has no USB class drivers (no usbhid, uvcvideo, snd-usb-audio, usb-storage or
+cdc-acm), so what a device does also goes to unkernel's paravirtual device for it, computed by
+the same code: `State::apply` and the keymap give kwinput's key codes and pointer motion
+(`/dev/input`), `Pattern::render` the camera's frames (kwcam, `/dev/video0`), `Player` the
+microphone's samples (kwsnd's capture, `/dev/dsp`), `gps::sentences` the receiver's epochs
+(kwserial, `/dev/ttyACM1`), and the stick's `MemStore` is also the guest's kwblk disk
+(`/dev/wda`). The speaker is measured from kwsnd's playback; the serial port is kwserial's
+`/dev/ttyACM0`. The gamepad, security key, sensors, battery, smart card reader and display have
+no unkernel device and are enumerated only. In the guest, `agent-hardware` is a host command
+(a JavaScript function unkernel runs as a guest program) that takes a subset of the CLI's
+commands and prints envelopes with core's error codes.
+
+A page has no threads and std has no clock on `wasm32-unknown-unknown`: the USB crate reads
+time through `web-time` (std's on every other target), and the GPS receiver and sensor hub
+spawn no thread there, the page calling their `epoch` and `tick` on a timer instead.
+
 ## Devices
 
 | kind | Linux | Windows | macOS | status |
@@ -953,6 +980,8 @@ crates/
   agent-hardware-mfcam   the Media Foundation camera source (a COM DLL) for the mf backend.
   agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command);
                          QEMU guests (vm.rs).
+  agent-hardware-wasm    the USB class functions, typing, camera patterns, sounds and NMEA for
+                         a web page (wasm-bindgen), driving unkernel's guest on the site.
   agent-hardware-probe   end-to-end checks from an app's side: a web page reports what a
                          browser sees, native steps check what an app sees through the OS
                          (serial, PC/SC, files, display modes), a runner drives the CLI

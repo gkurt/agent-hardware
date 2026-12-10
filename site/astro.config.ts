@@ -4,4 +4,7 @@ import { defineConfig } from 'astro/config';
 export default defineConfig({
   site: 'https://gkurt.com',
   base: '/agent-hardware',
+  // unkernel loads its kernel (unkernel.wasm) from beside its entry, which Vite's dependency
+  // prebundling would move away from it.
+  vite: { optimizeDeps: { exclude: ['unkernel'] } },
 });

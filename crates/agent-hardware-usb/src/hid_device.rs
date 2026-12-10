@@ -6,7 +6,7 @@ use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{DeviceKind, Point, MAX_TOUCHES};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use web_time::Instant;
 use tokio::sync::Notify;
 
 /// What the host has told the device, readable at any time.

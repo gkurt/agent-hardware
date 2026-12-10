@@ -208,6 +208,10 @@ belongs: a critical battery makes the guest hibernate, not the host. Verified wi
 Windows guests should work the same way but are untested. QEMU guests on Windows hosts run under
 WHPX, untested.
 
+In a browser, the website's [unkernel page](https://gkurt.com/agent-hardware/unkernel) boots
+Linux compiled to WebAssembly in the tab and plugs the same USB devices into it; its guest has an
+`agent-hardware` command for a subset of these commands.
+
 ## Platform status
 
 **Linux** (including WSL2): keyboard, mouse (relative, or absolute with `--absolute`), gamepad

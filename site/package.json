@@ -6,13 +6,17 @@
     "#*": "./src/*"
   },
   "scripts": {
-    "dev": "astro dev",
-    "build": "astro build",
+    "wasm": "cargo build -p agent-hardware-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir src/unkernel/wasm ../target/wasm32-unknown-unknown/release/agent_hardware_wasm.wasm",
+    "dev": "bun run wasm && astro dev",
+    "build": "bun run wasm && astro build",
     "preview": "astro preview",
-    "typecheck": "astro check"
+    "typecheck": "bun run wasm && astro check"
   },
   "dependencies": {
-    "astro": "^7.4.14"
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "astro": "^7.4.14",
+    "unkernel": "0.3.0-261208-e33fa0c"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

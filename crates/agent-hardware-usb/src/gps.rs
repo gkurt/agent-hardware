@@ -11,11 +11,11 @@ use crate::descriptors::Identity;
 use agent_hardware_core::{travel, Fix, GpsState};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard};
+use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// One epoch a second: the default output rate of consumer receivers.
-const EPOCH: Duration = Duration::from_secs(1);
+pub const EPOCH: Duration = Duration::from_secs(1);
 /// Metres a second in a knot (international nautical mile, 1852 m, an hour).
 const KNOT: f64 = 1852.0 / 3600.0;
 
@@ -37,8 +37,12 @@ impl GpsDevice {
             port: CdcAcm::new(identity),
             track: Mutex::new(Track { state: GpsState { fix: None, route: Vec::new() }, since: Instant::now(), epochs: 0 }),
         });
-        let weak = Arc::downgrade(&gps);
-        std::thread::Builder::new().name("gps".into()).spawn(move || run(weak)).expect("spawning the GPS thread");
+        // A web page has no threads: there agent-hardware-wasm calls `epoch` each second.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let weak = Arc::downgrade(&gps);
+            std::thread::Builder::new().name("gps".into()).spawn(move || run(weak)).expect("spawning the GPS thread");
+        }
         gps
     }
 
@@ -102,7 +106,7 @@ impl GpsDevice {
     /// Write one epoch's sentences. What the host has not read of the last epoch is dropped
     /// first: with no program reading the port, the newest position is the one to keep, as a
     /// receiver's small output buffer overflows the old.
-    fn epoch(&self, now: SystemTime) {
+    pub fn epoch(&self, now: SystemTime) {
         let (fix, _) = self.now();
         let text = sentences(fix.as_ref(), now);
         self.port.replace_pending(text.as_bytes());
@@ -111,7 +115,8 @@ impl GpsDevice {
 }
 
 /// Write an epoch at the top of each second until the device is gone.
-fn run(gps: Weak<GpsDevice>) {
+#[cfg(not(target_arch = "wasm32"))]
+fn run(gps: std::sync::Weak<GpsDevice>) {
     loop {
         let now = SystemTime::now();
         let into = now.duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos();

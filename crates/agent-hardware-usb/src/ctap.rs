@@ -19,7 +19,7 @@ use rand_core::{OsRng, RngCore};
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 // Status codes, §6.3.
 pub const OK: u8 = 0x00;

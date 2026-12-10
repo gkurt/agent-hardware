@@ -49,6 +49,64 @@ impl DeviceKind {
         DeviceKind::Smartcard,
         DeviceKind::Display,
     ];
+    /// The product name the OS shows when the agent gives none: an Xbox 360 controller
+    /// (`xinput`) and an absolute mouse have their own.
+    pub fn default_name(self, xinput: bool, absolute: bool) -> &'static str {
+        match self {
+            DeviceKind::Gamepad if xinput => "agent-hardware Xbox 360 Controller",
+            DeviceKind::Mouse if absolute => "agent-hardware Absolute Mouse",
+            DeviceKind::Keyboard => "agent-hardware Keyboard",
+            DeviceKind::Mouse => "agent-hardware Mouse",
+            DeviceKind::Gamepad => "agent-hardware Gamepad",
+            DeviceKind::Camera => "agent-hardware Camera",
+            DeviceKind::Microphone => "agent-hardware Microphone",
+            DeviceKind::Speaker => "agent-hardware Speaker",
+            DeviceKind::Storage => "agent-hardware Storage",
+            DeviceKind::Serial => "agent-hardware Serial",
+            DeviceKind::Touchscreen => "agent-hardware Touchscreen",
+            DeviceKind::Pen => "agent-hardware Pen",
+            DeviceKind::SecurityKey => "agent-hardware Security Key",
+            DeviceKind::Gps => "agent-hardware GPS",
+            DeviceKind::Sensors => "agent-hardware Sensors",
+            DeviceKind::Battery => "agent-hardware Battery",
+            DeviceKind::Smartcard => "agent-hardware Smart Card Reader",
+            DeviceKind::Display => "agent-hardware Display",
+        }
+    }
+
+    /// The USB vendor and product id when the agent gives none: pid.codes' open-source vendor
+    /// id 0x1209, whose product ids 0x0001-0x000F are for testing (a released build should use
+    /// one allocated to the project). A display takes the id the Linux gud driver binds in
+    /// every kernel since 5.13 (gud_drv.c's id table, OpenMoko's 1d50:614d, the protocol's
+    /// reference device): it matches by id, not by interface class alone.
+    pub fn default_usb_ids(self, absolute: bool) -> (u16, u16) {
+        const PID_CODES: u16 = 0x1209;
+        let product = match self {
+            DeviceKind::Display => return (0x1d50, 0x614d),
+            DeviceKind::Keyboard => 0x0001,
+            // An absolute mouse has another report descriptor, so another id: hosts keep
+            // quirks and settings per id.
+            DeviceKind::Mouse if absolute => 0x0010,
+            DeviceKind::Mouse => 0x0002,
+            // The Xbox 360 controller as well: xpad and Windows bind it by its class and
+            // compatible id, not by this id.
+            DeviceKind::Gamepad => 0x0003,
+            DeviceKind::Camera => 0x0004,
+            DeviceKind::Microphone => 0x0005,
+            DeviceKind::Speaker => 0x0006,
+            DeviceKind::Storage => 0x0007,
+            DeviceKind::Serial => 0x0008,
+            DeviceKind::Touchscreen => 0x0009,
+            DeviceKind::Pen => 0x000A,
+            DeviceKind::SecurityKey => 0x000B,
+            DeviceKind::Gps => 0x000C,
+            DeviceKind::Sensors => 0x000D,
+            DeviceKind::Battery => 0x000E,
+            DeviceKind::Smartcard => 0x000F,
+        };
+        (PID_CODES, product)
+    }
+
     /// Kinds driven by input events.
     pub const INPUT: &'static [DeviceKind] =
         &[DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Touchscreen, DeviceKind::Pen];

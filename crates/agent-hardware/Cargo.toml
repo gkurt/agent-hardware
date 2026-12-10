@@ -21,7 +21,7 @@ clap.workspace = true
 
 [target.'cfg(any(unix, windows))'.dependencies]
 agent-hardware-usb.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time", "signal"] }
 fatfs.workspace = true
 regex.workspace = true
 png.workspace = true

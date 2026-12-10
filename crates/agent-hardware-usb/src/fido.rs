@@ -15,7 +15,7 @@ use agent_hardware_core::{PresenceMode, SecurityKey};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 use tokio::sync::Notify;
 
 const IN_EP: u8 = 1;

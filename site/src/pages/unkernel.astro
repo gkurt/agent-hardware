@@ -1,0 +1,195 @@
+---
+// agent-hardware inside unkernel: Linux compiled to WebAssembly, booted in this tab, with agent-hardware's devices
+// plugged into it (src/unkernel/).
+import Footer from '#components/Footer.astro';
+import Base from '#layouts/Base.astro';
+import { links } from '#links.ts';
+---
+
+<Base
+  title="agent-hardware in unkernel: virtual hardware for Linux in the browser"
+  description="Linux compiled to WebAssembly boots in this tab, and agent-hardware plugs its keyboard, camera, microphone, USB stick, GPS and more into it."
+>
+  <header class="intro section">
+    <p class="crumb"><a href={import.meta.env.BASE_URL}>agent-hardware</a> / unkernel</p>
+    <h1>agent-hardware in unkernel</h1>
+    <p class="lede">
+      <a href={links.unkernel}>unkernel</a> is a real Linux kernel compiled to WebAssembly. It boots below, in this tab,
+      and agent-hardware plugs its devices into it.
+    </p>
+  </header>
+
+  <main class="lab" data-lab>
+    <div class="bar">
+      <p class="status" data-status aria-live="polite">Starting…</p>
+      <button type="button" class="tour" data-tour disabled>▶ Run the tour</button>
+    </div>
+    <div class="machine">
+      <div class="terminal" data-terminal aria-label="The guest's terminal"></div>
+      <div class="side">
+        <canvas class="screen" data-screen width="640" height="480" aria-label="The guest's screen, /dev/fb0"></canvas>
+        <div class="devices" data-devices role="group" aria-label="Devices: click to plug or unplug"></div>
+        <p class="about" data-about>Click a device to plug it in and see what Linux makes of it. Click it again to unplug it.</p>
+      </div>
+    </div>
+  </main>
+
+  <section class="how section" aria-labelledby="how">
+    <h2 id="how">How it works</h2>
+    <p>
+      Each device is agent-hardware's own USB device, the code <code>plug</code> serves over USB/IP, compiled to
+      WebAssembly. unkernel's guest has a USB host controller whose devices are JavaScript objects, so it enumerates
+      each one from its descriptors, as a real computer would: <code>lsusb</code> and <code>usbdevices</code> show them.
+    </p>
+    <p>
+      The guest kernel has no USB class drivers, so what a device does also goes to the paravirtual device unkernel has
+      for it, fed by agent-hardware's code: keys and pointer motion to <code>/dev/input</code>, the camera's pattern to
+      <code>/dev/video0</code>, the microphone's sound and the speaker's recording through <code>/dev/dsp</code>, the
+      serial port and the GPS receiver's NMEA to <code>/dev/ttyACM0</code> and <code>1</code>, the USB stick's medium to
+      <code>/dev/wda</code>. The gamepad, security key, sensors, battery, smart card reader and display are enumerated
+      only.
+    </p>
+    <p>
+      Inside the guest, <code>agent-hardware</code> is a command the page provides: it takes the CLI's commands and prints
+      its envelopes. The guest's USB root hub has eight ports, so the tour unplugs everything halfway. It needs a browser
+      with WebAssembly JSPI: Chrome or Edge 137+, Firefox 153+, Safari 27+.
+    </p>
+  </section>
+
+  <Footer />
+</Base>
+
+<script>
+  import { start } from '#unkernel/page.ts';
+
+  const root = document.querySelector<HTMLElement>('[data-lab]');
+  if (root)
+    {start(root).catch((e: unknown) => {
+      const status = root.querySelector('[data-status]');
+      if (status) status.textContent = `Could not start: ${e instanceof Error ? e.message : String(e)}`;
+      console.error(e);
+    });}
+</script>
+
+<style>
+  .intro {
+    text-align: center;
+    padding-top: 40px;
+  }
+  .crumb {
+    margin: 0;
+    font-family: var(--mono);
+    color: var(--mute);
+  }
+  h1 {
+    font-family: var(--mono);
+    font-size: clamp(28px, 5vw, 42px);
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    margin: 8px 0 0;
+  }
+  .lede {
+    color: var(--mute);
+    font-size: 19px;
+    margin: 12px auto 28px;
+    max-width: 52ch;
+    text-wrap: balance;
+  }
+  .lab {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 12px;
+  }
+  .status {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 15px;
+    color: var(--mute);
+  }
+  .tour {
+    border: 2px solid var(--acc);
+    background: var(--acc);
+    color: #fff;
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tour:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .machine {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 16px;
+  }
+  .terminal {
+    height: 560px;
+    padding: 10px;
+    background: #0b0b0d;
+    border: 2px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .screen {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    background: #000;
+    border: 2px solid var(--line);
+    border-radius: 10px;
+  }
+  .devices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .devices :global(button) {
+    border: 2px solid var(--line);
+    background: var(--surface);
+    border-radius: 999px;
+    padding: 3px 11px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .devices :global(button:hover) {
+    border-color: var(--ink);
+  }
+  .devices :global(button[aria-pressed='true']) {
+    border-color: var(--acc);
+    background: var(--acc);
+    color: #fff;
+  }
+  .about {
+    margin: 0;
+    font-size: 15px;
+    color: var(--mute);
+    min-height: 4.8em;
+  }
+  .how {
+    margin-top: 56px;
+  }
+  .how p {
+    color: var(--mute);
+  }
+  @media (max-width: 900px) {
+    .machine {
+      grid-template-columns: 1fr;
+    }
+    .terminal {
+      height: 420px;
+    }
+  }
+</style>

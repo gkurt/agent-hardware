@@ -28,8 +28,8 @@ use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION
 use crate::server::{ControlReply, Function, Setup};
 use agent_hardware_core::{Readings, Sensor, G};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use web_time::{Duration, Instant};
 use tokio::sync::Notify;
 
 const PAGE_SENSOR: u16 = 0x20;
@@ -292,8 +292,12 @@ impl SensorHub {
             shell: HidShell::new(identity, report_descriptor(), 10, Vec::new()),
             hub: Mutex::new(Hub { readings: Readings::default(), props: [props; KINDS.len()], sets: 0, polls: 0 }),
         });
-        let weak = Arc::downgrade(&hub);
-        std::thread::Builder::new().name("sensors".into()).spawn(move || run(weak)).expect("spawning the sensor thread");
+        // A web page has no threads: there agent-hardware-wasm calls `tick` when it asks.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let weak = Arc::downgrade(&hub);
+            std::thread::Builder::new().name("sensors".into()).spawn(move || run(weak)).expect("spawning the sensor thread");
+        }
         hub
     }
 
@@ -325,7 +329,7 @@ impl SensorHub {
     }
 
     /// Report every sensor due by its interval; returns how long until the next is due.
-    fn tick(&self) -> Duration {
+    pub fn tick(&self) -> Duration {
         let mut hub = self.lock();
         let now = Instant::now();
         let mut next = Duration::from_millis(100);
@@ -516,7 +520,8 @@ fn feature_report(i: usize, p: &Props) -> Vec<u8> {
     r
 }
 
-fn run(hub: Weak<SensorHub>) {
+#[cfg(not(target_arch = "wasm32"))]
+fn run(hub: std::sync::Weak<SensorHub>) {
     loop {
         let wait = match hub.upgrade() {
             Some(h) => h.tick(),

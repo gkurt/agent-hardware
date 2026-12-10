@@ -62,7 +62,7 @@ pub use xbox::XboxPad;
 pub use sensors::SensorHub;
 pub use battery::BatteryDevice;
 pub use ccid::CardReader;
-pub use class::UsbFunction;
+pub use class::{identity, UsbFunction};
 pub use msc::{BlockStore, FileStore, MemStore, MscDevice, MscView};
 pub use speaker::{SpeakerView, UacSpeaker};
 pub use uac::{MicrophoneView, UacDevice};
