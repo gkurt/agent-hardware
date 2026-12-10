@@ -3,7 +3,9 @@ name = "agent-hardware"
 description = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks, serial ports and security keys into a computer and drive them from the command line."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# hayro, which reads the PDFs `load` takes, needs 1.92. The rest of the workspace
+# keeps 1.85.
+rust-version = "1.92"
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -25,6 +27,9 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util", 
 fatfs.workspace = true
 regex.workspace = true
 png.workspace = true
+# What `load` puts in a scanner: JPEG and PDF pages (PNG through png above), pure Rust.
+zune-jpeg = "0.5"
+hayro = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

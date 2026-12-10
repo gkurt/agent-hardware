@@ -57,6 +57,7 @@ fn spec(kind: DeviceKind, id: &str) -> PlugSpec {
         model: GamepadModel::Generic,
         absolute: false,
         battery: false,
+        scanner: false,
     }
 }
 

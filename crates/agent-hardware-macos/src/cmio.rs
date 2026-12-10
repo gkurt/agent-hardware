@@ -741,7 +741,8 @@ impl Backend for CmioBackend {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => Err(Error::new(ErrorCode::Unsupported, format!("the camera extension cannot be a {}", spec.kind.name()))),
+            | DeviceKind::Printer
+            | DeviceKind::Scanner => Err(Error::new(ErrorCode::Unsupported, format!("the camera extension cannot be a {}", spec.kind.name()))),
         }
     }
 }

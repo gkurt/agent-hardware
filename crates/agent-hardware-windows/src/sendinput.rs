@@ -87,7 +87,8 @@ impl Backend for SendInputBackend {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => {
+            | DeviceKind::Printer
+            | DeviceKind::Scanner => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("SendInput injects keys and mouse input only; plug a {} --via usb", spec.kind.name())))
             }
         }

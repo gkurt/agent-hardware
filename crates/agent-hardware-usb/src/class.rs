@@ -8,7 +8,7 @@ use crate::{
     UacDevice, UacHeadset, UacSpeaker, UsbPrinter, UvcDevice, XboxPad,
 };
 use agent_hardware_core::{
-    AudioSink, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, Monitor, PadBattery, PlugSpec, Printer, Recorder, Result, SecurityKey, SerialPort, State, VideoSink,
+    AudioSink, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, Monitor, PadBattery, PlugSpec, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, VideoSink,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -57,7 +57,8 @@ fn product_string(spec: &PlugSpec) -> String {
         | DeviceKind::Gps
         | DeviceKind::Smartcard
         | DeviceKind::Display
-        | DeviceKind::Printer => short(),
+        | DeviceKind::Printer
+        | DeviceKind::Scanner => short(),
     }
 }
 
@@ -134,8 +135,11 @@ impl UsbFunction {
             // speed, as USB headsets are.
             DeviceKind::Headset => (UsbFunction::Headset(UacHeadset::new(identity, battery)), Speed::Full),
             // High speed: 512-byte bulk packets, so a raster page of a few megabytes moves in
-            // a moment.
-            DeviceKind::Printer => (UsbFunction::Printer(UsbPrinter::new(identity)), Speed::High),
+            // a moment, and a scanned one back.
+            DeviceKind::Printer => (UsbFunction::Printer(UsbPrinter::new(identity, spec.scanner)), Speed::High),
+            // A scanner is the same Printer Class device with eSCL alone on its IPP-USB
+            // interfaces, as IPP-USB scanners are.
+            DeviceKind::Scanner => (UsbFunction::Printer(UsbPrinter::scanner(identity)), Speed::High),
         })
     }
 
@@ -400,6 +404,7 @@ impl UsbFunction {
             (UsbFunction::Battery(b), State::Battery(battery)) => b.set(battery),
             (UsbFunction::Smartcard(c), State::Smartcard { inserted }) => c.insert(*inserted),
             (UsbFunction::Printer(p), State::Printer(state)) => p.set_state(*state),
+            (UsbFunction::Printer(p), State::Scanner(state)) => p.set_scanner_state(*state),
             // A controller's battery is in its input report, with the rest of the pad.
             (UsbFunction::Pad(p), state) if state.battery().is_some() => p.push(state),
             // A device's own battery: the rest of its state goes by input events.
@@ -431,7 +436,15 @@ impl UsbFunction {
 
     pub fn printer(&self) -> Option<&dyn Printer> {
         match self {
-            UsbFunction::Printer(p) => Some(p.service()),
+            UsbFunction::Printer(p) => p.service().map(|s| s as &dyn Printer),
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Headset(_) => None,
+        }
+    }
+
+    /// The scanner: a scanner's, or a multifunction printer's.
+    pub fn scanner(&self) -> Option<&dyn Scanner> {
+        match self {
+            UsbFunction::Printer(p) => p.scan_service().map(|s| s as &dyn Scanner),
             UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Headset(_) => None,
         }
     }

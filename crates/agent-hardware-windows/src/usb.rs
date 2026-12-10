@@ -22,7 +22,7 @@
 use crate::broker;
 use crate::sys::{self, Node};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PlugSpec, Printer, Recorder, Result, SecurityKey, SerialPort, State, Via,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PlugSpec, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, Via,
     VideoSink,
 };
 use agent_hardware_usb::usbip_net::{self, Export, Handshake};
@@ -137,7 +137,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Headset
-            | DeviceKind::Printer => None,
+            | DeviceKind::Printer
+            | DeviceKind::Scanner => None,
         }
     }
 
@@ -315,6 +316,9 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         DeviceKind::Display => tree.started,
         // usbprint binds the raw interface and makes its printer port.
         DeviceKind::Printer => has("usbprint"),
+        // A scanner has IPP-USB interfaces only, which usbprint leaves alone: the device
+        // starting is all there is to wait for.
+        DeviceKind::Scanner => tree.started,
     }
 }
 
@@ -389,7 +393,8 @@ impl Device for UsbDevice {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => {}
+            | DeviceKind::Printer
+            | DeviceKind::Scanner => {}
         }
         d["pnp"] = tree.to_json();
         d
@@ -425,6 +430,10 @@ impl Device for UsbDevice {
 
     fn printer(&self) -> Option<&dyn Printer> {
         self.func.printer()
+    }
+
+    fn scanner(&self) -> Option<&dyn Scanner> {
+        self.func.scanner()
     }
 
     fn report(&self, state: &State) -> Result<()> {

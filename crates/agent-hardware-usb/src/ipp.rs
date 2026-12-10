@@ -1,5 +1,6 @@
 //! The Internet Printing Protocol's wire format (RFC 8010) and the HTTP/1.1 framing it travels
-//! in (RFC 9112), as a printer reads requests and writes responses.
+//! in (RFC 9112), as a printer reads requests and writes responses. A scanner's eSCL
+//! ([`crate::escl`]) travels in the same HTTP.
 //!
 //! A request is a version, an operation id, a request id, attribute groups, and the document
 //! data after the end-of-attributes tag (RFC 8010 §3.1). Attributes are a value tag, a name
@@ -440,8 +441,22 @@ enum Step {
 
 /// An HTTP/1.1 response with a Content-Length.
 pub fn http_response(status: u16, reason: &str, content_type: &str, body: &[u8]) -> Vec<u8> {
-    let mut r = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
-    r.extend_from_slice(body);
+    http_response_with(status, reason, &[], Some((content_type, body)))
+}
+
+/// An HTTP/1.1 response with further headers (a `Location`), and a body of a type or none.
+pub fn http_response_with(status: u16, reason: &str, headers: &[(&str, &str)], body: Option<(&str, &[u8])>) -> Vec<u8> {
+    let mut r = format!("HTTP/1.1 {status} {reason}\r\n");
+    for (name, value) in headers {
+        r.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if let Some((content_type, _)) = body {
+        r.push_str(&format!("Content-Type: {content_type}\r\n"));
+    }
+    let data = body.map_or(&[][..], |(_, b)| b);
+    r.push_str(&format!("Content-Length: {}\r\n\r\n", data.len()));
+    let mut r = r.into_bytes();
+    r.extend_from_slice(data);
     r
 }
 

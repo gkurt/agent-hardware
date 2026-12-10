@@ -1,6 +1,6 @@
 use crate::{
     BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GamepadModel, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
-    Pattern, PenState, Monitor, Motion, PadBattery, Point, Printer, PrinterState, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES, PAD_TOUCHES,
+    Pattern, PenState, Monitor, Motion, PadBattery, Point, Printer, PrinterState, Readings, Scanner, ScannerState, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES, PAD_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,6 +30,7 @@ pub enum DeviceKind {
     Display,
     Headset,
     Printer,
+    Scanner,
 }
 
 impl DeviceKind {
@@ -52,6 +53,7 @@ impl DeviceKind {
         DeviceKind::Display,
         DeviceKind::Headset,
         DeviceKind::Printer,
+        DeviceKind::Scanner,
     ];
     /// The product name the OS shows when the agent gives none: each gamepad model and an
     /// absolute mouse have their own.
@@ -78,6 +80,7 @@ impl DeviceKind {
             // the headset form factor (78-sound-card.rules, SOUND_FORM_FACTOR).
             DeviceKind::Headset => "agent-hardware Headset",
             DeviceKind::Printer => "agent-hardware Printer",
+            DeviceKind::Scanner => "agent-hardware Scanner",
         }
     }
 
@@ -113,6 +116,7 @@ impl DeviceKind {
             DeviceKind::Smartcard => 0x000F,
             DeviceKind::Printer => 0x0011,
             DeviceKind::Headset => 0x0012,
+            DeviceKind::Scanner => 0x0014,
         };
         (PID_CODES, product)
     }
@@ -140,7 +144,8 @@ impl DeviceKind {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Printer => false,
+            | DeviceKind::Printer
+            | DeviceKind::Scanner => false,
         }
     }
 
@@ -168,6 +173,7 @@ impl DeviceKind {
             DeviceKind::Display => "display",
             DeviceKind::Headset => "headset",
             DeviceKind::Printer => "printer",
+            DeviceKind::Scanner => "scanner",
         }
     }
 
@@ -192,6 +198,7 @@ impl DeviceKind {
             DeviceKind::Display => "display",
             DeviceKind::Headset => "hs",
             DeviceKind::Printer => "prn",
+            DeviceKind::Scanner => "scan",
         }
     }
 
@@ -215,6 +222,7 @@ impl DeviceKind {
             "display" | "monitor" | "screen" | "gud" => Ok(DeviceKind::Display),
             "headset" | "hs" | "earset" => Ok(DeviceKind::Headset),
             "printer" | "prn" | "lp" | "ipp" => Ok(DeviceKind::Printer),
+            "scanner" | "scan" | "escl" | "airscan" => Ok(DeviceKind::Scanner),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -372,6 +380,9 @@ pub struct PlugSpec {
     /// --battery`). Only for kinds that [`DeviceKind::carries_battery`], on a backend whose
     /// [`Backend::battery`] says it can.
     pub battery: bool,
+    /// A printer that scans too (`plug printer --scanner`), as a multifunction printer does.
+    /// Ignored by other kinds: a scanner always scans.
+    pub scanner: bool,
 }
 
 /// Who touches a security key when a site asks for it.
@@ -504,6 +515,12 @@ pub trait Device: Send + Sync {
         None
     }
 
+    /// The paper it holds and the scans the host made, if it is a scanner (or a printer
+    /// plugged with `--scanner`).
+    fn scanner(&self) -> Option<&dyn Scanner> {
+        None
+    }
+
     /// The OS's id for the sound endpoint a microphone or speaker is, when the backend made
     /// that endpoint itself (a PulseAudio node, a cable's endpoint). A USB device's endpoint
     /// is the OS's to name; [`crate::HostSettings::endpoint_of_usb`] finds it.
@@ -518,7 +535,7 @@ pub trait Device: Send + Sync {
     }
 
     /// Report `state` from now on: a GPS fix and route, sensor readings, a battery's charge,
-    /// whether a card is in the reader, a printer's conditions. Kinds the daemon sets as a whole
+    /// whether a card is in the reader, a printer's or a scanner's conditions. Kinds the daemon sets as a whole
     /// rather than by events.
     fn report(&self, state: &State) -> Result<()> {
         Err(Error::new(ErrorCode::WrongKind, format!("a {} has no state to report", state.kind().name())))
@@ -644,6 +661,9 @@ pub enum State {
     /// The conditions the agent put the printer in; the jobs the host sent are in `observed`,
     /// and `jobs` lists them.
     Printer(PrinterState),
+    /// The conditions the agent put the scanner in; the paper it holds and the scans the host
+    /// made are in `observed`, and `scans` lists the scans.
+    Scanner(ScannerState),
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -700,6 +720,7 @@ impl State {
             DeviceKind::Display => State::Display { native: DisplayMode::default(), recording: false },
             DeviceKind::Headset => State::Headset { held: BTreeSet::new(), source: Sound::Silence.name(), recording: false, battery: None },
             DeviceKind::Printer => State::Printer(PrinterState::default()),
+            DeviceKind::Scanner => State::Scanner(ScannerState::default()),
         }
     }
 
@@ -723,6 +744,7 @@ impl State {
             State::Display { .. } => DeviceKind::Display,
             State::Headset { .. } => DeviceKind::Headset,
             State::Printer(_) => DeviceKind::Printer,
+            State::Scanner(_) => DeviceKind::Scanner,
         }
     }
 
@@ -781,7 +803,8 @@ impl State {
             | State::Battery(_)
             | State::Smartcard { .. }
             | State::Display { .. }
-            | State::Printer(_) => None,
+            | State::Printer(_)
+            | State::Scanner(_) => None,
         }
     }
 
@@ -829,7 +852,8 @@ impl State {
             | State::Battery(_)
             | State::Smartcard { .. }
             | State::Display { .. }
-            | State::Printer(_) => None,
+            | State::Printer(_)
+            | State::Scanner(_) => None,
         }
     }
 
@@ -1010,7 +1034,8 @@ impl State {
             | State::Battery(_)
             | State::Smartcard { .. }
             | State::Display { .. }
-            | State::Printer(_) => Vec::new(),
+            | State::Printer(_)
+            | State::Scanner(_) => Vec::new(),
         }
     }
 }

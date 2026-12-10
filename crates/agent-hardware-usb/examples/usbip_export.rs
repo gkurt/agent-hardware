@@ -30,6 +30,7 @@ async fn main() -> std::io::Result<()> {
         model: GamepadModel::Generic,
         absolute: false,
         battery: false,
+        scanner: false,
     };
     let (func, speed) = UsbFunction::new(&spec).map_err(|e| std::io::Error::other(e.message))?;
     let export = Export::new(1, 2, speed);

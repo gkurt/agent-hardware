@@ -20,11 +20,17 @@
 //! The agent's conditions reach the host both ways a printer reports them: as IPP's
 //! `printer-state` and `printer-state-reasons`, and as the Printer Class' GET_PORT_STATUS bits
 //! (§4.2.2: Paper Empty, Select, Not Error), which usblp reads.
+//!
+//! The same device is a scanner, with [`ScanService`] answering eSCL under `/eSCL/` on the
+//! same IPP-USB interfaces: alone (a scanner, which has no raw interface, as IPP-USB scanners
+//! present none), or beside the printer (a multifunction printer). One router,
+//! [`UsbPrinter::http`], sends each request to the service it is for.
 
 use crate::descriptors::{self, Identity};
+use crate::escl::ScanService;
 use crate::ipp::{self, status, HttpConnection, HttpEvent, HttpRequest, Request, Writer};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{count_pages, sniff, JobState, PrintChannel, PrintJob, Printer, PrinterState, OCTET_STREAM, PDF, PWG_RASTER, URF};
+use agent_hardware_core::{count_pages, sniff, JobState, PrintChannel, PrintJob, Printer, PrinterState, ScannerState, OCTET_STREAM, PDF, PWG_RASTER, URF};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
@@ -135,16 +141,9 @@ impl PrintService {
         format!("MFG:agent-hardware;MDL:{};CMD:PDF,PWGRaster,URF;CLS:PRINTER;DES:{};SN:{};", self.product, self.make_and_model(), self.serial)
     }
 
-    /// A stable UUID for `printer-uuid` (PWG 5100.13): the serial, hashed, as a name-based
-    /// UUID (RFC 9562 §5.5).
+    /// A stable UUID for `printer-uuid` (PWG 5100.13): the serial, hashed.
     pub fn uuid(&self) -> String {
-        let h = Sha256::digest(format!("agent-hardware printer {}", self.serial));
-        let mut b = [0u8; 16];
-        b.copy_from_slice(&h[..16]);
-        b[6] = (b[6] & 0x0F) | 0x50;
-        b[8] = (b[8] & 0x3F) | 0x80;
-        let x: String = b.iter().map(|v| format!("{v:02x}")).collect();
-        format!("urn:uuid:{}-{}-{}-{}-{}", &x[..8], &x[8..12], &x[12..16], &x[16..20], &x[20..])
+        name_uuid(&format!("agent-hardware printer {}", self.serial))
     }
 
     pub fn state(&self) -> PrinterState {
@@ -265,7 +264,7 @@ impl PrintService {
         })
     }
 
-    /// Answer one HTTP request.
+    /// Answer one HTTP request: IPP, or the status page.
     pub fn http(&self, mut req: HttpRequest) -> Vec<u8> {
         let host = req.header("host").filter(|h| !h.is_empty()).unwrap_or("localhost").to_string();
         if req.method == "POST" && req.header("content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("application/ipp")) {
@@ -535,6 +534,17 @@ impl PrintService {
     }
 }
 
+/// `name`, hashed, as a name-based UUID URN (RFC 9562 §5.5's layout, with SHA-256 for SHA-1).
+pub fn name_uuid(name: &str) -> String {
+    let h = Sha256::digest(name);
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&h[..16]);
+    b[6] = (b[6] & 0x0F) | 0x50;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    let x: String = b.iter().map(|v| format!("{v:02x}")).collect();
+    format!("urn:uuid:{}-{}-{}-{}-{}", &x[..8], &x[8..12], &x[12..16], &x[16..20], &x[20..])
+}
+
 /// A media-col value: size and margins (PWG 5100.7 §6.3).
 fn media_col(w: &mut Writer, name: &str, (_, x, y): (&str, i32, i32)) {
     w.collection(name, |w| {
@@ -667,12 +677,16 @@ impl Printer for PrintService {
     }
 }
 
-/// The device and configuration descriptors: a raw interface and two IPP-USB interfaces,
-/// each with a bulk OUT and a bulk IN endpoint (Printer Class 1.1 §4.1, IPP-USB §4.1).
-pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
+/// The device and configuration descriptors: a raw interface when the device prints, and two
+/// IPP-USB interfaces, each with a bulk OUT and a bulk IN endpoint (Printer Class 1.1 §4.1,
+/// IPP-USB §4.1). Interfaces are numbered from 0 (USB 2.0 §9.6.5); the IPP-USB ones keep
+/// their endpoints either way.
+pub fn descriptors(identity: &Identity, raw: bool) -> (Vec<u8>, Vec<u8>) {
     let device = descriptors::device(identity, 64, 0, 0, 0);
     let mut body = Vec::new();
-    for (number, (ep, protocol)) in [(RAW_EP, 2u8), (IPP_EPS[0], 4), (IPP_EPS[1], 4)].into_iter().enumerate() {
+    let raw_interface = raw.then_some((RAW_EP, 2u8));
+    let interfaces: Vec<(u8, u8)> = raw_interface.into_iter().chain([(IPP_EPS[0], 4), (IPP_EPS[1], 4)]).collect();
+    for (number, (ep, protocol)) in interfaces.iter().copied().enumerate() {
         body.extend_from_slice(&[9, descriptors::DT_INTERFACE, number as u8, 0, 2, 0x07, 0x01, protocol, 0]);
         for address in [ep, 0x80 | ep] {
             body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, address, 0x02]);
@@ -683,8 +697,8 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     let total = (9 + body.len()) as u16;
     let mut configuration = vec![9, descriptors::DT_CONFIGURATION];
     configuration.extend_from_slice(&total.to_le_bytes());
-    // Three interfaces; self-powered, as printers are, drawing 2 mA from the bus.
-    configuration.extend_from_slice(&[3, 1, 0, 0xC0, 1]);
+    // Self-powered, as printers and scanners are, drawing 2 mA from the bus.
+    configuration.extend_from_slice(&[interfaces.len() as u8, 1, 0, 0xC0, 1]);
     configuration.extend_from_slice(&body);
     (device, configuration)
 }
@@ -701,25 +715,43 @@ struct UsbInner {
     raw_bytes: u64,
 }
 
-/// The printer as a USB device.
+/// The printer, scanner or multifunction printer as a USB device.
 pub struct UsbPrinter {
     identity: Identity,
     device_descriptor: Vec<u8>,
     configuration: Vec<u8>,
-    service: Arc<PrintService>,
+    /// The IPP printer, with the raw interface: absent on a scanner.
+    service: Option<Arc<PrintService>>,
+    /// The eSCL scanner: on a scanner, or a printer plugged with `--scanner`.
+    scanner: Option<Arc<ScanService>>,
     inner: Mutex<UsbInner>,
     ready: Notify,
 }
 
 impl UsbPrinter {
-    pub fn new(identity: Identity) -> Arc<Self> {
-        let (device_descriptor, configuration) = descriptors(&identity);
+    /// A printer; with `scan`, one that scans too (a multifunction printer).
+    pub fn new(identity: Identity, scan: bool) -> Arc<Self> {
         let service = PrintService::new(&identity.product, &identity.serial);
+        // One device, one UUID: the scanner's is the printer's, as ipp-usb advertises both
+        // under it.
+        let scanner = scan.then(|| ScanService::new(&identity.product, &identity.serial, &service.uuid()));
+        Self::build(identity, Some(service), scanner)
+    }
+
+    /// A scanner: IPP-USB interfaces serving eSCL only.
+    pub fn scanner(identity: Identity) -> Arc<Self> {
+        let scanner = ScanService::new(&identity.product, &identity.serial, &name_uuid(&format!("agent-hardware scanner {}", identity.serial)));
+        Self::build(identity, None, Some(scanner))
+    }
+
+    fn build(identity: Identity, service: Option<Arc<PrintService>>, scanner: Option<Arc<ScanService>>) -> Arc<Self> {
+        let (device_descriptor, configuration) = descriptors(&identity, service.is_some());
         Arc::new(UsbPrinter {
             identity,
             device_descriptor,
             configuration,
             service,
+            scanner,
             inner: Mutex::new(UsbInner {
                 configured: false,
                 connections: [HttpConnection::new(MAX_DOCUMENT + 64 * 1024), HttpConnection::new(MAX_DOCUMENT + 64 * 1024)],
@@ -736,8 +768,14 @@ impl UsbPrinter {
         &self.identity
     }
 
-    pub fn service(&self) -> &PrintService {
-        &self.service
+    /// The print service, on a device that prints.
+    pub fn service(&self) -> Option<&PrintService> {
+        self.service.as_deref()
+    }
+
+    /// The scan service, on a device that scans.
+    pub fn scan_service(&self) -> Option<&ScanService> {
+        self.scanner.as_deref()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, UsbInner> {
@@ -748,21 +786,79 @@ impl UsbPrinter {
         self.lock().configured
     }
 
+    /// A printer's conditions, and its scanner's on a multifunction printer.
     pub fn set_state(&self, state: PrinterState) {
-        self.service.set_state(state);
+        if let Some(service) = &self.service {
+            service.set_state(state);
+        }
+        if let (Some(scanner), Some(scan)) = (&self.scanner, state.scanner) {
+            scanner.set_state(scan);
+        }
     }
 
+    pub fn set_scanner_state(&self, state: ScannerState) {
+        if let Some(scanner) = &self.scanner {
+            scanner.set_state(state);
+        }
+    }
+
+    /// What `get` reports: the printer's view with its scanner's under `scanner`, or a
+    /// scanner's alone.
     pub fn view(&self) -> Value {
         let (configured, raw_bytes, raw_waiting) = {
             let s = self.lock();
             (s.configured, s.raw_bytes, !s.raw.is_empty())
         };
-        let mut v = self.service.view();
-        let port = self.service.port_status();
+        let mut v = match &self.service {
+            Some(service) => {
+                let mut v = service.view();
+                let port = service.port_status();
+                v["raw"] = json!({ "bytes": raw_bytes, "receiving": raw_waiting });
+                v["port_status"] = json!({ "paper_empty": port & 0x20 != 0, "selected": port & 0x10 != 0, "error": port & 0x08 == 0 });
+                if let Some(scanner) = &self.scanner {
+                    v["scanner"] = scanner.view();
+                }
+                v
+            }
+            None => self.scanner.as_ref().map_or(Value::Null, |s| s.view()),
+        };
         v["configured"] = json!(configured);
-        v["raw"] = json!({ "bytes": raw_bytes, "receiving": raw_waiting });
-        v["port_status"] = json!({ "paper_empty": port & 0x20 != 0, "selected": port & 0x10 != 0, "error": port & 0x08 == 0 });
         v
+    }
+
+    /// Answer one HTTP request, whichever interface carried it: eSCL to the scanner, IPP
+    /// and the status page to the printer. A service the device lacks answers 404, as
+    /// IPP-USB devices do for what they don't offer (ipp-usb then leaves that service out).
+    pub fn http(&self, req: HttpRequest) -> Vec<u8> {
+        let not_found = || ipp::http_response(404, "Not Found", "text/plain", b"not found\n");
+        if req.path.starts_with("/eSCL/") {
+            return self.scanner.as_ref().map_or_else(not_found, |s| s.http(&req));
+        }
+        match (&self.service, &self.scanner) {
+            (Some(service), _) => service.http(req),
+            (None, Some(scanner)) if req.method == "GET" && req.path == "/" => {
+                let page = format!(
+                    "<!DOCTYPE html><html><head><title>{0}</title></head><body><h1>{0}</h1><p>{1}</p></body></html>",
+                    escape(&scanner.make_and_model()),
+                    escape(&scanner.status_line())
+                );
+                ipp::http_response(200, "OK", "text/html; charset=utf-8", page.as_bytes())
+            }
+            _ => not_found(),
+        }
+    }
+
+    /// The IEEE 1284 device id GET_DEVICE_ID returns: the printer's, or a scanner's.
+    fn device_id(&self) -> String {
+        match &self.service {
+            Some(service) => service.device_id(),
+            None => format!("MFG:agent-hardware;MDL:{0};CLS:SCANNER;DES:agent-hardware {0};SN:{1};", self.identity.product, self.identity.serial),
+        }
+    }
+
+    /// GET_PORT_STATUS' byte: the printer's, or on a scanner on line with no error.
+    fn port_status(&self) -> u8 {
+        self.service.as_ref().map_or(0x18, |s| s.port_status())
     }
 
     /// End the raw job if its bytes stopped coming, or at once with `force`.
@@ -776,7 +872,9 @@ impl UsbPrinter {
             s.raw_last = None;
             std::mem::take(&mut s.raw)
         };
-        self.service.raw_job(data);
+        if let Some(service) = &self.service {
+            service.raw_job(data);
+        }
     }
 
     /// Which IPP-USB interface `ep` belongs to.
@@ -814,18 +912,20 @@ impl Function for UsbPrinter {
             (0, 1, SET_INTERFACE) if setup.value == 0 => ControlReply::Ack,
             (1, 1, GET_DEVICE_ID) => {
                 // Two bytes of length, big-endian and counting themselves, then the id.
-                let id = self.service.device_id();
+                let id = self.device_id();
                 let mut d = ((id.len() + 2) as u16).to_be_bytes().to_vec();
                 d.extend_from_slice(id.as_bytes());
                 ControlReply::Data(d)
             }
-            (1, 1, GET_PORT_STATUS) => ControlReply::Data(vec![self.service.port_status()]),
+            (1, 1, GET_PORT_STATUS) => ControlReply::Data(vec![self.port_status()]),
             // Flush the interface's buffers without changing its configuration (§4.2.3).
             (1, 1 | 3, SOFT_RESET) => {
                 let interface = (setup.index & 0xFF) as usize;
-                if interface == 0 {
+                // The IPP-USB interfaces follow the raw one where there is one.
+                let first_ipp = usize::from(self.service.is_some());
+                if interface == 0 && self.service.is_some() {
                     self.flush_raw(true);
-                } else if let Some(i) = interface.checked_sub(1).filter(|i| *i < 2) {
+                } else if let Some(i) = interface.checked_sub(first_ipp).filter(|i| *i < 2) {
                     let mut s = self.lock();
                     s.connections[i].reset();
                     s.responses[i].clear();
@@ -850,7 +950,7 @@ impl Function for UsbPrinter {
     }
 
     fn has_in(&self, ep: u32) -> bool {
-        ep == u32::from(RAW_EP) || Self::ipp_slot(ep).is_some()
+        (ep == u32::from(RAW_EP) && self.service.is_some()) || Self::ipp_slot(ep).is_some()
     }
 
     fn ready(&self) -> &Notify {
@@ -862,7 +962,7 @@ impl Function for UsbPrinter {
     }
 
     fn bulk_out(&self, ep: u32, data: &[u8]) -> bool {
-        if ep == u32::from(RAW_EP) {
+        if ep == u32::from(RAW_EP) && self.service.is_some() {
             let mut s = self.lock();
             s.raw_bytes += data.len() as u64;
             let room = MAX_DOCUMENT.saturating_sub(s.raw.len());
@@ -880,7 +980,7 @@ impl Function for UsbPrinter {
         for e in events {
             match e {
                 HttpEvent::Continue => out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n"),
-                HttpEvent::Request(req) => out.extend(self.service.http(req)),
+                HttpEvent::Request(req) => out.extend(self.http(req)),
                 HttpEvent::Malformed => out.extend(ipp::http_response(400, "Bad Request", "text/plain", b"malformed request\n")),
             }
         }
@@ -895,7 +995,9 @@ impl Function for UsbPrinter {
 
     fn tick(&self) {
         self.flush_raw(false);
-        self.service.expire();
+        if let Some(service) = &self.service {
+            service.expire();
+        }
     }
 }
 
@@ -951,7 +1053,7 @@ mod tests {
 
     #[test]
     fn descriptors_are_well_formed() {
-        let (d, c) = descriptors(&identity());
+        let (d, c) = descriptors(&identity(), true);
         assert_eq!(d.len(), 18);
         assert_eq!(u16::from_le_bytes([c[2], c[3]]) as usize, c.len());
         assert_eq!(c.len(), 9 + 3 * (9 + 2 * 7));
@@ -961,7 +1063,7 @@ mod tests {
 
     #[test]
     fn class_requests() {
-        let p = UsbPrinter::new(identity());
+        let p = UsbPrinter::new(identity(), false);
         let id = |p: &UsbPrinter| match p.control(Setup { request_type: 0xA1, request: 0, value: 0, index: 0, length: 1024 }, &[]) {
             ControlReply::Data(d) => d,
             other => panic!("{other:?}"),
@@ -979,7 +1081,7 @@ mod tests {
 
     #[test]
     fn prints_over_ipp_usb() {
-        let p = UsbPrinter::new(identity());
+        let p = UsbPrinter::new(identity(), false);
         let attrs = call(&p, &ipp_request(GET_PRINTER_ATTRIBUTES, &[], b""));
         assert_eq!(attrs.attr(ipp::PRINTER_GROUP, "printer-state").unwrap().int(), Some(3));
         assert_eq!(attrs.attr(ipp::PRINTER_GROUP, "printer-uri-supported").unwrap().text().as_deref(), Some("ipp://localhost:60000/ipp/print"));
@@ -989,9 +1091,9 @@ mod tests {
         let r = call(&p, &ipp_request(PRINT_JOB, &[(ipp::NAME, "job-name", b"report"), (ipp::MIME, "document-format", PDF.as_bytes())], pdf));
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-id").unwrap().int(), Some(1));
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-state").unwrap().int(), Some(9));
-        let jobs = p.service().jobs();
+        let jobs = p.service().unwrap().jobs();
         assert_eq!((jobs[0].name.as_str(), jobs[0].format.as_str(), jobs[0].pages, jobs[0].bytes), ("report", PDF, Some(2), pdf.len() as u64));
-        assert_eq!(p.service().document(1).unwrap().as_slice(), pdf);
+        assert_eq!(p.service().unwrap().document(1).unwrap().as_slice(), pdf);
 
         let r = call(&p, &ipp_request(PRINT_JOB, &[(ipp::MIME, "document-format", b"text/plain")], b"hi"));
         let (version, status) = (r.version, r.operation);
@@ -1000,7 +1102,7 @@ mod tests {
 
     #[test]
     fn stopped_printers_hold_jobs() {
-        let p = UsbPrinter::new(identity());
+        let p = UsbPrinter::new(identity(), false);
         p.set_state(PrinterState { jam: true, ..Default::default() });
         let attrs = call(&p, &ipp_request(GET_PRINTER_ATTRIBUTES, &[(ipp::KEYWORD, "requested-attributes", b"printer-state"), (ipp::KEYWORD, "", b"printer-state-reasons")], b""));
         assert_eq!(attrs.attr(ipp::PRINTER_GROUP, "printer-state").unwrap().int(), Some(5));
@@ -1012,7 +1114,7 @@ mod tests {
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-state").unwrap().int(), Some(3));
         let r = call(&p, &ipp_request(SEND_DOCUMENT, &[(ipp::INTEGER, "job-id", &1i32.to_be_bytes()), (ipp::BOOLEAN, "last-document", &[1]), (ipp::MIME, "document-format", OCTET_STREAM.as_bytes())], b"%PDF-1.7 x"));
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-state").unwrap().int(), Some(6));
-        assert_eq!(p.service().jobs()[0].format, PDF, "sniffed");
+        assert_eq!(p.service().unwrap().jobs()[0].format, PDF, "sniffed");
 
         let r = call(&p, &ipp_request(GET_JOBS, &[], b""));
         assert_eq!(r.groups.iter().filter(|(g, _)| *g == ipp::JOB_GROUP).count(), 1, "one job not completed");
@@ -1035,7 +1137,7 @@ mod tests {
 
     #[test]
     fn set_configuration_starts_afresh() {
-        let p = UsbPrinter::new(identity());
+        let p = UsbPrinter::new(identity(), false);
         // A client that left an answer unread and a request half sent, and a raw job.
         let body = ipp_request(GET_PRINTER_ATTRIBUTES, &[], b"");
         let mut http = format!("POST /ipp/print HTTP/1.1\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
@@ -1047,7 +1149,7 @@ mod tests {
 
         assert_eq!(p.control(Setup { request_type: 0x00, request: 0x09, value: 1, index: 0, length: 0 }, &[]), ControlReply::Ack);
         assert_eq!(p.poll_in(2, 512), None, "the old answer is gone");
-        let jobs = p.service().jobs();
+        let jobs = p.service().unwrap().jobs();
         assert_eq!((jobs.len(), jobs[0].channel, jobs[0].format.as_str()), (1, PrintChannel::Raw, agent_hardware_core::POSTSCRIPT), "the raw job ended");
         // The next client's request is answered from its first byte.
         let r = call(&p, &ipp_request(GET_PRINTER_ATTRIBUTES, &[], b""));
@@ -1103,23 +1205,61 @@ mod tests {
 
     #[test]
     fn raw_jobs_end_when_bytes_stop() {
-        let p = UsbPrinter::new(identity());
+        let p = UsbPrinter::new(identity(), false);
         assert!(p.bulk_out(1, b"\x1b%-12345X@PJL JOB NAME=\"letter\"\r\n"));
         assert!(p.bulk_out(1, b"@PJL ENTER LANGUAGE=PDF\r\n%PDF-1.4 <</Type /Page>>"));
         p.tick();
-        assert!(p.service().jobs().is_empty(), "still coming");
+        assert!(p.service().unwrap().jobs().is_empty(), "still coming");
         p.flush_raw(true);
-        let jobs = p.service().jobs();
+        let jobs = p.service().unwrap().jobs();
         assert_eq!((jobs[0].name.as_str(), jobs[0].format.as_str(), jobs[0].channel), ("letter", PDF, PrintChannel::Raw));
     }
 
     #[test]
     fn http_status_page_and_unknown_paths() {
-        let p = PrintService::new("Printer", "AH-prn1");
         let mut c = HttpConnection::new(1024);
         let ev = c.push(b"GET / HTTP/1.1\r\n\r\nGET /eSCL/ScannerCapabilities HTTP/1.1\r\n\r\n");
         let [HttpEvent::Request(page), HttpEvent::Request(scan)] = &ev[..] else { panic!("{ev:?}") };
+        // A printer has no scanner; a multifunction printer and a scanner do.
+        let p = UsbPrinter::new(identity(), false);
         assert!(p.http(page.clone()).starts_with(b"HTTP/1.1 200 OK"));
         assert!(p.http(scan.clone()).starts_with(b"HTTP/1.1 404"));
+        let mfp = UsbPrinter::new(identity(), true);
+        assert!(mfp.http(scan.clone()).starts_with(b"HTTP/1.1 200 OK"));
+        let scanner = UsbPrinter::scanner(identity());
+        assert!(scanner.http(scan.clone()).starts_with(b"HTTP/1.1 200 OK"));
+        assert!(scanner.http(page.clone()).starts_with(b"HTTP/1.1 200 OK"));
+    }
+
+    #[test]
+    fn scanners_have_no_raw_interface() {
+        let (_, c) = descriptors(&identity(), false);
+        assert_eq!((c.len(), c[4]), (9 + 2 * (9 + 2 * 7), 2));
+        // Interface 0 is IPP over USB, on endpoint 2.
+        assert_eq!(&c[9 + 2..9 + 8], &[0, 0, 2, 0x07, 0x01, 0x04]);
+        assert_eq!(c[9 + 9 + 2], 0x02);
+        let p = UsbPrinter::scanner(identity());
+        assert!(!p.has_out(1) && p.has_out(2) && p.has_out(3));
+        assert!(!p.bulk_out(1, b"%!PS"));
+        // A scanner-only IPP request is not found: ipp-usb then advertises eSCL alone.
+        let body = ipp_request(GET_PRINTER_ATTRIBUTES, &[], b"");
+        let mut http = format!("POST /ipp/print HTTP/1.1\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
+        http.extend_from_slice(&body);
+        assert!(p.bulk_out(2, &http));
+        assert!(p.poll_in(2, 512).unwrap().starts_with(b"HTTP/1.1 404"));
+        let id = match p.control(Setup { request_type: 0xA1, request: 0, value: 0, index: 0, length: 1024 }, &[]) {
+            ControlReply::Data(d) => d,
+            other => panic!("{other:?}"),
+        };
+        assert!(String::from_utf8_lossy(&id[2..]).contains("CLS:SCANNER;"));
+    }
+
+    #[test]
+    fn multifunction_conditions_reach_the_scanner() {
+        let p = UsbPrinter::new(identity(), true);
+        p.set_state(PrinterState { jam: true, scanner: Some(ScannerState { cover_open: true, ..Default::default() }), ..Default::default() });
+        assert!(p.service().unwrap().state().jam);
+        assert!(p.scan_service().unwrap().state().cover_open);
+        assert_eq!(p.view()["scanner"]["adf"], "cover-open");
     }
 }

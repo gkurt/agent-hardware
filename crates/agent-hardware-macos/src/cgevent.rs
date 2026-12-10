@@ -154,7 +154,8 @@ impl Backend for CgEventBackend {
             | DeviceKind::Smartcard
             | DeviceKind::Display
             | DeviceKind::Headset
-            | DeviceKind::Printer => {
+            | DeviceKind::Printer
+            | DeviceKind::Scanner => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("posted events cannot make a {}", spec.kind.name())))
             }
         }

@@ -6,7 +6,7 @@
 //! decoded here, so the daemon can save each as a PNG the agent can look at. PDF is kept as
 //! the PDF it is: rendering it would need a PDF interpreter, which this crate does not hold.
 
-use crate::{find, Error, Result};
+use crate::{find, Error, Result, ScannerState};
 use serde::Serialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -20,6 +20,10 @@ pub struct PrinterState {
     pub jam: bool,
     pub offline: bool,
     pub toner_low: bool,
+    /// The scanner's conditions, on a printer plugged with `--scanner` (a multifunction
+    /// printer); `printer` leaves them alone and `scanner` sets them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scanner: Option<ScannerState>,
 }
 
 /// The condition names `printer` takes, in the order `get` lists them.
@@ -43,7 +47,7 @@ impl PrinterState {
             };
             let slot = match name.as_str() {
                 "ready" | "idle" | "ok" if on => {
-                    next = PrinterState::default();
+                    next = PrinterState { scanner: next.scanner, ..PrinterState::default() };
                     continue;
                 }
                 "ready" | "idle" | "ok" => return Err(Error::invalid(format!("'{c}': ready clears every condition and cannot be turned off; set a condition instead"))),
