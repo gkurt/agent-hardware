@@ -93,6 +93,7 @@ const FILES: &[(&str, &str)] = scenarios![
     "storage.json",
     "smartcard.json",
     "printer.json",
+    "scanner.json",
     "display.json",
 ];
 

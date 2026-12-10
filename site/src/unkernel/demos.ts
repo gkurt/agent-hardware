@@ -154,6 +154,13 @@ export const demos: Demo[] = [
     lines: ['agent-hardware plug printer | grep -E \'"(id|usb_port)"\''],
   },
   {
+    kind: 'scanner',
+    label: 'Scanner',
+    about:
+      'An eSCL scanner over USB: two IPP-over-USB interfaces and nothing else. The guest enumerates it; ipp-usb would reach it through usbfs, and sane-airscan would scan from it.',
+    lines: ['agent-hardware plug scanner | grep -E \'"(id|usb_port)"\''],
+  },
+  {
     kind: 'display',
     label: 'Display',
     about: 'A Generic USB Display (gud). The guest enumerates it; the screen beside the terminal is kwfb, /dev/fb0.',

@@ -116,7 +116,7 @@ impl DeviceKind {
             DeviceKind::Smartcard => 0x000F,
             DeviceKind::Printer => 0x0011,
             DeviceKind::Headset => 0x0012,
-            DeviceKind::Scanner => 0x0014,
+            DeviceKind::Scanner => 0x0013,
         };
         (PID_CODES, product)
     }

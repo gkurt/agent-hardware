@@ -23,6 +23,7 @@ export const tour: Step[] = [
   ...steps('battery', 0),
   ...steps('smartcard', 0, 0),
   ...steps('printer', 0, 1, 0, 1),
+  ...steps('scanner', 0, 1, 2, 1, 2),
   ...steps('display', 0),
   { global: 'timeline' },
   { global: 'stop' },
