@@ -1,0 +1,73 @@
+---
+import { links } from '#links.ts';
+
+const points = [
+  {
+    title: 'Real to the OS',
+    text: 'Each device is an emulated USB device. The OS binds its own drivers, so apps can’t tell it from hardware.',
+  },
+  {
+    title: 'One JSON reply',
+    text: 'Every command prints one envelope. Devices stay plugged in between commands, until you unplug them.',
+  },
+  {
+    title: 'Linux, Windows, macOS',
+    text: 'Also into QEMU virtual machines. `agent-hardware status` says what works here, and how to fix what doesn’t.',
+  },
+];
+---
+
+<section class="section features" aria-labelledby="how">
+  <h2 id="how">How it works</h2>
+  <div class="grid">
+    {
+      points.map((p) => (
+        <article>
+          <h3>{p.title}</h3>
+          <p set:html={p.text.replace(/`([^`]+)`/g, '<code>$1</code>')} />
+        </article>
+      ))
+    }
+  </div>
+  <p class="note">
+    There is no model inside: the loop lives in your agent. It pairs
+    with <a href={links.agentDesktop}>agent-desktop</a> and <a href={links.agentBrowser}>agent-browser</a>, for when software
+    reads real devices.
+  </p>
+</section>
+
+<style>
+  .features {
+    max-width: 1040px;
+    margin-top: 96px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 20px;
+  }
+  article {
+    background: var(--surface);
+    border: 2px solid var(--line);
+    border-radius: 16px;
+    padding: 22px 24px;
+  }
+  h3 {
+    font-size: 19px;
+    margin: 0 0 8px;
+  }
+  article p {
+    margin: 0;
+    color: var(--mute);
+  }
+  article :global(code) {
+    font-size: 0.9em;
+    color: var(--ink);
+  }
+  .note {
+    text-align: center;
+    color: var(--mute);
+    max-width: 640px;
+    margin: 32px auto 0;
+  }
+</style>

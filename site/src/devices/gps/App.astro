@@ -1,0 +1,23 @@
+---
+// A map: the GPS receiver's position moving along a route.
+const streets = [
+  'M15 92 L385 104',
+  'M15 140 L385 126',
+  'M15 220 L385 206',
+  'M60 49 L82 239',
+  'M140 49 L152 239',
+  'M232 49 L220 239',
+  'M312 49 L298 239',
+  'M15 70 L200 239',
+];
+---
+
+<g class="app" data-app="map">
+  {streets.map((d) => <path class="ln thin soft" d={d} />)}
+  <path class="ln soft" d="M15 180 C85 156 120 204 178 182 C248 156 294 120 385 128" stroke-width="7"></path>
+  <path id="route" class="ln acc-stroke" d="M74 196 C130 182 164 168 210 151 C256 134 290 110 320 92" stroke-dasharray="4 4"></path>
+  <path class="ln" d="M74 198 L67 214 H81 Z M74 198 V182"></path>
+  <circle class="ln" cx="320" cy="92" r="4"></circle>
+  <circle id="gpsDot" cx="74" cy="196" r="5.5" class="acc"></circle>
+  <text class="txt" id="gpsTxt" x="28" y="70">48.8584, 2.2945</text>
+</g>

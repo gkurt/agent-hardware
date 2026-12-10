@@ -1,0 +1,13 @@
+---
+// A microcontroller board on a USB serial port, 132 × 60, connector on the left.
+const pins = Array.from({ length: 14 }, (_, i) => 10 + i * 8.6);
+---
+
+<rect class="fl" x="-10" y="24" width="12" height="12"></rect>
+<rect class="fl body" width="132" height="60" rx="4"></rect>
+{pins.map((x) => <rect class="ln thin" x={x} y="5" width="4" height="4" />)}
+<rect class="fl" x="22" y="22" width="34" height="24" rx="2"></rect>
+<circle id="txLed" class="ln thin" cx="86" cy="30" r="2.5"></circle>
+<circle id="rxLed" class="ln thin" cx="108" cy="30" r="2.5"></circle>
+<text class="txt tiny m" x="86" y="48" text-anchor="middle">TX</text>
+<text class="txt tiny m" x="108" y="48" text-anchor="middle">RX</text>

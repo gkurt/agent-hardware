@@ -1,0 +1,12 @@
+---
+// notes.txt: what the keyboard types, and what the mouse and touchscreen scroll.
+const widths = [250, 300, 220, 280, 240, 310, 200, 290, 230, 300, 260];
+---
+
+<g class="app" data-app="notes">
+  <text class="txt big" id="notesText" x="28" y="72"></text>
+  <rect id="notesCaret" class="ink blink" x="28" y="60" width="1.5" height="15"></rect>
+  <g id="notesMore">
+    {widths.map((w, i) => <line class="ln thin soft" x1="28" y1={96 + i * 16} x2={28 + w} y2={96 + i * 16} />)}
+  </g>
+</g>

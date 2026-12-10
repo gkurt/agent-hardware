@@ -1,5 +1,5 @@
-# Deploys the homepage (site/) to GitHub Pages. The page is one self-contained HTML file,
-# so there is no build: the folder is uploaded as it is.
+# Deploys the homepage (site/, an Astro project) to GitHub Pages: built with Bun, then the static
+# output in site/dist is uploaded.
 
 name: Deploy site to GitHub Pages
 
@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'package.json'
+      - 'bun.lock'
       - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 
@@ -26,10 +28,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun i --frozen-lockfile
+      - run: bun run --cwd site build
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: ./site
+          path: ./site/dist
 
   deploy:
     environment:

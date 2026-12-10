@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  // The JavaScript here is the probe's browser page and the release and hook scripts: no React.
+  // The JavaScript here is the probe's browser page, the release and hook scripts, and the site (Astro): no React.
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import"],
   // Type-aware rules run through `oxlint-tsgolint` (TypeScript 7), using each file's tsconfig.
   "options": { "typeAware": true },
@@ -8,7 +8,7 @@
     "correctness": "error",
     "suspicious": "warn"
   },
-  "ignorePatterns": ["**/.claude", "**/build", "target", "drivers/idd/out"],
+  "ignorePatterns": ["**/.claude", "**/build", "target", "drivers/idd/out", "site/dist", "site/.astro"],
   "rules": {
     "no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "ignoreRestSiblings": true }],
     // Also bans inline `import('./x.ts').Type` annotations.

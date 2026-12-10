@@ -1,0 +1,13 @@
+---
+// The camera app: what the webcam feeds. `bars` is its built-in test pattern; device.ts slides it.
+export const BARS = ['#e8e8e8', '#e6d200', '#00c8d2', '#00c040', '#c800c0', '#d22828', '#2832d2'];
+const w = 370 / BARS.length;
+// a second set to the left, so sliding right by one full width loops seamlessly
+const bars = [...BARS.map((c, i) => ({ c, x: 15 + (i - BARS.length) * w })), ...BARS.map((c, i) => ({ c, x: 15 + i * w }))];
+---
+
+<g class="app" data-app="camera">
+  <g id="bars">{bars.map((b) => <rect x={b.x} y="49" width={w + 0.5} height="190" fill={b.c} />)}</g>
+  <rect id="solid" x="15" y="49" width="370" height="190" fill="#00ff80" style="opacity: 0"></rect>
+  <circle cx="370" cy="62" r="4" class="acc blink"></circle>
+</g>

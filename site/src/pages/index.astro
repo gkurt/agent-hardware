@@ -1,0 +1,21 @@
+---
+import Demo from '#components/demo/Demo.astro';
+import Features from '#components/Features.astro';
+import Footer from '#components/Footer.astro';
+import Hero from '#components/Hero.astro';
+import QuickStart from '#components/QuickStart.astro';
+import Base from '#layouts/Base.astro';
+---
+
+<Base
+  title="agent-hardware: virtual hardware for AI agents"
+  description="Emulated USB keyboards, mice, gamepads, cameras, mics, disks, serial ports, security keys and more, driven by an agent from the command line."
+>
+  <Hero />
+  <main>
+    <Demo />
+    <Features />
+    <QuickStart />
+  </main>
+  <Footer />
+</Base>

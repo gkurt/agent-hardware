@@ -1,0 +1,40 @@
+// Every device the demo shows, in the order the console lists them. Each folder holds the device's graphic
+// (Graphic.astro), the app it opens on the laptop's screen if any (App.astro), and its commands (device.ts); where it
+// floats around the laptop is in layout.ts.
+
+import type { Device } from '#demo/types.ts';
+import battery from './battery/device.ts';
+import camera from './camera/device.ts';
+import display from './display/device.ts';
+import gamepad from './gamepad/device.ts';
+import gps from './gps/device.ts';
+import keyboard from './keyboard/device.ts';
+import microphone from './microphone/device.ts';
+import mouse from './mouse/device.ts';
+import pen from './pen/device.ts';
+import securityKey from './security-key/device.ts';
+import sensors from './sensors/device.ts';
+import serial from './serial/device.ts';
+import smartcard from './smartcard/device.ts';
+import speaker from './speaker/device.ts';
+import storage from './storage/device.ts';
+import touchscreen from './touchscreen/device.ts';
+
+export const devices: Device[] = [
+  keyboard,
+  mouse,
+  gamepad,
+  touchscreen,
+  pen,
+  camera,
+  microphone,
+  speaker,
+  storage,
+  serial,
+  securityKey,
+  gps,
+  sensors,
+  battery,
+  smartcard,
+  display,
+];

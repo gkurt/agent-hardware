@@ -1,0 +1,57 @@
+---
+// The laptop's screen, in its own 400 × 250 coordinates (screen.ts drives it). The apps come in through the slot and
+// draw inside the window's content area, x 15..385 and y 49..239. It is a nested <svg> so that it is the viewport
+// CSS transforms resolve against: the content turns around the screen's centre when the sensors say it was rotated.
+---
+
+<svg x="300" y="90" width="400" height="250" viewBox="0 0 400 250">
+  <clipPath id="screenClip"><rect width="400" height="250" rx="4"></rect></clipPath>
+  <g clip-path="url(#screenClip)">
+    <g id="screenInner">
+      <rect class="screen-bg" width="400" height="250"></rect>
+
+      <line class="ln thin mu" x1="0" y1="20" x2="400" y2="20"></line>
+      <circle class="ln thin" cx="12" cy="10" r="4"></circle>
+      <text class="txt m" x="24" y="14">Files Edit View</text>
+      <g id="trayBat" class="hidden">
+        <rect class="ln thin" x="320" y="5" width="20" height="10" rx="2"></rect>
+        <rect class="ln thin" x="340" y="8" width="2" height="4"></rect>
+        <rect id="trayBatFill" x="322" y="7" width="16" height="6" class="ink"></rect>
+        <text class="txt" id="trayBatTxt" x="314" y="14" text-anchor="end">100%</text>
+      </g>
+      <text class="txt" id="clock" x="390" y="14" text-anchor="end">09:41</text>
+
+      <text id="idle" class="txt big m" x="200" y="140" text-anchor="middle">Click a device to plug it in</text>
+
+      <g id="win">
+        <rect class="fl" x="14" y="28" width="372" height="212" rx="6"></rect>
+        <line class="ln thin" x1="14" y1="48" x2="386" y2="48"></line>
+        <circle class="ln thin" cx="27" cy="38" r="3.5"></circle>
+        <circle class="ln thin" cx="39" cy="38" r="3.5"></circle>
+        <circle class="ln thin" cx="51" cy="38" r="3.5"></circle>
+        <text class="txt" id="winTitle" x="200" y="42" text-anchor="middle"></text>
+        <clipPath id="winClip"><rect x="15" y="49" width="370" height="190" rx="5"></rect></clipPath>
+        <g clip-path="url(#winClip)">
+          <slot />
+        </g>
+      </g>
+
+      <g id="toast">
+        <rect class="fl" x="226" y="26" width="166" height="28" rx="7"></rect>
+        <circle cx="240" cy="40" r="4" class="acc"></circle>
+        <text class="txt" id="toastTxt" x="251" y="44"></text>
+      </g>
+      <g id="fx"></g>
+      <g id="penTip" style="opacity: 0">
+        <path class="fl" d="M0 0 L4 -12 L40 -52 L48 -45 L11 -6 Z"></path>
+      </g>
+      <path
+        id="cursor"
+        class="fl"
+        style="opacity: 0"
+        d="M0 0 L0 17 L4.5 13 L8 20 L10.5 19 L7.3 12 L13 12 Z"
+        transform="translate(200 130)"></path>
+    </g>
+    <rect id="dim" width="400" height="250"></rect>
+  </g>
+</svg>

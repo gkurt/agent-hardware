@@ -1,0 +1,16 @@
+---
+// A game: the ship climbs with the stick, the A button fires, and the bar shows the right trigger.
+const dots = [];
+for (let x = 30; x <= 340; x += 22) for (let y = 62; y <= 230; y += 22) dots.push([x, y]);
+---
+
+<g class="app" data-app="game">
+  {dots.map(([x, y]) => <circle class="mute-fill" cx={x} cy={y} r="1.2" />)}
+  <g id="ship">
+    <path class="fl" d="M185 150 L196 176 L185 169 L174 176 Z"></path>
+  </g>
+  <circle id="burst" class="ln" cx="185" cy="162" r="4" style="opacity: 0"></circle>
+  <rect class="ln thin" x="360" y="70" width="12" height="150" rx="2"></rect>
+  <rect id="rtBar" class="acc" x="360" y="220" width="12" height="0"></rect>
+  <text class="txt m" x="366" y="64" text-anchor="middle">RT</text>
+</g>

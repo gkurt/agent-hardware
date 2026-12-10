@@ -10,16 +10,22 @@ are settled.
 ```bash
 cargo clippy --workspace --all-targets -- -D warnings   # must be clean on every OS
 cargo test -p agent-hardware-core -p agent-hardware-usb # OS-independent, runs anywhere
-bun run lint       # Oxlint + format check (the probe page and scripts/)
+bun run lint       # Oxlint + format check (the probe page, scripts/ and site/)
 bun run fix        # Lint autofix + format
 bun check          # Type check scripts/ (Bun's built-in checker)
+bun run --cwd site typecheck   # Type check the site (astro check)
 bun run checks     # Everything above
+bun run site       # Serve the homepage at http://localhost:4321/agent-hardware/
 bun run tegami     # Write a changelog entry (.tegami/<slug>.md)
 ```
 
 `bun check` and `bun fmt` are Bun built-ins, not scripts: never add a `check` or `fmt`
 script, it would shadow them. Before finishing, run `bun run fix`, then `bun run checks`.
-Markdown and `site/` are left out of `bun fmt`: their layout is by hand.
+Markdown is left out of `bun fmt`: its layout is by hand.
+
+The homepage (`site/`) is an Astro project in the Bun workspace; each demo device is a folder in
+`site/src/devices/` (CONTRIBUTING.md, "The website"). Site code imports parent directories
+through its own `#` alias (`#demo/dom.ts`, mapped to `site/src/`).
 
 ## Building and testing
 

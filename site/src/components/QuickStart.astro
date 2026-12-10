@@ -1,0 +1,58 @@
+---
+import { links } from '#links.ts';
+
+// Command, then what it does; kept short, the full list is in API.md.
+const lines: [string, string][] = [
+  ['npm install -g agent-hardware', ''],
+  ['agent-hardware status', 'what works here'],
+  ['agent-hardware plug keyboard', '→ kbd1'],
+  ['agent-hardware type kbd1 "hello"', ''],
+  ['agent-hardware press kbd1 ctrl+s', ''],
+  ['agent-hardware stop', 'unplug everything'],
+];
+---
+
+<section class="section quick" aria-labelledby="start">
+  <h2 id="start">Quick start</h2>
+  <pre><code>{lines.map(([cmd, note]) => (
+    <span class="row"><span class="p">$ </span>{cmd}{note && <span class="c">  # {note}</span>}</span>
+  ))}</code></pre>
+  <p>
+    The lightest backends need no setup. The most faithful ones need a
+    one-time <code>sudo agent-hardware setup</code>: <a href={links.setup}>what each OS needs</a>.
+  </p>
+</section>
+
+<style>
+  .quick {
+    margin-top: 96px;
+    text-align: center;
+  }
+  pre {
+    text-align: left;
+    background: var(--surface);
+    border: 2px solid var(--line);
+    border-radius: 16px;
+    padding: 20px 24px;
+    font-size: 15px;
+    line-height: 1.8;
+    overflow-x: auto;
+    margin: 0;
+  }
+  .row {
+    display: block;
+  }
+  .p,
+  .c {
+    color: var(--mute);
+  }
+  p {
+    color: var(--mute);
+    margin: 20px auto 0;
+    max-width: 600px;
+  }
+  p code {
+    color: var(--ink);
+    font-size: 0.9em;
+  }
+</style>

@@ -1,0 +1,36 @@
+---
+import { links } from '#links.ts';
+---
+
+<footer>
+  <nav aria-label="More">
+    <a href={links.github}>GitHub</a>
+    <a href={links.npm}>npm</a>
+    <a href={links.api}>API</a>
+    <a href={links.design}>Design</a>
+    <a href={links.releases}>Releases</a>
+  </nav>
+  <p>MIT licensed</p>
+</footer>
+
+<style>
+  footer {
+    text-align: center;
+    margin: 120px auto 0;
+    padding: 32px 24px 48px;
+    border-top: 2px solid var(--line);
+    color: var(--mute);
+  }
+  nav {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  p {
+    margin: 12px 0 0;
+    font-size: 15px;
+  }
+</style>

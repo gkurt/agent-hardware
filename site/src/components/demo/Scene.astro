@@ -1,0 +1,308 @@
+---
+// The scene: a laptop with every peripheral floating around it. Unplugged ones are faint; clicking one plugs it in
+// and opens its commands. The graphics and the apps come from src/devices/<kind>/, the positions from layout.ts.
+import { devices } from '#devices/index.ts';
+import { cablePath, layout } from '#devices/layout.ts';
+import Laptop from './Laptop.astro';
+import Screen from './Screen.astro';
+
+import BatteryGraphic from '#devices/battery/Graphic.astro';
+import CameraApp from '#devices/camera/App.astro';
+import CameraGraphic from '#devices/camera/Graphic.astro';
+import DisplayGraphic from '#devices/display/Graphic.astro';
+import GamepadApp from '#devices/gamepad/App.astro';
+import GamepadGraphic from '#devices/gamepad/Graphic.astro';
+import GpsApp from '#devices/gps/App.astro';
+import GpsGraphic from '#devices/gps/Graphic.astro';
+import KeyboardApp from '#devices/keyboard/App.astro';
+import KeyboardGraphic from '#devices/keyboard/Graphic.astro';
+import MicrophoneApp from '#devices/microphone/App.astro';
+import MicrophoneGraphic from '#devices/microphone/Graphic.astro';
+import MouseGraphic from '#devices/mouse/Graphic.astro';
+import PenApp from '#devices/pen/App.astro';
+import PenGraphic from '#devices/pen/Graphic.astro';
+import SecurityKeyApp from '#devices/security-key/App.astro';
+import SecurityKeyGraphic from '#devices/security-key/Graphic.astro';
+import SensorsGraphic from '#devices/sensors/Graphic.astro';
+import SerialApp from '#devices/serial/App.astro';
+import SerialGraphic from '#devices/serial/Graphic.astro';
+import SmartcardGraphic from '#devices/smartcard/Graphic.astro';
+import SpeakerApp from '#devices/speaker/App.astro';
+import SpeakerGraphic from '#devices/speaker/Graphic.astro';
+import StorageApp from '#devices/storage/App.astro';
+import StorageGraphic from '#devices/storage/Graphic.astro';
+import TouchscreenApp from '#devices/touchscreen/App.astro';
+import TouchscreenGraphic from '#devices/touchscreen/Graphic.astro';
+
+const graphics: Record<string, (props: Record<string, never>) => unknown> = {
+  battery: BatteryGraphic,
+  camera: CameraGraphic,
+  display: DisplayGraphic,
+  gamepad: GamepadGraphic,
+  gps: GpsGraphic,
+  keyboard: KeyboardGraphic,
+  microphone: MicrophoneGraphic,
+  mouse: MouseGraphic,
+  pen: PenGraphic,
+  'security-key': SecurityKeyGraphic,
+  sensors: SensorsGraphic,
+  serial: SerialGraphic,
+  smartcard: SmartcardGraphic,
+  speaker: SpeakerGraphic,
+  storage: StorageGraphic,
+  touchscreen: TouchscreenGraphic,
+};
+const apps = [KeyboardApp, GamepadApp, TouchscreenApp, PenApp, CameraApp, MicrophoneApp, SpeakerApp, StorageApp, SerialApp, SecurityKeyApp, GpsApp];
+
+// The laptop sits in the middle, so devices that sit on it (camera, touchscreen) are drawn after it.
+const placed = devices.map((d) => {
+  const place = layout[d.kind];
+  const Graphic = graphics[d.kind];
+  if (!place || !Graphic) throw new Error(`${d.kind}: missing from layout.ts or Scene.astro`);
+  return { device: d, place, Graphic, cable: cablePath(place) };
+});
+---
+
+<svg class="scene" id="scene" viewBox="0 40 1000 460" role="group" aria-label="A laptop with virtual peripherals around it">
+  <g id="cables">
+    {placed.map(({ device, cable }) => cable && <path class="cable" data-kind={device.kind} d={cable} pathLength="1" />)}
+  </g>
+  <Laptop />
+  <Screen>{apps.map((App) => <App />)}</Screen>
+  {
+    placed.map(({ device, place, Graphic }) => (
+      <g
+        class="device"
+        id={`d-${device.kind}`}
+        data-kind={device.kind}
+        transform={`translate(${place.at[0]} ${place.at[1]})`}
+        role="button"
+        tabindex="0"
+        aria-label={`${device.name}: plug in and show its commands`}
+      >
+        <title>{device.name}</title>
+        <Graphic />
+      </g>
+    ))
+  }
+</svg>
+
+<style is:global>
+  .scene {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    user-select: none;
+  }
+  .scene .ln {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .scene .fl {
+    fill: var(--surface);
+    stroke: var(--ink);
+    stroke-width: 2.5;
+    stroke-linejoin: round;
+  }
+  .scene .thin {
+    stroke-width: 1.6;
+  }
+  .scene .mu {
+    stroke: var(--mute);
+  }
+  .scene .soft {
+    stroke: var(--line);
+  }
+  .scene .acc-stroke {
+    stroke: var(--acc);
+  }
+  .scene .screen-bg {
+    fill: var(--screen);
+  }
+  .scene .mute-fill {
+    fill: var(--mute);
+  }
+  .scene .ink {
+    fill: var(--ink);
+  }
+  .scene .acc {
+    fill: var(--acc);
+  }
+  .scene .lit {
+    fill: var(--acc) !important;
+  }
+  .scene .lit-stroke {
+    stroke: var(--acc) !important;
+  }
+  .scene .hidden {
+    display: none;
+  }
+  .scene .hit {
+    fill: transparent;
+  }
+  .scene .txt {
+    fill: var(--ink);
+    stroke: none;
+    font: 500 11px var(--mono);
+  }
+  .scene .txt.m {
+    fill: var(--mute);
+  }
+  .scene .txt.acc {
+    fill: var(--acc);
+  }
+  .scene .txt.big {
+    font-size: 13px;
+  }
+  .scene .txt.huge {
+    font: 600 17px var(--sans);
+  }
+  .scene .txt.tiny {
+    font-size: 8px;
+  }
+  .scene .key.down {
+    fill: var(--ink);
+  }
+  .scene .blink {
+    animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0;
+    }
+  }
+
+  /* devices: faint until plugged in */
+  .scene .device {
+    cursor: pointer;
+    opacity: 0.3;
+    transition: opacity 0.45s;
+    outline: none;
+  }
+  .scene .device:hover,
+  .scene .device:focus-visible {
+    opacity: 0.6;
+  }
+  .scene .device.on {
+    opacity: 1;
+  }
+  .scene .device.sel .body {
+    stroke: var(--acc);
+  }
+  .scene .device:focus-visible .body {
+    stroke: var(--acc);
+    stroke-dasharray: 5 4;
+  }
+  .scene .cable {
+    fill: none;
+    stroke: var(--mute);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    transition: stroke-dashoffset 0.9s ease-in-out;
+  }
+  .scene .cable.on {
+    stroke-dashoffset: 0;
+  }
+
+  /* the screen */
+  #idle {
+    transition: opacity 0.3s;
+  }
+  #win {
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  #screenInner {
+    transform-box: view-box;
+    transform-origin: 200px 125px;
+    transition: transform 0.9s cubic-bezier(0.6, 0, 0.2, 1);
+  }
+  #screenInner.rotated {
+    transform: rotate(-90deg) scale(0.62);
+  }
+  #dim {
+    fill: #000;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.8s;
+  }
+  #toast {
+    opacity: 0;
+    transform: translateY(-8px);
+    transition:
+      transform 0.35s cubic-bezier(0.3, 1.4, 0.5, 1),
+      opacity 0.3s;
+  }
+  #toast.show {
+    opacity: 1;
+    transform: none;
+  }
+  #cursor {
+    transition:
+      transform 0.6s cubic-bezier(0.3, 0, 0.2, 1),
+      opacity 0.3s;
+  }
+  #cursor,
+  #penTip {
+    pointer-events: none;
+  }
+  .scene .ripple {
+    fill: none;
+    stroke: var(--acc);
+    stroke-width: 2;
+  }
+  #photo {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 0.8s cubic-bezier(0.3, 0, 0.2, 1);
+  }
+  #photo.zoomed {
+    transform: scale(1.8);
+  }
+  #ship {
+    transition: transform 0.5s cubic-bezier(0.3, 0, 0.2, 1);
+  }
+  #padStick {
+    transition: transform 0.4s;
+  }
+
+  /* device details */
+  #sensorsTilt {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 0.9s cubic-bezier(0.6, 0, 0.2, 1);
+  }
+  #sensorsTilt.turned {
+    transform: rotate(-90deg);
+  }
+  #card {
+    transition:
+      transform 0.6s cubic-bezier(0.6, 0, 0.2, 1),
+      opacity 0.6s;
+  }
+  #card.out {
+    transform: translateY(-30px);
+    opacity: 0;
+  }
+  .scene .wave {
+    animation: wave 1.2s ease-out infinite;
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+  }
+  @keyframes wave {
+    from {
+      transform: translateY(0) scale(0.6);
+      opacity: 1;
+    }
+    to {
+      transform: translateY(-24px) scale(1.4);
+      opacity: 0;
+    }
+  }
+</style>

@@ -18,6 +18,9 @@
     "email": "krtgkn@gmail.com",
     "url": "https://gkurt.com"
   },
+  "workspaces": [
+    "site"
+  ],
   "imports": {
     "#*": "./*"
   },
@@ -25,7 +28,8 @@
     "lint": "oxlint && bun fmt --check",
     "fix": "oxlint --fix && bun fmt",
     "test": "bun test scripts",
-    "checks": "bun run lint && bun check && bun run test && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p agent-hardware-core -p agent-hardware-usb",
+    "checks": "bun run lint && bun check && bun run test && bun run --cwd site typecheck && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p agent-hardware-core -p agent-hardware-usb",
+    "site": "bun run --cwd site dev",
     "prepare": "git config core.hooksPath .githooks || true",
     "staged": "bun scripts/staged.ts",
     "tegami": "bun scripts/tegami.mts"

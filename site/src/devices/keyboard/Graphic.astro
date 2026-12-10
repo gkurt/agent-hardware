@@ -1,0 +1,22 @@
+---
+// A keyboard, 340 × 80. Each key carries data-key, the name `press` takes, so device.ts can push it down.
+const U = 324 / 14.2;
+const rows: [string, number][][] = [
+  [['tab', 1.5], ...[...'qwertyuiop'].map((k): [string, number] => [k, 1]), ['[', 1], ['backspace', 1.7]],
+  [['capslock', 1.8], ...[...'asdfghjkl'].map((k): [string, number] => [k, 1]), [';', 1], ['enter', 2.4]],
+  [['shift', 2.3], ...[...'zxcvbnm'].map((k): [string, number] => [k, 1]), [',', 1], ['.', 1], ['/', 1], ['rshift', 1.9]],
+  [['ctrl', 1.8], ['alt', 1.3], ['space', 7.6], ['ralt', 1.3], ['rctrl', 2.2]],
+];
+const keys = rows.flatMap((row, r) => {
+  let x = 8;
+  return row.map(([name, w]) => {
+    const key = { name, x: x + 1.5, y: 8 + r * 17, w: w * U - 3 };
+    x += w * U;
+    return key;
+  });
+});
+---
+
+<rect class="fl body" width="340" height="80" rx="8"></rect>
+{keys.map((k) => <rect class="fl thin key" data-key={k.name} x={k.x} y={k.y} width={k.w} height="14" rx="2.5" />)}
+<circle id="capsLed" class="ln thin" cx="16" cy="32" r="2"></circle>

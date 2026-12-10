@@ -21,7 +21,7 @@ drivers/idd/                 # the Windows Indirect Display driver
 packaging/macos/             # AgentHardware.app, signing and notarization
 npm/                         # the npm package, with every platform's build
 skills/agent-hardware/       # the agent guide, shipped in the binary (`skills get`)
-site/                        # the homepage, deployed to GitHub Pages on push (deploy-docs.yml)
+site/                        # the homepage (Astro), deployed to GitHub Pages on push (deploy-docs.yml)
 ```
 
 ## Checks
@@ -29,9 +29,10 @@ site/                        # the homepage, deployed to GitHub Pages on push (d
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings   # must be clean on every OS
 cargo test -p agent-hardware-core -p agent-hardware-usb # OS-independent, runs anywhere
-bun run lint       # Oxlint + format check (the probe page and scripts/)
+bun run lint       # Oxlint + format check (the probe page, scripts/ and site/)
 bun run fix        # Lint autofix + format
 bun check          # Type check scripts/
+bun run --cwd site typecheck   # Type check the site (astro check)
 bun run checks     # Everything above
 ```
 
@@ -103,6 +104,28 @@ See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
    [SKILL.md](skills/agent-hardware/SKILL.md#output-and-errors) table. A new requirement of a
    backend goes into its OS crate's `requirements()`, with how it is installed, so `install`
    and `setup --print` list it.
+5. The homepage's demo, if the device should be in it: see [The website](#the-website).
+
+## The website
+
+`site/` is the homepage, an [Astro](https://astro.build) project in the Bun workspace, built to
+static files. `bun run site` serves it at http://localhost:4321/agent-hardware/ and reloads on
+change; `bun run --cwd site build` writes `site/dist`, which deploy-docs.yml publishes.
+
+```
+site/src/
+├── pages/index.astro        # the page: hero, demo, how it works, quick start
+├── components/              # the page's sections; demo/ holds the scene, laptop and screen
+├── demo/                    # the demo's runtime: the console, the screen, the timeline, the tour
+└── devices/<kind>/          # one folder per device
+    ├── Graphic.astro        # how it looks, in its own coordinates
+    ├── App.astro            # the app it opens on the laptop's screen, if any
+    └── device.ts            # its id, blurb and commands, and what each does to the scene
+```
+
+To add a device to the demo, add its folder, list it in `devices/index.ts`, place it in
+`devices/layout.ts`, and add its `Graphic` (and `App`) to `components/demo/Scene.astro`. A step
+for it in `demo/tour.ts` puts it in the tour.
 
 ## Docs and changelog
 

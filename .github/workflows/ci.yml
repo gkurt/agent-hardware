@@ -11,7 +11,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The probe page and scripts/: Oxlint and the format check, Bun's type check, Bun's tests.
+  # The probe page, scripts/ and the site: Oxlint and the format check, Bun's type check, Bun's tests, Astro's check.
   checks:
     name: Lint, type check, script tests
     runs-on: ubuntu-latest
@@ -22,6 +22,7 @@ jobs:
       - run: bun run lint
       - run: bun check
       - run: bun run test
+      - run: bun run --cwd site typecheck
 
   linux:
     name: Linux build, clippy, tests

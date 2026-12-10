@@ -15,8 +15,8 @@ onlyFailures = true
 printWidth = 140
 singleQuote = true
 # Markdown keeps its hand layout: the formatter pads tables to their widest cell and drops the indent of a list
-# item's line that continues a code span, ending the item. site/ is the standalone project page.
-ignorePatterns = ["**/.claude", "**/build", "target", "drivers/idd/out", "**/*.md", "site"]
+# item's line that continues a code span, ending the item. The site's build output and generated types are left out too.
+ignorePatterns = ["**/.claude", "**/build", "target", "drivers/idd/out", "**/*.md", "site/dist", "site/.astro"]
 
 # Sort within blank-line-separated chunks; never insert blank lines between groups.
 [fmt.sortImports]
