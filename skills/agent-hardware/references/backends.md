@@ -279,8 +279,8 @@ them to see what it would do without changing anything.
 
 ### `install`
 
-`install` lists the tools that backends and commands use, such as ffmpeg, QEMU, usbip-win2
-and pcscd. For each, it says whether it is installed and how to install it.
+`install` lists the tools that backends and commands use, such as ffmpeg, QEMU, usbip-win2,
+pcscd and ipp-usb. For each, it says whether it is installed and how to install it.
 
 `install <name>...`, or `install all`, installs them with the OS's package manager:
 

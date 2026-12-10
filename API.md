@@ -41,6 +41,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `sensors` | `sensors1` | an accelerometer, gyroscope, compass, ambient light and orientation sensor |
 | `battery` | `bat1` | a battery. The OS sees it as a UPS |
 | `smartcard` | `card1` | a CCID reader with a PIV card in it |
+| `printer` | `prn1` | an IPP Everywhere printer over USB. `jobs` reads back what apps printed |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
 ## Commands
@@ -123,6 +124,29 @@ agent-hardware sensor sensors1 light 5          # lux: a dark room
 agent-hardware battery bat1 4 --unplugged       # ...and the low-battery warning shows
 ```
 
+Printing:
+
+```sh
+agent-hardware plug printer                     # the OS adds a print queue for it
+agent-hardware wait prn1 --until observed.jobs=1 --timeout-ms 60000   # an app printed
+agent-hardware jobs prn1 --out ./printed        # each job as received, and raster pages as PNG
+agent-hardware printer prn1 out-of-paper        # jam, offline, toner-low; ready clears them
+```
+
+`jobs` lists every job: its id, name, user, format, pages, size and state. `--job <id>` picks
+one. `--out` saves each job as `job-<id>.<ext>`, byte for byte as the host sent it. What it
+converts:
+
+- PWG Raster (`image/pwg-raster`) and Apple Raster (`image/urf`) pages are also saved as
+  `job-<id>-page-<n>.png`. These are what CUPS's driverless queues send.
+- PDF, PostScript and PCL are saved as they came, and are not rendered. Windows's IPP class
+  driver sends PDF. A PDF's page count is counted from its page objects, so it can be wrong for
+  unusual files.
+
+While the printer is stopped (out of paper, jammed or offline), a job it gets waits as
+`processing-stopped`. It completes when `printer prn1 ready` clears the condition. The host
+sees the conditions as IPP's `printer-state-reasons` and the USB port status.
+
 Displays:
 
 ```sh
@@ -145,8 +169,8 @@ available.
 `--via usb` is the default when it is available. With it, the device is an emulated USB
 device. The kernel enumerates it on a virtual host controller (vhci-hcd). Then the kernel binds
 its own driver: `usbhid`, `hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`,
-`usb-storage`, `cdc_acm` or `gud`. The smart card reader is driven by pcscd. So nothing above
-the controller can tell the device from hardware.
+`usb-storage`, `cdc_acm`, `usblp` or `gud`. The smart card reader is driven by pcscd, and the
+printer by ipp-usb and CUPS. So nothing above the controller can tell the device from hardware.
 
 Lighter backends need less setup, or none:
 
@@ -228,6 +252,8 @@ guest has an `agent-hardware` command that runs a subset of these commands.
 
 - On Linux, displays need the kernel's `gud` driver. WSL's kernel lacks it, so plug displays
   into a QEMU guest there.
+- On Linux, apps print to the printer through CUPS and ipp-usb. WSL has neither until you
+  install them. Without them, `/dev/usb/lp0` still takes raw jobs.
 - QEMU guests are verified on Linux hosts. On Windows hosts they are untested.
 
 **macOS**: every device works except these:
@@ -236,6 +262,9 @@ guest has an `agent-hardware` command that runs a subset of these commands.
 - keyboards and mice that are devices rather than posted input.
 
 Those need the HID entitlement, and Apple grants it to development builds only.
+
+The printer has no macOS backend. It is a USB device, and agent-hardware has no way to add one
+to a Mac.
 
 Cameras need an `AgentHardware.app` signed with a provisioning profile. The notarized app
 that releases ship has one.
@@ -305,6 +334,7 @@ sudo agent-hardware setup                  # Windows: from an elevated PowerShel
 - It loads the `uinput` and `vhci-hcd` modules, now and at boot.
 - Where pcscd's libccid is installed, it adds the smart card reader to libccid's list of
   readers. libccid drives only the readers it lists.
+- It gives the group the printer's raw node, `/dev/usb/lpN`.
 
 Rerun `setup` after upgrading.
 

@@ -22,9 +22,10 @@ justification is below.
 
 ## Which ids, and why separate ones
 
-agent-hardware needs one product id per device kind, 15 in all. The kinds are keyboard,
+agent-hardware needs one product id per device kind, 16 in all. The kinds are keyboard,
 mouse, gamepad, camera, microphone, speaker, storage, serial, touchscreen, pen, security key,
-GPS, sensors, battery and smart card reader. The display is not among them. The reasons for
+GPS, sensors, battery, smart card reader and printer. The display is not among them. Today the
+printer uses 1209:0011, past the test ids, as the absolute mouse uses 1209:0010. The reasons for
 separate ids:
 
 - The devices are real USB devices to the host. Operating systems keep state per VID:PID.
@@ -41,7 +42,7 @@ bind it by its interface class and the XUSB10 compatible id, not by VID:PID.
 
 ## The pull request
 
-Pick 15 consecutive free numbers from <https://pid.codes/1209/>. Do not use 0x0xxx or 0x1xxx,
+Pick 16 consecutive free numbers from <https://pid.codes/1209/>. Do not use 0x0xxx or 0x1xxx,
 which are reserved. Then add these files.
 
 `org/<OrgName>/index.md`:

@@ -41,7 +41,8 @@ entries. There are two kinds of entry:
 `ms` counts from the daemon's start, which is `start_unix_ms`.
 
 The daemon checks `observed` every 20 ms, so it can miss a change shorter than that.
-Counters, such as bytes, frames, reports and the GPS fix, are left out. `get` has those.
+Counters, such as bytes, frames, reports, a printer's IPP requests and the GPS fix, are left
+out. `get` has those.
 
 To see only what happened later, pass the reply's `next` as `--since`. `dropped` counts the
 entries lost to the 10,000 limit. A device's history stays after it is unplugged.

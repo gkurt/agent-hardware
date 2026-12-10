@@ -92,7 +92,8 @@ transfer of `n` packets completes `n` packet times after the one before it. This
 audio stream at exactly its nominal rate.
 
 Standard classes need no driver on any OS. These are HID, UVC (camera), UAC (audio),
-CDC-ACM (serial), MSC (storage) and CCID (smartcards), plus FIDO (over HID). Displays are
+CDC-ACM (serial), MSC (storage), CCID (smartcards) and Printer, plus FIDO (over HID) and
+IPP over USB (over Printer). Displays are
 the exception, because USB has no display class. GUD (Generic USB Display) is a vendor
 protocol with a driver in Linux since 5.13. It is the one display protocol any stock kernel
 binds.
@@ -221,6 +222,7 @@ timer.
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid (entitled) |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
+| printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | none (no way to add a USB device) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -432,6 +434,37 @@ product id. This includes its class driver. So `setup` adds 1209:000f there, as 
 documents for a new reader. pcsc-lite's polkit policy serves only active local sessions.
 `setup --pcsc` adds a rule for the group. It is opt-in, because the rule opens every
 reader, not just this one.
+
+A printer is a Printer Class 1.1 device (1209:0011) with three interfaces:
+
+- 7/1/2, bidirectional. It answers GET_DEVICE_ID with an IEEE 1284 id, and GET_PORT_STATUS
+  with the paper-empty, select and not-error bits. Bytes written to it are a raw job, ended
+  when nothing arrives for 2 s.
+- Two 7/1/4 interfaces, IPP over USB (USB-IF's IPP USB 1.0). Each carries one HTTP/1.1
+  connection over its bulk pipes. ipp-usb wants two, so that a status query can run beside a
+  print job.
+
+Behind the IPP interfaces is a minimal IPP Everywhere printer (RFC 8010 and 8011, PWG
+5100.14). It supports Get-Printer-Attributes, Print-Job, Validate-Job, Create-Job,
+Send-Document, Cancel-Job, Get-Job-Attributes and Get-Jobs. It takes PDF, PWG Raster and
+Apple Raster, the three formats IPP Everywhere clients send. It keeps each document as it
+came. `jobs` decodes the two raster formats to PNG, because their run-length encoding is
+simple and fixed. Rendering PDF or PostScript would need an interpreter, and the files are
+already what a reader wants.
+
+The agent's conditions (out of paper, jam, offline, toner low) live in core's
+`PrinterState`. The printer reports them as `printer-state` and `printer-state-reasons`, and
+in the port status. A stopped printer accepts jobs and holds them as `processing-stopped`, as
+a real printer's queue does, so the host's spooler shows the job waiting rather than failed.
+
+The printer is verified end to end like this:
+
+- In WSL, usblp binds the raw interface, and an IPP client over usbfs gets the attributes and
+  prints a PWG Raster job.
+- In a QEMU Ubuntu guest, ipp-usb and CUPS make a driverless queue of it. `lp` prints, CUPS
+  sends Apple Raster, and `lpstat` shows a jam the agent set.
+- Windows 11 binds usbprint and makes a queue with the Microsoft IPP Class Driver. Apps print
+  PDF to it, and a paper-out condition shows as the printer's status.
 
 `--absolute` makes a mouse report where it is, as QEMU's usb-tablet does. It uses the boot
 mouse's report, with X and Y as absolute 16-bit items (Logical 0..32767, Input
@@ -728,8 +761,8 @@ URBs on the same connection, as the Linux backend serves vhci-hcd's socket.
 
 `plug` runs `usbip --tcp-port <p> attach --remote 127.0.0.1 --bus-id 1-2 --once`. It waits
 for the import. Then it waits for the PnP node `USB\VID_xxxx&PID_yyyy\<serial>` to start
-with the driver the kind expects: HidUsb, xusb22, usbvideo, usbaudio, disk, usbser, or
-WUDFRd for CCID. `get` reports the node tree, the COM port, and the disk number with its
+with the driver the kind expects: HidUsb, xusb22, usbvideo, usbaudio, disk, usbser,
+usbprint, or WUDFRd for CCID. `get` reports the node tree, the COM port, and the disk number with its
 drive letters. `unplug` detaches the port before closing the socket, because usbip-win2
 retries a dropped connection. Attaching needs an administrator. So an unelevated daemon has
 the broker attach and detach for it.

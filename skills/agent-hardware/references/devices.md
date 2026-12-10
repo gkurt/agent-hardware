@@ -264,6 +264,56 @@ On Linux:
   reader from any session, real readers included. Running setup without `--pcsc` takes that
   back.
 
+## Printer
+
+A printer is a USB printer (Printer Class 1.1) with three interfaces:
+
+- A raw, bidirectional one. Linux's `usblp` makes `/dev/usb/lpN` of it, and Windows's
+  `usbprint` a USB port.
+- Two IPP-over-USB ones. Through them the printer is an IPP Everywhere printer (PWG 5100.14).
+  It takes PDF, PWG Raster and Apple Raster (URF), A4 or Letter, at 300 dpi.
+
+The host prints to it like this:
+
+- Windows 11 adds a print queue named after the printer, with the Microsoft IPP Class Driver.
+  Apps print through it, and the job arrives as PDF.
+- On Linux, ipp-usb shares the printer, and CUPS makes a driverless queue of it, such as
+  `agent_hardware_Printer_USB`. Install them with `sudo apt install cups ipp-usb`. CUPS's queue
+  sends Apple Raster or PDF.
+- Bytes written to the raw interface are a job too. It ends when nothing more arrives for 2 s.
+  Its title comes from PJL's `JOB NAME` or PostScript's `%%Title`.
+
+`jobs prn1` lists every job, oldest first. `jobs prn1 --out ./printed` saves them; `--job 3`
+picks one. Each job is saved as the host sent it, and raster pages are also saved as PNG.
+PDF and PostScript are not rendered. A job's `state` is IPP's: `completed`, `canceled`,
+`aborted`, `pending` (Create-Job, waiting for its document) or `processing-stopped`.
+
+`printer prn1 out-of-paper` sets a condition. The others are `jam`, `offline` and `toner-low`,
+and `name=off` clears one. `printer prn1 ready` clears them all.
+
+- The host sees them as `printer-state-reasons`, such as `media-empty-error` and
+  `media-jam-error`, and as the paper-empty and not-error bits of the USB port status.
+- With out-of-paper, jam or offline set, the printer is `stopped`. A job it gets then waits
+  as `processing-stopped` and completes when the condition clears. `toner-low` only warns.
+- Windows shows a printer's state only while a job is printing.
+
+`get prn1` shows:
+
+- `observed.state` (`idle` or `stopped`), `reasons` and `message`.
+- `jobs`, the number of jobs, and `last_job`. `wait prn1 --until observed.jobs=1` waits for a
+  job.
+- `port_status`, the USB port status the host reads: `paper_empty`, `selected` and `error`.
+- `ipp.requests`, the IPP requests the host sent, and `configured`.
+- On Linux, `os.lp_nodes`. `sudo agent-hardware setup` gives the `agent-hardware` group access
+  to them. Run it again after upgrading.
+
+A printer keeps up to 512 MiB of jobs. When it has more, it drops the oldest documents and
+keeps their entries. A job's document can be up to 256 MiB. A larger one is refused over IPP,
+and cut short on the raw interface.
+
+Windows keeps the print queue after the printer is unplugged, as it does for any USB printer.
+Remove it in Settings > Printers, or with `Remove-Printer`.
+
 ## Display
 
 A display is a USB monitor (Generic USB Display). Linux's `gud` driver makes it an output like

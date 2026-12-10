@@ -13,6 +13,7 @@ through the OS's own interfaces:
 - save a file on a stick where the OS mounted it
 - read a smart card's PIV certificate over PC/SC
 - read a display's mode
+- print a page through the OS's print queue
 
 The runner plugs and drives devices through the `agent-hardware` CLI, as an agent would. Then
 it checks both the page and the native steps. The page is plain HTML and JavaScript. The
@@ -79,6 +80,7 @@ step finds a COM port on Windows and a tty on Linux:
 | `card-readers`, `card-present` (`reader`), `piv-certificate` (`reader`) | Uses PC/SC: winscard, pcsclite, or macOS' PCSC framework. They list the readers, say whether a card is in, and give the SHA-256 of the certificate in PIV slot 9A. The certificate is read in one transaction. |
 | `storage-mount` | Says where the stick is mounted. Without a desktop session to mount it, as on a CI runner, it mounts the stick itself. It uses udisks, as a file manager would, or else `sudo -n mount` owned by this user. It unmounts the stick when the run ends. |
 | `battery` | Reads the battery on its own, as the OS reports it to apps. On Windows that is the battery class device (IOCTL_BATTERY_QUERY_STATUS) that HidBatt made of it. On Linux it is UPower's `ups_hiddevN`. It returns `level` 0..1, `charging` and `plugged`. |
+| `print-queue` (`name`), `print` (`queue`, `text`) | Finds the print queue the OS made of the printer named `name`, and prints text on it. On Windows that is `Get-Printer` and `Out-Printer`, which print through the spooler. A queue of an unplugged printer of the same name is passed over. On Linux it is CUPS's `lpstat -e` and `lp`, with the queue ipp-usb's printer gets. |
 | `display-mode` | Reads the mode the OS drives the display in. On Windows, that is the current display settings for its GDI name. On Linux, it is the DRM connector's modes. On macOS, it is CoreGraphics' mode for its display id. |
 
 A pattern matches an event when each of its keys matches. The operators are `$gt`, `$lt`,
@@ -153,6 +155,11 @@ backend of it there.
     app's baud rate.
   - A display's `os` from `plug` predates its place on the desktop. `get` it once
     `observed.mode` is set.
+
+- Native printer (2026-12-10): passes on Windows (usb). Windows 11 makes a queue with the
+  Microsoft IPP Class Driver, and Out-Printer's page arrives as a one-page PDF. A job sent
+  while out of paper waits, and completes after `printer ready`. WSL has no CUPS or ipp-usb,
+  so the scenario is skipped there. Its Linux commands were run by hand in an Ubuntu guest.
 
 ## What it found (2026-12-10, Windows 11 26300, Chrome 158, Turkish Q layout, 150% scale)
 
