@@ -1,9 +1,9 @@
 # Releasing
 
-agent-hardware ships binaries: the CLI for Linux and Windows (with its camera DLLs), and
-`AgentHardware.app` for macOS. They go out as the npm package `agent-hardware` and as GitHub
-Release archives, as agent-desktop's do. Versions and changelogs come from
-[Tegami](https://tegami.fuma-nama.dev); the binaries come from CI.
+agent-hardware ships binaries. For Linux and Windows it ships the CLI. On Windows the CLI
+comes with its camera DLLs. For macOS it ships `AgentHardware.app`. The binaries go out as the
+npm package `agent-hardware` and as GitHub Release archives, as agent-desktop's do. Versions
+and changelogs come from [Tegami](https://tegami.fuma-nama.dev). The binaries come from CI.
 
 ## The flow
 
@@ -18,46 +18,58 @@ Release archives, as agent-desktop's do. Versions and changelogs come from
    ### Cameras on macOS
    ```
 
-   `bun run tegami` writes one interactively. The heading is the entry; a sentence under it
-   is optional. `patch`, `minor` or `major` is the bump.
-2. **`version.yml` keeps a release PR open.** On every push to main with pending entries,
-   `tegami ci` opens (or updates) `chore: release v<version>`. It bumps `package.json`,
-   `npm/package.json`, `Cargo.toml` and `Cargo.lock` to the one new version and writes `CHANGELOG.md`.
-3. **Merging the release PR releases.** `version.yml` sees the push change the version, pushes
-   `v<version>`, and starts `release.yml` on it.
-4. **`release.yml` builds and publishes.** It checks that the tag, `package.json`,
-   `npm/package.json` and `Cargo.toml` agree, then builds, named by Rust target:
+   `bun run tegami` writes one interactively. The heading is the entry. A sentence under it
+   is optional. The bump is `patch`, `minor` or `major`.
+
+   The entry must have a heading. Tegami silently drops an entry without one. Write only what
+   landed. For a change users notice, write its effect. For a refactor, write the new shape
+   or the API that was removed.
+2. **`version.yml` keeps a release PR open.** On every push to main that has pending
+   entries, `tegami ci` opens or updates `chore: release v<version>`. That PR bumps
+   `package.json`, `npm/package.json`, `Cargo.toml` and `Cargo.lock` to the one new version.
+   It also writes `CHANGELOG.md`.
+3. **Merging the release PR releases.** `version.yml` sees that the push changed the version.
+   It pushes the tag `v<version>`, and starts `release.yml` on it.
+4. **`release.yml` builds and publishes.** First it checks that the tag, `package.json`,
+   `npm/package.json` and `Cargo.toml` agree. Then it builds these archives, named by Rust
+   target:
    - `agent-hardware-v<version>-x86_64-unknown-linux-musl.tar.gz` and
-     `-aarch64-unknown-linux-musl.tar.gz`: static, so any distribution runs them (the job
-     fails if the binary names a dynamic loader)
-   - `agent-hardware-v<version>-x86_64-pc-windows-msvc.zip` and `-aarch64-pc-windows-msvc.zip`
-     (the CLI and its camera DLLs), each built on its own CPU's runner
-   - `AgentHardware-v<version>-universal-apple-darwin.zip`: for Apple silicon and Intel
-     (`build-app.sh --universal`), Developer ID signed, notarized and stapled
+     `-aarch64-unknown-linux-musl.tar.gz`. They are static, so any distribution runs them.
+     The job fails if the binary names a dynamic loader.
+   - `agent-hardware-v<version>-x86_64-pc-windows-msvc.zip` and `-aarch64-pc-windows-msvc.zip`.
+     Each holds the CLI and its camera DLLs. Each is built on a runner with its own CPU.
+   - `AgentHardware-v<version>-universal-apple-darwin.zip`, for Apple silicon and Intel
+     (`build-app.sh --universal`). It is Developer ID signed, notarized and stapled.
 
-   Each gets a build provenance attestation. Then it publishes the npm package
-   `agent-hardware`, with all of them unpacked under `vendor/` (`scripts/npm-assemble.sh`),
-   after checking that the app's signature survives `npm pack`; then the GitHub Release, with
-   `checksums.txt` and that version's CHANGELOG.md section as its notes.
+   Each archive gets a build provenance attestation. Then the job publishes the npm package
+   `agent-hardware`. The package has all the archives unpacked under `vendor/`
+   (`scripts/npm-assemble.sh`). Before it publishes, the job checks that the app's signature
+   survives `npm pack`. Last, it publishes the GitHub Release. The release carries
+   `checksums.txt`, and that version's CHANGELOG.md section as its notes.
 
-Never edit the version by hand; the entries are the bump. A tag pushed by hand (`git tag
-v0.2.0 && git push origin v0.2.0`) also runs `release.yml`, as long as the version agrees.
-A run that failed part way can be run again: a version already on npm, or a release that
-exists, is not published twice.
+Never edit the version by hand. The entries are the bump.
+
+A tag pushed by hand (`git tag v0.2.0 && git push origin v0.2.0`) also runs `release.yml`, as
+long as the version agrees.
+
+A run that failed part way can be run again. A version already on npm is not published
+twice, and neither is a release that already exists.
 
 ## The npm package
 
-`npm/` is the package: `bin/agent-hardware` is a Node launcher that runs this platform's
-build from `vendor/` (`lib/platform.js` maps them), and `scripts/postinstall.js` replaces
-it with a symbolic link to the native executable where install scripts run. On macOS the
-link points into `AgentHardware.app`, whose bundle the executable needs around it for its
-entitlements. The package's version moves with the app's (`scripts/tegami.mts`).
+`npm/` is the package. `bin/agent-hardware` is a Node launcher. It runs the host platform's
+build from `vendor/`, and `lib/platform.js` maps platforms to builds. Where install scripts
+run, `scripts/postinstall.js` replaces the launcher with a symbolic link to the native
+executable. On macOS the link points into `AgentHardware.app`. The executable needs the
+bundle around it for its entitlements. The package's version moves with the app's
+(`scripts/tegami.mts`).
 
-Where no build runs (an OS or CPU with none), the install still succeeds, so projects that
-list agent-hardware install everywhere, and the launcher says why it can't run.
+Some OSes and CPUs have no build. There the install still succeeds, so projects that list
+agent-hardware install everywhere. The launcher then says why it can't run.
 
-It publishes with npm trusted publishing: no token, `release.yml`'s OIDC identity. That is
-set up once, by the package's owner, with their one-time code:
+The package is published with npm trusted publishing. It needs no token. It uses
+`release.yml`'s OIDC identity. The package's owner sets this up once, with their one-time
+code:
 
 ```bash
 npm trust github agent-hardware --file release.yml --repo gkurt/agent-hardware --allow-publish --allow-stage-publish
@@ -67,28 +79,30 @@ npm trust list agent-hardware
 ## Signing and notarizing
 
 The macOS app is signed and notarized only in `release.yml`, never on ordinary pushes. It
-needs these repository secrets, and a release fails without them:
+needs these repository secrets. A release fails without them.
 
 | Secret | What |
 | --- | --- |
 | `MACOS_PROFILE_APP` | the app's Developer ID provisioning profile, base64 |
 | `MACOS_PROFILE_CAMERA` | the camera extension's Developer ID provisioning profile, base64 |
 | `MACOS_DEVID_P12` | the Developer ID Application certificate with its private key (.p12), base64 |
-| `MACOS_DEVID_P12_PASSWORD` | the .p12's password; optional, for a .p12 exported without one |
+| `MACOS_DEVID_P12_PASSWORD` | the .p12's password. It is optional, for a .p12 exported without one. |
 | `MACOS_NOTARY_KEY` | an App Store Connect API key (.p8), as is |
-| `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER` | its key ID and the team's issuer ID |
+| `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER` | its key ID, and the team's issuer ID |
 
-The job imports them into a keychain of its own and deletes it at the end. A Developer ID
-profile grants System Extensions but not HID Virtual Device, which Apple grants only for
-development unless asked, so the released app has cameras and not the HID devices
-(`status` says so). A development build with both is `packaging/macos/build-app.sh` with
-a development profile, on the Macs that profile lists.
+The job imports the secrets into a keychain of its own, and deletes that keychain at the
+end.
 
-The profiles expire (the app's Developer ID profile in February 2027, with the certificate):
-renew them in the developer portal and update the two secrets.
+A Developer ID profile grants System Extensions but not HID Virtual Device. Apple grants HID
+Virtual Device only for development, unless asked. So the released app has cameras, but not
+the HID devices, and `status` says so. For a development build with both, run
+`packaging/macos/build-app.sh` with a development profile, on the Macs that profile lists.
 
-To check a build without releasing, run `build-app.sh --notarize` locally, or `release.yml`
-by hand on a tag.
+The profiles expire. The app's Developer ID profile expires in February 2027, with the
+certificate. Renew them in the developer portal, and update the two secrets.
+
+To check a build without releasing, run `build-app.sh --notarize` locally. Or run
+`release.yml` by hand on a tag.
 
 ## Verifying a download
 

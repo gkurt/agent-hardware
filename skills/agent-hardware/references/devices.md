@@ -1,268 +1,361 @@
 # Devices
 
-What each kind does, what `get` shows of it, and where it differs from what you might expect.
+How each kind of device behaves, what `get` shows about it, and where it may surprise you.
 
 ## Keyboard
 
-A keyboard sends keys, not characters: the OS turns them into text through its layout.
+A keyboard sends keys, not characters. The OS turns keys into text using its keyboard layout.
 
-- `type` uses the host's layout (Windows: the foreground window's; Linux: the
-  system XKB setting, not a desktop's per-user one) and reports it as `layout` with
-  `layout_source: host`. `--layout` (us, gb, de, fr, es, it, tr) overrides it, as for a VM's
-  keyboard, which types `us` otherwise.
-- A host layout with no table here (US-International, Dvorak) fails `UNSUPPORTED`
-  (`details.host_layout`) rather than type garbled text; with `--layout` it types anyway.
-- Each layout types what its keys give with Shift and AltGr, and accented letters through its
-  dead keys (`é` on `de` is the acute dead key, then `e`). A character the layout can't type
-  is rejected before anything is typed (`INVALID_ARGS`, `details.index`).
-- `press` names keys by their US position (`press kbd1 y` is the key German keyboards label
-  Z). `iso102` is the extra key beside the left Shift on ISO keyboards (`<>` on most
-  European ones).
-- `f13` to `f24` are on no ordinary keyboard, so pressing one disturbs no app; macro pads and
-  global shortcuts often bind them. macOS sends `f13` to `f15` as Print Screen, Scroll Lock
-  and Pause, and has no `f21` to `f24` (`UNSUPPORTED`).
-- A `press` or `hold` that fails part way releases what it pressed.
+- `type` uses the host's layout. On Windows that is the layout of the window in front. On
+  Linux it is the system's XKB setting, not a desktop's per-user setting. The result reports
+  it as `layout`, with `layout_source: host`.
+- `--layout` overrides the host's layout. It takes us, gb, de, fr, es, it or tr. A keyboard in
+  a VM types `us` unless you pass `--layout`.
+- Some host layouts have no table here, such as US-International or Dvorak. Then `type` fails
+  with `UNSUPPORTED` instead of typing the wrong text. `details.host_layout` names the layout.
+  With `--layout`, it types anyway.
+- Each layout can type what its keys give with Shift and AltGr. It types accented letters with
+  dead keys. For example, `é` on `de` is the acute dead key, then `e`.
+- If the layout can't type a character, nothing is typed. The command fails with
+  `INVALID_ARGS`, and `details.index` says which character.
+- `press` names keys by where they are on a US keyboard. So `press kbd1 y` presses the key that
+  German keyboards label Z.
+- `iso102` is the extra key next to the left Shift on ISO keyboards. Most European keyboards
+  label it `<>`.
+- `f13` to `f24` are not on ordinary keyboards, so pressing one doesn't disturb any app. Macro
+  pads and global shortcuts often use them. macOS sends `f13` to `f15` as Print Screen, Scroll
+  Lock and Pause. macOS has no `f21` to `f24`, so those fail with `UNSUPPORTED`.
+- If a `press` or `hold` fails partway, it releases the keys it already pressed.
 
 ## Mouse
 
-A mouse moves relatively: `move <id> dx dy` in counts, which the OS's pointer speed scales.
-`plug mouse --absolute` reports where it is instead (a USB tablet, as VMs use): `move <id>
---to x,y` in 0..1 of the main display, then `click`, `hold` and `scroll` act there. It refuses
-dx dy, a relative mouse refuses `--to`, and an absolute mouse refuses clicks before its first
-`--to`. `state.at` is where it is. Pointer-lock apps (games, a browser's pointer lock) read
-relative motion, which an absolute mouse doesn't give. To click a UI element by name, use
-agent-desktop.
+A normal mouse moves relatively. `move <id> dx dy` moves it by that many counts, and the OS's
+pointer speed scales them.
+
+`plug mouse --absolute` makes a mouse that reports a position instead, like the USB tablets
+VMs use. `move <id> --to x,y` moves it to a point, where x and y go from 0 to 1 across the
+main display. `click`, `hold` and `scroll` then act at that point. `state.at` is where it is.
+
+- An absolute mouse refuses `move dx dy`, and a relative mouse refuses `--to`.
+- An absolute mouse refuses clicks until its first `--to`.
+- Apps that lock the pointer, such as games or a browser's pointer lock, read relative motion.
+  An absolute mouse doesn't give them any.
+
+To click a UI element by its name, use agent-desktop.
 
 ## Touchscreen and pen
 
-Points are `x,y` in 0..1 across the whole screen (0,0 top left), so they land in the same
-place whatever the resolution. The OS maps them onto its main display; with several, which
-one is its choice.
+Points are `x,y`, from 0 to 1 across the whole screen, with 0,0 at the top left. So a point
+lands in the same place at any resolution. The OS maps the touchscreen onto its main display.
+With several displays, the OS chooses which one.
 
-- Gestures send a frame every 8 ms, end with their fingers up, and use fingers not already
-  down, so a finger held with `touch` stays put.
-- `state.contacts` shows fingers down. `get touch1` shows `observed.input_mode`:
-  `multi-touch` once the OS's driver has switched the screen into it.
-- Pen pressure is 0..1 (default 0.5), only while touching; tilt is degrees, -90..90, +x right
-  and +y toward the user. Options left out of `pen` keep their value. A pen's `state` shows
-  `at`, `touching`, `pressure`, `tilt`.
+- Gestures send a frame every 8 ms. They lift their fingers at the end.
+- Gestures use fingers that are not already down. So a finger you hold with `touch` stays
+  where it is.
+- `state.contacts` shows the fingers that are down.
+- `get touch1` shows `observed.input_mode`. It becomes `multi-touch` once the OS's driver
+  switches the screen into multi-touch mode.
+- Pen pressure goes from 0 to 1, with 0.5 as the default. It applies only while the pen
+  touches.
+- Pen tilt is in degrees, from -90 to 90. Positive x tilts right, and positive y tilts toward
+  the user.
+- Options you leave out of `pen` keep their last value.
+- A pen's `state` shows `at`, `touching`, `pressure` and `tilt`.
 
 ## Camera
 
-Streams at its own frame rate whenever an app has it open; `get cam1` shows
-`observed.streaming` and `frames_sent`. Feeding files needs `ffmpeg`; patterns don't.
+A camera streams at its own frame rate whenever an app has it open. `get cam1` shows
+`observed.streaming` and `frames_sent`. Feeding a file needs `ffmpeg`. The built-in patterns
+don't.
 
 ## Microphone
 
-It plays to whatever records: a clip starts when an app reads the mic and waits while nothing
-does, so feed it before or after the app starts listening.
+A microphone plays only while something records from it. A clip starts when an app starts
+reading the microphone. While nothing reads it, the clip waits. So you can feed it before or
+after the app starts listening.
 
-- Poll `get mic1` until `observed.clip.done` to know a clip was heard (`played_ms`,
-  `duration_ms`).
-- `observed.volume_db` and `muted` are the capture volume and mute the OS or an app set; the
-  microphone applies them.
-- For speech, make a file with any text-to-speech tool and feed it.
-- On Windows a USB microphone's sound passes through its endpoint's effects. Voice Clarity,
-  which Windows 11 puts on a new microphone, silences noise at once and a steady tone within
-  half a second, while speech passes; `observed.ms_sent` still climbs. For a tone or noise,
-  plug it `--via cable`, or feed speech.
+- To know a clip was heard, check `get mic1` until `observed.clip.done` is true. `played_ms`
+  and `duration_ms` show how far it got.
+- `observed.volume_db` and `muted` are the recording volume and mute that the OS or an app
+  set. The microphone applies them to its sound.
+- For speech, make an audio file with any text-to-speech tool and feed it.
+- On Windows, a USB microphone's sound passes through the effects Windows adds to it. Windows
+  11 turns on Voice Clarity for a new microphone. It silences noise at once, and a steady tone
+  within half a second, but lets speech through. `observed.ms_sent` still goes up. To test
+  with a tone or noise, plug the microphone with `--via cable`, or feed speech instead.
 
 ## Speaker
 
-It records only between `record` and `record --stop`, and only what the OS sends: silence
-between sounds isn't recorded, so a sound's length is its own. To check an app made a sound:
-start a recording, trigger it, stop; `silent` and `duration_ms` say whether and how long.
+A speaker records only between `record` and `record --stop`. It records only what the OS
+sends. Silence between sounds isn't recorded, so a recorded sound is as long as the sound
+itself.
 
-- `get spk1` shows `observed.streaming` (an app has it open) and `level_dbfs` (the last
-  100 ms, `null` when quiet) without recording.
-- Most apps play to the *default* output: make it the default (`configure spk1 --default`)
-  or pick it in the app, or nothing reaches it.
-- `observed.volume_db` and `muted` are the OS's volume, applied to what it records.
+To check that an app made a sound, start a recording, make the app play it, then stop. The
+result's `silent` and `duration_ms` say whether there was a sound and how long it was.
+
+- Without recording, `get spk1` shows `observed.streaming`, which is true while an app has
+  the speaker open. It also shows `level_dbfs`, the level of the last 100 ms, or `null` when
+  quiet.
+- Most apps play to the default output. Make the speaker the default with
+  `configure spk1 --default`, or pick it in the app. Otherwise no sound reaches it.
+- `observed.volume_db` and `muted` are the OS's volume and mute. The speaker applies them to
+  what it records.
 
 ## Default audio devices
 
-`--default` (on `plug` or `configure`) changes the host's setting for as long as the
-device is plugged. `unplug`, `stop` and the next daemon after a crash put back what it
-replaced; `unplug` reports each role in `data.restored` (`restored`, and `to` or `reason`). A
-default changed since (by the user, or another device) is left alone.
+`--default` makes a microphone or speaker the host's default for as long as it is plugged in.
+It works on `plug` and on `configure`.
 
-- `get` shows what is in effect under `host.defaults`; `status` shows what this OS supports
-  under `host_settings` (Linux: one default per direction; Windows: three roles each, all
-  set unless `--role` names one).
-- `plug --default` either plugs and sets the default, or does neither.
-- A USB microphone or speaker is found in the sound system by its serial, waiting up to 10 s.
-  WSLg's sound server can't see USB devices: use `--via pulse` there.
-- A device in a VM has no default here (`UNSUPPORTED`): the guest sets its own.
+The old default comes back on `unplug` or `stop`. If the daemon crashed, the next daemon puts
+it back. `unplug` reports each role in `data.restored`, with `restored` and either `to` or a
+`reason`. If the user or another device changed the default in the meantime, it is left alone.
+
+- `get` shows the defaults in effect, under `host.defaults`.
+- `status` shows what the host supports, under `host_settings`. Linux has one default for
+  input and one for output. Windows has three roles for each. `--default` sets all three
+  unless `--role` names one.
+- `plug --default` either plugs the device and sets the default, or does neither.
+- A USB microphone or speaker is found in the sound system by its serial number. This waits up
+  to 10 seconds.
+- WSLg's sound server can't see USB devices. Use `--via pulse` there.
+- A device in a VM can't be the host's default, so `--default` fails with `UNSUPPORTED`. The
+  guest sets its own defaults.
 
 ## USB stick
 
-One FAT filesystem labelled `AGENT HW`; `--from` copies the directory, leaving the original
-alone.
+A stick has one FAT filesystem, labelled `AGENT HW`. `--from` copies a folder onto it and
+leaves the original alone.
 
-- `files` reads the disk as the host left it, and hosts cache writes: a saved file shows up
-  once the OS flushes it (seconds on Linux, at once on eject, or `sync`).
-- `observed.ejected` turns true when the OS ejects it, `locked` while it has the disk open;
-  `bytes_written` shows any write.
-- `--image` serves a file in place, so writes change it. A new disk is a temporary file, gone
-  on unplug: `files --out` first.
-- Unplugging is pulling the stick out: unsafe while the host still writes.
+- `files` reads the disk as the host left it. But hosts hold writes back for a while. A saved
+  file shows up once the OS writes it out: after a few seconds on Linux, at once on eject, or
+  after `sync`.
+- `observed.ejected` becomes true when the OS ejects the stick. `locked` is true while the OS
+  has the disk open. `bytes_written` shows whether anything was written.
+- `--image` uses an existing image file directly, so writes change that file.
+- A new stick's image is a temporary file. It is deleted on unplug, so run `files --out` first
+  if you need its contents.
+- Unplugging is like pulling the stick out. It is unsafe while the host is still writing.
 
 ## Serial port
 
-You are the device end of the cable; the app under test is the host.
+You play the device at one end of the cable. The app under test is the host at the other end.
 
-- What the app writes waits until `read` or `expect` takes it, each byte once (`expect` takes
-  through its match; `data.before` is what came first). What you `send` waits until the app
-  reads. Script a conversation as expect, send, expect, ...
-- `observed.open` is true while a program has the port open (it raised DTR); `observed.line`
-  is the baud rate and framing it set (`115200 8N1`), worth checking since bytes flow
-  regardless.
-- Text in results is JSON-escaped (`\r\n`); data that isn't UTF-8 also comes as `hex`.
-- `signal` sets the modem lines the device reports: `dcd`, `dsr`, `ri`, each `=on`/`off`
-  (bare is on); unnamed lines keep their level (`state` shows them). `break`, `framing`,
-  `parity` and `overrun` report one event each (a break also reads as a 0 byte). The app sees
-  them only while the port is open. Dropping `dcd` hangs up an app without CLOCAL.
+- What the app writes waits until `read` or `expect` takes it. Each byte is returned once.
+- `expect` takes everything up to and including its match. `data.before` holds what came
+  before the match.
+- What you `send` waits until the app reads it.
+- So script a conversation as: expect, send, expect, and so on.
+- `observed.open` is true while a program has the port open. (It knows because the program
+  raised DTR.)
+- `observed.line` is the baud rate and framing the program set, such as `115200 8N1`. Check
+  it, because bytes go through even when the settings are wrong.
+- Text in results is JSON-escaped, so a line ending shows as `\r\n`. Data that isn't UTF-8
+  also comes as `hex`.
+
+`signal` sets the modem lines the device reports to the app:
+
+- `dcd`, `dsr` and `ri` each take `=on` or `=off`. A bare name means on. Lines you don't name
+  keep their level, which `state` shows.
+- `break`, `framing`, `parity` and `overrun` each report one event. A break also reads as a 0
+  byte.
+- The app sees these only while it has the port open.
+- Turning `dcd` off hangs up an app that hasn't set CLOCAL.
 
 ## Security key
 
-A FIDO2 (CTAP 2.0) USB key for passkeys and second-factor logins, with no setup. ES256
-(P-256), "packed" self-attestation (accepted unless a site demands a certified key). CTAP2
-only, not U2F.
+A FIDO2 (CTAP 2.0) USB key for passkeys and two-factor logins. It needs no setup.
 
-- `--pin` gives it a PIN, so sites asking for user verification get it once the browser asks
-  for that PIN.
-- `--presence auto` (default) touches for every request; `manual` makes a request wait up to
-  30 s for `approve` (or `--deny`), to check what a site asks or test a refusal or timeout.
-- `get key1` shows `observed.waiting_for_touch` (site and account), `credentials` (site,
-  user, discoverable, `sign_count`), `pin_set`, `pin_retries`, and `recent` requests with
-  their outcome (`ok`, `no_credentials`, `pin_required`, `operation_denied`, ...).
-- Credentials live as long as the key: unplugging or stopping the session forgets them, so
-  keep it plugged between registering and signing in.
+It uses ES256 (P-256) keys and "packed" self-attestation. Sites accept that unless they demand
+a certified key. It speaks CTAP2 only, not U2F.
+
+- `--pin` gives the key a PIN. Sites that ask for user verification then get it, once the
+  browser asks you for that PIN.
+- With `--presence auto`, the default, the key is touched for every request at once.
+- With `--presence manual`, each request waits up to 30 seconds for `approve`, or
+  `approve --deny`. Use it to see what a site asks for, or to test a refusal or a timeout.
+- `get key1` shows:
+  - `observed.waiting_for_touch`: the site and account of a waiting request.
+  - `credentials`: each passkey's site, user, whether it is discoverable, and `sign_count`.
+  - `pin_set` and `pin_retries`.
+  - `recent`: recent requests and how they ended, such as `ok`, `no_credentials`,
+    `pin_required` or `operation_denied`.
+- The key forgets its passkeys when it is unplugged or the session stops. Keep it plugged in
+  between registering and signing in.
 
 ## GPS receiver
 
-A USB serial port sending NMEA 0183 (RMC, GGA, GSA, GSV, VTG) once a second; gpsd, Linux
-location stacks, navigation apps and Windows apps that read a COM port use it. No fix until
-`position` gives one.
+A GPS receiver is a USB serial port. It sends NMEA 0183 sentences (RMC, GGA, GSA, GSV, VTG)
+once a second. gpsd, Linux location services, navigation apps and Windows apps that read a
+COM port can all use it. It has no position fix until you give one with `position`.
 
-- A route is travelled in order at `--speed` (default 1.4 m/s), heading following each leg;
-  `observed.arrived` turns true at its last point.
-- `get gps1` shows `observed.position` (rounded as a receiver reports), `open` and `epochs`.
-  Each second's sentences replace the last unread ones.
-- `--hdop` 5 and above, or under 4 satellites, is a fix apps should distrust.
+- A route is followed in order at `--speed`, which defaults to 1.4 m/s. The heading follows
+  each leg. `observed.arrived` becomes true at the last point.
+- `get gps1` shows `observed.position`, rounded as a real receiver would. It also shows `open`
+  and `epochs`.
+- Each second's sentences replace the previous ones if the app hasn't read them yet.
+- Apps should distrust a fix with `--hdop` of 5 or more, or fewer than 4 satellites.
 
 ## Sensors
 
-One HID sensor hub: accelerometer, gyroscope, compass and ambient light, plus an orientation
-the hub works out from accelerometer and compass, so `magnet` turns the heading apps see.
-Windows and Linux (`hid-sensor-hub`, IIO, iio-sensor-proxy) use it for rotation,
-auto-brightness and motion. WinRT's Magnetometer finds no USB sensor; its Compass reads the
-orientation.
+Sensors come as one HID sensor hub. It has an accelerometer, a gyroscope, a compass and an
+ambient light sensor. It also has an orientation sensor, which the hub works out from the
+accelerometer and compass. So `magnet` changes the heading apps see.
 
-- Values hold until changed. Lying flat reads z = -9.8 m/s² (`flat`); the poses set it for
-  each orientation, which the OS turns into screen rotation.
-- The host decides how often each sensor reports, or turns it off: `get sensors1` shows
-  `reporting`, `power`, `interval_ms` and `polls`. A sensor the OS hasn't turned on reports
-  nothing.
+Windows and Linux use the hub for screen rotation, automatic brightness and motion. On Linux
+it goes through `hid-sensor-hub`, IIO and iio-sensor-proxy. On Windows, WinRT's Magnetometer
+finds no USB sensor, but its Compass reads the orientation sensor.
+
+- Values stay until you change them.
+- Lying flat, the accelerometer reads z = -9.8 m/s². That is the `flat` pose. The other poses
+  set the value for each orientation, and the OS turns that into screen rotation.
+- The host decides how often each sensor reports, or turns it off. `get sensors1` shows
+  `reporting`, `power`, `interval_ms` and `polls`.
+- A sensor the OS hasn't turned on reports nothing.
 
 ## Battery
 
-A UPS to the OS (USB HID Power Device), the one battery a USB device can be: Windows shows it
-as the system battery, Linux's UPower (after `setup`) and NUT as a UPS.
+A battery is a UPS to the OS (a USB HID Power Device). That is the only kind of battery a USB
+device can be. Windows shows it as the system battery. On Linux, UPower (after `setup`) and
+NUT show it as a UPS.
 
-- `battery` sets the charge and `--plugged`/`--unplugged`; charging and minutes left follow
-  unless `--charging` or `--minutes`.
-- `get bat1` shows `observed.status` (charging, discharging, ac-present, below-limit,
-  shutdown-imminent, ...) and the OS's `warning_level` and `low_level`. Under the low level
-  the OS may warn, hibernate or shut down: do that in a VM.
+- `battery` sets the charge, and `--plugged` or `--unplugged`. Charging and minutes left
+  follow from those, unless you set `--charging` or `--minutes`.
+- `get bat1` shows `observed.status`, such as charging, discharging, ac-present, below-limit
+  or shutdown-imminent. It also shows the OS's `warning_level` and `low_level`.
+- Below the low level, the OS may warn, hibernate or shut down. Test that in a VM.
 - On the host (not in a VM), a critical level on battery power fails with `DISRUPTIVE`,
-  because the OS would sleep, hibernate or shut down. `--allow-critical` does it anyway; use
-  it only if the user said so.
+  because the OS would sleep, hibernate or shut down. `--allow-critical` does it anyway. Use it
+  only if the user said so.
 
 ## Smart card reader
 
-A reader with a PIV card (NIST SP 800-73): one key in slot 9A, P-256 unless `--algorithm
-rsa2048`, with a self-signed `CN=agent-hardware` certificate, or yours with `--cert` and
-`--key` (PEM or DER, P-256 or RSA-2048). OpenSC, browsers' client certificates, SSH (PKCS#11)
-and Linux smart card logins take either.
+A smart card reader holds a PIV card (NIST SP 800-73). The card has one key, in slot 9A. The
+key is P-256 unless you pass `--algorithm rsa2048`. It comes with a self-signed
+`CN=agent-hardware` certificate.
 
-- On Windows use `rsa2048`: the built-in PIV minidriver reads only RSA keys, so with P-256
-  CNG, certutil and logins find no key ("Missing stored keyset"). An RSA card signs (PKCS #1
-  v1.5, PSS) and decrypts through the Smart Card Key Storage Provider.
-- The PIN is 123456 unless `--pin` (6 to 8 digits); three wrong tries block it until it is
-  plugged again. `card remove` and `card insert` forget a verified PIN.
-- Linux: the reader is CCID, so pcscd needs `libccid` (`sudo apt install pcscd libccid
-  opensc`), then `sudo agent-hardware setup` (again after a libccid upgrade), which adds this
-  reader to libccid's list. Without that, pcscd shows no reader and `observed.messages` stays
-  0. A reader with its own `--vendor-id`/`--product-id` isn't on the list.
-- pcscd serves only users logged in at the machine: from WSL, SSH or a container it refuses
-  all but root ("not authorized for action: access_pcsc") unless `sudo agent-hardware setup
-  --pcsc`, which lets the agent-hardware group in from any session, for every reader, real
-  ones included. Setup without `--pcsc` takes that away.
-- `get card1` shows `observed.inserted`, `powered`, `pin` (`verified`, `tries_left`,
-  `blocked`), `certificate` (subject, SHA-256, PEM, `algorithm`), `signatures` and `recent`.
+You can give your own certificate and key with `--cert` and `--key`. They can be PEM or DER,
+and P-256 or RSA-2048. OpenSC, browsers' client certificates, SSH (through PKCS#11) and Linux
+smart card logins accept either kind of key.
+
+- On Windows, use `rsa2048`. Windows' built-in PIV driver reads only RSA keys. With a P-256
+  card, CNG, certutil and logins find no key, and certutil says "Missing stored keyset".
+- An RSA card can sign (PKCS #1 v1.5 and PSS) and decrypt through the Smart Card Key Storage
+  Provider.
+- The PIN is 123456 unless you set one with `--pin` (6 to 8 digits). Three wrong tries block
+  it until the card is plugged in again.
+- `card remove` and `card insert` forget a PIN that was already entered.
+- `get card1` shows:
+  - `observed.inserted` and `powered`.
+  - `pin`: `verified`, `tries_left` and `blocked`.
+  - `certificate`: its subject, SHA-256, PEM and `algorithm`.
+  - `signatures` and `recent`.
+
+On Linux:
+
+- The reader is a CCID reader, so pcscd needs `libccid`. Install them with
+  `sudo apt install pcscd libccid opensc`.
+- Then run `sudo agent-hardware setup`. It adds this reader to libccid's list. Run it again
+  after a libccid upgrade.
+- Without that step, pcscd shows no reader, and `observed.messages` stays at 0.
+- A reader with its own `--vendor-id` or `--product-id` isn't on the list.
+- pcscd serves only users logged in at the machine. From WSL, SSH or a container it refuses
+  everyone but root, with "not authorized for action: access_pcsc".
+- `sudo agent-hardware setup --pcsc` fixes that. It lets the `agent-hardware` group use every
+  reader from any session, real readers included. Running setup without `--pcsc` takes that
+  back.
 
 ## Display
 
-A USB monitor (Generic USB Display). Linux's `gud` driver makes it a DRM output like any
-monitor's (`HDMI-A-n`), so the console, a compositor or any DRM program draws on it, and its
-picture is exactly what the OS sent. It offers its native mode and the standard smaller sizes,
-with an EDID naming it `agent-hw` at 96 dpi; the OS picks. A new display starts black.
+A display is a USB monitor (Generic USB Display). Linux's `gud` driver makes it an output like
+any other monitor's, such as `HDMI-A-n`. So the console, a compositor or any DRM program can
+draw on it. Its picture is exactly what the OS sent.
 
-- `screenshot` waits up to `--timeout-ms` (10000) for a mode, then saves an RGB PNG at its
-  size. `--settle-ms` also waits until nothing changed for that long. A blinking cursor or
-  clock never settles: the `TIMEOUT` says where the last change was, and a `--settle-ms`
-  under its period works (200 ms for the Linux console's cursor).
-- `get display1` shows `observed.mode` (`null` before the OS uses it or after it lets go),
-  `on`, `updates`, `bytes`, `ms_since_update`, `last_update_rect` and `modesets`.
-- `record --stop` reports `duration_ms`, `frames`, `updates` (`still: true` if none) and
-  `blank_ms`, and `--out` saves a video in the format its extension names, real time and at
-  the native size (smaller modes letterboxed). Needs `ffmpeg`; a wrong `--out` fails and
-  leaves the recording running.
-- In a guest with no other screen a compositor runs on it, e.g. weston: `apt-get install
-  weston seatd`, then `seatd -g root` and `XDG_RUNTIME_DIR=/run/w LIBSEAT_BACKEND=seatd
-  weston --backend=drm` (both detached); keyboards and mice in the same guest drive it.
+It offers its native mode and the standard smaller sizes. Its EDID names it `agent-hw`, at 96
+dpi. The OS picks the mode. A new display starts black.
+
+- `screenshot` waits for the OS to set a mode, up to `--timeout-ms` (10000 by default). Then
+  it saves an RGB PNG at that size.
+- `--settle-ms` also waits until the picture hasn't changed for that long.
+- A blinking cursor or clock never settles. Then the `TIMEOUT` error says where the last change
+  was. Use a `--settle-ms` shorter than the blink: 200 ms works for the Linux console's cursor.
+- `get display1` shows `observed.mode`, which is `null` before the OS uses the display or
+  after it lets go. It also shows `on`, `updates`, `bytes`, `ms_since_update`,
+  `last_update_rect` and `modesets`.
+- `record --stop` reports `duration_ms`, `frames`, `updates` and `blank_ms`. If nothing
+  changed, it reports `still: true`.
+- `--out` saves a video, in the format its file extension names. The video plays in real time
+  at the native size. Smaller modes are letterboxed.
+- Recording needs `ffmpeg`. If `--out` is wrong, the command fails and the recording keeps
+  running.
+- In a guest with no other screen, a compositor such as weston can run on the display:
+  1. `apt-get install weston seatd`
+  2. Start `seatd -g root` in the background.
+  3. Start `XDG_RUNTIME_DIR=/run/w LIBSEAT_BACKEND=seatd weston --backend=drm` in the
+     background.
+
+  Keyboards and mice plugged into the same guest then control it.
 
 ### Placement
 
-Position, mode and primary are the host's settings. Moving the user's displays is
-undone on unplug (after a crash, by the next daemon) unless they were arranged since. `host
-displays` lists them all.
+A display's position, its mode and which display is primary are the host's settings.
 
-- macOS: `--mode WxH[@Hz]`, `--position right-of|left-of|above|below:<device id|primary|display
-  id>` or `x,y` (points), `--scale 2` (HiDPI: `--mode 1920x1080 --scale 2` looks like
-  960x540; `observed.points`, `scale`) and `--primary`. `--rotate` other than 0 is
-  `UNSUPPORTED`; a mode it doesn't offer, or an overlap, is `INVALID_ARGS` (`os.modes` lists
-  them).
-- Windows (`displayconfig`): the same in pixels, with `--rotate`; no `--scale`. Ids are
-  `<adapter luid>-<target id>`. Displays come `--via idd`.
-- Linux: `status` names the compositor under `host_settings.displays.via`: `randr` (X11: no
-  `--scale`), `mutter`, `kwin`, or `wlr-output-management` (sway, Hyprland, niri: no
-  `--primary` nor `right-of:primary`); WSLg is unavailable. Ids are connector names.
-  `--compositor x11|mutter|kwin|wlr` overrides a wrong guess for the daemon's life. Placing
-  left of or above on X11, GNOME and KDE moves the others, as their desktop starts at 0,0.
-- In a VM, arrange the guest's displays with its own tool through `vm exec`: GNOME's
-  `org.gnome.Mutter.DisplayConfig` over D-Bus (`GetCurrentState`, then `ApplyMonitorsConfig`), `kscreen-doctor
-  output.HDMI-A-2.position.1920,0`, `swaymsg output HDMI-A-2 pos 1920 0 transform 90`,
-  `xrandr --output HDMI-2 --pos 1920x0 --rotate left`. Each display's EDID serial ends in its
-  id (`…-display2`). Without a GPU mutter drives several (it needs a logind session, e.g.
-  autologin on tty1); weston drives several with `--additional-devices=card1`, side by side;
-  sway and Xorg drive one.
+If placing our display moves the user's displays, they are moved back on unplug. If the daemon
+crashed, the next daemon moves them back. This is skipped if the user rearranged them in the
+meantime. `host displays` lists every display.
+
+- macOS:
+  - `--mode WxH[@Hz]` sets the mode.
+  - `--position` takes `right-of`, `left-of`, `above` or `below`, then `:` and a device id,
+    `primary` or a display id. It also takes `x,y`, in points.
+  - `--scale 2` makes it HiDPI. `--mode 1920x1080 --scale 2` looks like 960x540. `observed`
+    shows `points` and `scale`.
+  - `--primary` makes it the main display.
+  - `--rotate` other than 0 fails with `UNSUPPORTED`.
+  - A mode the display doesn't offer, or an overlap, fails with `INVALID_ARGS`. `os.modes`
+    lists the modes.
+- Windows (`displayconfig`):
+  - The same options, in pixels, plus `--rotate`. There is no `--scale`.
+  - Display ids look like `<adapter luid>-<target id>`.
+  - Displays come from `--via idd`.
+- Linux:
+  - `status` names the compositor it found, under `host_settings.displays.via`. It is one of
+    `randr` (X11), `mutter`, `kwin` or `wlr-output-management` (sway, Hyprland, niri).
+  - X11 has no `--scale`.
+  - `wlr-output-management` has no `--primary` and no `right-of:primary`.
+  - WSLg can't place displays.
+  - Display ids are connector names.
+  - If the guess is wrong, `--compositor x11|mutter|kwin|wlr` overrides it for as long as the
+    daemon runs.
+  - On X11, GNOME and KDE, placing a display left of or above the others moves them, because
+    the desktop must start at 0,0.
+- In a VM, arrange the guest's displays with the guest's own tools, through `vm exec`:
+  - GNOME: `org.gnome.Mutter.DisplayConfig` over D-Bus (`GetCurrentState`, then
+    `ApplyMonitorsConfig`).
+  - KDE: `kscreen-doctor output.HDMI-A-2.position.1920,0`
+  - sway: `swaymsg output HDMI-A-2 pos 1920 0 transform 90`
+  - X11: `xrandr --output HDMI-2 --pos 1920x0 --rotate left`
+
+  Each display's EDID serial ends in its id, such as `…-display2`. Without a GPU, mutter can
+  drive several displays, but it needs a logind session, such as autologin on tty1. weston
+  drives several side by side with `--additional-devices=card1`. sway and Xorg drive only one.
 
 ## Virtual machines
 
-A QEMU guest the session owns. `vm start` boots a disk image (cloud images work as they are)
-and returns at once; `vm wait` blocks until the guest agent answers.
+A VM is a QEMU guest that belongs to the session. `vm start` boots a disk image and returns at
+once. Cloud images work as they are. `vm wait` waits until the guest agent answers.
 
-- The image is unchanged unless `--persist`: the guest writes to a throwaway overlay.
-- By default a cloud-init seed creates an `agent` user and installs `qemu-guest-agent` and
-  `usbutils` on first boot (needs network); `--user-data` replaces it, `--no-seed` drops it.
-- `vm exec` runs as root and needs `qemu-guest-agent`. It returns when the program's output
-  ends, so detach background programs: `setsid -f prog </dev/null >/tmp/prog.log 2>&1`.
-- A `warning` from `vm start` means no KVM: emulated, much slower.
-- Ubuntu's *minimal* images lack most USB class drivers (`cdc_acm`, `uvcvideo`,
-  `snd-usb-audio`): install `linux-modules-extra-$(uname -r)` in the guest, or use the
-  standard image.
-- A speaker in a VM records about 120 ms of silence after each sound (the guest's queued
-  audio).
-- VMs and their devices go when the session stops.
+- The image doesn't change unless you pass `--persist`. Otherwise the guest writes to a
+  throwaway copy.
+- By default, a cloud-init seed sets up the guest on first boot. It creates an `agent` user and
+  installs `qemu-guest-agent` and `usbutils`. This needs network access. `--user-data`
+  replaces the seed, and `--no-seed` leaves it out.
+- `vm exec` runs a program as root. It needs `qemu-guest-agent` in the guest.
+- `vm exec` returns when the program's output ends. So detach programs that keep running:
+  `setsid -f prog </dev/null >/tmp/prog.log 2>&1`.
+- A `warning` from `vm start` means there is no KVM. The guest is emulated and much slower.
+- Ubuntu's minimal images lack most USB drivers, such as `cdc_acm`, `uvcvideo` and
+  `snd-usb-audio`. Install `linux-modules-extra-$(uname -r)` in the guest, or use the standard
+  image.
+- A speaker in a VM records about 120 ms of silence after each sound. That is audio the guest
+  had queued.
+- VMs and their devices go away when the session stops.

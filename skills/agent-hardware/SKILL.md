@@ -5,20 +5,20 @@ description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcam
 
 # agent-hardware
 
-Virtual peripherals the OS treats as real hardware. A device stays plugged until you unplug
-it or stop the session.
+agent-hardware plugs virtual devices into the host. The OS treats them as real hardware. A
+device stays plugged in until you unplug it or stop the session.
 
 ## The loop
 
-1. `status`: which backends work here, and the `fix` for any that don't.
-2. `plug <kind>`: returns the device's id (`kbd1`, `mouse1`, `pad1`, `touch1`, `pen1`,
-   `cam1`, `mic1`, `spk1`, `disk1`, `serial1`, `key1`, `gps1`, `sensors1`, `bat1`, `card1`,
-   `display1`).
-3. Act on the id (commands below).
-4. Observe the app with agent-desktop, agent-browser or a screenshot. `get <id>` shows what
-   the device sent and what the OS told it, not what the app did; `timeline` shows both over
-   time.
-5. `unplug <id>`, or `stop`.
+1. Run `status`. It lists which backends work on the host. For each one that doesn't, it
+   gives a `fix`.
+2. Run `plug <kind>`. It returns the new device's id, such as `kbd1`, `mouse1`, `cam1` or
+   `display1`.
+3. Use that id in the commands below.
+4. Check what the app did with agent-desktop, agent-browser or a screenshot. `get <id>` shows
+   what the device sent and what the OS told it, but not what the app did. `timeline` shows
+   the same history over time.
+5. When you are done, run `unplug <id>`, or `stop` to unplug everything.
 
 ## Commands
 
@@ -132,7 +132,8 @@ session
 
 ## Backends
 
-`--via` picks one; `status` says which work here.
+A backend is the way a device is made. `--via` picks one. Without it, you get the best one
+that works on the host.
 
 | OS | `--via` | Kinds |
 |---|---|---|
@@ -147,15 +148,19 @@ session
 | macOS | `hal`, `cmio`, `ifd` | microphone, speaker; camera; smart card |
 | macOS | `pty`, `diskimage`, `cgvirtual` | serial, gps; storage; display |
 
-`install`, `setup`, `uninstall` and `teardown` change the machine: run them only when the
-user asks (`--print` shows what they would do). When `status` or `plug` fails with
-`BACKEND_UNAVAILABLE`, show the user the `fix` rather than retrying.
+`install`, `setup`, `uninstall` and `teardown` change the host. Run them only when the user
+asks. Add `--print` to see what they would do without doing it.
+
+If `status` or `plug` fails with `BACKEND_UNAVAILABLE`, don't retry. Show the user the `fix`.
 
 ## Output and errors
 
-Every command prints one JSON envelope: `{version, ok, command, data}` or
-`{version, ok: false, command, error: {code, message, disposition: {retry}, fix?, details?}}`.
-Branch on `error.code`; retry only when `error.disposition.retry` is `safe`.
+Every command prints one JSON object. On success it is `{version, ok: true, command, data}`.
+On failure it is `{version, ok: false, command, error}`, where `error` has a `code`, a
+`message`, `disposition.retry`, and sometimes `fix` and `details`.
+
+Decide what to do from `error.code`, not the message. Retry only when
+`error.disposition.retry` is `safe`.
 
 | code | meaning |
 |---|---|
@@ -184,9 +189,11 @@ Branch on `error.code`; retry only when `error.disposition.retry` is `safe`.
 
 ## More
 
-Details are in `references/`, or `agent-hardware skills get <topic>`:
+The details are in `references/`. You can also print them with
+`agent-hardware skills get <topic>`:
 
-- `devices`: each kind, what `get` shows, OS quirks, display placement, VMs.
-- `backends`: each backend's behaviour and limits, and what `install`, `setup`, `uninstall`
-  and `teardown` do.
+- `devices`: how each kind of device behaves, what `get` shows, and OS differences. Also
+  display placement and VMs.
+- `backends`: how each backend behaves and what it can't do. Also what `install`, `setup`,
+  `uninstall` and `teardown` do.
 - `commands`: sessions, `batch`, `wait`, `timeline` and `mcp`.

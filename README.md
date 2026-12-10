@@ -121,7 +121,7 @@ agent-hardware skills get                  # the loop, the commands, backends an
 Install the skill into an agent harness:
 
 ```sh
-npx skills add https://github.com/gkurt/agent-hardware --skill agent-hardware
+npx skills add gkurt/agent-hardware
 ```
 
 Or add this to your `AGENTS.md`:

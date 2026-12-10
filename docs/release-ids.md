@@ -1,43 +1,48 @@
 # USB ids for a release
 
-agent-hardware's devices use pid.codes' vendor id 0x1209 with its test product ids
-0x0001-0x000F (the display uses 1d50:614d, the id the gud driver binds). pid.codes reserves
-the test ids for private testing: they "MUST NOT be used on any device that will be
-redistributed". A release needs product ids allocated to agent-hardware. Until then the
-daemon's defaults stay on the test ids, and `--vendor-id`/`--product-id` override them.
+agent-hardware's devices use pid.codes' vendor id 0x1209, with its test product ids
+0x0001-0x000F. The display is the exception. It uses 1d50:614d, the id the gud driver binds.
+
+pid.codes reserves the test ids for private testing. They "MUST NOT be used on any device
+that will be redistributed". So a release needs product ids allocated to agent-hardware.
+Until then, the daemon's defaults stay on the test ids. `--vendor-id` and `--product-id`
+override them.
 
 ## What the request needs
 
 pid.codes takes requests as pull requests to
-[pidcodes/pidcodes.github.com](https://github.com/pidcodes/pidcodes.github.com) and rejects
-any that lack a public source repository and a LICENSE file with a recognised open source
-license. agent-hardware has both: <https://github.com/gkurt/agent-hardware>, MIT.
+[pidcodes/pidcodes.github.com](https://github.com/pidcodes/pidcodes.github.com). It rejects
+any request without a public source repository and a LICENSE file with a recognised open
+source license. agent-hardware has both. Its repository is
+<https://github.com/gkurt/agent-hardware>, and its license is MIT.
 
-agent-hardware is software only. pid.codes "may ask for further justification" for a PID
-on a software project, and for several PIDs. The justification is below.
+agent-hardware is software only. pid.codes "may ask for further justification" for a PID on
+a software project. It may also ask for it when a project wants several PIDs. The
+justification is below.
 
 ## Which ids, and why separate ones
 
-One product id per device kind, 15 in all (keyboard, mouse, gamepad, camera, microphone,
-speaker, storage, serial, touchscreen, pen, security key, GPS, sensors, battery, smart card
-reader, without the display):
+agent-hardware needs one product id per device kind, 15 in all. The kinds are keyboard,
+mouse, gamepad, camera, microphone, speaker, storage, serial, touchscreen, pen, security key,
+GPS, sensors, battery and smart card reader. The display is not among them. The reasons for
+separate ids:
 
-- The devices are real USB devices to the host. Operating systems keep per-VID:PID state:
-  Windows caches the installed driver and the device's settings per VID:PID (and serial),
-  and udev rules and libccid's reader list match on them. One id shared by a keyboard and a
-  camera would make the host apply one's driver and state to the other.
-- libccid drives only smart card readers its list names by VID:PID (see below), so the
-  reader needs an id of its own to go on that list.
-- Several kinds share one class (keyboard, mouse, gamepad, touchscreen, pen and sensors
-  are all HID), and tools such as `lsusb` and Windows' Device Manager tell them apart by id.
+- The devices are real USB devices to the host. Operating systems keep state per VID:PID.
+  Windows caches the installed driver and the device's settings per VID:PID (and serial).
+  udev rules and libccid's reader list match on VID:PID too. If a keyboard and a camera
+  shared one id, the host would apply one's driver and state to the other.
+- libccid drives only the smart card readers that its list names by VID:PID (see below). So
+  the reader needs an id of its own to go on that list.
+- Several kinds share one class. Keyboard, mouse, gamepad, touchscreen, pen and sensors are
+  all HID. Tools such as `lsusb` and Windows' Device Manager tell them apart by id.
 
-The Xbox 360 controller (`plug gamepad --xinput`) can keep the gamepad's id: xpad and
-Windows bind it by its interface class and the XUSB10 compatible id, not by VID:PID.
+The Xbox 360 controller (`plug gamepad --xinput`) can keep the gamepad's id. xpad and Windows
+bind it by its interface class and the XUSB10 compatible id, not by VID:PID.
 
 ## The pull request
 
-Pick 15 consecutive free numbers from <https://pid.codes/1209/> (not 0x0xxx or 0x1xxx,
-which are reserved), then add:
+Pick 15 consecutive free numbers from <https://pid.codes/1209/>. Do not use 0x0xxx or 0x1xxx,
+which are reserved. Then add these files.
 
 `org/<OrgName>/index.md`:
 
@@ -50,7 +55,8 @@ site: <url>
 <one line about the owner>
 ```
 
-`1209/<PID>/index.md`, one per kind (title without the owner, which pid.codes prefixes):
+`1209/<PID>/index.md`, one per kind. Leave the owner out of the title, because pid.codes
+puts it in front:
 
 ```markdown
 ---
@@ -65,27 +71,29 @@ A virtual USB keyboard that agent-hardware emulates (USB/IP or QEMU usbredir), s
 under test and AI agents see real hardware. Source: crates/agent-hardware-usb.
 ```
 
-and so on for the other kinds, with the justification above in the pull request.
+Add one like this for each of the other kinds. Put the justification above in the pull
+request.
 
 ## Then, in the code
 
-- `crates/agent-hardware/src/daemon.rs`: the default `product_id` per kind.
+- `crates/agent-hardware/src/daemon.rs`: the default `product_id` for each kind.
 - `crates/agent-hardware-linux/src/sys.rs`: the reader id that `setup` adds to libccid.
 - The tests and docs that name 1209:00xx (`grep -rn "1209:00" crates docs skills`).
 
 ## libccid upstream
 
-libccid (pcsc-lite's CCID driver) runs only readers named in its `Info.plist`, so today
-`setup` adds 1209:000f there, and again after every libccid upgrade. With an allocated
-id, the reader can go on libccid's own list:
+libccid (pcsc-lite's CCID driver) runs only the readers named in its `Info.plist`. So today
+`setup` adds 1209:000f there. It has to add it again after every libccid upgrade. With an
+allocated id, the reader can go on libccid's own list:
 
 1. Open an issue or pull request at [LudovicRousseau/CCID](https://github.com/LudovicRousseau/CCID)
-   adding the reader to `readers/supported_readers.txt`, with the output of libccid's
-   `parse` tool for the reader (as `readers/<name>.txt`), the form the project's
-   other readers use. Plug the reader, then run `parse` from a libccid source build.
+   that adds the reader to `readers/supported_readers.txt`. Include the output of libccid's
+   `parse` tool for the reader, as `readers/<name>.txt`. That is the form the project's
+   other readers use. To get the output, plug the reader, then run `parse` from a libccid
+   source build.
 2. Once a libccid release with the reader reaches distributions, `setup` can skip its
-   Info.plist edit when the list already names the reader. Keep the edit for older
-   libccid versions.
+   Info.plist edit when the list already names the reader. Keep the edit for older libccid
+   versions.
 
-Nothing in this step depends on the pid.codes request beyond the id itself. A test id
+Nothing in this step depends on the pid.codes request, beyond the id itself. A test id
 cannot go upstream, because anyone may use it.

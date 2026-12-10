@@ -1,10 +1,12 @@
 # API
 
-Every device, backend and command, and how to set a machine up. The [README](README.md) has the
-short version. The agent guide is
-[skills/agent-hardware/SKILL.md](skills/agent-hardware/SKILL.md) (`agent-hardware skills get`),
-with its details in [references/](skills/agent-hardware/references); every flag of every
-command is in `agent-hardware <command> --help`.
+This page lists every device, backend and command, and says how to set up a machine. The
+[README](README.md) has the short version.
+
+The agent guide is [skills/agent-hardware/SKILL.md](skills/agent-hardware/SKILL.md). You can
+also read it with `agent-hardware skills get`. Its details are in
+[references/](skills/agent-hardware/references). Every flag of every command is in
+`agent-hardware <command> --help`.
 
 - [Devices](#devices)
 - [Commands](#commands)
@@ -20,13 +22,13 @@ command is in `agent-hardware <command> --help`.
 
 ## Devices
 
-`plug <kind>` returns the device's id; every other command acts on it.
+`plug <kind>` returns the device's id. Every other command acts on that id.
 
 | Kind | Id | What apps see |
 |---|---|---|
-| `keyboard` | `kbd1` | a keyboard; `get` shows the LEDs the OS set |
-| `mouse` | `mouse1` | a relative mouse, or with `--absolute` a USB tablet that moves to a point |
-| `gamepad` | `pad1` | a HID gamepad, or with `--xinput` an Xbox 360 controller; `get` shows rumble |
+| `keyboard` | `kbd1` | a keyboard. `get` shows the LEDs the OS set |
+| `mouse` | `mouse1` | a relative mouse. With `--absolute`, a USB tablet that moves to a point |
+| `gamepad` | `pad1` | a HID gamepad, or an Xbox 360 controller with `--xinput`. `get` shows rumble |
 | `touchscreen` | `touch1` | a ten-finger touchscreen |
 | `pen` | `pen1` | a stylus with pressure, tilt, hover, barrel button and eraser |
 | `camera` | `cam1` | a webcam playing a pattern, a color, an image or a video |
@@ -37,7 +39,7 @@ command is in `agent-hardware <command> --help`.
 | `security-key` | `key1` | a FIDO2 key for passkeys and 2FA |
 | `gps` | `gps1` | a GPS receiver sending NMEA |
 | `sensors` | `sensors1` | an accelerometer, gyroscope, compass, ambient light and orientation sensor |
-| `battery` | `bat1` | a battery (a UPS to the OS) |
+| `battery` | `bat1` | a battery. The OS sees it as a UPS |
 | `smartcard` | `card1` | a CCID reader with a PIV card in it |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
@@ -46,7 +48,7 @@ command is in `agent-hardware <command> --help`.
 ```sh
 agent-hardware status                       # what works here, and the fix for what doesn't
 agent-hardware plug keyboard                # -> kbd1; --via, --id, --name, --vm
-agent-hardware type kbd1 "hello"            # through this computer's layout; --stdin for secrets
+agent-hardware type kbd1 "hello"            # through the host's layout; --stdin for secrets
 agent-hardware press kbd1 ctrl+s
 agent-hardware hold kbd1 shift              # stays down until release
 agent-hardware get kbd1                     # state, OS nodes, and what the OS told it
@@ -86,11 +88,11 @@ agent-hardware feed mic1 ./hello.wav        # and hear this through a microphone
 agent-hardware feed mic1 tone:1000          # or noise, silence
 agent-hardware record spk1                  # ...an app plays a sound...
 agent-hardware record spk1 --stop --out ./played.wav   # length, peak and RMS level, and the WAV
-agent-hardware configure spk1 --default     # this computer's default output until unplugged
+agent-hardware configure spk1 --default     # the host's default output until unplugged
 agent-hardware host audio                   # every input and output the OS lists
 ```
 
-Feeding a file needs `ffmpeg` on the PATH; the built-in patterns and sounds don't.
+Feeding a file needs `ffmpeg` on the PATH. The built-in patterns and sounds don't need it.
 
 Storage, serial and GPS:
 
@@ -134,61 +136,64 @@ agent-hardware record display1 --stop --out ./screen.mp4
 
 ## Backends
 
-`--via` picks how a device is made; `status` lists the backends that work here, and the fix for
-those that don't. Without `--via`, a device gets the most faithful backend available.
+`--via` picks how a device is made. `status` lists the backends that work on the host. For
+those that don't, it gives the fix. Without `--via`, a device gets the most faithful backend
+available.
 
 ### Linux
 
-With `--via usb` (the default when available) the device is an emulated USB device: the kernel
-enumerates it on a virtual host controller (vhci-hcd) and binds its own driver (`usbhid`,
-`hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc_acm`,
-`gud`; pcscd for the smart card reader), so nothing above the controller can tell it from
-hardware.
+`--via usb` is the default when it is available. With it, the device is an emulated USB
+device. The kernel enumerates it on a virtual host controller (vhci-hcd). Then the kernel binds
+its own driver: `usbhid`, `hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`,
+`usb-storage`, `cdc_acm` or `gud`. The smart card reader is driven by pcscd. So nothing above
+the controller can tell the device from hardware.
 
-Lighter ones need no setup, or less:
+Lighter backends need less setup, or none:
 
 | `--via` | Kinds | What it is |
 |---|---|---|
-| `uinput` | keyboard, mouse, gamepad, touchscreen, pen | a kernel input device, which reports itself as virtual |
-| `pty` | serial, gps | a pseudo-terminal, `/dev/pts/N`, as socat makes; no modem lines |
+| `uinput` | keyboard, mouse, gamepad, touchscreen, pen | a kernel input device. It reports itself as virtual |
+| `pty` | serial, gps | a pseudo-terminal, `/dev/pts/N`, like the ones socat makes. It has no modem lines |
 | `pulse` | microphone, speaker | a virtual device in PipeWire or PulseAudio |
 
 `pty` and `pulse` need no setup, so they work in containers and under WSLg.
 
 ### Windows
 
-`--via usb` does the same through usbip-win2's virtual host controller, and Windows binds its
-in-box class drivers. Lighter ones need nothing signed:
+`--via usb` works the same way, through usbip-win2's virtual host controller. Windows binds
+its in-box class drivers. The lighter backends need nothing signed:
 
 | `--via` | Kinds | What it is |
 |---|---|---|
-| `sendinput` | keyboard, mouse | input injected with `SendInput`; no device appears |
-| `pointer` | touchscreen, pen | a synthetic pointer device (Windows 10 1809+); no device appears |
-| `dshow` | camera | a DirectShow camera registered for this user |
+| `sendinput` | keyboard, mouse | input injected with `SendInput`. No device appears |
+| `pointer` | touchscreen, pen | a synthetic pointer device (Windows 10 1809+). No device appears |
+| `dshow` | camera | a DirectShow camera registered for the current user |
 | `mf` | camera | a Windows 11 virtual camera every app sees |
 | `cable` | microphone, speaker | an endpoint of an installed virtual audio cable such as VB-CABLE |
 | `com0com` | serial, gps | one end of a com0com null-modem pair |
 | `idd` | display | a monitor on agent-hardware's own Indirect Display driver |
 
-`sendinput` and `pointer` are what keyboards, mice, touchscreens and pens fall back to without
-usbip-win2, as Linux falls back to uinput; `plug` warns how their input differs from a device's.
+Without usbip-win2, keyboards and mice fall back to `sendinput`, and touchscreens and pens
+fall back to `pointer`. This is like Linux falling back to uinput. `plug` warns how their input
+differs from a real device's.
 
 ### macOS
 
 | `--via` | Kinds | What it is |
 |---|---|---|
-| `cgevent` | keyboard, mouse | input posted into the event stream (Accessibility permission) |
-| `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery | HID devices, as over USB; needs a signed `AgentHardware.app` |
-| `cmio` | camera | a camera extension; needs a signed `AgentHardware.app` |
+| `cgevent` | keyboard, mouse | input posted into the event stream. Needs the Accessibility permission |
+| `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery | HID devices, as over USB. Needs a signed `AgentHardware.app` |
+| `cmio` | camera | a camera extension. Needs a signed `AgentHardware.app` |
 | `hal` | microphone, speaker | an Audio Server Plug-in that `setup` installs |
 | `ifd` | smartcard | a reader of a reader driver that `setup` installs |
 | `diskimage` | storage | a disk image attached as a removable disk |
-| `cgvirtual` | display | a CoreGraphics virtual display (Screen Recording permission) |
+| `cgvirtual` | display | a CoreGraphics virtual display. Needs the Screen Recording permission |
 | `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
 
-What each backend reports in `get`, and its limits, are in
-[references/backends.md](skills/agent-hardware/references/backends.md); each device's, with
-its OS quirks, in [references/devices.md](skills/agent-hardware/references/devices.md).
+[references/backends.md](skills/agent-hardware/references/backends.md) says what each
+backend reports in `get`, and its limits.
+[references/devices.md](skills/agent-hardware/references/devices.md) does the same for each
+device, with its OS quirks.
 
 ## Virtual machines
 
@@ -203,27 +208,37 @@ agent-hardware vm screenshot vm1 --out ./console.png
 agent-hardware vm stop vm1                      # power off now; its devices are unplugged
 ```
 
-With `--vm <name>` the same USB device goes into the guest through QEMU's USB redirection, and
-the guest's own drivers bind it. A VM is also where a device that would act on this computer
-belongs: a critical battery makes the guest hibernate, not the host. Verified with Linux guests;
-Windows guests should work the same way but are untested. QEMU guests on Windows hosts run under
-WHPX, untested.
+With `--vm <name>`, the same USB device goes into the guest through QEMU's USB redirection.
+The guest's own drivers bind it.
 
-In a browser, the website's [unkernel page](https://gkurt.com/agent-hardware/unkernel) boots
-Linux compiled to WebAssembly in the tab and plugs the same USB devices into it; its guest has an
-`agent-hardware` command for a subset of these commands.
+A VM is also the place for a device that would act on the host. For example, a critical
+battery then makes the guest hibernate, not the host.
+
+This is verified with Linux guests. Windows guests should work the same way, but they are
+untested. On Windows hosts, QEMU guests run under WHPX. That is untested too.
+
+The website's [unkernel page](https://gkurt.com/agent-hardware/unkernel) works in a browser. It
+boots Linux compiled to WebAssembly in the tab and plugs the same USB devices into it. Its
+guest has an `agent-hardware` command that runs a subset of these commands.
 
 ## Platform status
 
-**Linux** (including WSL2) and **Windows 11**: every device, checked with
-[agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app. On
-Linux displays need the kernel's `gud`, which WSL's lacks (plug them into a QEMU guest). QEMU
-guests are verified on Linux hosts; on Windows hosts they are untested.
+**Linux** (including WSL2) and **Windows 11**: every device works. Each was checked with
+[agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app.
 
-**macOS**: every device but the gamepad, touchscreen, pen, security key, sensors and battery,
-and keyboards and mice that are devices rather than posted input, which need the HID entitlement
-Apple grants development builds only. Cameras need an `AgentHardware.app` signed with a
-provisioning profile: the notarized one releases ship has them.
+- On Linux, displays need the kernel's `gud` driver. WSL's kernel lacks it, so plug displays
+  into a QEMU guest there.
+- QEMU guests are verified on Linux hosts. On Windows hosts they are untested.
+
+**macOS**: every device works except these:
+
+- the gamepad, touchscreen, pen, security key, sensors and battery,
+- keyboards and mice that are devices rather than posted input.
+
+Those need the HID entitlement, and Apple grants it to development builds only.
+
+Cameras need an `AgentHardware.app` signed with a provisioning profile. The notarized app
+that releases ship has one.
 
 ## Install
 
@@ -232,32 +247,45 @@ npm install -g agent-hardware --allow-scripts=agent-hardware
 agent-hardware status
 ```
 
-Bun, pnpm and Yarn install the same package. It carries the CLI for Linux (x86_64 and arm64),
-Windows (x86_64 and arm64) and Macs, where it is the notarized `AgentHardware.app`, universal for
-Apple silicon and Intel. The Linux builds are static (musl), so they run on any distribution,
-Alpine and old glibc ones included. Its install script links the native executable in place of
-the Node launcher, so calls skip Node; without it (npm blocks install scripts unless allowed,
-Bun unless trusted) the launcher runs it, about 30 ms slower.
+Bun, pnpm and Yarn install the same package. It carries the CLI for:
 
-On another OS or CPU the package still installs, so a project that lists it installs
-everywhere, and `agent-hardware` says there is no build for it and exits 1; build from source
-there.
+- Linux, x86_64 and arm64.
+- Windows, x86_64 and arm64.
+- Macs. There it is the notarized `AgentHardware.app`, universal for Apple silicon and Intel.
 
-On Windows on Arm the camera DLLs are Arm64, and Windows loads a DLL only into a process of its
-own architecture: the `dshow` camera, which loads into each app, appears in Arm64 apps and not in
-x64 ones running under emulation, while the `mf` camera, served by the Frame Server, should
-appear in both (untested on Arm hardware). The third-party drivers other backends use need Arm64
-builds of their own; com0com publishes none, so `com0com` is not available there.
+The Linux builds are static (musl), so they run on any distribution. That includes Alpine and
+old glibc distributions.
 
-[Releases](https://github.com/gkurt/agent-hardware/releases) carry the same builds as archives,
-with `checksums.txt` and build provenance (`gh attestation verify <file> --repo
-gkurt/agent-hardware`); keep the Windows camera DLLs beside the `.exe`. Building from source is
-in [CONTRIBUTING.md](CONTRIBUTING.md#build-from-source).
+The package's install script links the native executable in place of the Node launcher. Calls
+then skip Node. npm blocks install scripts unless they are allowed, and Bun blocks them unless
+the package is trusted. Without the script, the launcher runs the executable. That is about
+30 ms slower.
+
+On another OS or CPU, the package still installs. So a project that lists it installs
+everywhere. There, `agent-hardware` says there is no build for it and exits 1. Build from
+source on those machines.
+
+On Windows on Arm, the camera DLLs are Arm64. Windows loads a DLL only into a process of its
+own architecture.
+
+- The `dshow` camera loads into each app. So it appears in Arm64 apps, but not in x64 apps
+  running under emulation.
+- The `mf` camera is served by the Frame Server. So it should appear in both. This is untested
+  on Arm hardware.
+
+The third-party drivers that other backends use need Arm64 builds of their own. com0com
+publishes none, so `com0com` is not available on Windows on Arm.
+
+[Releases](https://github.com/gkurt/agent-hardware/releases) carry the same builds as
+archives. They come with `checksums.txt` and build provenance. Verify the provenance with `gh
+attestation verify <file> --repo gkurt/agent-hardware`. Keep the Windows camera DLLs beside
+the `.exe`. [CONTRIBUTING.md](CONTRIBUTING.md#build-from-source) says how to build from
+source.
 
 ## Setup
 
-`install` and `setup` change the machine, so both take `--print` to show what they would do
-first.
+`install` and `setup` change the machine. So both take `--print`, which shows what they would
+do without doing it.
 
 ```sh
 agent-hardware install                     # what backends need, whether it's installed, and how
@@ -268,35 +296,59 @@ sudo agent-hardware setup                  # Windows: from an elevated PowerShel
 
 ### Linux
 
-`setup` creates an `agent-hardware` group with access to `/dev/uinput` and the USB/IP virtual
-host controller (and to agent-hardware's own devices' nodes, so their input and disks can be
-checked), adds you to it, loads the `uinput` and `vhci-hcd` modules now and at boot, and, where
-pcscd's libccid is installed, adds the smart card reader to its list of readers (libccid drives
-only the readers it lists). Rerun it after upgrading. pcscd serves only users logged in at the
-machine; for smart cards from WSL or SSH, `setup --pcsc` adds a polkit rule letting the group
-use every reader from any session (setup without it removes the rule). Open a new shell
-afterwards (on WSL: `wsl --terminate <distro>` from Windows).
+`setup` does the following:
+
+- It creates an `agent-hardware` group. The group has access to `/dev/uinput` and the USB/IP
+  virtual host controller. It also has access to the nodes of agent-hardware's own devices, so
+  their input and disks can be checked.
+- It adds you to that group.
+- It loads the `uinput` and `vhci-hcd` modules, now and at boot.
+- Where pcscd's libccid is installed, it adds the smart card reader to libccid's list of
+  readers. libccid drives only the readers it lists.
+
+Rerun `setup` after upgrading.
+
+pcscd serves only users logged in at the machine. To use smart cards from WSL or SSH, run
+`setup --pcsc`. It adds a polkit rule that lets the group use every reader from any session.
+Running `setup` without `--pcsc` removes the rule.
+
+Open a new shell afterwards. On WSL, run `wsl --terminate <distro>` from Windows.
 
 ### Windows
 
-`install` uses winget for what has a package (usbip-win2, ffmpeg, QEMU, and dism for the Windows
-Hypervisor Platform). com0com has no package: `install com0com`, elevated, downloads the signed
-3.0.0.0 build from its SourceForge project, checks the zip and its installer against SHA-256
-hashes pinned in agent-hardware, and runs the installer silently. VB-CABLE's licence does not
-let another program install it, so `install` names its site instead.
+`install` uses winget for whatever has a package: usbip-win2, ffmpeg and QEMU. It uses dism
+for the Windows Hypervisor Platform.
 
-`setup` wires a com0com pair for agent-hardware, registers the `mf` camera's source DLL, and
-installs the display driver. The display driver is user-mode, so it loads
-without test signing; `setup` trusts its test certificate. Once usbip-win2 or the display driver
-is there, `setup` also installs the `agent-hardware-broker` service, which attaches USB devices
-and creates displays for you, so agent-hardware itself never needs to run elevated. Rerun
-`setup` after upgrading, so the service runs the new build.
+com0com has no package. Run `install com0com` elevated. It then does three things:
+
+1. It downloads the signed 3.0.0.0 build from com0com's SourceForge project.
+2. It checks the zip and its installer against SHA-256 hashes pinned in agent-hardware.
+3. It runs the installer silently.
+
+VB-CABLE's licence does not let another program install it. So `install` names its site
+instead.
+
+`setup` does the following:
+
+- It wires a com0com pair for agent-hardware.
+- It registers the `mf` camera's source DLL.
+- It installs the display driver. The display driver is user-mode, so it loads without test
+  signing. `setup` trusts its test certificate.
+- Once usbip-win2 or the display driver is there, it also installs the `agent-hardware-broker`
+  service. The service attaches USB devices and creates displays for you. So agent-hardware
+  itself never needs to run elevated.
+
+Rerun `setup` after upgrading, so that the service runs the new build.
 
 ### macOS
 
-`sudo agent-hardware setup` copies `AgentHardware.app` to /Applications, activates its camera
-extension, and installs the audio plug-in and the smart card reader driver. Installing the
-audio plug-in restarts coreaudiod, which interrupts sound for a moment.
+`sudo agent-hardware setup` does the following:
+
+- It copies `AgentHardware.app` to /Applications.
+- It activates the app's camera extension.
+- It installs the audio plug-in and the smart card reader driver.
+
+Installing the audio plug-in restarts coreaudiod. That interrupts sound for a moment.
 
 ## Removing it
 
@@ -306,10 +358,12 @@ sudo agent-hardware teardown               # undo setup (Windows: elevated); --p
 sudo agent-hardware uninstall all          # remove the packages install added (Windows: no sudo)
 ```
 
-`install` records only packages that were missing before it ran, so `uninstall` never removes
-one you already had; `uninstall` alone lists them. `teardown` removes what `setup` made (the
-group, rules and libccid entry; on Windows the broker service, the com0com pair, the camera
-registration and the display driver) and leaves test signing as it is.
+`install` records only the packages that were missing before it ran. So `uninstall` never
+removes a package you already had. Run `uninstall` with no names to list them.
+
+`teardown` removes what `setup` made. On Linux, that is the group, the rules and the libccid
+entry. On Windows, it is the broker service, the com0com pair, the camera registration and the
+display driver. `teardown` leaves test signing as it is.
 
 ## Output and errors
 
@@ -333,15 +387,15 @@ Every command prints one JSON envelope:
 }
 ```
 
-Branch on `error.code`, and retry only when `error.disposition.retry` is `safe`. A
-`BACKEND_UNAVAILABLE` carries the `fix`. Every code is in
+Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`. A
+`BACKEND_UNAVAILABLE` error carries the `fix`. Every code is listed in
 [SKILL.md](skills/agent-hardware/SKILL.md#output-and-errors).
 
 ## Sessions, history and scripting
 
-Devices stay plugged in between commands: each session has a daemon that holds them until you
-unplug them or `stop`. `--session <name>` (or `AGENT_HARDWARE_SESSION`) keeps separate device
-sets, each with its own daemon.
+Devices stay plugged in between commands. Each session has a daemon that holds them until you
+unplug them or run `stop`. Use `--session <name>`, or set `AGENT_HARDWARE_SESSION`, to keep
+separate sets of devices. Each set has its own daemon.
 
 ```sh
 agent-hardware timeline                    # what the OS and you did, in order: {seq, ms, device, by, ...}
@@ -350,10 +404,15 @@ agent-hardware wait kbd1 --until observed.leds.caps_lock=true   # until get show
 agent-hardware batch '[["press","kbd1","ctrl+l"],["type","kbd1","example.com"],["press","kbd1","enter"]]'
 ```
 
-`get <id>` shows what a device sent and what the OS told it: the LEDs it set, the line settings
-an app opened a serial port with, the mode of a display, whether a camera is streaming.
-`timeline` shows each change to that over time, beside each command you gave. Neither can show
-what the app did with the input: observe that with agent-desktop, agent-browser or a
+`get <id>` shows what a device sent and what the OS told it. For example:
+
+- the LEDs the OS set,
+- the line settings an app opened a serial port with,
+- the mode of a display,
+- whether a camera is streaming.
+
+`timeline` shows each change to that over time, beside each command you gave. Neither one can
+show what the app did with the input. To see that, use agent-desktop, agent-browser or a
 screenshot.
 
 ## Agents and MCP
@@ -365,9 +424,10 @@ agent-hardware skills get                  # the loop, the commands, backends an
 agent-hardware skills get devices          # a reference: devices, backends or commands
 ```
 
-`agent-hardware mcp` serves every command as an MCP tool over stdio. A tool takes the command's
-arguments by name (`hold_ms`, not `--hold-ms`; `vm start` is `vm_start`) and returns its
-envelope, with `isError` when not ok:
+`agent-hardware mcp` serves every command as an MCP tool over stdio. A tool takes the
+command's arguments by name, such as `hold_ms` rather than `--hold-ms`. The tool for
+`vm start` is `vm_start`. A tool returns the command's envelope. It sets
+`isError` when the envelope is not ok:
 
 ```json
 { "mcpServers": { "agent-hardware": { "command": "agent-hardware", "args": ["mcp"] } } }
