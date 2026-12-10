@@ -51,6 +51,12 @@ it with a symbolic link to the native executable where install scripts run. On m
 link points into `AgentHardware.app`, whose bundle the executable needs around it for its
 entitlements. The package's version moves with the app's (`scripts/tegami.mts`).
 
+Where no build runs (no build for the OS and CPU, or a Linux without glibc's loader, the
+`interpreter` in `lib/platform.js`), postinstall keeps the launcher, which says why on every
+call: npm hides an install script's output unless it fails, and failing would break installs of
+projects that list agent-hardware. `BUILT_GLIBC` there is the build host's glibc: change it with
+the Linux runner in `release.yml`.
+
 It publishes with npm trusted publishing: no token, `release.yml`'s OIDC identity. That is
 set up once, by the package's owner, with their one-time code:
 

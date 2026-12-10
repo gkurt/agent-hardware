@@ -251,6 +251,13 @@ script links the native executable in place of the Node launcher, so calls skip 
 (npm blocks install scripts unless allowed, Bun unless trusted) the launcher runs it, about
 30 ms slower.
 
+The Linux builds link against glibc 2.35 (Ubuntu 22.04, Debian 12, RHEL 10 and newer), and don't
+run on musl systems such as Alpine. Elsewhere (Intel Macs, Windows on Arm, musl Linux) the
+package still installs, so a project that lists it installs on every OS, and `agent-hardware`
+says there is no build for the system and exits 1; build from source there. The install script
+warns of a glibc older than 2.35, where the executable may fail to start, naming the missing
+`GLIBC_` version.
+
 [Releases](https://github.com/gkurt/agent-hardware/releases) carry the same builds as archives,
 with `checksums.txt` and build provenance (`gh attestation verify <file> --repo
 gkurt/agent-hardware`); keep the Windows camera DLLs beside the `.exe`. Building from source is

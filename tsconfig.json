@@ -23,8 +23,11 @@
     "skipLibCheck": true,
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true
+    "noImplicitOverride": true,
+    // The npm package is JavaScript, checked through its JSDoc.
+    "allowJs": true,
+    "checkJs": true
   },
-  // The release and hook scripts; the probe page (crates/agent-hardware-probe/web) is browser JavaScript.
-  "include": ["scripts"]
+  // The release and hook scripts, and the npm package; the probe page (crates/agent-hardware-probe/web) is browser JavaScript.
+  "include": ["scripts", "npm/lib", "npm/scripts"]
 }

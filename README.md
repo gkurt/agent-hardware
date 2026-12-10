@@ -39,8 +39,9 @@ npm install -g agent-hardware --allow-scripts=agent-hardware
 agent-hardware status                      # what works here, and the fix for what doesn't
 ```
 
-Bun, pnpm and Yarn install the same package, for Linux (x86_64, arm64), Windows x86_64 and Apple
-silicon Macs. The most faithful backends need a one-time `sudo agent-hardware setup` (`--print`
+Bun, pnpm and Yarn install the same package, for Linux (x86_64, arm64, glibc 2.35 or newer, so
+not Alpine), Windows x86_64 and Apple silicon Macs; elsewhere the command says there is no build
+for it. The most faithful backends need a one-time `sudo agent-hardware setup` (`--print`
 shows what it would do); the lighter ones need none. [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#setup)
 says what each OS needs.
 

@@ -3,14 +3,18 @@
 // with a link to the native executable on Linux and macOS, so a call skips Node; this launcher
 // is what runs when install scripts did not (Bun, `--ignore-scripts`) and on Windows.
 import { spawnSync } from 'node:child_process';
-import { executable, hasBuild, supported } from '#lib/platform.js';
+import { executable, hasBuild, unsupported } from '#lib/platform.js';
 
-const exe = executable();
-if (exe === undefined) {
-  console.error(`agent-hardware: no build for ${process.platform}-${process.arch} (released: ${supported()})`);
-  console.error('Build from source: https://github.com/gkurt/agent-hardware#install-from-source');
+// postinstall leaves this launcher in place where no build runs, so the reason is said here
+// rather than as a spawn error (a missing glibc loader reads as the executable being missing).
+const reason = unsupported();
+if (reason !== undefined) {
+  console.error(`agent-hardware: ${reason}`);
+  console.error('Build from source: https://github.com/gkurt/agent-hardware/blob/main/CONTRIBUTING.md#build-from-source');
   process.exit(1);
 }
+const exe = executable();
+if (exe === undefined) process.exit(1); // unsupported() said why
 if (!hasBuild(exe)) {
   console.error(`agent-hardware: ${exe} is missing; reinstall agent-hardware`);
   process.exit(1);
