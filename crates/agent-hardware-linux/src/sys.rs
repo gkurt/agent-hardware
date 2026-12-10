@@ -122,6 +122,8 @@ pub struct Nodes {
     pub drm: Vec<PathBuf>,
     /// Framebuffer devices (`/dev/fb0`) a DRM driver emulates, from `.../graphics/<name>`.
     pub fb: Vec<PathBuf>,
+    /// Printer nodes (`/dev/usb/lp0`), as usblp makes them for a printer's raw interface.
+    pub lp: Vec<PathBuf>,
 }
 
 /// `name` is `prefix` followed by a number.
@@ -140,6 +142,8 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.hidraw.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "hiddev") {
             nodes.hiddev.push(PathBuf::from("/dev/usb").join(name));
+        } else if numbered(name, "lp") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "usbmisc") {
+            nodes.lp.push(PathBuf::from("/dev/usb").join(name));
         } else if numbered(name, "iio:device") {
             nodes.iio.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "card") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "drm") {
@@ -163,7 +167,7 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
     });
     nodes.cards.sort();
     nodes.cards.dedup();
-    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block, &mut nodes.tty, &mut nodes.iio, &mut nodes.hiddev, &mut nodes.drm, &mut nodes.fb] {
+    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.block, &mut nodes.tty, &mut nodes.iio, &mut nodes.hiddev, &mut nodes.drm, &mut nodes.fb, &mut nodes.lp] {
         list.sort();
         list.dedup();
     }
@@ -205,6 +209,8 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
 /// - read and write access to the tty nodes of agent-hardware's own serial ports (and GPS
 ///   receivers), which ModemManager is told to leave alone (it would otherwise probe them
 ///   with AT commands);
+/// - read and write access to the usblp nodes of agent-hardware's own printers, so a job
+///   written there can be checked as it arrives;
 /// - read access to the hiddev nodes of agent-hardware's own HID devices, and for its battery
 ///   (product 1209:000e) the tag that makes UPower read it as a UPS;
 /// - read and write access to the usbfs nodes of agent-hardware's own devices (serial `AH…`),
@@ -245,6 +251,7 @@ SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", M
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{name}}=="agent-hardware*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="hidraw", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="usbmisc", KERNEL=="hiddev*", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
+SUBSYSTEM=="usbmisc", KERNEL=="lp*", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="usbmisc", KERNEL=="hiddev*", ATTRS{{serial}}=="AH*", ATTRS{{idVendor}}=="1209", ATTRS{{idProduct}}=="000e", ENV{{UPOWER_BATTERY_TYPE}}="ups", ENV{{UPOWER_VENDOR}}="agent-hardware"
 SUBSYSTEM=="usb", ENV{{DEVTYPE}}=="usb_device", ATTR{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="block", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"

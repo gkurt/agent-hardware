@@ -114,7 +114,8 @@ impl Backend for PulseBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => Err(Error::new(ErrorCode::Unsupported, format!("a sound server cannot make a {}", spec.kind.name()))),
+            | DeviceKind::Display
+            | DeviceKind::Printer => Err(Error::new(ErrorCode::Unsupported, format!("a sound server cannot make a {}", spec.kind.name()))),
         };
         if let Err(e) = result {
             let _ = device.unplug();

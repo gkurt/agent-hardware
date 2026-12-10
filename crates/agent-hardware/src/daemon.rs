@@ -536,6 +536,10 @@ impl Hub {
                     self.feed(slot, source).await
                 }
             }
+            Request::Jobs { device, out, job } => {
+                let slot = self.slot(&device)?;
+                jobs(&slot, out, job).await
+            }
             Request::Files { device, out } => {
                 let slot = self.slot(&device)?;
                 files(&slot, out).await
@@ -922,6 +926,13 @@ impl Hub {
                     }
                 };
                 report(&slot, State::Smartcard { inserted })?;
+                Ok(describe(&slot))
+            }
+            Request::Printer { device, conditions } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                let State::Printer(now) = current(&slot) else { return Err(wrong_kind(&slot, "printer takes a printer")) };
+                report(&slot, State::Printer(now.with(&conditions)?))?;
                 Ok(describe(&slot))
             }
             Request::Tap { device, at, hold_ms, count } => {
@@ -2023,6 +2034,75 @@ async fn files(slot: &Slot, out: Option<String>) -> Result<Value> {
     Ok(v)
 }
 
+/// A printer's jobs; with `out`, each job's document saved there as received, and each page of
+/// a raster job (PWG Raster, Apple Raster) as a PNG. PDF and the other formats are saved as
+/// they came: nothing here renders them.
+async fn jobs(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result<Value> {
+    let printer = slot.device.printer().ok_or_else(|| wrong_kind(slot, "jobs takes a printer"))?;
+    let mut jobs = printer.jobs();
+    if let Some(id) = job {
+        let ids: Vec<u32> = jobs.iter().map(|j| j.id).collect();
+        jobs.retain(|j| j.id == id);
+        if jobs.is_empty() {
+            return Err(Error::invalid(format!("{} has no job {id}", slot.id)).with_details(json!({ "jobs": ids })));
+        }
+    }
+    let Some(out) = out else { return Ok(json!({ "jobs": jobs })) };
+    let dir = std::path::PathBuf::from(&out);
+    if !dir.is_absolute() {
+        return Err(Error::invalid(format!("{out} is not an absolute path")));
+    }
+    let documents: Vec<_> = jobs.iter().map(|j| printer.document(j.id)).collect();
+    let saved = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
+        std::fs::create_dir_all(&dir).map_err(|e| Error::from_io(&format!("creating {}", dir.display()), &e))?;
+        let mut listed = Vec::new();
+        for (j, document) in jobs.iter().zip(documents) {
+            let mut entry = json!(j);
+            let Some(doc) = document else {
+                entry["files"] = json!([]);
+                entry["not_saved"] = json!(if j.kept { "the job has no document yet" } else { "the printer no longer holds this job's document" });
+                listed.push(entry);
+                continue;
+            };
+            let path = dir.join(format!("job-{}.{}", j.id, extension(&j.format)));
+            std::fs::write(&path, doc.as_slice()).map_err(|e| Error::from_io(&format!("writing {}", path.display()), &e))?;
+            let mut files = vec![path.display().to_string()];
+            if matches!(j.format.as_str(), agent_hardware_core::PWG_RASTER | agent_hardware_core::URF) {
+                let mut n = 0;
+                let decoded = agent_hardware_core::raster_pages(&j.format, &doc, |page| {
+                    n += 1;
+                    let png = dir.join(format!("job-{}-page-{n}.png", j.id));
+                    let png = png.display().to_string();
+                    write_png(&png, page.width, page.height, &page.rgb)?;
+                    files.push(png);
+                    Ok(())
+                });
+                if let Err(e) = decoded {
+                    entry["not_converted"] = json!(e.message);
+                }
+            }
+            entry["files"] = json!(files);
+            listed.push(entry);
+        }
+        Ok(listed)
+    })
+    .await
+    .map_err(|e| Error::internal(format!("saving task failed: {e}")))??;
+    Ok(json!({ "jobs": saved, "saved_to": out }))
+}
+
+/// The file extension a document of `format` is saved with.
+fn extension(format: &str) -> &'static str {
+    match format {
+        agent_hardware_core::PDF => "pdf",
+        agent_hardware_core::PWG_RASTER => "pwg",
+        agent_hardware_core::URF => "urf",
+        agent_hardware_core::POSTSCRIPT => "ps",
+        agent_hardware_core::PCL => "pcl",
+        _ => "bin",
+    }
+}
+
 fn serial_port(slot: &Slot) -> Result<&dyn agent_hardware_core::SerialPort> {
     slot.device
         .serial()
@@ -2095,6 +2175,7 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Battery => Err(Error::new(ErrorCode::WrongKind, "a battery has nothing to press; use battery")),
         DeviceKind::Smartcard => Err(Error::new(ErrorCode::WrongKind, "a smart card reader has nothing to press; use card")),
         DeviceKind::Display => Err(Error::new(ErrorCode::WrongKind, "a display has nothing to press; use screenshot or record")),
+        DeviceKind::Printer => Err(Error::new(ErrorCode::WrongKind, "a printer has nothing to press; use printer to set its conditions, jobs to read what it printed")),
     }
 }
 
@@ -2192,22 +2273,24 @@ async fn screenshot(slot: &Slot, out: String, settle_ms: u64, timeout_ms: u64) -
     };
     let (width, height, updates, on) = (picture.width, picture.height, picture.updates, picture.on);
     let path = out.clone();
-    tokio::task::spawn_blocking(move || write_png(&path, &picture))
+    tokio::task::spawn_blocking(move || write_png(&path, picture.width, picture.height, &picture.rgb))
         .await
         .map_err(|e| Error::internal(format!("screenshot task failed: {e}")))??;
     Ok(json!({ "path": out, "width": width, "height": height, "updates": updates, "on": on, "device": describe(slot) }))
 }
 
-fn write_png(path: &str, picture: &agent_hardware_core::Picture) -> Result<()> {
+/// Save 8-bit RGB pixels as a PNG.
+fn write_png(path: &str, width: u32, height: u32, rgb: &[u8]) -> Result<()> {
     let file = std::fs::File::create(path).map_err(|e| Error::from_io(&format!("creating {path}"), &e))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), picture.width, picture.height);
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
-    // Screens are flat colour and text: fast compression already shrinks them well.
+    // Screens and printed pages are flat colour and text: fast compression already shrinks
+    // them well.
     encoder.set_compression(png::Compression::Fast);
     let io = |e: png::EncodingError| Error::internal(format!("writing {path}: {e}"));
     let mut writer = encoder.write_header().map_err(io)?;
-    writer.write_image_data(&picture.rgb).map_err(io)?;
+    writer.write_image_data(rgb).map_err(io)?;
     writer.finish().map_err(io)
 }
 

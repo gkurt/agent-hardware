@@ -248,6 +248,21 @@ pub enum Request {
         #[serde(default)]
         allow_critical: bool,
     },
+    /// Set a printer's conditions: `out-of-paper`, `jam`, `offline`, `toner-low`, each as a
+    /// name or `name=off`, or `ready` to clear them all.
+    Printer {
+        device: String,
+        conditions: Vec<String>,
+    },
+    /// The jobs a printer received; with `out` (an absolute directory), each one's document,
+    /// and a PNG of each raster page, saved there. `job` keeps to one job.
+    Jobs {
+        device: String,
+        #[serde(default)]
+        out: Option<String>,
+        #[serde(default)]
+        job: Option<u32>,
+    },
     /// Put the card into a smart card reader, or take it out: `insert` or `remove`.
     Card {
         device: String,
@@ -413,6 +428,8 @@ impl Request {
             Request::Sensor { .. } => "sensor",
             Request::Battery { .. } => "battery",
             Request::Card { .. } => "card",
+            Request::Printer { .. } => "printer",
+            Request::Jobs { .. } => "jobs",
             Request::VmStart { .. } => "vm start",
             Request::VmStop { .. } => "vm stop",
             Request::VmList => "vm list",

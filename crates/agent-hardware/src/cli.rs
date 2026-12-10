@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks, serial ports, security keys, GPS receivers, motion and light sensors, batteries and smart cards into this computer or a QEMU guest and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks, serial ports, security keys, GPS receivers, motion and light sensors, batteries, smart cards, displays and printers into this computer or a QEMU guest and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -31,9 +31,10 @@ pub enum Command {
 
     /// Plug in a new virtual device: keyboard, mouse, gamepad, touchscreen, pen, camera,
     /// microphone, speaker, storage (a USB stick), serial (a USB serial port), security-key,
-    /// gps, sensors, battery, smartcard (a reader with a PIV card) or display (a monitor).
+    /// gps, sensors, battery, smartcard (a reader with a PIV card), display (a monitor) or
+    /// printer.
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard | display
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer
         kind: String,
         /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | sendinput |
         /// pointer | diskimage | cgvirtual | hal | cgevent | vm. `usb` is an emulated USB device the OS's own driver binds to;
@@ -391,6 +392,28 @@ pub enum Command {
         /// hibernates or shuts down (refused otherwise, unless the battery is in a VM).
         #[arg(long)]
         allow_critical: bool,
+    },
+
+    /// Set a printer's conditions: out-of-paper, jam and offline stop it (jobs wait until
+    /// cleared); toner-low warns. Each as a name, or name=off; ready clears them all. The host
+    /// sees them as the printer's IPP state and its USB port status.
+    Printer {
+        device: String,
+        #[arg(required = true)]
+        conditions: Vec<String>,
+    },
+
+    /// List the jobs a printer received: name, format, pages, size and state. --out saves each
+    /// one's document as received, and each page of a raster job (PWG Raster, Apple Raster)
+    /// as a PNG; PDF is saved as the PDF it is, not rendered.
+    Jobs {
+        device: String,
+        /// Save into this directory (created if missing).
+        #[arg(long)]
+        out: Option<String>,
+        /// Only this job.
+        #[arg(long)]
+        job: Option<u32>,
     },
 
     /// Put the card into a smart card reader, or take it out.
@@ -843,6 +866,8 @@ impl Command {
                 allow_critical: *allow_critical,
             },
             Command::Card { device, action } => Request::Card { device: device.clone(), action: action.clone() },
+            Command::Printer { device, conditions } => Request::Printer { device: device.clone(), conditions: conditions.clone() },
+            Command::Jobs { device, out, job } => Request::Jobs { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Vm { action } => match action {
                 VmAction::Start { image, name, memory, cpus, persist, user_data, no_seed, cdrom, accel } => Request::VmStart {
                     name: name.clone(),

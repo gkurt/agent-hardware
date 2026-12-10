@@ -94,6 +94,14 @@ pub fn requirements() -> Vec<Requirement> {
             note: Some("rerun `sudo agent-hardware setup` afterwards, so libccid lists agent-hardware's reader".into()),
         },
         Requirement {
+            name: "ipp-usb",
+            purpose: "plug printer: apps print to it through CUPS, which reaches a USB printer's IPP interfaces through ipp-usb",
+            needs: "CUPS and ipp-usb".into(),
+            installed: Some(on_path("ipp-usb") && (Path::new("/usr/sbin/cupsd").is_file() || on_path("cupsd"))),
+            install: package([&["cups", "ipp-usb"], &["cups", "ipp-usb"], &["cups", "ipp-usb"]]),
+            note: Some("without them the printer still takes raw jobs on /dev/usb/lpN (usblp)".into()),
+        },
+        Requirement {
             name: "ffmpeg",
             purpose: "feeding files to cameras and microphones, recording displays",
             needs: "ffmpeg on PATH".into(),

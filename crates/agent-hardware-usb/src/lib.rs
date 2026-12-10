@@ -19,6 +19,8 @@
 //! - [`battery`] and [`BatteryDevice`]: a HID Power Device battery.
 //! - [`ccid`] and [`CardReader`]: a smart card reader (CCID) holding a PIV card ([`piv`]).
 //! - [`gud`] and [`GudDisplay`]: a monitor (Generic USB Display).
+//! - [`printer`] and [`UsbPrinter`]: a printer (Printer Class, IPP over USB), with [`ipp`] its
+//!   protocol.
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached, and
 //!   [`usbip_net`]: the import handshake before it on a network connection.
 //! - [`usbredir`]: QEMU's USB redirection protocol, to plug a device into a VM.
@@ -40,6 +42,8 @@ pub mod hid_bridge;
 pub mod hid_reports;
 pub mod msc;
 pub mod piv;
+pub mod printer;
+pub mod ipp;
 pub mod sensors;
 pub mod speaker;
 pub mod usbip;
@@ -62,6 +66,7 @@ pub use xbox::XboxPad;
 pub use sensors::SensorHub;
 pub use battery::BatteryDevice;
 pub use ccid::CardReader;
+pub use printer::{PrintService, UsbPrinter};
 pub use class::{identity, UsbFunction};
 pub use msc::{BlockStore, FileStore, MemStore, MscDevice, MscView};
 pub use speaker::{SpeakerView, UacSpeaker};

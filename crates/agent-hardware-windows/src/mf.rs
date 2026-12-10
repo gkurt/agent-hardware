@@ -170,7 +170,8 @@ impl Backend for MfBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => {
+            | DeviceKind::Display
+            | DeviceKind::Printer => {
                 Err(Error::new(ErrorCode::Unsupported, format!("a Media Foundation virtual camera cannot be a {}", spec.kind.name())))
             }
         }

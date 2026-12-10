@@ -152,7 +152,8 @@ impl Backend for CgEventBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => {
+            | DeviceKind::Display
+            | DeviceKind::Printer => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("posted events cannot make a {}", spec.kind.name())))
             }
         }

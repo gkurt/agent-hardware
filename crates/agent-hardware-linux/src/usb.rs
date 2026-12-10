@@ -9,7 +9,7 @@
 
 use crate::sys::{self, Nodes, FIX};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Monitor, Recorder, Result, SecurityKey, SerialPort, State, Via,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Monitor, Printer, Recorder, Result, SecurityKey, SerialPort, State, Via,
     VideoSink,
 };
 use agent_hardware_usb::{serve, Speed, UsbFunction};
@@ -104,7 +104,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => None,
+            | DeviceKind::Display
+            | DeviceKind::Printer => None,
         }
     }
 
@@ -234,6 +235,9 @@ impl UsbDevice {
                 DeviceKind::Smartcard => true,
                 // gud makes a DRM device; without the driver there is nothing to wait for.
                 DeviceKind::Display => !nodes.drm.is_empty() || !sys::has_module("gud"),
+                // usblp makes a node for the raw interface; the IPP-USB interfaces have no
+                // kernel driver (ipp-usb reaches them through usbfs).
+                DeviceKind::Printer => !nodes.lp.is_empty() || !sys::has_module("usblp"),
                 // Browsers and libfido2 reach a security key through its hidraw node.
                 DeviceKind::SecurityKey => !nodes.hidraw.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
@@ -310,10 +314,13 @@ impl Device for UsbDevice {
                     d["drm_nodes"] = json!(f.nodes.drm);
                     d["fb_nodes"] = json!(f.nodes.fb);
                 }
-                DeviceKind::Smartcard => {
+                DeviceKind::Smartcard | DeviceKind::Printer => {
                     let read = |name: &str| std::fs::read_to_string(f.sysfs.join(name)).ok().and_then(|s| s.trim().parse::<u32>().ok());
                     if let (Some(bus), Some(dev)) = (read("busnum"), read("devnum")) {
                         d["usb_node"] = json!(format!("/dev/bus/usb/{bus:03}/{dev:03}"));
+                    }
+                    if self.kind == DeviceKind::Printer {
+                        d["lp_nodes"] = json!(f.nodes.lp);
                     }
                 }
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
@@ -351,6 +358,10 @@ impl Device for UsbDevice {
 
     fn monitor(&self) -> Option<&dyn Monitor> {
         self.func.monitor()
+    }
+
+    fn printer(&self) -> Option<&dyn Printer> {
+        self.func.printer()
     }
 
     fn report(&self, state: &State) -> Result<()> {

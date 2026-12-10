@@ -1,6 +1,6 @@
 use crate::{
     BatteryState, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
-    Pattern, PenState, Monitor, Point, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
+    Pattern, PenState, Monitor, Point, Printer, PrinterState, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -28,6 +28,7 @@ pub enum DeviceKind {
     Battery,
     Smartcard,
     Display,
+    Printer,
 }
 
 impl DeviceKind {
@@ -48,6 +49,7 @@ impl DeviceKind {
         DeviceKind::Battery,
         DeviceKind::Smartcard,
         DeviceKind::Display,
+        DeviceKind::Printer,
     ];
     /// The product name the OS shows when the agent gives none: an Xbox 360 controller
     /// (`xinput`) and an absolute mouse have their own.
@@ -71,6 +73,7 @@ impl DeviceKind {
             DeviceKind::Battery => "agent-hardware Battery",
             DeviceKind::Smartcard => "agent-hardware Smart Card Reader",
             DeviceKind::Display => "agent-hardware Display",
+            DeviceKind::Printer => "agent-hardware Printer",
         }
     }
 
@@ -78,7 +81,8 @@ impl DeviceKind {
     /// id 0x1209, whose product ids 0x0001-0x000F are for testing (a released build should use
     /// one allocated to the project). A display takes the id the Linux gud driver binds in
     /// every kernel since 5.13 (gud_drv.c's id table, OpenMoko's 1d50:614d, the protocol's
-    /// reference device): it matches by id, not by interface class alone.
+    /// reference device): it matches by id, not by interface class alone. Ids past 0x000F
+    /// continue the project's own run, as the absolute mouse's does.
     pub fn default_usb_ids(self, absolute: bool) -> (u16, u16) {
         const PID_CODES: u16 = 0x1209;
         let product = match self {
@@ -103,6 +107,7 @@ impl DeviceKind {
             DeviceKind::Sensors => 0x000D,
             DeviceKind::Battery => 0x000E,
             DeviceKind::Smartcard => 0x000F,
+            DeviceKind::Printer => 0x0011,
         };
         (PID_CODES, product)
     }
@@ -129,6 +134,7 @@ impl DeviceKind {
             DeviceKind::Battery => "battery",
             DeviceKind::Smartcard => "smartcard",
             DeviceKind::Display => "display",
+            DeviceKind::Printer => "printer",
         }
     }
 
@@ -151,6 +157,7 @@ impl DeviceKind {
             DeviceKind::Battery => "bat",
             DeviceKind::Smartcard => "card",
             DeviceKind::Display => "display",
+            DeviceKind::Printer => "prn",
         }
     }
 
@@ -172,6 +179,7 @@ impl DeviceKind {
             "battery" | "ups" | "bat" => Ok(DeviceKind::Battery),
             "smartcard" | "smart-card" | "card" | "piv" | "ccid" | "card-reader" => Ok(DeviceKind::Smartcard),
             "display" | "monitor" | "screen" | "gud" => Ok(DeviceKind::Display),
+            "printer" | "prn" | "lp" | "ipp" => Ok(DeviceKind::Printer),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -452,6 +460,11 @@ pub trait Device: Send + Sync {
         None
     }
 
+    /// The jobs the host printed, if it is a printer.
+    fn printer(&self) -> Option<&dyn Printer> {
+        None
+    }
+
     /// The OS's id for the sound endpoint a microphone or speaker is, when the backend made
     /// that endpoint itself (a PulseAudio node, a cable's endpoint). A USB device's endpoint
     /// is the OS's to name; [`crate::HostSettings::endpoint_of_usb`] finds it.
@@ -466,7 +479,8 @@ pub trait Device: Send + Sync {
     }
 
     /// Report `state` from now on: a GPS fix and route, sensor readings, a battery's charge,
-    /// whether a card is in the reader. Kinds the daemon sets as a whole rather than by events.
+    /// whether a card is in the reader, a printer's conditions. Kinds the daemon sets as a whole
+    /// rather than by events.
     fn report(&self, state: &State) -> Result<()> {
         Err(Error::new(ErrorCode::WrongKind, format!("a {} has no state to report", state.kind().name())))
     }
@@ -559,6 +573,9 @@ pub enum State {
         #[serde(default)]
         recording: bool,
     },
+    /// The conditions the agent put the printer in; the jobs the host sent are in `observed`,
+    /// and `jobs` lists them.
+    Printer(PrinterState),
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -602,6 +619,7 @@ impl State {
             DeviceKind::Battery => State::Battery(BatteryState::default()),
             DeviceKind::Smartcard => State::Smartcard { inserted: true },
             DeviceKind::Display => State::Display { native: DisplayMode::default(), recording: false },
+            DeviceKind::Printer => State::Printer(PrinterState::default()),
         }
     }
 
@@ -623,6 +641,7 @@ impl State {
             State::Battery(_) => DeviceKind::Battery,
             State::Smartcard { .. } => DeviceKind::Smartcard,
             State::Display { .. } => DeviceKind::Display,
+            State::Printer(_) => DeviceKind::Printer,
         }
     }
 
@@ -755,7 +774,8 @@ impl State {
             | State::Sensors(_)
             | State::Battery(_)
             | State::Smartcard { .. }
-            | State::Display { .. } => Vec::new(),
+            | State::Display { .. }
+            | State::Printer(_) => Vec::new(),
         }
     }
 }
