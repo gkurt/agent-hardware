@@ -56,7 +56,7 @@ export const demos: Demo[] = [
   {
     kind: 'camera',
     label: 'Camera',
-    about: 'A UVC webcam; its pattern streams to /dev/video0 through kwcam. The bars’ first pixels are white, Y 235.',
+    about: 'A UVC webcam; its pattern streams to /dev/video0 through kwcam. The bars start with 75% white, Y 181.',
     lines: [
       'agent-hardware plug camera | grep -E \'"(id|usb_port)"\'',
       'dd if=/dev/video0 bs=460800 count=1 2>/dev/null | od -A d -t u1 -N 8',

@@ -1,9 +1,8 @@
 // The unkernel page: boots Linux (unkernel) in this tab with agent-hardware's devices, a terminal on its shell, its
 // screen, and a button per device that types that device's demo into the terminal.
 
-import '@xterm/xterm/css/xterm.css';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import '@wterm/dom/css';
+import { WTerm } from '@wterm/dom';
 import { checkSupport, createKernel } from 'unkernel';
 import { type Demo, demos } from './demos.ts';
 import { tools } from './guest.ts';
@@ -49,19 +48,17 @@ export async function start(root: HTMLElement) {
   for (const [name, body] of Object.entries(tools))
     await vm.exec('sh', ['-c', `cat > /usr/bin/${name} && chmod +x /usr/bin/${name}`], { input: body });
 
-  // The terminal: a login shell on its own pty.
-  const term = new Terminal({
-    fontFamily: getComputedStyle(root).getPropertyValue('--mono') || 'monospace',
-    fontSize: 14,
+  // The terminal (wterm, which renders to the DOM and sizes itself to its box): a login shell on its own pty.
+  let resize = (_cols: number, _rows: number) => {};
+  let input = (_data: string) => {};
+  const term = await new WTerm(element(root, '[data-terminal]'), {
     cursorBlink: true,
-    convertEol: false,
-    theme: { background: '#0b0b0d' },
-  });
-  const fit = new FitAddon();
-  term.loadAddon(fit);
-  term.open(element(root, '[data-terminal]'));
-  fit.fit();
+    onData: (data) => input(data),
+    onResize: (cols, rows) => resize(cols, rows),
+  }).init();
   const shell = await vm.spawn(undefined, undefined, { cols: term.cols, rows: term.rows });
+  input = (data) => void shell.write(data);
+  resize = (cols, rows) => shell.resize(cols, rows);
   let tail = '';
   let lastOutput = 0;
   void shell.output.pipeTo(
@@ -73,11 +70,6 @@ export async function start(root: HTMLElement) {
       },
     }),
   );
-  term.onData((data) => void shell.write(data));
-  new ResizeObserver(() => {
-    fit.fit();
-    shell.resize(term.cols, term.rows);
-  }).observe(element(root, '[data-terminal]'));
 
   // The guest's screen: kwfb's /dev/fb0.
   const canvas = typed(root, '[data-screen]', HTMLCanvasElement);

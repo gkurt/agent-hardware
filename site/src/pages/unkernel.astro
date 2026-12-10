@@ -134,10 +134,15 @@ import { links } from '#links.ts';
   .terminal {
     height: 560px;
     padding: 10px;
-    background: #0b0b0d;
     border: 2px solid var(--line);
     border-radius: 10px;
-    overflow: hidden;
+  }
+  /* wterm's theme, on the element it adds .wterm to. */
+  .terminal:global(.wterm) {
+    --term-bg: #0b0b0d;
+    --term-color-0: #0b0b0d;
+    --term-font-family: var(--mono);
+    scrollbar-color: #3a3a40 #0b0b0d;
   }
   .side {
     display: flex;
