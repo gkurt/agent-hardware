@@ -212,6 +212,30 @@ jobs:
       - name: Report
         if: always()
         run: cat "$RUNNER_TEMP/probe-report.json" "$RUNNER_TEMP/probe-audio.json" || true
+      # Once, the smart card run found every reader gone a moment after PC/SC had listed them:
+      # the reader service went away, and the job kept nothing to say whether it crashed (in
+      # agent-hardware's driver, which runs inside it) or macOS restarted it. On a failure, keep
+      # what tells them apart: when the service started (a later start than setup's restart
+      # means it went again), what it, the CryptoTokenKit daemons and launchd logged about it,
+      # and its crash reports.
+      - name: Smart card reader service, on failure
+        if: failure()
+        run: |
+          echo "== reader service processes (started)"
+          ps -axo pid,lstart,command | grep -i '[i]fdreader' || echo "none running"
+          echo "== /etc/reader.conf"
+          cat /etc/reader.conf || true
+          echo "== logs, last 10 minutes"
+          sudo log show --last 10m --style compact --info --predicate \
+            'process BEGINSWITH "com.apple.ifdreader" OR process == "ctkd" OR process == "ctkpcscd" OR (process == "launchd" AND eventMessage CONTAINS[c] "ifdreader")' \
+            | tail -n 400 || true
+          echo "== crash reports"
+          for dir in /Library/Logs/DiagnosticReports "$HOME/Library/Logs/DiagnosticReports"; do
+            sudo find "$dir" -iname '*ifdreader*' -mmin -30 2>/dev/null | while read -r report; do
+              echo "-- $report"
+              sudo head -n 120 "$report"
+            done
+          done
 
   probe-linux:
     name: Probe on Linux (real kernel drivers)
