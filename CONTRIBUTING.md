@@ -128,7 +128,7 @@ site/src/
 WebAssembly, and plugs agent-hardware's devices into it; `src/unkernel/` has the device routing
 (`hardware.ts`), the guest's `agent-hardware` command, and each device's demo (`demos.ts`).
 Its devices are `agent-hardware-wasm`, which `bun run --cwd site wasm` builds into
-`src/unkernel/wasm/` (not committed). `dev`, `build` and `typecheck` run it first, so they need
+`src/unkernel/wasm/` (not committed). `dev`, `build` and `typecheck` run it first, and `bun run lint` reads what it built, so they need
 the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and
 `wasm-bindgen` 0.2.121, the version the crate pins (`cargo install wasm-bindgen-cli --version
 0.2.121`). The page needs a browser with WebAssembly JSPI (Chrome or Edge 137+).
