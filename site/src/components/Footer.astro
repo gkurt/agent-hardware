@@ -1,5 +1,8 @@
 ---
 import { links } from '#links.ts';
+
+// the unkernel page has this footer too, and needs no link to itself
+const onUnkernel = Astro.url.pathname.replace(/\/$/, '').endsWith('/unkernel');
 ---
 
 <footer>
@@ -9,6 +12,7 @@ import { links } from '#links.ts';
     <a href={links.api}>API</a>
     <a href={links.design}>Design</a>
     <a href={links.releases}>Releases</a>
+    {!onUnkernel && <a href={`${import.meta.env.BASE_URL}/unkernel`}>Try in unkernel</a>}
   </nav>
   <p>MIT licensed</p>
 </footer>
