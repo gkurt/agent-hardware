@@ -42,6 +42,13 @@ use cli::{Cli, Command, SkillsAction};
 use std::io::{IsTerminal, Read, Write};
 
 const GUIDE: &str = include_str!("../../../skills/agent-hardware/SKILL.md");
+/// The guide's references, `skills get <topic>`: the files beside SKILL.md, for agents that
+/// have only the binary.
+const REFERENCES: [(&str, &str); 3] = [
+    ("devices", include_str!("../../../skills/agent-hardware/references/devices.md")),
+    ("backends", include_str!("../../../skills/agent-hardware/references/backends.md")),
+    ("commands", include_str!("../../../skills/agent-hardware/references/commands.md")),
+];
 
 fn main() {
     // The daemon's helpers for display configurations and modes (agent_hardware_macos::cg)
@@ -141,8 +148,14 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
         Command::Install { names, print } => return install::run(names, *print),
         Command::Teardown { print } => return setup::teardown(*print),
         Command::Uninstall { names, print } => return uninstall::run(names, *print),
-        Command::Skills { action: SkillsAction::Get } => {
-            return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE }));
+        Command::Skills { action: SkillsAction::Get { topic } } => {
+            let Some(topic) = topic else {
+                let topics: Vec<&str> = REFERENCES.iter().map(|(t, _)| *t).collect();
+                return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE, "topics": topics }));
+            };
+            // clap admits only the topics REFERENCES has.
+            let content = REFERENCES.iter().find(|(t, _)| t == topic).map_or("", |(_, c)| *c);
+            return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "topic": topic, "content": content }));
         }
         Command::Mcp | Command::Daemon | Command::Broker => {
             return Envelope::err(name, Error::invalid(format!("`{name}` is a server of its own, not a step of another command")));

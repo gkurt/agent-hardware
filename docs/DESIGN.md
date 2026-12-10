@@ -993,7 +993,8 @@ crates/
                          through scenarios (JSON).
 drivers/idd/          the IddCx display driver (C++, UMDF), its INF and build/install scripts.
 drivers/macos-audio/  the Audio Server Plug-in (C) for macOS microphones and speakers.
-skills/agent-hardware/SKILL.md   the agent guide, served by `skills get`.
+skills/agent-hardware/   the agent guide (SKILL.md) and its references/ (devices, backends,
+                         commands), served by `skills get [topic]`.
 ```
 
 ## CLI grammar

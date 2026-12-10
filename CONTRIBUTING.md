@@ -21,7 +21,7 @@ crates/
 drivers/idd/                 # the Windows Indirect Display driver
 packaging/macos/             # AgentHardware.app, signing and notarization
 npm/                         # the npm package, with every platform's build
-skills/agent-hardware/       # the agent guide, shipped in the binary (`skills get`)
+skills/agent-hardware/       # the agent guide and its references/, in the binary (`skills get [topic]`)
 site/                        # the homepage (Astro), deployed to GitHub Pages on push (deploy-docs.yml)
 ```
 

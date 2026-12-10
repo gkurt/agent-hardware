@@ -159,8 +159,7 @@ arguments and returning its envelope:
 | System | `status`, `install`, `setup`, `teardown`, `uninstall`, `stop`, `skills`, `mcp` |
 
 [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md) has examples of each, and
-[SKILL.md](https://github.com/gkurt/agent-hardware/blob/main/skills/agent-hardware/SKILL.md)
-every flag.
+`agent-hardware <command> --help` every flag.
 
 ## Contributing
 

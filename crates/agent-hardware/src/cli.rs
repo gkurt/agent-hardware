@@ -727,8 +727,12 @@ pub enum VmAction {
 
 #[derive(Debug, Subcommand)]
 pub enum SkillsAction {
-    /// Print the agent guide.
-    Get,
+    /// Print the agent guide, or one of its references.
+    Get {
+        /// A reference: devices, backends or commands.
+        #[arg(value_parser = ["devices", "backends", "commands"])]
+        topic: Option<String>,
+    },
 }
 
 fn parse_point(s: &str) -> Result<Point, String> {

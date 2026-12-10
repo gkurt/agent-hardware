@@ -1,9 +1,10 @@
 # API
 
 Every device, backend and command, and how to set a machine up. The [README](README.md) has the
-short version. Every flag of every command is in the agent guide,
+short version. The agent guide is
 [skills/agent-hardware/SKILL.md](skills/agent-hardware/SKILL.md) (`agent-hardware skills get`),
-and in `agent-hardware <command> --help`.
+with its details in [references/](skills/agent-hardware/references); every flag of every
+command is in `agent-hardware <command> --help`.
 
 - [Devices](#devices)
 - [Commands](#commands)
@@ -192,7 +193,7 @@ Test with a tone or noise `--via cable`, or feed speech.
 | `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
 
 What each backend reports in `get`, and its limits, are in
-[SKILL.md](skills/agent-hardware/SKILL.md#backends).
+[references/backends.md](skills/agent-hardware/references/backends.md).
 
 ## Virtual machines
 
@@ -382,7 +383,8 @@ screenshot.
 The binary carries the guide that matches its version:
 
 ```sh
-agent-hardware skills get                  # the loop, every command, backends and errors
+agent-hardware skills get                  # the loop, the commands, backends and errors
+agent-hardware skills get devices          # a reference: devices, backends or commands
 ```
 
 `agent-hardware mcp` serves every command as an MCP tool over stdio. A tool takes the command's

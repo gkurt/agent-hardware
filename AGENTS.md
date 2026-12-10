@@ -103,6 +103,6 @@ told otherwise.
 
 When changing user-facing behaviour, update the docs in the same change: README.md (the
 overview), API.md (every device, backend and command, and setup), CONTRIBUTING.md (building
-and testing), docs/DESIGN.md, skills/agent-hardware/SKILL.md, AGENTS.md. Documentation must
-not go stale. README.md ships in the npm package and release archives, so its links are
-absolute GitHub URLs.
+and testing), docs/DESIGN.md, skills/agent-hardware/ (SKILL.md, kept short, and references/
+for detail), AGENTS.md. Documentation must not go stale. README.md ships in the npm package and
+release archives, so its links are absolute GitHub URLs.
