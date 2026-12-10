@@ -1,23 +1,19 @@
 # agent-hardware design
 
 agent-hardware lets an AI agent plug virtual peripherals into a computer and drive them in
-real time. It has two sibling tools:
+real time. It acts through virtual devices that the OS treats as hardware. So it is good for
+anything that reads a device: games, camera and microphone apps, device hotplug, serial tools
+and raw input.
 
-| | acts through | good for |
-|---|---|---|
-| agent-browser | Chrome DevTools Protocol | web pages |
-| agent-desktop | OS accessibility trees | native app UI |
-| **agent-hardware** | **virtual devices the OS treats as hardware** | anything that reads a device: games, camera and mic apps, device hotplug, serial tools, raw input |
-
-agent-desktop and agent-browser can *inject* input wherever an injection API exists.
-agent-hardware covers the cases where no such API exists, such as a camera, a microphone, a
-USB drive or a serial port. It also covers the cases where injected input can be told apart
-from a device: raw input, device enumeration, hotplug events, and anti-automation checks in
-test builds.
+Tools that drive a browser or an app's UI can *inject* input wherever an injection API
+exists. agent-hardware covers the cases where no such API exists, such as a camera, a
+microphone, a USB drive or a serial port. It also covers the cases where injected input can
+be told apart from a device: raw input, device enumeration, hotplug events, and
+anti-automation checks in test builds.
 
 ## Principles
 
-These principles come from agent-desktop, and are kept on purpose:
+These principles are common to command-line tools for agents, and are kept on purpose:
 
 1. **One JSON envelope per command**: `{version, ok, command, data | error}`. An error
    carries a stable `code` and a `disposition.retry` of `safe` or `unsafe`. It can also
@@ -29,24 +25,24 @@ These principles come from agent-desktop, and are kept on purpose:
    such as keyboard LEDs, rumble, or a display's mode. The agent checks the app with its
    other tools.
 4. **Secrets stay out of argv**: `type --stdin`.
-5. **Platform adapters behind one trait.** The trait is `Backend`, the equivalent of
-   agent-desktop's `PlatformAdapter`. There is one crate per OS, chosen at compile time.
+5. **Platform adapters behind one trait.** The trait is `Backend`. There is one crate per
+   OS, chosen at compile time.
 6. **Self-documenting for agents**: `skills get` serves the guide. `status` says what works
    on the host, and what to run for what doesn't.
 
-These principles are new in agent-hardware:
+These principles are agent-hardware's own:
 
 7. **A daemon per session.** A virtual device lives exactly as long as the process that
    holds it. So devices can't belong to a short-lived CLI process. The CLI is a thin
-   client. It starts the daemon on first use, as agent-browser does. It sends the daemon
-   one request per connection, over a 0600 Unix socket. If the daemon dies, the OS removes
-   its devices, because the uinput fd and the USB/IP socket close. So devices never leak.
+   client. It starts the daemon on first use. It sends the daemon one request per
+   connection, over a 0600 Unix socket. If the daemon dies, the OS removes its devices,
+   because the uinput fd and the USB/IP socket close. So devices never leak.
 8. **State lives in core, not in backends.** The daemon applies every `InputEvent` to the
    device's `State`. Only then does it hand both to the backend. It commits the new state
    only if the backend succeeded. So `get` reports the same state whichever backend renders
    it.
-9. **Holding is first class.** agent-desktop refuses `key-down` without a daemon. Here,
-   `hold` and `release` just work, because the daemon holds the key.
+9. **Holding is first class.** `hold` in one command and `release` in a later one just
+   work, because the daemon holds the key in between.
 10. **Honest by default.** Product names start with "agent-hardware". Serial numbers start
     with `AH`. uinput devices report `BUS_VIRTUAL`. These can be overridden, with `--name`
     and `--vendor-id`/`--product-id`, to test apps that filter on them. But that is never
@@ -1490,9 +1486,8 @@ The crates and folders are listed in [CONTRIBUTING.md](../CONTRIBUTING.md#layout
 
 ## CLI grammar
 
-Commands are verb-first, with the device id first after the verb, in kebab-case, as in
-agent-desktop (`press kbd1 ctrl+s`, `vm exec vm1 -- lsusb`). `--help` and the agent guide
-list every command.
+Commands are verb-first, with the device id first after the verb, in kebab-case (`press
+kbd1 ctrl+s`, `vm exec vm1 -- lsusb`). `--help` and the agent guide list every command.
 
 `timeline` is `get`'s `observed` over time. The daemon samples every device's `observed`
 every 20 ms, and logs each leaf that changed. So it covers every device and backend, with

@@ -1,9 +1,8 @@
 # Agent instructions
 
-agent-hardware gives AI agents virtual peripherals. It is a sibling of agent-desktop and
-agent-browser. Read [docs/DESIGN.md](docs/DESIGN.md) before changing the architecture. Its
-principles are settled: one envelope per command, state in core, a daemon per session, and
-honest defaults.
+agent-hardware gives AI agents virtual peripherals. Read [docs/DESIGN.md](docs/DESIGN.md)
+before changing the architecture. Its principles are settled: one envelope per command, state
+in core, a daemon per session, and honest defaults.
 
 ## Commands
 

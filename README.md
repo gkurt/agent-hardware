@@ -30,10 +30,7 @@ sensors, touchpad, lights and battery. An
 agent drives them from the command line, one JSON envelope per command. There is no model
 inside: the loop lives in your agent.
 
-It complements [agent-desktop](https://github.com/vercel-labs/agent-desktop) (native UI through
-accessibility trees) and [agent-browser](https://github.com/vercel-labs/agent-browser) (web
-pages): use it when software reads real devices, or needs hardware that has no injection API at
-all.
+Use it when software reads real devices, or needs hardware that has no injection API at all.
 
 ## Install
 
@@ -87,8 +84,8 @@ agent-hardware timeline                    # what the OS did to each device, and
   `status` gives the `fix` for every backend that doesn't work yet.
 - **Into a VM too.** `vm start` boots a QEMU guest, and `--vm <name>` plugs any device into it.
 - **See what the OS did.** `get` shows what a device sent and what the OS told it; `timeline`
-  shows the same over time. What the app did with it is for agent-desktop, agent-browser or a
-  screenshot to see.
+  shows the same over time. What the app did with it is for a screenshot, or the agent's other
+  tools, to see.
 
 ## Devices
 

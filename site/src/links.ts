@@ -10,7 +10,5 @@ export const links = {
   changelog: `${repo}/blob/main/CHANGELOG.md`,
   releases: `${repo}/releases`,
   npm: 'https://www.npmjs.com/package/agent-hardware',
-  agentDesktop: 'https://github.com/vercel-labs/agent-desktop',
-  agentBrowser: 'https://github.com/vercel-labs/agent-browser',
   unkernel: 'https://github.com/pithings/unkernel',
 };

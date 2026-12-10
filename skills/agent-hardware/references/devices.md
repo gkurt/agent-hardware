@@ -41,7 +41,8 @@ main display. `click`, `hold` and `scroll` then act at that point. `state.at` is
 - Apps that lock the pointer, such as games or a browser's pointer lock, read relative motion.
   An absolute mouse doesn't give them any.
 
-To click a UI element by its name, use agent-desktop.
+A mouse clicks a point, not a UI element. To click an element by its name, use a tool that
+reads the app's UI.
 
 ## Gamepad
 

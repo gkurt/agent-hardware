@@ -2,8 +2,8 @@
 
 agent-hardware ships binaries. For Linux and Windows it ships the CLI. On Windows the CLI
 comes with its camera DLLs. For macOS it ships `AgentHardware.app`. The binaries go out as the
-npm package `agent-hardware` and as GitHub Release archives, as agent-desktop's do. Versions
-and changelogs come from [Tegami](https://tegami.fuma-nama.dev). The binaries come from CI.
+npm package `agent-hardware` and as GitHub Release archives. Versions and changelogs come from
+[Tegami](https://tegami.fuma-nama.dev). The binaries come from CI.
 
 ## The flow
 

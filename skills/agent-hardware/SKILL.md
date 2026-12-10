@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints or scans a document, plays or listens to MIDI, talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints or scans a document, plays or listens to MIDI, talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use it when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -15,9 +15,9 @@ device stays plugged in until you unplug it or stop the session.
 2. Run `plug <kind>`. It returns the new device's id, such as `kbd1`, `mouse1`, `cam1` or
    `display1`.
 3. Use that id in the commands below.
-4. Check what the app did with agent-desktop, agent-browser or a screenshot. `get <id>` shows
-   what the device sent and what the OS told it, but not what the app did. `timeline` shows
-   the same history over time.
+4. Check what the app did with a screenshot or your other tools. `get <id>` shows what the
+   device sent and what the OS told it, but not what the app did. `timeline` shows the same
+   history over time.
 5. When you are done, run `unplug <id>`, or `stop` to unplug everything.
 
 ## Commands

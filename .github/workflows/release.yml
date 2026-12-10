@@ -5,7 +5,7 @@
 # trigger catches a tag a person pushes. Merging the release PR is the decision to release:
 # nothing here waits for a person.
 #
-# Assets, named by Rust target as agent-desktop's are:
+# Assets, named by Rust target:
 #   agent-hardware-<tag>-x86_64-unknown-linux-musl.tar.gz, -aarch64-unknown-linux-musl.tar.gz
 #                                                     static: any distribution, glibc or musl
 #   agent-hardware-<tag>-x86_64-pc-windows-msvc.zip, -aarch64-pc-windows-msvc.zip

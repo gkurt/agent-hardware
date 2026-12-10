@@ -540,8 +540,8 @@ agent-hardware batch '[["press","kbd1","ctrl+l"],["type","kbd1","example.com"],[
 - whether a camera is streaming.
 
 `timeline` shows each change to that over time, beside each command you gave. Neither one can
-show what the app did with the input. To see that, use agent-desktop, agent-browser or a
-screenshot.
+show what the app did with the input. To see that, use a screenshot or the agent's other
+tools.
 
 ## Agents and MCP
 
