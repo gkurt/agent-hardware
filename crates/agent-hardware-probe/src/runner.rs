@@ -202,12 +202,63 @@ fn state_at_failure(cli: &Cli) -> String {
     if let Ok(data) = cli.ok(&["list".to_string()]) {
         for d in data["devices"].as_array().into_iter().flatten() {
             out.push_str(&format!("\n      device {}: observed {} os {}", d["id"], d["observed"], d["os"]));
+            #[cfg(target_os = "linux")]
+            for event in d["os"]["event_nodes"].as_array().into_iter().flatten().filter_map(|e| e.as_str()) {
+                out.push_str(&joystick_state(event));
+            }
         }
     }
     if cfg!(target_os = "linux") {
         out.push_str(&format!("\n      browser has open: {}", browser_nodes().join(" ")));
     }
     out
+}
+
+/// The kernel's state of the joystick node beside an event node, as joydev replays it to a
+/// reader that opens it: the buttons held and the axes. A press the kernel took shows here
+/// even when the browser missed it.
+#[cfg(target_os = "linux")]
+fn joystick_state(event: &str) -> String {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let name = event.rsplit('/').next().unwrap_or_default();
+    let Some(js) = std::fs::read_dir(format!("/sys/class/input/{name}/device")).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| n.starts_with("js")) else {
+        return String::new();
+    };
+    // O_NONBLOCK, and read a second after opening: joydev replays the state as of the first
+    // read, and a driver that polls the device only while it is open (hid-generic) has its
+    // first report by then (about a second over USB/IP in WSL).
+    let mut file = match std::fs::OpenOptions::new().read(true).custom_flags(0o4000).open(format!("/dev/input/{js}")) {
+        Ok(f) => f,
+        Err(e) => return format!("\n      /dev/input/{js}: {e}"),
+    };
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    let mut events = Vec::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = file.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        events.extend_from_slice(&buf[..n]);
+    }
+    // struct js_event (linux/joystick.h): u32 time, s16 value, u8 type, u8 number; the
+    // replay first (type | 0x80), then changes, applied in order.
+    let (mut buttons, mut axes) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+    for e in events.chunks_exact(8) {
+        let value = i16::from_le_bytes([e[4], e[5]]);
+        match e[6] & 0x7f {
+            1 => {
+                buttons.insert(e[7], value != 0);
+            }
+            2 => {
+                axes.insert(e[7], value);
+            }
+            _ => {}
+        }
+    }
+    let held: Vec<u8> = buttons.iter().filter(|(_, down)| **down).map(|(n, _)| *n).collect();
+    let axes: Vec<i16> = axes.into_values().collect();
+    format!("\n      /dev/input/{js} (beside {name}), as the kernel has it: buttons held {held:?}, axes {axes:?}")
 }
 
 /// The `/dev/input` and `/dev/hidraw` nodes that Chrome, Chromium or Edge processes have
