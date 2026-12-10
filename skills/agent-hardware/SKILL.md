@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints a document, talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers, scanners and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints or scans a document, talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -121,6 +121,12 @@ printer                          # IPP Everywhere over USB; Linux and Windows
   jobs prn1 --out ./printed      # what apps printed, as received; raster pages also as PNG
   printer prn1 out-of-paper      # jam, offline, toner-low; ready clears them all
 
+scanner                          # eSCL over USB; Linux and Windows; plug printer --scanner for both
+  plug scanner
+  load scan1 ./letter.pdf        # on the glass; --adf stacks pages in the feeder; test-page, blank
+  scans scan1 --out ./scanned    # what apps scanned, as they got it
+  scanner scan1 jam              # cover-open, offline; ready clears them all
+
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd
   plug display --position right-of:primary --mode 1280x720
@@ -206,6 +212,8 @@ Decide what to do from `error.code`, not the message. Retry only when
 - A security key forgets its passkeys when unplugged.
 - A printer keeps a job as the OS sent it. PWG Raster and URF pages become PNG; PDF and
   PostScript are saved as they are, not rendered.
+- A scanner scans what you loaded, the test page until then. The glass keeps its page; the
+  feeder's pages are used up.
 
 ## More
 

@@ -81,6 +81,7 @@ step finds a COM port on Windows and a tty on Linux:
 | `storage-mount` | Says where the stick is mounted. Without a desktop session to mount it, as on a CI runner, it mounts the stick itself. It uses udisks, as a file manager would, or else `sudo -n mount` owned by this user. It unmounts the stick when the run ends. |
 | `battery` | Reads the battery on its own, as the OS reports it to apps. On Windows that is the battery class device (IOCTL_BATTERY_QUERY_STATUS) that HidBatt made of it. On Linux it is UPower's `ups_hiddevN`. It returns `level` 0..1, `charging` and `plugged`. |
 | `print-queue` (`name`), `print` (`queue`, `text`) | Finds the print queue the OS made of the printer named `name`, and prints text on it. On Windows that is `Get-Printer` and `Out-Printer`, which print through the spooler. A queue of an unplugged printer of the same name is passed over. On Linux it is CUPS's `lpstat -e` and `lp`, with the queue ipp-usb's printer gets. |
+| `scan` (`name`, `source`, `dpi`, `at`) | Scans a page from the scanner named `name`, from the glass (`platen`) or the feeder, as an app does, and returns its `width`, `height` and the colour at each point of `at` (inches from the top left). On Windows that is WIA's scripting API, which saves BMP. On Linux it is `scanimage -L` and `scanimage --format=pnm` with the sane-airscan device ipp-usb shares. |
 | `display-mode` | Reads the mode the OS drives the display in. On Windows, that is the current display settings for its GDI name. On Linux, it is the DRM connector's modes. On macOS, it is CoreGraphics' mode for its display id. |
 
 A pattern matches an event when each of its keys matches. The operators are `$gt`, `$lt`,
@@ -160,6 +161,11 @@ backend of it there.
   Microsoft IPP Class Driver, and Out-Printer's page arrives as a one-page PDF. A job sent
   while out of paper waits, and completes after `printer ready`. WSL has no CUPS or ipp-usb,
   so the scenario is skipped there. Its Linux commands were run by hand in an Ubuntu guest.
+
+- Native scanner (2026-12-10): passes on Windows (usb). Windows 11 binds usbprint, and its
+  eSCL-over-USB driver makes a WIA scanner; WIA scans the test page with its colour bars in
+  place, and the feeder's first page. Windows also adds a print queue for the scanner. WSL has
+  no ipp-usb or SANE, so the scenario is skipped there, and its Linux path is not yet run.
 
 ## What it found (2026-12-10, Windows 11 26300, Chrome 158, Turkish Q layout, 150% scale)
 

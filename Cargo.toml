@@ -105,6 +105,23 @@ wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
+# A scanner resamples, encodes and decodes pages of tens of megapixels, while the host waits
+# for each one. Unoptimized, a 600 dpi page takes seconds; optimized, under half of one. The
+# usb crate keeps its debug assertions and debug info.
+[profile.dev.package.agent-hardware-usb]
+opt-level = 2
+[profile.dev.package.jpeg-encoder]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.hayro-interpret]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

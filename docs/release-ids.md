@@ -22,11 +22,11 @@ justification is below.
 
 ## Which ids, and why separate ones
 
-agent-hardware needs one product id per device kind, 17 in all. The kinds are keyboard,
+agent-hardware needs one product id per device kind, 18 in all. The kinds are keyboard,
 mouse, gamepad, camera, microphone, speaker, headset, storage, serial, touchscreen, pen,
-security key, GPS, sensors, battery, smart card reader and printer. The display is not among
-them. Today the printer uses 1209:0011 and the headset 1209:0012, past the test ids, as the
-absolute mouse uses 1209:0010. The reasons for
+security key, GPS, sensors, battery, smart card reader, printer and scanner. The display is
+not among them. Today the printer uses 1209:0011, the headset 1209:0012 and the scanner
+1209:0013, past the test ids, as the absolute mouse uses 1209:0010. The reasons for
 separate ids:
 
 - The devices are real USB devices to the host. Operating systems keep state per VID:PID.
