@@ -2,7 +2,7 @@
 // The scene: a laptop with every peripheral floating around it. Unplugged ones are faint; clicking one plugs it in
 // and opens its commands. The graphics and the apps come from src/devices/<kind>/, the positions from layout.ts.
 import { devices } from '#devices/index.ts';
-import { cablePath, layout } from '#devices/layout.ts';
+import { cablePath, layout, viewBox } from '#devices/layout.ts';
 import Laptop from './Laptop.astro';
 import Screen from './Screen.astro';
 
@@ -63,7 +63,7 @@ const placed = devices.map((d) => {
 });
 ---
 
-<svg class="scene" id="scene" viewBox="0 40 1000 460" role="group" aria-label="A laptop with virtual peripherals around it">
+<svg class="scene" id="scene" viewBox={viewBox} role="group" aria-label="A laptop with virtual peripherals around it">
   <g id="cables">
     {placed.map(({ device, cable }) => cable && <path class="cable" data-kind={device.kind} d={cable} pathLength="1" />)}
   </g>

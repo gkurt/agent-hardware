@@ -1,42 +1,68 @@
-// Where each peripheral floats around the laptop, in scene units (the scene's viewBox is 1000 × 460, from y 40).
+// Where each peripheral floats around the laptop, in scene units. The scene's viewBox is 1320 × 480 from (-160, 40);
+// the laptop's lid spans x 286..714 and y 76..354, its base x 248..752 and y 354..374.
 //
-// `at` places the device's graphic, whose own coordinates start at 0,0. A cable runs from `from` (in the graphic's
-// coordinates) to `to` (in the scene's), a point hidden behind the laptop; `bend` is which way it leaves the device:
-// sideways ('h') or up ('v'). Devices without a cable plug straight into the laptop, sit on it, or are wireless.
+// `at` places the device's graphic, whose own coordinates start at 0,0. A cable leaves the graphic at `from` (in its
+// coordinates) and runs in straight segments, `H x` (across to x) or `V y` (up or down to y), to an end hidden behind
+// the laptop; its corners are rounded. Keep cables from crossing each other or a device. Devices without a cable plug
+// straight into the laptop, sit on it, or are wireless.
 
 export interface Placement {
   at: [number, number];
-  cable?: { from: [number, number]; to: [number, number]; bend: 'h' | 'v' };
+  cable?: { from: [number, number]; route: string };
 }
+
+export const viewBox = '-160 40 1320 480';
 
 export const layout: Record<string, Placement> = {
   // left
-  display: { at: [40, 70], cable: { from: [190, 64], to: [320, 150], bend: 'h' } },
-  speaker: { at: [52, 236], cable: { from: [56, 110], to: [320, 330], bend: 'h' } },
-  microphone: { at: [150, 250], cable: { from: [42, 116], to: [300, 364], bend: 'h' } },
+  display: { at: [-150, 60], cable: { from: [190, 64], route: 'H320' } },
+  speaker: { at: [70, 150], cable: { from: [56, 50], route: 'H320' } },
+  microphone: { at: [150, 230], cable: { from: [42, 116], route: 'H300' } },
   'security-key': { at: [186, 357] },
-  gamepad: { at: [44, 408], cable: { from: [70, 0], to: [300, 364], bend: 'v' } },
-  sensors: { at: [206, 424], cable: { from: [37, 0], to: [300, 366], bend: 'v' } },
-  // on the laptop
+  sensors: { at: [160, 396], cable: { from: [74, 22], route: 'H280 V368' } },
+  gamepad: { at: [-130, 430], cable: { from: [130, 32], route: 'H310 V368' } },
+  // on and under the laptop
   camera: { at: [470, 50] },
   touchscreen: { at: [0, 0] },
-  keyboard: { at: [330, 404], cable: { from: [170, 0], to: [500, 368], bend: 'v' } },
+  keyboard: { at: [330, 404], cable: { from: [170, 0], route: 'V368' } },
   // right
-  gps: { at: [800, 84], cable: { from: [0, 36], to: [680, 140], bend: 'h' } },
-  serial: { at: [800, 160], cable: { from: [-10, 30], to: [680, 200], bend: 'h' } },
-  battery: { at: [808, 250], cable: { from: [0, 26], to: [680, 270], bend: 'h' } },
-  smartcard: { at: [836, 312], cable: { from: [0, 62], to: [700, 364], bend: 'h' } },
+  gps: { at: [800, 84], cable: { from: [0, 36], route: 'H700' } },
+  serial: { at: [790, 170], cable: { from: [-10, 30], route: 'H700' } },
+  battery: { at: [990, 100], cable: { from: [0, 26], route: 'H950 V260 H700' } },
+  smartcard: { at: [990, 250], cable: { from: [0, 62], route: 'H700' } },
   storage: { at: [742, 357] },
-  mouse: { at: [700, 408], cable: { from: [22, 0], to: [690, 368], bend: 'v' } },
-  pen: { at: [800, 436] },
+  mouse: { at: [720, 408], cable: { from: [22, 0], route: 'V368' } },
+  pen: { at: [990, 430] },
 };
 
-/** The cable's path: an S-curve from the device to its hidden end. */
+const RADIUS = 14;
+
+/** The cable's path: its route's straight segments, with rounded corners. */
 export function cablePath({ at, cable }: Placement) {
   if (!cable) return null;
-  const [ax, ay] = [at[0] + cable.from[0], at[1] + cable.from[1]];
-  const [bx, by] = cable.to;
-  const mx = (ax + bx) / 2;
-  const my = (ay + by) / 2;
-  return cable.bend === 'h' ? `M${ax} ${ay} C${mx} ${ay} ${mx} ${by} ${bx} ${by}` : `M${ax} ${ay} C${ax} ${my} ${bx} ${my} ${bx} ${by}`;
+  const points: [number, number][] = [[at[0] + cable.from[0], at[1] + cable.from[1]]];
+  for (const [, axis, value] of cable.route.matchAll(/([HV])\s*(-?\d+(?:\.\d+)?)/g)) {
+    const [x, y] = points.at(-1)!;
+    points.push(axis === 'H' ? [Number(value), y] : [x, Number(value)]);
+  }
+  const [first, ...rest] = points;
+  let d = `M${first![0]} ${first![1]}`;
+  rest.forEach((p, i) => {
+    const next = rest[i + 1];
+    if (!next) {
+      d += ` L${p[0]} ${p[1]}`;
+      return;
+    }
+    // stop short of the corner, then curve round it into the next segment
+    const prev = points[i]!;
+    const r = Math.min(RADIUS, Math.hypot(p[0] - prev[0], p[1] - prev[1]) / 2, Math.hypot(next[0] - p[0], next[1] - p[1]) / 2);
+    const toward = (a: [number, number], b: [number, number], k: number) => {
+      const len = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), 1e-9);
+      return [a[0] + ((b[0] - a[0]) / len) * k, a[1] + ((b[1] - a[1]) / len) * k];
+    };
+    const [bx, by] = toward(p, prev, r);
+    const [ax, ay] = toward(p, next, r);
+    d += ` L${bx} ${by} Q${p[0]} ${p[1]} ${ax} ${ay}`;
+  });
+  return d;
 }

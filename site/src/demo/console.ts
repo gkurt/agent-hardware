@@ -63,6 +63,15 @@ function envelope(command: string, data: Data) {
   return json.replace(/("ok":)(true)/, '$1<i>$2</i>').replace(/"(id|kind|command)":"([^"]*)"/g, '"$1":"<b>$2</b>"');
 }
 
+/** Empties the output; commands already queued still print their replies. */
+function clearOutput() {
+  const term = out();
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = 'Cleared.';
+  term.replaceChildren(hint);
+}
+
 /** Types the command line out, runs it and prints the reply. */
 async function exec(line: string, run: () => Promise<Data>) {
   running = line;
@@ -212,6 +221,7 @@ export function start() {
     const run = globals[name];
     if (run) b.addEventListener('click', () => user(() => exec(name, run)));
   }
+  $('#clear').addEventListener('click', clearOutput);
   $('#tour').addEventListener('click', () => (touring ? stopTour() : void playTour()));
   select(selected);
 }
