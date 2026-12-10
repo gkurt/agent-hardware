@@ -1,0 +1,119 @@
+# Contributing
+
+How to build agent-hardware, test it and check what apps see. [docs/DESIGN.md](docs/DESIGN.md)
+is the architecture; read it before changing how devices, backends or the daemon fit together.
+[AGENTS.md](AGENTS.md) has the conventions, for people and agents alike.
+
+## Layout
+
+```
+crates/
+├── agent-hardware/          # the CLI and the per-session daemon
+├── agent-hardware-core/     # device kinds, state, input events, the envelope (OS-independent)
+├── agent-hardware-usb/      # USB descriptors and class implementations (OS-independent)
+├── agent-hardware-linux/    # usb (vhci-hcd), uinput, pty, pulse
+├── agent-hardware-windows/  # usb (usbip-win2), sendinput, pointer, dshow, mf, cable, com0com, idd
+├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty
+├── agent-hardware-vcam/     # the DirectShow camera's COM server (DLL)
+├── agent-hardware-mfcam/    # the Media Foundation camera's source (DLL)
+└── agent-hardware-probe/    # checks what a browser page or a native app sees
+drivers/idd/                 # the Windows Indirect Display driver
+packaging/macos/             # AgentHardware.app, signing and notarization
+npm/                         # the npm package, with every platform's build
+skills/agent-hardware/       # the agent guide, shipped in the binary (`skills get`)
+site/                        # the homepage
+```
+
+## Checks
+
+```sh
+cargo clippy --workspace --all-targets -- -D warnings   # must be clean on every OS
+cargo test -p agent-hardware-core -p agent-hardware-usb # OS-independent, runs anywhere
+bun run lint       # Oxlint + format check (the probe page and scripts/)
+bun run fix        # Lint autofix + format
+bun check          # Type check scripts/
+bun run checks     # Everything above
+```
+
+Before you finish, run `bun run fix`, then `bun run checks`. `bun install` once sets up the
+pre-commit hook.
+
+## Build from source
+
+```sh
+cargo build --release
+install -m 0755 target/release/agent-hardware ~/.local/bin/
+sudo ~/.local/bin/agent-hardware setup     # once; review first with --print
+```
+
+What `setup` does on each OS is in [API.md](API.md#setup).
+
+### Linux and WSL2
+
+The Linux backends build only on Linux. On Windows, build and test them in WSL2 (Ubuntu) with
+a target directory on the Linux filesystem, which is much faster than the mounted drive:
+
+```sh
+CARGO_TARGET_DIR=~/.cache/agent-hardware-target ~/.cargo/bin/cargo build
+```
+
+Device tests need the one-time `sudo agent-hardware setup` in WSL. Verify a device through
+the kernel, not just through the envelope: `/proc/bus/input/devices`, `lsusb`, and reading
+the `event_nodes` that `get` reports.
+
+### Windows
+
+```powershell
+cargo build --release
+cargo test -p agent-hardware-windows
+```
+
+A workspace build puts the camera DLLs (`agent_hardware_vcam.dll`, `agent_hardware_mfcam.dll`)
+beside `agent-hardware.exe`; ship them together. `-p agent-hardware` alone leaves them in
+`deps\`, where the backends also look. Tests that need ffmpeg or a virtual audio cable skip
+without them, saying so; tests that write HKCU registrations remove them.
+
+The display driver builds with [drivers/idd](drivers/idd)`/build.ps1`, which needs Visual
+Studio's C++ tools and the WDK.
+
+### macOS
+
+The `iohid` and `cmio` backends need entitlements, so they run only from `AgentHardware.app`,
+which [packaging/macos/build-app.sh](packaging/macos/build-app.sh) builds: with a development
+profile for your Mac (both entitlements), or with Developer ID profiles and `--notarize` for
+any Mac (cameras only, as Apple grants HID Virtual Device for development only). Releases
+build the notarized one in CI.
+
+## Check what apps see
+
+`agent-hardware-probe run` drives the CLI and checks what a browser page sees (keys, pointers,
+touch and pen, gamepads, camera, microphone, speaker, sensors, battery, WebAuthn) and what a
+native app sees through the OS's own interfaces (a COM port or tty, NMEA from a GPS, files on
+a stick, PC/SC and PIV, display modes). It runs the same scenarios on every OS. Keyboard,
+mouse, touch and pen scenarios send real input, and the display scenario extends the desktop.
+See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
+
+## Adding a device kind
+
+1. Core: `DeviceKind`, its `State` and `InputEvent`s.
+2. A USB class in `agent-hardware-usb`, where a standard class exists.
+3. Native backends. They map core enums with exhaustive `match`es, without wildcard arms, so a
+   new key or button fails to compile until every backend handles it.
+4. A new failure class gets an `ErrorCode` and a row in the
+   [SKILL.md](skills/agent-hardware/SKILL.md#output-and-errors) table. A new requirement of a
+   backend goes into its OS crate's `requirements()`, with how it is installed, so `install`
+   and `setup --print` list it.
+
+## Docs and changelog
+
+A change to user-facing behaviour updates its docs in the same change: [README.md](README.md),
+[API.md](API.md), [docs/DESIGN.md](docs/DESIGN.md),
+[skills/agent-hardware/SKILL.md](skills/agent-hardware/SKILL.md) and [AGENTS.md](AGENTS.md).
+
+Every change that ships gets a changelog entry: `bun run tegami` writes `.tegami/<slug>.md`.
+Don't edit `version` in `package.json` or `Cargo.toml`: merging the release PR bumps both. How
+releases are made is in [docs/RELEASING.md](docs/RELEASING.md).
+
+## License
+
+By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
