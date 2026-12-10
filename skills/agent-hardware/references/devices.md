@@ -101,6 +101,30 @@ result's `silent` and `duration_ms` say whether there was a sound and how long i
 - `observed.volume_db` and `muted` are the OS's volume and mute. The speaker applies them to
   what it records.
 
+## Headset
+
+A headset is one USB device with a speaker, a microphone and call buttons, as a wired USB
+headset is. Apps such as Teams, Zoom and Meet treat it as a headset, and pair its microphone
+with its earphones. It works over `usb` and `--vm` only.
+
+- `feed hs1` and `record hs1` work as they do on a microphone and a speaker. `get hs1` shows
+  both halves under `observed.microphone` and `observed.speaker`.
+- `press hs1 mute` presses the phone mute button. `flash`, `volume-up`, `volume-down` and
+  `play-pause` are the other buttons.
+- `hook` is the hook switch, and it is a level. `hold hs1 hook` takes the headset off hook,
+  which answers or starts a call. `release hs1 hook` puts it back, which hangs up. `press hs1
+  hook` does both.
+- `observed.leds` is what the host told the headset: `off_hook`, `ring`, `mute` and `hold`.
+  It is `null` until the host sends them. A softphone lights `ring` for an incoming call and
+  `off_hook` during one.
+- On Linux, the mute and volume buttons are keys (`KEY_MICMUTE`, `KEY_VOLUMEUP` and so on).
+  The hook switch and flash reach only apps that read the device itself, through hidraw or
+  WebHID, as with a real headset.
+- `--default` is refused. Pick the headset in the app, or make it the default in the OS.
+- `--battery` gives it a battery of its own, as on a gamepad (see "A gamepad's own battery").
+  `battery hs1 40` sets it.
+- Wireless earbuds and anything that needs Bluetooth are out of scope for now.
+
 ## Default audio devices
 
 `--default` makes a microphone or speaker the host's default for as long as it is plugged in.

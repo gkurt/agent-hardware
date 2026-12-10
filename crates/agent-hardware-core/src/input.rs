@@ -167,6 +167,19 @@ named_enum!(
     DpadRight => "right" | "dpad-right",
 });
 
+named_enum!(
+    /// A headset's call controls (HID Usage Tables 1.5: Telephony page 0x0B, Consumer page
+    /// 0x0C). `hook` is the hook switch, a level: held, the headset is off hook (a call is
+    /// answered or started); released, it is on hook (the call hangs up).
+    HeadsetButton, "headset button" {
+    Hook => "hook" | "hook-switch" | "call",
+    Mute => "mute" | "phone-mute" | "mic-mute",
+    Flash => "flash",
+    VolumeUp => "volume-up" | "vol-up" | "volup",
+    VolumeDown => "volume-down" | "vol-down" | "voldown",
+    PlayPause => "play-pause" | "play" | "pause",
+});
+
 named_enum!(Stick, "stick" { Left => "left" | "l", Right => "right" | "r" });
 
 named_enum!(Trigger, "trigger" { Left => "left" | "lt" | "l2", Right => "right" | "rt" | "r2" });
@@ -244,6 +257,7 @@ pub enum InputEvent {
     PadButton { button: GamepadButton, down: bool },
     Stick { stick: Stick, x: f32, y: f32 },
     Trigger { trigger: Trigger, value: f32 },
+    HeadsetButton { button: HeadsetButton, down: bool },
     /// Where each finger is touching (`None`: lifted). Fingers that move together are one
     /// event, so the OS sees them move in the same frame.
     Touch { points: [Option<Point>; MAX_TOUCHES] },
@@ -261,6 +275,9 @@ mod tests {
         }
         for b in GamepadButton::ALL {
             assert_eq!(GamepadButton::from_name(b.name()), Some(*b));
+        }
+        for b in HeadsetButton::ALL {
+            assert_eq!(HeadsetButton::from_name(b.name()), Some(*b));
         }
     }
 

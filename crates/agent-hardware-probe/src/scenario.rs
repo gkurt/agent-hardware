@@ -79,6 +79,7 @@ const FILES: &[(&str, &str)] = scenarios![
     "camera.json",
     "microphone.json",
     "speaker.json",
+    "headset.json",
     "touchscreen.json",
     "pen.json",
     "sensors.json",

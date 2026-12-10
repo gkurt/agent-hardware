@@ -12,7 +12,7 @@
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use crate::uac::{FeatureUnit, AS_INTERFACE, CS_ENDPOINT, CS_INTERFACE, FEATURE_UNIT};
+use crate::uac::{self, FeatureUnit, AS_INTERFACE, FEATURE_UNIT};
 use agent_hardware_core::{dbfs, Recorder, Recording, Tape, SAMPLE_RATE, SPEAKER_CHANNELS};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -21,67 +21,99 @@ use tokio::sync::Notify;
 const STREAM_EP: u8 = 1;
 const FRAMES_PER_PACKET: usize = SAMPLE_RATE as usize / 1000;
 const FRAME_BYTES: usize = SPEAKER_CHANNELS as usize * 2;
-const PACKET_BYTES: usize = FRAMES_PER_PACKET * FRAME_BYTES;
+/// One packet of the stream: what the descriptor's endpoint carries, which tests play.
+#[cfg(test)]
+pub(crate) const PACKET_BYTES: usize = FRAMES_PER_PACKET * FRAME_BYTES;
 /// Packets the reported level looks back over: 100 ms.
 const LEVEL_WINDOW: usize = 100;
 
-/// The device and configuration descriptors (UAC 1.0 §4).
+/// The device and configuration descriptors (UAC 1.0 §4): a USB streaming input terminal in
+/// left and right front channels, its feature unit and a speaker output terminal, and one OUT
+/// streaming interface on an adaptive endpoint.
 pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     let device = descriptors::device(identity, 64, 0, 0, 0);
-
-    // USB streaming input terminal (§4.3.2.1): TT 0x0101, two channels, left and right front.
-    let input_terminal = [12, CS_INTERFACE, 0x02, 1, 0x01, 0x01, 0, SPEAKER_CHANNELS as u8, 0x03, 0x00, 0, 0];
-    // Feature unit (§4.3.2.5): fed by the terminal, one-byte controls, mute and volume on the
-    // master channel, nothing on either channel.
-    let feature_unit = [10, CS_INTERFACE, 0x06, FEATURE_UNIT, 1, 1, 0x03, 0x00, 0x00, 0];
-    // Speaker output terminal (§4.3.2.2, Terminal Types §2.3): OTT 0x0301, fed by the unit.
-    let output_terminal = [9, CS_INTERFACE, 0x03, 3, 0x01, 0x03, 0, FEATURE_UNIT, 0];
-    let ac_total = (9 + input_terminal.len() + feature_unit.len() + output_terminal.len()) as u16;
-
-    let mut body = Vec::new();
-    // Interface 0: audio control, no endpoints.
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 0, 0, 0, 0x01, 0x01, 0, 0]);
-    // Class-specific AC header (§4.3.2): ADC 1.0, one streaming interface.
-    body.extend_from_slice(&[9, CS_INTERFACE, 0x01, 0x00, 0x01]);
-    body.extend_from_slice(&ac_total.to_le_bytes());
-    body.extend_from_slice(&[1, AS_INTERFACE as u8]);
-    body.extend_from_slice(&input_terminal);
-    body.extend_from_slice(&feature_unit);
-    body.extend_from_slice(&output_terminal);
-    // Interface 1, alt 0: zero bandwidth, so the host can idle the stream (§4.5.1).
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, AS_INTERFACE as u8, 0, 0, 0x01, 0x02, 0, 0]);
-    // Interface 1, alt 1: streaming, one endpoint.
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, AS_INTERFACE as u8, 1, 1, 0x01, 0x02, 0, 0]);
-    // AS general (§4.5.2): linked to the input terminal, 1 frame of delay, PCM.
-    body.extend_from_slice(&[7, CS_INTERFACE, 0x01, 1, 1, 0x01, 0x00]);
-    // Type I format (Formats 1.0 §2.2.5): stereo, 2-byte subframes, 16 bits, one fixed rate.
-    let rate = SAMPLE_RATE.to_le_bytes();
-    body.extend_from_slice(&[11, CS_INTERFACE, 0x02, 1, SPEAKER_CHANNELS as u8, 2, 16, 1, rate[0], rate[1], rate[2]]);
-    // Standard AS isochronous endpoint (§4.6.1.1, 9 bytes): OUT, adaptive, one packet a frame.
-    body.extend_from_slice(&[9, descriptors::DT_ENDPOINT, STREAM_EP, 0x09]);
-    body.extend_from_slice(&(PACKET_BYTES as u16).to_le_bytes());
-    body.extend_from_slice(&[1, 0, 0]);
-    // Class-specific endpoint (§4.6.1.2): no sampling frequency or pitch control.
-    body.extend_from_slice(&[7, CS_ENDPOINT, 0x01, 0x00, 0, 0, 0]);
-
-    let total = (9 + body.len()) as u16;
-    let mut configuration = vec![9, descriptors::DT_CONFIGURATION];
-    configuration.extend_from_slice(&total.to_le_bytes());
-    configuration.extend_from_slice(&[2, 1, 0, 0x80, 50]);
-    configuration.extend_from_slice(&body);
-    (device, configuration)
+    let units = [
+        uac::input_terminal(1, uac::USB_STREAMING, 0, SPEAKER_CHANNELS as u8, 0x0003),
+        uac::feature_unit(FEATURE_UNIT, 1, SPEAKER_CHANNELS as u8),
+        uac::output_terminal(3, uac::SPEAKER, 0, FEATURE_UNIT),
+    ]
+    .concat();
+    let mut body = uac::control_interface(&[AS_INTERFACE as u8], &units);
+    body.extend(uac::streaming_interface(AS_INTERFACE as u8, 1, SPEAKER_CHANNELS as u8, STREAM_EP, 0x09));
+    (device, uac::configuration(2, &body))
 }
 
-struct Inner {
-    configured: bool,
+/// A speaker's stream: what the host set on its feature unit, the recording, and how loud and
+/// how long the host has played. The speaker and the headset each hold one.
+pub(crate) struct Playback {
     /// The host selected the streaming alternate setting: something is playing.
     streaming: bool,
-    feature: FeatureUnit,
-    tape: Tape,
+    pub feature: FeatureUnit,
+    pub tape: Tape,
     /// Milliseconds of audio the host has played.
     ms_received: u64,
     /// The peak magnitude of each recent packet, newest last.
     peaks: VecDeque<u16>,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Playback { streaming: false, feature: FeatureUnit::default(), tape: Tape::default(), ms_received: 0, peaks: VecDeque::with_capacity(LEVEL_WINDOW) }
+    }
+}
+
+impl Playback {
+    pub fn streaming(&self) -> bool {
+        self.streaming
+    }
+
+    /// The host started or idled the stream: the level starts afresh either way.
+    pub fn set_streaming(&mut self, on: bool) {
+        self.streaming = on;
+        self.peaks.clear();
+    }
+
+    /// Take the packets of one isochronous OUT transfer, scaled by the feature unit's
+    /// settings, as the speaker's amplifier would.
+    pub fn take(&mut self, packets: &[&[u8]]) {
+        let gain = self.feature.gain();
+        let mut samples = Vec::with_capacity(packets.len() * FRAMES_PER_PACKET * SPEAKER_CHANNELS as usize);
+        for packet in packets {
+            // Whole frames only: a stray partial frame would swap left and right from then on.
+            let whole = packet.len() / FRAME_BYTES * FRAME_BYTES;
+            let mut peak = 0u16;
+            for b in packet[..whole].chunks_exact(2) {
+                let v = FeatureUnit::apply(gain, i16::from_le_bytes([b[0], b[1]]));
+                peak = peak.max((v as i32).unsigned_abs().min(u16::MAX as u32) as u16);
+                samples.push(v);
+            }
+            if self.peaks.len() == LEVEL_WINDOW {
+                self.peaks.pop_front();
+            }
+            self.peaks.push_back(peak);
+        }
+        self.tape.push(&samples);
+        self.ms_received += packets.len() as u64;
+    }
+
+    pub fn view(&self, configured: bool) -> SpeakerView {
+        let peak = self.peaks.iter().copied().max().unwrap_or(0);
+        SpeakerView {
+            configured,
+            streaming: self.streaming,
+            muted: self.feature.muted,
+            volume_db: self.feature.volume_db(),
+            ms_received: self.ms_received,
+            level_dbfs: if self.streaming { dbfs(peak as f64) } else { None },
+            recording_ms: self.tape.recording().map(|r| r.frames() * 1000 / SAMPLE_RATE as u64),
+            recording_truncated: self.tape.recording().is_some_and(|r| r.truncated),
+        }
+    }
+}
+
+struct Inner {
+    configured: bool,
+    playback: Playback,
 }
 
 /// What the host has done with the speaker, for `get`.
@@ -115,14 +147,7 @@ impl UacSpeaker {
             identity,
             device_descriptor,
             configuration,
-            inner: Mutex::new(Inner {
-                configured: false,
-                streaming: false,
-                feature: FeatureUnit::default(),
-                tape: Tape::default(),
-                ms_received: 0,
-                peaks: VecDeque::with_capacity(LEVEL_WINDOW),
-            }),
+            inner: Mutex::new(Inner { configured: false, playback: Playback::default() }),
             ready: Notify::new(),
         })
     }
@@ -137,27 +162,17 @@ impl UacSpeaker {
 
     pub fn view(&self) -> SpeakerView {
         let s = self.lock();
-        let peak = s.peaks.iter().copied().max().unwrap_or(0);
-        SpeakerView {
-            configured: s.configured,
-            streaming: s.streaming,
-            muted: s.feature.muted,
-            volume_db: s.feature.volume_db(),
-            ms_received: s.ms_received,
-            level_dbfs: if s.streaming { dbfs(peak as f64) } else { None },
-            recording_ms: s.tape.recording().map(|r| r.frames() * 1000 / SAMPLE_RATE as u64),
-            recording_truncated: s.tape.recording().is_some_and(|r| r.truncated),
-        }
+        s.playback.view(s.configured)
     }
 }
 
 impl Recorder for UacSpeaker {
     fn start(&self) {
-        self.lock().tape.start(SPEAKER_CHANNELS);
+        self.lock().playback.tape.start(SPEAKER_CHANNELS);
     }
 
     fn stop(&self) -> Option<Recording> {
-        self.lock().tape.stop()
+        self.lock().playback.tape.stop()
     }
 }
 
@@ -170,17 +185,15 @@ impl Function for UacSpeaker {
             (0, 0, SET_CONFIGURATION) => {
                 let mut s = self.lock();
                 s.configured = setup.value == 1;
-                s.streaming = false;
+                s.playback.set_streaming(false);
                 ControlReply::Ack
             }
             (0, 1, SET_INTERFACE) if setup.index == AS_INTERFACE => {
-                let mut s = self.lock();
-                s.streaming = setup.value == 1;
-                s.peaks.clear();
+                self.lock().playback.set_streaming(setup.value == 1);
                 ControlReply::Ack
             }
-            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => ControlReply::Data(vec![self.lock().streaming as u8]),
-            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => self.lock().feature.request(setup, data),
+            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => ControlReply::Data(vec![self.lock().playback.streaming() as u8]),
+            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => self.lock().playback.feature.request(setup, data),
             _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration)
                 .unwrap_or(ControlReply::Stall),
         }
@@ -203,25 +216,7 @@ impl Function for UacSpeaker {
     }
 
     fn iso_out(&self, _ep: u32, packets: &[&[u8]]) {
-        let mut s = self.lock();
-        let gain = s.feature.gain();
-        let mut samples = Vec::with_capacity(packets.len() * FRAMES_PER_PACKET * SPEAKER_CHANNELS as usize);
-        for packet in packets {
-            // Whole frames only: a stray partial frame would swap left and right from then on.
-            let whole = packet.len() / FRAME_BYTES * FRAME_BYTES;
-            let mut peak = 0u16;
-            for b in packet[..whole].chunks_exact(2) {
-                let v = FeatureUnit::apply(gain, i16::from_le_bytes([b[0], b[1]]));
-                peak = peak.max((v as i32).unsigned_abs().min(u16::MAX as u32) as u16);
-                samples.push(v);
-            }
-            if s.peaks.len() == LEVEL_WINDOW {
-                s.peaks.pop_front();
-            }
-            s.peaks.push_back(peak);
-        }
-        s.tape.push(&samples);
-        s.ms_received += packets.len() as u64;
+        self.lock().playback.take(packets);
     }
 }
 
@@ -230,6 +225,7 @@ mod tests {
     use super::*;
     use crate::server::serve;
     use crate::server::testing::*;
+    use crate::uac::{CS_ENDPOINT, CS_INTERFACE};
     use crate::usbip::{cmd_submit_iso_out, HEADER_LEN, ISO_DESCRIPTOR_LEN};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
     use tokio::time::{timeout, Duration, Instant};

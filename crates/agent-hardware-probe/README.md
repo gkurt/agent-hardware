@@ -2,7 +2,7 @@
 
 End-to-end checks from an app's side. A web page reports what a browser sees of each virtual
 device. That covers key events, pointer motion, touch and pen pointer events, the Gamepad API,
-camera frames, microphone levels, what plays to a speaker, the Generic Sensor and Battery
+camera frames, microphone levels, what plays to a speaker, both halves of a headset, the Generic Sensor and Battery
 Status APIs, and WebAuthn.
 
 A browser cannot reach some kinds of device. For those, native steps do what an app does

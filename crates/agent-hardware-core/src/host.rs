@@ -25,6 +25,9 @@ impl AudioDirection {
         match kind {
             DeviceKind::Microphone => Some(AudioDirection::Input),
             DeviceKind::Speaker => Some(AudioDirection::Output),
+            // Both ways at once: one direction cannot stand for it, so a headset is not made
+            // a default sound device.
+            DeviceKind::Headset => None,
             DeviceKind::Keyboard
             | DeviceKind::Mouse
             | DeviceKind::Gamepad

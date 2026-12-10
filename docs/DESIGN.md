@@ -190,8 +190,8 @@ same code computes it:
 - The speaker is measured from kwsnd's playback.
 - The serial port is kwserial's `/dev/ttyACM0`.
 
-The gamepad, security key, sensors, battery, smart card reader and display have no unkernel
-device. They are only enumerated.
+The gamepad, headset, security key, sensors, battery, smart card reader and display have no
+unkernel device. They are only enumerated.
 
 In the guest, `agent-hardware` is a host command: a JavaScript function that unkernel runs
 as a guest program. It takes a subset of the CLI's commands and prints envelopes with
@@ -214,6 +214,7 @@ timer.
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
 | microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) |
 | speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal |
+| headset | usb (UAC 1.0 speaker and microphone with HID call controls; `--battery` adds its own battery) | usb (not yet verified) | none |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) |
 | serial | usb (CDC-ACM), pty | usb, com0com | pty |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) |
@@ -263,6 +264,53 @@ only what apps played. Volume and mute belong to the server. It applies them bef
 daemon hears the speaker, and after the daemon feeds the microphone. Modules are named
 after the daemon's pid. A plug unloads any modules that a dead daemon left. This is
 verified on WSLg's PulseAudio, and on PipeWire 1.0 with WirePlumber.
+
+A headset is one USB device with both of these and a HID interface, as a wired USB headset
+is. Apps such as Teams, Zoom and Meet pair its microphone with its speaker, and take its call
+buttons, only when one device carries all three. It is a composite device of class 0 with
+four interfaces and no IAD:
+
+- Interface 0 is UAC 1.0 audio control. Its header lists interfaces 1 and 2. The speaker
+  path is a USB streaming input terminal, a feature unit and an output terminal of type
+  0x0402 Headset. The microphone path is an input terminal of type 0x0402, a feature unit
+  and a USB streaming output terminal. The two 0x0402 terminals name each other in
+  `bAssocTerminal`. That pair is how UAC 1.0 (Terminal Types 1.0, section 2.4) says one
+  bidirectional headset, rather than separate headphones (0x0302) and a microphone.
+- Interface 1 streams the speaker: 48 kHz stereo 16-bit on an adaptive isochronous OUT
+  endpoint, as the speaker does.
+- Interface 2 streams the microphone: 48 kHz mono 16-bit on an asynchronous isochronous IN
+  endpoint, as the microphone does.
+- Interface 3 is HID with an interrupt IN endpoint. Its LEDs come back as SET_REPORT on
+  endpoint 0.
+
+The audio paths reuse the speaker's and microphone's code. `uac` builds the descriptors of
+all three devices from the same terminal, unit and interface builders. The capture side
+(`uac::Capture`) and the playback side (`speaker::Playback`) are shared, so `feed`,
+`record` and the feature units behave as they do on the separate devices.
+
+The HID interface has two reports. Report 1 is a Telephony Headset collection (HID Usage
+Tables, page 0x0B). It has Hook Switch (0x20) and Flash (0x21) as absolute bits, and Phone
+Mute (0x2F) as a relative bit. Its output report holds the LED page's Off-Hook (0x17),
+Ring (0x18), Mute (0x09) and Hold (0x20). Report 2 is Consumer Control, with Volume
+Increment, Volume Decrement and Play/Pause. These are the usages that headsets send, so each
+OS treats them as call buttons rather than as a keyboard. The hook switch is a level: holding
+`hook` means off hook, in a call, and releasing it hangs up. `press hs1 hook` is a short
+off-and-on, which a softphone reads as answer then hang up. `release_all` puts the hook back
+last, so a call ends after the other buttons are let go.
+
+On Linux, hid-input maps Phone Mute to `KEY_MICMUTE` and the consumer usages to
+`KEY_VOLUMEUP`, `KEY_VOLUMEDOWN` and `KEY_PLAYPAUSE`, on two event nodes. It leaves the hook
+switch and Flash unmapped. Softphones read those from hidraw or WebHID, as they do on real
+headsets. The kernel's `LED_MUTE` comes back as the output report. udev's
+`78-sound-card.rules` sets `SOUND_FORM_FACTOR=headset` because the product name holds
+"Headset", and WirePlumber shows the device with form factor headset and a "Headset
+Microphone" input. This is verified on WSL's kernel 6.18 with PipeWire 1.0. Windows binds
+usbaudio and HidUsb under usbccgp, which is not yet verified over usbip-win2. macOS has no
+headset backend: its audio plug-in makes separate devices, and iohid has no audio.
+
+A headset is not a default sound device. `plug headset --default` is refused, because the
+default role is one direction and a headset has two. Wireless earbuds, and anything else that
+needs Bluetooth (wear detection, a Bluetooth battery), are out of scope for now.
 
 Storage is a USB stick. It uses the mass storage class, with Bulk-Only Transport carrying
 SCSI (SPC-2, SBC-2). Every OS's in-box driver takes it. Its medium is an image file. That is
@@ -405,7 +453,8 @@ guest is what goes down, which is the point, so nothing is refused there. An age
 low batteries on its own host once hibernated it. That is why the guard is the honest
 default.
 
-A peripheral can have a battery of its own (`plug gamepad --battery`). That battery is not the
+A peripheral can have a battery of its own (`plug gamepad --battery`, `plug headset
+--battery`). That battery is not the
 host's, so it is not a Power Device: a wireless controller or headset reports its charge with
 HID Battery Strength (Generic Device Controls page 0x06, usage 0x20). Core keeps it in the
 kind's `State` as a `PeripheralBattery` (level, plugged, charging), and
@@ -426,6 +475,8 @@ once, and the charging state followed while a reader held the event node open. W
 lacks `CONFIG_HID_BATTERY_STRENGTH`, so there it is only a HID report. uinput cannot carry a
 battery (evdev has no battery events), and the wired Xbox 360 protocol has no battery field.
 So both refuse `--battery`, and `plug` without `--via` picks a backend that can carry it.
+The headset's report descriptor already has report ids, so it appends the same report 11
+items (`hid::battery_items`) instead of going through `with_battery`.
 
 A smart card reader is CCID 1.1, the class every OS has a driver for. It has one slot, short
 APDU exchange, and T=1. Behind it is a PIV card (NIST SP 800-73-4). The card supports:

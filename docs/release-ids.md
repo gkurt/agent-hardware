@@ -22,9 +22,9 @@ justification is below.
 
 ## Which ids, and why separate ones
 
-agent-hardware needs one product id per device kind, 15 in all. The kinds are keyboard,
-mouse, gamepad, camera, microphone, speaker, storage, serial, touchscreen, pen, security key,
-GPS, sensors, battery and smart card reader. The display is not among them. The reasons for
+agent-hardware needs one product id per device kind, 16 in all. The kinds are keyboard,
+mouse, gamepad, camera, microphone, speaker, headset, storage, serial, touchscreen, pen,
+security key, GPS, sensors, battery and smart card reader. The display is not among them. The reasons for
 separate ids:
 
 - The devices are real USB devices to the host. Operating systems keep state per VID:PID.

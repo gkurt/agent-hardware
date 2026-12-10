@@ -21,7 +21,7 @@
 </p>
 
 agent-hardware plugs emulated keyboards, mice, gamepads, touchscreens, pens, webcams,
-microphones, speakers, USB sticks, serial ports, security keys, GPS receivers, motion and light
+microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion and light
 sensors, batteries, smart card readers and monitors into a computer, or into a virtual machine.
 The OS enumerates them and binds its own drivers, so apps can't tell them from hardware. An
 agent drives them from the command line, one JSON envelope per command. There is no model
@@ -94,6 +94,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 | Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹ |
 | Webcam | usb | usb, mf, dshow | cmio¹ |
 | Microphone, speaker | usb, pulse | usb, cable | hal |
+| Headset | usb | usb⁴ | none |
 | USB stick | usb | usb | diskimage |
 | Serial port, GPS receiver | usb, pty | usb, com0com | pty |
 | Security key, sensors, battery | usb | usb | iohid¹ |
@@ -103,6 +104,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 ¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
+⁴ Not yet verified.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),

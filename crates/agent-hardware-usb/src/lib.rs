@@ -10,6 +10,8 @@
 //! - [`uvc`] and [`UvcDevice`]: the video class (camera).
 //! - [`uac`] and [`UacDevice`]: the audio class, microphone.
 //! - [`speaker`] and [`UacSpeaker`]: the audio class, speaker.
+//! - [`headset`] and [`UacHeadset`]: a headset, the audio class both ways with HID call
+//!   controls, in one composite device.
 //! - [`msc`] and [`MscDevice`]: mass storage (a USB stick).
 //! - [`cdc`] and [`CdcAcm`]: a serial port (CDC-ACM).
 //! - [`fido`] and [`FidoKey`]: a FIDO2 security key (CTAPHID), with [`ctap`] its authenticator.
@@ -34,6 +36,7 @@ pub mod fido;
 pub mod descriptors;
 pub mod gps;
 pub mod gud;
+pub mod headset;
 pub mod xbox;
 pub mod hid;
 pub mod hid_bridge;
@@ -58,6 +61,7 @@ pub use cdc::{CdcAcm, SerialView};
 pub use fido::FidoKey;
 pub use gps::GpsDevice;
 pub use gud::GudDisplay;
+pub use headset::{HeadsetView, Leds, UacHeadset};
 pub use xbox::XboxPad;
 pub use sensors::SensorHub;
 pub use battery::BatteryDevice;

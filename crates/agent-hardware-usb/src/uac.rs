@@ -22,7 +22,7 @@ pub(crate) const AS_INTERFACE: u16 = 1;
 pub(crate) const FEATURE_UNIT: u8 = 2;
 /// Samples in one 1 ms packet.
 const SAMPLES_PER_PACKET: usize = SAMPLE_RATE as usize / 1000;
-const PACKET_BYTES: usize = SAMPLES_PER_PACKET * 2;
+pub(crate) const PACKET_BYTES: usize = SAMPLES_PER_PACKET * 2;
 
 pub(crate) const CS_INTERFACE: u8 = 0x24;
 pub(crate) const CS_ENDPOINT: u8 = 0x25;
@@ -33,7 +33,7 @@ pub(crate) const VOLUME_MAX: i16 = 0;
 const VOLUME_RES: i16 = 256;
 
 /// A feature unit with mute and volume on its master channel (§4.3.2.5), as the OS sets it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FeatureUnit {
     pub muted: bool,
     /// 1/256 dB.
@@ -95,62 +95,153 @@ impl FeatureUnit {
     }
 }
 
-/// The device and configuration descriptors (UAC 1.0 §4).
+/// Terminal types (USB Audio Terminal Types 1.0 §2): what a terminal is, which is how an OS
+/// names and classifies the endpoint behind it.
+pub(crate) const USB_STREAMING: u16 = 0x0101;
+pub(crate) const MICROPHONE: u16 = 0x0201;
+pub(crate) const SPEAKER: u16 = 0x0301;
+/// Bi-directional (§2.4): a headset's earphones and microphone, one terminal type for both
+/// ends, each naming the other as its associated terminal.
+pub(crate) const HEADSET: u16 = 0x0402;
+
+/// An input terminal (§4.3.2.1): `channels` channels with spatial positions `config`.
+pub(crate) fn input_terminal(id: u8, terminal_type: u16, assoc: u8, channels: u8, config: u16) -> Vec<u8> {
+    let [t0, t1] = terminal_type.to_le_bytes();
+    let [c0, c1] = config.to_le_bytes();
+    vec![12, CS_INTERFACE, 0x02, id, t0, t1, assoc, channels, c0, c1, 0, 0]
+}
+
+/// A feature unit (§4.3.2.5) fed by `source`: one-byte controls, mute and volume on the master
+/// channel, nothing on each of its `channels`.
+pub(crate) fn feature_unit(id: u8, source: u8, channels: u8) -> Vec<u8> {
+    let mut d = vec![7 + channels + 1, CS_INTERFACE, 0x06, id, source, 1, 0x03];
+    d.extend(std::iter::repeat_n(0, channels as usize));
+    d.push(0);
+    d
+}
+
+/// An output terminal (§4.3.2.2) fed by `source`.
+pub(crate) fn output_terminal(id: u8, terminal_type: u16, assoc: u8, source: u8) -> Vec<u8> {
+    let [t0, t1] = terminal_type.to_le_bytes();
+    vec![9, CS_INTERFACE, 0x03, id, t0, t1, assoc, source, 0]
+}
+
+/// Interface 0, audio control, with no endpoints: the class-specific header (§4.3.2: ADC 1.0,
+/// naming the `streaming` interfaces) and the terminals and units, concatenated.
+pub(crate) fn control_interface(streaming: &[u8], units: &[u8]) -> Vec<u8> {
+    let header_len = 8 + streaming.len();
+    let total = (header_len + units.len()) as u16;
+    let mut d = vec![9, descriptors::DT_INTERFACE, 0, 0, 0, 0x01, 0x01, 0, 0];
+    d.extend_from_slice(&[header_len as u8, CS_INTERFACE, 0x01, 0x00, 0x01]);
+    d.extend_from_slice(&total.to_le_bytes());
+    d.push(streaming.len() as u8);
+    d.extend_from_slice(streaming);
+    d.extend_from_slice(units);
+    d
+}
+
+/// A streaming interface of 48 kHz 16-bit PCM in `channels` channels, linked to terminal
+/// `terminal`, on isochronous `endpoint` (its address: bit 7 set for IN). `sync` is the
+/// endpoint's bmAttributes: 0x05 asynchronous, 0x09 adaptive (§3.7.2.2).
+pub(crate) fn streaming_interface(interface: u8, terminal: u8, channels: u8, endpoint: u8, sync: u8) -> Vec<u8> {
+    let packet = (SAMPLE_RATE as usize / 1000 * channels as usize * 2) as u16;
+    let mut d = Vec::new();
+    // Alt 0: zero bandwidth, so the host can idle the stream (§4.5.1).
+    d.extend_from_slice(&[9, descriptors::DT_INTERFACE, interface, 0, 0, 0x01, 0x02, 0, 0]);
+    // Alt 1: streaming, one endpoint.
+    d.extend_from_slice(&[9, descriptors::DT_INTERFACE, interface, 1, 1, 0x01, 0x02, 0, 0]);
+    // AS general (§4.5.2): 1 frame of delay, PCM.
+    d.extend_from_slice(&[7, CS_INTERFACE, 0x01, terminal, 1, 0x01, 0x00]);
+    // Type I format (Formats 1.0 §2.2.5): 2-byte subframes, 16 bits, one fixed rate.
+    let rate = SAMPLE_RATE.to_le_bytes();
+    d.extend_from_slice(&[11, CS_INTERFACE, 0x02, 1, channels, 2, 16, 1, rate[0], rate[1], rate[2]]);
+    // Standard AS isochronous endpoint (§4.6.1.1, 9 bytes): one packet a frame.
+    d.extend_from_slice(&[9, descriptors::DT_ENDPOINT, endpoint, sync]);
+    d.extend_from_slice(&packet.to_le_bytes());
+    d.extend_from_slice(&[1, 0, 0]);
+    // Class-specific endpoint (§4.6.1.2): no sampling frequency or pitch control.
+    d.extend_from_slice(&[7, CS_ENDPOINT, 0x01, 0x00, 0, 0, 0]);
+    d
+}
+
+/// Configuration 1 of `interfaces` interfaces, bus powered, 100 mA.
+pub(crate) fn configuration(interfaces: u8, body: &[u8]) -> Vec<u8> {
+    let total = (9 + body.len()) as u16;
+    let mut d = vec![9, descriptors::DT_CONFIGURATION];
+    d.extend_from_slice(&total.to_le_bytes());
+    d.extend_from_slice(&[interfaces, 1, 0, 0x80, 50]);
+    d.extend_from_slice(body);
+    d
+}
+
+/// The device and configuration descriptors (UAC 1.0 §4): a microphone input terminal, its
+/// feature unit and a USB streaming output terminal, and one IN streaming interface.
 pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     let device = descriptors::device(identity, 64, 0, 0, 0);
+    let units = [
+        input_terminal(1, MICROPHONE, 0, 1, 0),
+        feature_unit(FEATURE_UNIT, 1, 1),
+        output_terminal(3, USB_STREAMING, 0, FEATURE_UNIT),
+    ]
+    .concat();
+    let mut body = control_interface(&[AS_INTERFACE as u8], &units);
+    body.extend(streaming_interface(AS_INTERFACE as u8, 3, 1, 0x80 | STREAM_EP, 0x05));
+    (device, configuration(2, &body))
+}
 
-    // Microphone input terminal (§4.3.2.1): ITT 0x0201, one channel, no spatial position.
-    let input_terminal = [12, CS_INTERFACE, 0x02, 1, 0x01, 0x02, 0, 1, 0, 0, 0, 0];
-    // Feature unit (§4.3.2.5): fed by the terminal, one-byte controls, mute and volume on
-    // the master channel, nothing per channel.
-    let feature_unit = [9, CS_INTERFACE, 0x06, FEATURE_UNIT, 1, 1, 0x03, 0x00, 0];
-    // Output terminal (§4.3.2.2): USB streaming, fed by the feature unit.
-    let output_terminal = [9, CS_INTERFACE, 0x03, 3, 0x01, 0x01, 0, FEATURE_UNIT, 0];
-    let ac_total = (9 + input_terminal.len() + feature_unit.len() + output_terminal.len()) as u16;
+/// A microphone's stream: what the host set on its feature unit, the sound it plays, and how
+/// much the host has taken. The microphone and the headset each hold one.
+#[derive(Default)]
+pub(crate) struct Capture {
+    /// The host selected the streaming alternate setting: something is recording.
+    pub streaming: bool,
+    pub feature: FeatureUnit,
+    pub player: Player,
+    /// Milliseconds of audio delivered to the host.
+    ms_sent: u64,
+}
 
-    let mut body = Vec::new();
-    // Interface 0: audio control, no endpoints.
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 0, 0, 0, 0x01, 0x01, 0, 0]);
-    // Class-specific AC header (§4.3.2): ADC 1.0, one streaming interface.
-    body.extend_from_slice(&[9, CS_INTERFACE, 0x01, 0x00, 0x01]);
-    body.extend_from_slice(&ac_total.to_le_bytes());
-    body.extend_from_slice(&[1, AS_INTERFACE as u8]);
-    body.extend_from_slice(&input_terminal);
-    body.extend_from_slice(&feature_unit);
-    body.extend_from_slice(&output_terminal);
-    // Interface 1, alt 0: zero bandwidth, so the host can idle the stream (§4.5.1).
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, AS_INTERFACE as u8, 0, 0, 0x01, 0x02, 0, 0]);
-    // Interface 1, alt 1: streaming, one endpoint.
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, AS_INTERFACE as u8, 1, 1, 0x01, 0x02, 0, 0]);
-    // AS general (§4.5.2): linked to the output terminal, 1 frame of delay, PCM.
-    body.extend_from_slice(&[7, CS_INTERFACE, 0x01, 3, 1, 0x01, 0x00]);
-    // Type I format (Formats 1.0 §2.2.5): mono, 2-byte subframes, 16 bits, one fixed rate.
-    let rate = SAMPLE_RATE.to_le_bytes();
-    body.extend_from_slice(&[11, CS_INTERFACE, 0x02, 1, 1, 2, 16, 1, rate[0], rate[1], rate[2]]);
-    // Standard AS isochronous endpoint (§4.6.1.1, 9 bytes): IN, asynchronous, one packet a
-    // frame.
-    body.extend_from_slice(&[9, descriptors::DT_ENDPOINT, 0x80 | STREAM_EP, 0x05]);
-    body.extend_from_slice(&(PACKET_BYTES as u16).to_le_bytes());
-    body.extend_from_slice(&[1, 0, 0]);
-    // Class-specific endpoint (§4.6.1.2): no sampling frequency or pitch control.
-    body.extend_from_slice(&[7, CS_ENDPOINT, 0x01, 0x00, 0, 0, 0]);
+impl Capture {
+    /// The packets of one isochronous IN transfer: 1 ms of sound each, scaled by the feature
+    /// unit's settings. Nothing while the host has the stream idle.
+    pub fn packets(&mut self, lengths: &[u32]) -> Vec<Vec<u8>> {
+        if !self.streaming {
+            return Vec::new();
+        }
+        let gain = self.feature.gain();
+        let mut samples = [0i16; SAMPLES_PER_PACKET];
+        let packets = lengths
+            .iter()
+            .map(|&len| {
+                self.player.fill(&mut samples);
+                let mut packet = Vec::with_capacity(PACKET_BYTES);
+                for &v in &samples {
+                    packet.extend_from_slice(&FeatureUnit::apply(gain, v).to_le_bytes());
+                }
+                // A host asking for less than a packet gets whole samples only.
+                packet.truncate(len as usize & !1);
+                packet
+            })
+            .collect();
+        self.ms_sent += lengths.len() as u64;
+        packets
+    }
 
-    let total = (9 + body.len()) as u16;
-    let mut configuration = vec![9, descriptors::DT_CONFIGURATION];
-    configuration.extend_from_slice(&total.to_le_bytes());
-    configuration.extend_from_slice(&[2, 1, 0, 0x80, 50]);
-    configuration.extend_from_slice(&body);
-    (device, configuration)
+    pub fn view(&self, configured: bool) -> MicrophoneView {
+        MicrophoneView {
+            configured,
+            streaming: self.streaming,
+            muted: self.feature.muted,
+            volume_db: self.feature.volume_db(),
+            ms_sent: self.ms_sent,
+            clip: self.player.progress(),
+        }
+    }
 }
 
 struct Inner {
     configured: bool,
-    /// The host selected the streaming alternate setting: something is recording.
-    streaming: bool,
-    feature: FeatureUnit,
-    player: Player,
-    /// Milliseconds of audio delivered to the host.
-    ms_sent: u64,
+    capture: Capture,
 }
 
 /// What the host has done with the microphone, for `get`.
@@ -180,13 +271,7 @@ impl UacDevice {
             identity,
             device_descriptor,
             configuration,
-            inner: Mutex::new(Inner {
-                configured: false,
-                streaming: false,
-                feature: FeatureUnit::default(),
-                player: Player::default(),
-                ms_sent: 0,
-            }),
+            inner: Mutex::new(Inner { configured: false, capture: Capture::default() }),
             ready: Notify::new(),
         })
     }
@@ -201,20 +286,13 @@ impl UacDevice {
 
     pub fn view(&self) -> MicrophoneView {
         let s = self.lock();
-        MicrophoneView {
-            configured: s.configured,
-            streaming: s.streaming,
-            muted: s.feature.muted,
-            volume_db: s.feature.volume_db(),
-            ms_sent: s.ms_sent,
-            clip: s.player.progress(),
-        }
+        s.capture.view(s.configured)
     }
 }
 
 impl AudioSink for UacDevice {
     fn play(&self, sound: Sound) {
-        self.lock().player.play(sound);
+        self.lock().capture.player.play(sound);
     }
 }
 
@@ -227,15 +305,15 @@ impl Function for UacDevice {
             (0, 0, SET_CONFIGURATION) => {
                 let mut s = self.lock();
                 s.configured = setup.value == 1;
-                s.streaming = false;
+                s.capture.streaming = false;
                 ControlReply::Ack
             }
             (0, 1, SET_INTERFACE) if setup.index == AS_INTERFACE => {
-                self.lock().streaming = setup.value == 1;
+                self.lock().capture.streaming = setup.value == 1;
                 ControlReply::Ack
             }
-            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => ControlReply::Data(vec![self.lock().streaming as u8]),
-            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => self.lock().feature.request(setup, data),
+            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => ControlReply::Data(vec![self.lock().capture.streaming as u8]),
+            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => self.lock().capture.feature.request(setup, data),
             _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration)
                 .unwrap_or(ControlReply::Stall),
         }
@@ -258,27 +336,7 @@ impl Function for UacDevice {
     }
 
     fn iso_in(&self, _ep: u32, lengths: &[u32]) -> Vec<Vec<u8>> {
-        let mut s = self.lock();
-        if !s.streaming {
-            return Vec::new();
-        }
-        let gain = s.feature.gain();
-        let mut samples = [0i16; SAMPLES_PER_PACKET];
-        let packets = lengths
-            .iter()
-            .map(|&len| {
-                s.player.fill(&mut samples);
-                let mut packet = Vec::with_capacity(PACKET_BYTES);
-                for &v in &samples {
-                    packet.extend_from_slice(&FeatureUnit::apply(gain, v).to_le_bytes());
-                }
-                // A host asking for less than a packet gets whole samples only.
-                packet.truncate(len as usize & !1);
-                packet
-            })
-            .collect();
-        s.ms_sent += lengths.len() as u64;
-        packets
+        self.lock().capture.packets(lengths)
     }
 }
 

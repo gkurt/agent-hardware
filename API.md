@@ -34,6 +34,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `camera` | `cam1` | a webcam playing a pattern, a color, an image or a video |
 | `microphone` | `mic1` | a microphone playing a sound file, a tone, noise or silence |
 | `speaker` | `spk1` | an output whose sound can be recorded |
+| `headset` | `hs1` | a USB headset: a speaker and a microphone in one device, with call buttons. `get` shows the off-hook, ring and mute LEDs. With `--battery`, it has a battery of its own |
 | `storage` | `disk1` | a USB stick, blank or holding files or a disk image |
 | `serial` | `serial1` | a serial port (`/dev/ttyACM0`, `COM3`) with modem lines |
 | `security-key` | `key1` | a FIDO2 key for passkeys and 2FA |
@@ -92,6 +93,23 @@ agent-hardware configure spk1 --default     # the host's default output until un
 agent-hardware host audio                   # every input and output the OS lists
 ```
 
+Headsets:
+
+```sh
+agent-hardware plug headset                 # -> hs1; USB only
+agent-hardware feed hs1 ./caller.wav        # what its microphone hears
+agent-hardware record hs1                   # what the host plays to its earphones
+agent-hardware hold hs1 hook                # off hook: take the call
+agent-hardware press hs1 mute               # the phone mute button; or flash, volume-up,
+                                            # volume-down, play-pause
+agent-hardware release hs1 hook             # back on hook: hang up
+agent-hardware get hs1                      # observed.leds: off_hook, ring, mute, hold
+```
+
+A headset is one USB device, so apps pair its microphone with its speaker and take its
+buttons as call controls. The hook switch is a level: held is off hook. `--default` is not
+offered for headsets, because a default sound device has one direction.
+
 Feeding a file needs `ffmpeg` on the PATH. The built-in patterns and sounds don't need it.
 
 Storage, serial and GPS:
@@ -124,6 +142,7 @@ agent-hardware battery bat1 4 --unplugged       # ...and the low-battery warning
 
 agent-hardware plug gamepad --battery           # a gamepad with its own battery
 agent-hardware battery pad1 15 --plugged        # its charge, charging on its cable
+agent-hardware plug headset --battery           # a headset can have one too
 ```
 
 Displays:
@@ -228,6 +247,8 @@ guest has an `agent-hardware` command that runs a subset of these commands.
 
 **Linux** (including WSL2) and **Windows 11**: every device works. Each was checked with
 [agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app.
+The headset is the exception: it is verified on Linux through the kernel and PipeWire, and
+not yet on Windows.
 
 - On Linux, displays need the kernel's `gud` driver. WSL's kernel lacks it, so plug displays
   into a QEMU guest there.
@@ -235,6 +256,7 @@ guest has an `agent-hardware` command that runs a subset of these commands.
 
 **macOS**: every device works except these:
 
+- the headset, which has no macOS backend,
 - the gamepad, touchscreen, pen, security key, sensors and battery,
 - keyboards and mice that are devices rather than posted input.
 

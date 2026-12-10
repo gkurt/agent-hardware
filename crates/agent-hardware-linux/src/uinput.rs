@@ -170,7 +170,8 @@ impl Backend for UinputBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => {
+            | DeviceKind::Display
+            | DeviceKind::Headset => {
                 return Err(Error::new(
                     ErrorCode::Unsupported,
                     format!("uinput creates input devices only; plug a {} --via usb", spec.kind.name()),
@@ -319,6 +320,8 @@ impl Device for UinputDevice {
             }
             InputEvent::Touch { points } => touch_frame(&mut self.slots.lock().unwrap_or_else(|e| e.into_inner()), &points),
             InputEvent::Pen(pen) => pen_frame(&pen),
+            // plug refuses a headset: it is a USB audio device.
+            InputEvent::HeadsetButton { .. } => return Err(Error::new(ErrorCode::WrongKind, "a uinput device is not a headset")),
         };
         let mut guard = self.dev.lock().unwrap_or_else(|e| e.into_inner());
         let dev = guard.as_mut().ok_or_else(|| Error::new(ErrorCode::DeviceGone, "device was unplugged"))?;

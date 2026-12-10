@@ -3,7 +3,7 @@
 //! [`UsbFunction`], so a device behaves the same on the host and in a guest.
 
 use crate::descriptors::Identity;
-use crate::{hid, BatteryDevice, CardReader, CdcAcm, FidoKey, FileStore, Function, GpsDevice, GudDisplay, HidDevice, MscDevice, SensorHub, Speed, UacDevice, UacSpeaker, UvcDevice, XboxPad};
+use crate::{hid, BatteryDevice, CardReader, CdcAcm, FidoKey, FileStore, Function, GpsDevice, GudDisplay, HidDevice, MscDevice, SensorHub, Speed, UacDevice, UacHeadset, UacSpeaker, UvcDevice, XboxPad};
 use agent_hardware_core::{
     AudioSink, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PeripheralBattery, PlugSpec, Recorder, Result, SecurityKey, SerialPort, State, VideoSink,
 };
@@ -26,6 +26,7 @@ pub enum UsbFunction {
     Smartcard(Arc<CardReader>),
     Display(Arc<GudDisplay>),
     Xbox(Arc<XboxPad>),
+    Headset(Arc<UacHeadset>),
 }
 
 /// The iProduct string. Linux names a HID device "<iManufacturer> <iProduct>", so a HID
@@ -36,7 +37,7 @@ pub enum UsbFunction {
 fn product_string(spec: &PlugSpec) -> String {
     let short = || spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string();
     match spec.kind {
-        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker => spec.name.clone(),
+        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Headset => spec.name.clone(),
         DeviceKind::Keyboard
         | DeviceKind::Mouse
         | DeviceKind::Gamepad
@@ -112,6 +113,9 @@ impl UsbFunction {
             // High speed: a full 1920x1080 XRGB8888 frame is 8 MB, which 480 Mbit/s moves in
             // about a fifth of a second, and compositors send only what changed.
             DeviceKind::Display => (UsbFunction::Display(GudDisplay::new(identity, spec.display)), Speed::High),
+            // Both streams and the call controls are about 300 bytes a millisecond: full
+            // speed, as USB headsets are.
+            DeviceKind::Headset => (UsbFunction::Headset(UacHeadset::new(identity, battery)), Speed::Full),
         })
     }
 
@@ -131,6 +135,7 @@ impl UsbFunction {
             UsbFunction::Smartcard(c) => c.configured(),
             UsbFunction::Display(d) => d.configured(),
             UsbFunction::Xbox(x) => x.view().configured,
+            UsbFunction::Headset(h) => h.view().configured,
         }
     }
 
@@ -149,6 +154,7 @@ impl UsbFunction {
             UsbFunction::Smartcard(c) => c.identity(),
             UsbFunction::Display(d) => d.identity(),
             UsbFunction::Xbox(x) => x.identity(),
+            UsbFunction::Headset(h) => h.identity(),
         }
     }
 
@@ -168,6 +174,7 @@ impl UsbFunction {
             UsbFunction::Smartcard(c) => c.clone(),
             UsbFunction::Display(d) => d.clone(),
             UsbFunction::Xbox(x) => x.clone(),
+            UsbFunction::Headset(h) => h.clone(),
         }
     }
 
@@ -176,6 +183,13 @@ impl UsbFunction {
         if let UsbFunction::Xbox(pad) = self {
             // One report carries the whole pad, so every event sends the state it led to.
             pad.push(state);
+            return Ok(());
+        }
+        if let UsbFunction::Headset(headset) = self {
+            let (InputEvent::HeadsetButton { button, .. }, State::Headset { held, .. }) = (event, state) else {
+                return Err(Error::new(ErrorCode::WrongKind, "a headset takes headset buttons"));
+            };
+            headset.push_button(*button, held);
             return Ok(());
         }
         let UsbFunction::Hid(hid) = self else {
@@ -206,6 +220,7 @@ impl UsbFunction {
             | InputEvent::PadButton { .. }
             | InputEvent::Stick { .. }
             | InputEvent::Trigger { .. }
+            | InputEvent::HeadsetButton { .. }
             | InputEvent::Pen(_) => hid.push_report(hid::report(state)),
         }
         Ok(())
@@ -228,11 +243,9 @@ impl UsbFunction {
         if let UsbFunction::Xbox(_) = self {
             d["protocol"] = json!("xinput");
         }
-        if let UsbFunction::Hid(h) = self {
-            if h.has_battery() {
-                // How the host hears the charge: the report `hid::with_battery` adds.
-                d["battery"] = json!({ "report": "HID Battery Strength and Charging", "report_id": hid::BATTERY_REPORT_ID });
-            }
+        if matches!(self, UsbFunction::Hid(h) if h.has_battery()) || matches!(self, UsbFunction::Headset(h) if h.has_battery()) {
+            // How the host hears the charge: the report `hid::battery_items` lays out.
+            d["battery"] = json!({ "report": "HID Battery Strength and Charging", "report_id": hid::BATTERY_REPORT_ID });
         }
         d
     }
@@ -264,20 +277,7 @@ impl UsbFunction {
                 let v = u.view();
                 json!({ "configured": v.configured, "streaming": v.streaming, "frames_sent": v.frames_sent })
             }
-            UsbFunction::Uac(a) => {
-                let v = a.view();
-                let mut o = json!({
-                    "configured": v.configured,
-                    "streaming": v.streaming,
-                    "muted": v.muted,
-                    "volume_db": v.volume_db,
-                    "ms_sent": v.ms_sent,
-                });
-                if let Some(clip) = v.clip {
-                    o["clip"] = json!(clip);
-                }
-                o
-            }
+            UsbFunction::Uac(a) => microphone_json(&a.view()),
             UsbFunction::Msc(m) => {
                 let v = m.view();
                 json!({
@@ -324,20 +324,22 @@ impl UsbFunction {
                     "led": v.led,
                 })
             }
-            UsbFunction::Speaker(s) => {
-                let v = s.view();
-                let mut o = json!({
-                    "configured": v.configured,
-                    "streaming": v.streaming,
-                    "muted": v.muted,
-                    "volume_db": v.volume_db,
-                    "ms_received": v.ms_received,
-                    "level_dbfs": v.level_dbfs,
-                });
-                if let Some(ms) = v.recording_ms {
-                    o["recording"] = json!({ "ms": ms, "truncated": v.recording_truncated });
+            UsbFunction::Speaker(s) => speaker_json(&s.view()),
+            UsbFunction::Headset(h) => {
+                let v = h.view();
+                let mut speaker = speaker_json(&v.speaker);
+                let mut microphone = microphone_json(&v.microphone);
+                for o in [&mut speaker, &mut microphone] {
+                    o.as_object_mut().expect("an object").remove("configured");
                 }
-                o
+                json!({
+                    "configured": v.configured,
+                    "speaker": speaker,
+                    "microphone": microphone,
+                    // Until the host sends one (Teams and Zoom do when they take the headset).
+                    "leds": v.leds.map(|l| json!({ "off_hook": l.off_hook, "ring": l.ring, "mute": l.mute, "hold": l.hold })),
+                    "reports_delivered": v.reports_delivered,
+                })
             }
         }
     }
@@ -345,13 +347,14 @@ impl UsbFunction {
     pub fn video(&self) -> Option<&dyn VideoSink> {
         match self {
             UsbFunction::Uvc(u) => Some(u.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Xbox(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Xbox(_) | UsbFunction::Headset(_) => None,
         }
     }
 
     pub fn audio(&self) -> Option<&dyn AudioSink> {
         match self {
             UsbFunction::Uac(a) => Some(a.as_ref()),
+            UsbFunction::Headset(h) => Some(h.as_ref()),
             UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Xbox(_) => None,
         }
     }
@@ -359,6 +362,7 @@ impl UsbFunction {
     pub fn recorder(&self) -> Option<&dyn Recorder> {
         match self {
             UsbFunction::Speaker(s) => Some(s.as_ref()),
+            UsbFunction::Headset(h) => Some(h.as_ref()),
             UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Xbox(_) => None,
         }
     }
@@ -366,7 +370,7 @@ impl UsbFunction {
     pub fn serial(&self) -> Option<&dyn SerialPort> {
         match self {
             UsbFunction::Serial(s) => Some(s.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Xbox(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Xbox(_) | UsbFunction::Headset(_) => None,
         }
     }
 
@@ -382,6 +386,9 @@ impl UsbFunction {
                 let battery = state.battery().ok_or_else(|| Error::internal("the device has a battery and its state none"))?;
                 h.push_battery(&battery);
             }
+            (UsbFunction::Headset(h), State::Headset { battery: Some(battery), .. }) if h.has_battery() => {
+                h.push_battery(battery);
+            }
             _ => return Err(Error::new(ErrorCode::WrongKind, format!("this device cannot report a {}", state.kind().name()))),
         }
         Ok(())
@@ -390,14 +397,45 @@ impl UsbFunction {
     pub fn security_key(&self) -> Option<&dyn SecurityKey> {
         match self {
             UsbFunction::Fido(k) => Some(k.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Xbox(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Xbox(_) | UsbFunction::Headset(_) => None,
         }
     }
 
     pub fn monitor(&self) -> Option<&dyn Monitor> {
         match self {
             UsbFunction::Display(d) => Some(d.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Xbox(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Xbox(_) | UsbFunction::Headset(_) => None,
         }
     }
+}
+
+/// A microphone's stream, for `get`.
+fn microphone_json(v: &crate::MicrophoneView) -> Value {
+    let mut o = json!({
+        "configured": v.configured,
+        "streaming": v.streaming,
+        "muted": v.muted,
+        "volume_db": v.volume_db,
+        "ms_sent": v.ms_sent,
+    });
+    if let Some(clip) = v.clip {
+        o["clip"] = json!(clip);
+    }
+    o
+}
+
+/// A speaker's stream, for `get`.
+fn speaker_json(v: &crate::SpeakerView) -> Value {
+    let mut o = json!({
+        "configured": v.configured,
+        "streaming": v.streaming,
+        "muted": v.muted,
+        "volume_db": v.volume_db,
+        "ms_received": v.ms_received,
+        "level_dbfs": v.level_dbfs,
+    });
+    if let Some(ms) = v.recording_ms {
+        o["recording"] = json!({ "ms": ms, "truncated": v.recording_truncated });
+    }
+    o
 }

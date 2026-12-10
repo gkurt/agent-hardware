@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "agent-hardware",
     version,
-    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, USB sticks, serial ports, security keys, GPS receivers, motion and light sensors, batteries and smart cards into this computer or a QEMU guest and drive them.",
+    about = "Virtual hardware for AI agents: plug emulated keyboards, mice, gamepads, touchscreens, pens, cameras, microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion and light sensors, batteries and smart cards into this computer or a QEMU guest and drive them.",
     after_help = "Every command prints one JSON envelope: {version, ok, command, data | error}.\n\
                   Start with `agent-hardware skills get` for the agent guide, or `agent-hardware status`."
 )]
@@ -30,10 +30,11 @@ pub enum Command {
     Status,
 
     /// Plug in a new virtual device: keyboard, mouse, gamepad, touchscreen, pen, camera,
-    /// microphone, speaker, storage (a USB stick), serial (a USB serial port), security-key,
-    /// gps, sensors, battery, smartcard (a reader with a PIV card) or display (a monitor).
+    /// microphone, speaker, headset (earphones, a microphone and call controls), storage (a USB
+    /// stick), serial (a USB serial port), security-key, gps, sensors, battery, smartcard (a
+    /// reader with a PIV card) or display (a monitor).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | storage | serial | security-key | gps | sensors | battery | smartcard | display
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display
         kind: String,
         /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | sendinput |
         /// pointer | diskimage | cgvirtual | hal | cgevent | vm. `usb` is an emulated USB device the OS's own driver binds to;
@@ -115,7 +116,7 @@ pub enum Command {
         /// `move --to x,y` puts the pointer at a point of the screen; it no longer moves by counts.
         #[arg(long)]
         absolute: bool,
-        /// Gamepad: a battery of its own, full when plugged. `battery <id> <percent>` sets its
+        /// Gamepad or headset: a battery of its own, full when plugged. `battery <id> <percent>` sets its
         /// charge, and the host shows it beside the device (Linux: a power_supply of scope
         /// Device, where the kernel has HID battery support; WSL's has none). Needs a backend with HID reports: usb, iohid or a VM, not uinput.
         #[arg(long)]
@@ -145,6 +146,8 @@ pub enum Command {
     Get { device: String },
 
     /// Tap: hold a key combination or button(s), then release (e.g. ctrl+shift+t, a, left).
+    /// A headset's buttons are hook, mute, flash, volume-up, volume-down and play-pause; its
+    /// hook is a level, so `hold <id> hook` answers or starts a call and `release` hangs up.
     Press {
         device: String,
         /// Keys or buttons joined by '+'.
@@ -219,10 +222,10 @@ pub enum Command {
     /// Set a gamepad trigger from 0 (released) to 1 (fully pressed).
     Trigger { device: String, trigger: String, value: f32 },
 
-    /// Choose what a camera shows or a microphone hears.
+    /// Choose what a camera shows or a microphone (or a headset's) hears.
     ///
     /// Camera: bars (default), color:<#rrggbb|name>, an image, or a video (looped).
-    /// Microphone: silence (default), tone[:hz], noise, or an audio file (played once).
+    /// Microphone or headset: silence (default), tone[:hz], noise, or an audio file (played once).
     Feed {
         device: String,
         /// A built-in source or a file path. Files are decoded with ffmpeg.
@@ -232,9 +235,10 @@ pub enum Command {
         looped: bool,
     },
 
-    /// Record what a speaker plays or a display shows: start a recording, then `--stop` it to
-    /// get its length and level (speaker) or how much the screen changed (display), and with
-    /// `--out` a file: a WAV (48 kHz stereo 16-bit) for a speaker; for a display, a video at
+    /// Record what a speaker (or a headset's earphones) plays or a display shows: start a
+    /// recording, then `--stop` it to get its length and level (speaker) or how much the screen
+    /// changed (display), and with `--out` a file: a WAV (48 kHz stereo 16-bit) for a speaker
+    /// or headset; for a display, a video at
     /// its native size in the format the extension names (mp4, mkv, mov, webm or gif).
     /// Recording a display needs ffmpeg.
     Record {
@@ -377,7 +381,7 @@ pub enum Command {
 
     /// Set a battery: its charge in percent, and whether the charger is plugged in. Charging
     /// follows (plugged in and not full) unless set; time left follows the charge unless set.
-    /// Also sets the battery of a device plugged with one (`plug gamepad --battery`), where
+    /// Also sets the battery of a device plugged with one (`plug gamepad|headset --battery`), where
     /// --plugged means its charging cable; such a battery has no time left (--minutes).
     Battery {
         device: String,

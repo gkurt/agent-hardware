@@ -392,7 +392,7 @@ export class Hardware {
             'list',
             'get <id>',
             'type <kbd> <text>',
-            'press|hold|release <kbd|mouse|pad> <combo|button>',
+            'press|hold|release <kbd|mouse|pad|hs> <combo|button>',
             'move <mouse> <dx> <dy>',
             'click <mouse> [button]',
             'scroll <mouse> <notches>',
@@ -406,7 +406,7 @@ export class Hardware {
             'sensor <sensors> accel|gyro|magnet|light <values>',
             'battery <bat> <level> [--unplugged|--plugged]',
           ],
-          kinds: Object.keys(NODES).concat(['gamepad', 'security-key', 'sensors', 'battery', 'smartcard', 'display']),
+          kinds: Object.keys(NODES).concat(['gamepad', 'headset', 'security-key', 'sensors', 'battery', 'smartcard', 'display']),
         };
       case 'status':
         return {
@@ -415,7 +415,7 @@ export class Hardware {
           usb: 'every kind is agent-hardware’s USB device on the guest’s kwusb root hub (lsusb, usbdevices)',
           paravirtual: NODES,
           usb_only: {
-            kinds: ['gamepad', 'security-key', 'sensors', 'battery', 'smartcard', 'display'],
+            kinds: ['gamepad', 'headset', 'security-key', 'sensors', 'battery', 'smartcard', 'display'],
             why: 'the guest kernel has no USB class drivers; these have no unkernel device to stand in',
           },
         };

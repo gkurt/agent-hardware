@@ -86,7 +86,8 @@ impl Backend for DshowBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => Err(Error::new(ErrorCode::Unsupported, format!("a DirectShow source cannot be a {}", spec.kind.name()))),
+            | DeviceKind::Display
+            | DeviceKind::Headset => Err(Error::new(ErrorCode::Unsupported, format!("a DirectShow source cannot be a {}", spec.kind.name()))),
         }
     }
 }

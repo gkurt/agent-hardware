@@ -135,7 +135,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Gps
             | DeviceKind::Sensors
             | DeviceKind::Battery
-            | DeviceKind::Smartcard => None,
+            | DeviceKind::Smartcard
+            | DeviceKind::Headset => None,
         }
     }
 
@@ -302,6 +303,9 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         DeviceKind::Gamepad => has("HidUsb") || has("xusb22"),
         DeviceKind::Camera => has("usbvideo"),
         DeviceKind::Microphone | DeviceKind::Speaker => has("usbaudio"),
+        // usbccgp splits the composite: usbaudio takes the audio interfaces, HidUsb the call
+        // controls. Both, so a press is not sent before Windows can read it.
+        DeviceKind::Headset => has("usbaudio") && has("HidUsb"),
         DeviceKind::Storage => has("disk"),
         DeviceKind::Serial | DeviceKind::Gps => has("usbser"),
         // The in-box CCID driver is a UMDF driver, so its service is the reflector.
@@ -380,7 +384,8 @@ impl Device for UsbDevice {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => {}
+            | DeviceKind::Display
+            | DeviceKind::Headset => {}
         }
         d["pnp"] = tree.to_json();
         d

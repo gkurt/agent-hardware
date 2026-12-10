@@ -228,18 +228,9 @@ impl HidShell {
     pub fn control(&self, setup: Setup, data: &[u8], reports: impl FnOnce(ReportRequest) -> ControlReply) -> ControlReply {
         const SET_CONFIGURATION: u8 = 0x09;
         const GET_DESCRIPTOR: u8 = 0x06;
-        const GET_REPORT: u8 = 0x01;
-        const GET_IDLE: u8 = 0x02;
-        const GET_PROTOCOL: u8 = 0x03;
-        const SET_REPORT: u8 = 0x09;
-        const SET_IDLE: u8 = 0x0A;
-        const SET_PROTOCOL: u8 = 0x0B;
-        let kind = |value: u16| match value.to_le_bytes()[1] {
-            1 => Some(ReportKind::Input),
-            2 => Some(ReportKind::Output),
-            3 => Some(ReportKind::Feature),
-            _ => None,
-        };
+        if let Some(reply) = class_request(setup, data, &self.report_descriptor, reports) {
+            return reply;
+        }
         match (setup.kind(), setup.recipient(), setup.request) {
             (0, 0, SET_CONFIGURATION) => {
                 self.lock().configured = setup.value == 1;
@@ -257,22 +248,6 @@ impl HidShell {
                     None => ControlReply::Stall,
                 }
             }
-            (0, 1, GET_DESCRIPTOR) => match setup.value.to_le_bytes()[1] {
-                descriptors::DT_HID_REPORT => ControlReply::Data(self.report_descriptor.clone()),
-                descriptors::DT_HID => ControlReply::Data(descriptors::hid_descriptor(self.interface.report_descriptor_len).to_vec()),
-                _ => ControlReply::Stall,
-            },
-            (1, 1, GET_REPORT) => match kind(setup.value) {
-                Some(k) => reports(ReportRequest::Get { kind: k, id: setup.value.to_le_bytes()[0] }),
-                None => ControlReply::Stall,
-            },
-            (1, 1, SET_REPORT) => match kind(setup.value) {
-                Some(k) => reports(ReportRequest::Set { kind: k, id: setup.value.to_le_bytes()[0], data }),
-                None => ControlReply::Stall,
-            },
-            (1, 1, GET_IDLE) => ControlReply::Data(vec![0]),
-            (1, 1, GET_PROTOCOL) => ControlReply::Data(vec![1]),
-            (1, 1, SET_IDLE | SET_PROTOCOL) => ControlReply::Ack,
             _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
         }
     }
@@ -295,6 +270,44 @@ impl HidShell {
     pub fn ready(&self) -> &Notify {
         &self.ready
     }
+}
+
+/// A request to a HID interface (HID 1.11 §7): its class descriptors and the class requests,
+/// with GET_REPORT and SET_REPORT answered by `reports`. `None` for any other request, which
+/// the device answers itself (it may hold more interfaces than this one: the headset).
+pub fn class_request(setup: Setup, data: &[u8], report_descriptor: &[u8], reports: impl FnOnce(ReportRequest) -> ControlReply) -> Option<ControlReply> {
+    const GET_DESCRIPTOR: u8 = 0x06;
+    const GET_REPORT: u8 = 0x01;
+    const GET_IDLE: u8 = 0x02;
+    const GET_PROTOCOL: u8 = 0x03;
+    const SET_REPORT: u8 = 0x09;
+    const SET_IDLE: u8 = 0x0A;
+    const SET_PROTOCOL: u8 = 0x0B;
+    let kind = |value: u16| match value.to_le_bytes()[1] {
+        1 => Some(ReportKind::Input),
+        2 => Some(ReportKind::Output),
+        3 => Some(ReportKind::Feature),
+        _ => None,
+    };
+    Some(match (setup.kind(), setup.recipient(), setup.request) {
+        (0, 1, GET_DESCRIPTOR) => match setup.value.to_le_bytes()[1] {
+            descriptors::DT_HID_REPORT => ControlReply::Data(report_descriptor.to_vec()),
+            descriptors::DT_HID => ControlReply::Data(descriptors::hid_descriptor(report_descriptor.len() as u16).to_vec()),
+            _ => ControlReply::Stall,
+        },
+        (1, 1, GET_REPORT) => match kind(setup.value) {
+            Some(k) => reports(ReportRequest::Get { kind: k, id: setup.value.to_le_bytes()[0] }),
+            None => ControlReply::Stall,
+        },
+        (1, 1, SET_REPORT) => match kind(setup.value) {
+            Some(k) => reports(ReportRequest::Set { kind: k, id: setup.value.to_le_bytes()[0], data }),
+            None => ControlReply::Stall,
+        },
+        (1, 1, GET_IDLE) => ControlReply::Data(vec![0]),
+        (1, 1, GET_PROTOCOL) => ControlReply::Data(vec![1]),
+        (1, 1, SET_IDLE | SET_PROTOCOL) => ControlReply::Ack,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

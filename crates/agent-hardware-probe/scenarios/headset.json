@@ -1,0 +1,23 @@
+{
+  "name": "headset",
+  "about": "One device both ways: getUserMedia hears the tone `feed` plays into the headset's microphone, and `record` hears a tone a page plays to its earphones (setSinkId). The call controls are left alone: Phone Mute and the volume keys are real input to the host (KEY_MICMUTE, KEY_VOLUMEUP), and the hook switch would answer a call in a softphone that has the headset. The recording's level is not checked, since a sound server may start a headset's earphones low (WirePlumber's default is 0.4, -23 dB).",
+  "kind": "headset",
+  "skip": {
+    "wsl:usb": "Chrome in WSLg plays and records through WSLg's PulseAudio server, which offers only its RDP sink and source and never sees the WSL kernel's ALSA cards (as for the USB microphone and speaker).",
+    "ci:usb": "the CI runner's kernel (7.0.0-1018-aws, seen 2026-12-09) has no snd-usb-audio module, so nothing binds USB audio."
+  },
+  "steps": [
+    { "plug": "headset", "as": "hs", "args": ["--name", "agent-hardware Headset {run}"] },
+    { "run": ["feed", "$hs", "tone:440"] },
+    { "page": { "do": "microphone", "match": ["$hs.name"] }, "timeout_ms": 30000 },
+    { "expect": { "type": "audio-level", "peak_hz": { "$near": [440, 15] }, "rms_db": { "$gt": -40 } }, "timeout_ms": 10000 },
+    { "run": ["feed", "$hs", "silence"] },
+    { "expect": { "type": "audio-level", "rms_db": { "$lt": -60 } } },
+    { "run": ["record", "$hs"] },
+    { "page": { "do": "play", "match": ["$hs.name"], "hz": 440, "ms": 1500 }, "timeout_ms": 30000 },
+    {
+      "run": ["record", "$hs", "--stop"],
+      "check": { "recording": { "silent": false, "duration_ms": { "$gt": 1000 } } }
+    }
+  ]
+}

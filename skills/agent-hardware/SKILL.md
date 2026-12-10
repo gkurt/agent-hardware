@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers and monitors into the computer and drive them, to test or operate software that reads real input devices, draws on a second screen, plays sound, imports and exports files on removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), talks to a device over a serial port, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use alongside agent-desktop (accessibility tree) and agent-browser (web pages) when an app needs actual device input, device hotplug, or hardware that has no injection API.
 ---
 
 # agent-hardware
@@ -70,6 +70,13 @@ microphone and speaker           # --via pulse (Linux), cable (Windows), hal (ma
   record spk1 --stop             # length, peak, RMS, silent; --out ./played.wav
   configure spk1 --default       # --role (Windows, macOS); --reset puts the old one back
   host audio                     # every input and output, and the defaults
+
+headset                          # USB only: one device with a speaker, a microphone and call buttons
+  plug headset                   # --battery: its own battery
+  feed hs1 ./caller.wav          # its microphone, as feed mic1
+  record hs1                     # its earphones, as record spk1; --stop
+  hold hs1 hook                  # off hook, in a call; release hs1 hook hangs up
+  press hs1 mute                 # flash volume-up volume-down play-pause
 
 storage
   plug storage --from ./fixtures # a copy; or --size 1G (blank), --image ./stick.img --read-only

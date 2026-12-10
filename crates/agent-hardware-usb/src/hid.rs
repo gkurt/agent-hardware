@@ -205,7 +205,22 @@ pub fn with_battery(descriptor: &[u8]) -> Vec<u8> {
         })
         .expect("the application collection is closed");
     let mut battery = Items::default();
-    battery
+    battery_items(&mut battery);
+    let after_open = open + 2;
+    let mut out = Vec::with_capacity(descriptor.len() + 2 + battery.0.len());
+    out.extend_from_slice(&descriptor[..after_open]);
+    out.extend_from_slice(&[REPORT_ID | 1, MAIN_REPORT_ID]);
+    out.extend_from_slice(&descriptor[after_open..close]);
+    out.extend_from_slice(&battery.0);
+    out.extend_from_slice(&descriptor[close..]);
+    out
+}
+
+/// Report [`BATTERY_REPORT_ID`]: Battery Strength and Charging, as [`with_battery`] adds them
+/// to a descriptor. A composite device whose descriptor is numbered already (the headset's)
+/// puts these items in its own application collection.
+pub fn battery_items(items: &mut Items) -> &mut Items {
+    items
         .report_id(BATTERY_REPORT_ID)
         .usage_page(0x06)
         .usage(0x20)
@@ -218,15 +233,7 @@ pub fn with_battery(descriptor: &[u8]) -> Vec<u8> {
         .fields(1, 1)
         .input(DATA_VAR)
         .fields(7, 1)
-        .input(CONST_VAR);
-    let after_open = open + 2;
-    let mut out = Vec::with_capacity(descriptor.len() + 2 + battery.0.len());
-    out.extend_from_slice(&descriptor[..after_open]);
-    out.extend_from_slice(&[REPORT_ID | 1, MAIN_REPORT_ID]);
-    out.extend_from_slice(&descriptor[after_open..close]);
-    out.extend_from_slice(&battery.0);
-    out.extend_from_slice(&descriptor[close..]);
-    out
+        .input(CONST_VAR)
 }
 
 /// The battery's input report, as [`with_battery`] lays it out.
@@ -245,6 +252,8 @@ pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
         DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial => None,
         // A security key is HID too, but its reports are CTAPHID messages: see `fido`.
         DeviceKind::SecurityKey | DeviceKind::Gps | DeviceKind::Sensors | DeviceKind::Battery | DeviceKind::Smartcard | DeviceKind::Display => None,
+        // A headset's HID interface is one interface of a composite device: see `headset`.
+        DeviceKind::Headset => None,
     }
 }
 
@@ -350,7 +359,7 @@ pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
         // little above a typical panel's scan rate.
         DeviceKind::Touchscreen => (0, 0, TOUCH_REPORT_LEN as u16, 4),
         DeviceKind::Pen => (0, 0, 16, 4),
-        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial | DeviceKind::SecurityKey | DeviceKind::Gps | DeviceKind::Sensors | DeviceKind::Battery | DeviceKind::Smartcard | DeviceKind::Display => return None,
+        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial | DeviceKind::SecurityKey | DeviceKind::Gps | DeviceKind::Sensors | DeviceKind::Battery | DeviceKind::Smartcard | DeviceKind::Display | DeviceKind::Headset => return None,
     };
     Some(HidInterface {
         subclass,
@@ -431,6 +440,8 @@ pub fn report(state: &State) -> Vec<u8> {
         State::Touchscreen { contacts } => touch_report(&[None; MAX_TOUCHES], contacts, 0),
         State::Pen(pen) => pen_report(pen),
         State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial(_) | State::SecurityKey { .. } | State::Gps(_) | State::Sensors(_) | State::Battery(_) | State::Smartcard { .. } | State::Display { .. } => Vec::new(),
+        // Two reports, telephony and consumer: `headset::reports`.
+        State::Headset { .. } => Vec::new(),
     }
 }
 

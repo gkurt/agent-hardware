@@ -82,6 +82,13 @@ export const demos: Demo[] = [
     ],
   },
   {
+    kind: 'headset',
+    label: 'Headset',
+    about:
+      'A USB headset: earphones, a microphone and call controls in one composite device. The guest enumerates its four interfaces; with no headset device in unkernel, its sound and buttons stay on USB.',
+    lines: ['agent-hardware plug headset | grep -E \'"(id|usb_port)"\'', 'agent-hardware hold hs1 hook | grep -A1 \'"held"\''],
+  },
+  {
     kind: 'storage',
     label: 'USB stick',
     about: 'A USB mass storage stick; its medium is also /dev/wda (kwblk), which the guest formats and mounts.',

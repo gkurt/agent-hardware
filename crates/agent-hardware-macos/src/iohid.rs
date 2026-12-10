@@ -168,7 +168,8 @@ impl Backend for IoHidBackend {
             | DeviceKind::Serial
             | DeviceKind::Gps
             | DeviceKind::Smartcard
-            | DeviceKind::Display => None,
+            | DeviceKind::Display
+            | DeviceKind::Headset => None,
         }
     }
 
@@ -230,7 +231,8 @@ fn through_event_system(kind: DeviceKind) -> bool {
         | DeviceKind::Serial
         | DeviceKind::Gps
         | DeviceKind::Smartcard
-        | DeviceKind::Display => false,
+        | DeviceKind::Display
+        | DeviceKind::Headset => false,
     }
 }
 

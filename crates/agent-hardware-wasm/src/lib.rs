@@ -17,7 +17,7 @@
 //!   storage device's medium is also the page's kwblk disk ([`Device::read_medium`]).
 
 use agent_hardware_core::{
-    parse_combo, CardSpec, DeviceKind, DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout,
+    parse_combo, CardSpec, DeviceKind, DisplayMode, Error, ErrorCode, Fix, GamepadButton, HeadsetButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout,
     MouseButton, Pattern, PlugSpec, Player, Sensor, Sound, State,
     VideoFormat, SAMPLE_RATE, VERSION,
 };
@@ -117,7 +117,8 @@ impl Device {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => UsbFunction::new(&spec).map_err(js_error)?,
+            | DeviceKind::Display
+            | DeviceKind::Headset => UsbFunction::new(&spec).map_err(js_error)?,
         };
         let function = usb.function();
         Ok(Device { usb, medium, function, state: State::new(kind), spec, speed })
@@ -229,6 +230,10 @@ impl Device {
             DeviceKind::Gamepad => {
                 let button = GamepadButton::parse(what).map_err(js_error)?;
                 vec![(InputEvent::PadButton { button, down: true }, InputEvent::PadButton { button, down: false })]
+            }
+            DeviceKind::Headset => {
+                let button = HeadsetButton::parse(what).map_err(js_error)?;
+                vec![(InputEvent::HeadsetButton { button, down: true }, InputEvent::HeadsetButton { button, down: false })]
             }
             DeviceKind::Camera
             | DeviceKind::Microphone
@@ -372,7 +377,8 @@ impl Device {
             | UsbFunction::Battery(_)
             | UsbFunction::Smartcard(_)
             | UsbFunction::Display(_)
-            | UsbFunction::Xbox(_) => None,
+            | UsbFunction::Xbox(_)
+            | UsbFunction::Headset(_) => None,
         }
     }
 
@@ -453,7 +459,8 @@ fn kwinput(event: &InputEvent) -> Vec<Value> {
             Some(p) => vec![json!({ "op": "moveTo", "x": p[0], "y": p[1] }), json!({ "op": "tabletButton", "code": BTN_LEFT, "down": pen.touching })],
             None => vec![json!({ "op": "tabletButton", "code": BTN_LEFT, "down": false })],
         },
-        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } => Vec::new(),
+        // kwinput has no gamepad, and no telephony keys for a headset.
+        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } | InputEvent::HeadsetButton { .. } => Vec::new(),
     }
 }
 

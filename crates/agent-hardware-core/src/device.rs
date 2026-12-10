@@ -1,5 +1,5 @@
 use crate::{
-    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
+    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
     Pattern, PenState, Monitor, Point, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ pub enum DeviceKind {
     Battery,
     Smartcard,
     Display,
+    Headset,
 }
 
 impl DeviceKind {
@@ -48,6 +49,7 @@ impl DeviceKind {
         DeviceKind::Battery,
         DeviceKind::Smartcard,
         DeviceKind::Display,
+        DeviceKind::Headset,
     ];
     /// The product name the OS shows when the agent gives none: an Xbox 360 controller
     /// (`xinput`) and an absolute mouse have their own.
@@ -71,6 +73,9 @@ impl DeviceKind {
             DeviceKind::Battery => "agent-hardware Battery",
             DeviceKind::Smartcard => "agent-hardware Smart Card Reader",
             DeviceKind::Display => "agent-hardware Display",
+            // "Headset" in the name is what Linux's udev rules read to give the sound card
+            // the headset form factor (78-sound-card.rules, SOUND_FORM_FACTOR).
+            DeviceKind::Headset => "agent-hardware Headset",
         }
     }
 
@@ -103,6 +108,8 @@ impl DeviceKind {
             DeviceKind::Sensors => 0x000D,
             DeviceKind::Battery => 0x000E,
             DeviceKind::Smartcard => 0x000F,
+            // 0x0010 is the absolute mouse and 0x0011 the printer.
+            DeviceKind::Headset => 0x0012,
         };
         (PID_CODES, product)
     }
@@ -112,7 +119,9 @@ impl DeviceKind {
     /// listing itself here and carrying a `battery` in its [`State`].
     pub fn carries_battery(self) -> bool {
         match self {
-            DeviceKind::Gamepad => true,
+            // A wireless headset runs on its own battery; over USB it reports the charge as
+            // a wireless controller does.
+            DeviceKind::Gamepad | DeviceKind::Headset => true,
             DeviceKind::Keyboard
             | DeviceKind::Mouse
             | DeviceKind::Camera
@@ -153,6 +162,7 @@ impl DeviceKind {
             DeviceKind::Battery => "battery",
             DeviceKind::Smartcard => "smartcard",
             DeviceKind::Display => "display",
+            DeviceKind::Headset => "headset",
         }
     }
 
@@ -175,6 +185,7 @@ impl DeviceKind {
             DeviceKind::Battery => "bat",
             DeviceKind::Smartcard => "card",
             DeviceKind::Display => "display",
+            DeviceKind::Headset => "hs",
         }
     }
 
@@ -196,6 +207,7 @@ impl DeviceKind {
             "battery" | "ups" | "bat" => Ok(DeviceKind::Battery),
             "smartcard" | "smart-card" | "card" | "piv" | "ccid" | "card-reader" => Ok(DeviceKind::Smartcard),
             "display" | "monitor" | "screen" | "gud" => Ok(DeviceKind::Display),
+            "headset" | "hs" | "earset" => Ok(DeviceKind::Headset),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -595,6 +607,17 @@ pub enum State {
         #[serde(default)]
         recording: bool,
     },
+    /// The call controls held (`hook` held is off hook: in a call), what the microphone
+    /// hears, and whether a `record` of what the host plays is running. The LEDs the host
+    /// lights and its volume and mute settings are in `observed`.
+    Headset {
+        held: BTreeSet<HeadsetButton>,
+        source: String,
+        recording: bool,
+        /// Its own battery, when plugged with one (`--battery`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        battery: Option<PeripheralBattery>,
+    },
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -639,6 +662,7 @@ impl State {
             DeviceKind::Battery => State::Battery(BatteryState::default()),
             DeviceKind::Smartcard => State::Smartcard { inserted: true },
             DeviceKind::Display => State::Display { native: DisplayMode::default(), recording: false },
+            DeviceKind::Headset => State::Headset { held: BTreeSet::new(), source: Sound::Silence.name(), recording: false, battery: None },
         }
     }
 
@@ -660,6 +684,7 @@ impl State {
             State::Battery(_) => DeviceKind::Battery,
             State::Smartcard { .. } => DeviceKind::Smartcard,
             State::Display { .. } => DeviceKind::Display,
+            State::Headset { .. } => DeviceKind::Headset,
         }
     }
 
@@ -679,7 +704,7 @@ impl State {
     /// The device's own battery, if it was plugged with one.
     pub fn battery(&self) -> Option<PeripheralBattery> {
         match self {
-            State::Gamepad { battery, .. } => *battery,
+            State::Gamepad { battery, .. } | State::Headset { battery, .. } => *battery,
             State::Keyboard { .. }
             | State::Mouse { .. }
             | State::Camera { .. }
@@ -715,7 +740,7 @@ impl State {
     /// Where a kind that can carry a battery keeps it.
     fn battery_slot(&mut self) -> Option<&mut Option<PeripheralBattery>> {
         match self {
-            State::Gamepad { battery, .. } => Some(battery),
+            State::Gamepad { battery, .. } | State::Headset { battery, .. } => Some(battery),
             State::Keyboard { .. }
             | State::Mouse { .. }
             | State::Camera { .. }
@@ -792,6 +817,7 @@ impl State {
                 *slot = value;
                 Ok(changed)
             }
+            (State::Headset { held, .. }, InputEvent::HeadsetButton { button, down }) => Ok(toggle(held, *button, *down)),
             (State::Touchscreen { contacts }, InputEvent::Touch { points }) => {
                 for p in points.iter().flatten() {
                     point(*p)?;
@@ -820,6 +846,12 @@ impl State {
                 keys.into_iter().map(|key| InputEvent::Key { key, down: false }).collect()
             }
             State::Mouse { held, .. } => held.iter().map(|&button| InputEvent::MouseButton { button, down: false }).collect(),
+            // Hanging up last, as a person lets go of the volume button before ending the call.
+            State::Headset { held, .. } => {
+                let mut buttons: Vec<_> = held.iter().copied().collect();
+                buttons.sort_by_key(|b| *b == HeadsetButton::Hook);
+                buttons.into_iter().map(|button| InputEvent::HeadsetButton { button, down: false }).collect()
+            }
             State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } => {
                 let mut events: Vec<_> =
                     held.iter().map(|&button| InputEvent::PadButton { button, down: false }).collect();
@@ -928,6 +960,7 @@ fn event_name(event: &InputEvent) -> &'static str {
         InputEvent::PadButton { .. } => "gamepad button",
         InputEvent::Stick { .. } => "stick",
         InputEvent::Trigger { .. } => "trigger",
+        InputEvent::HeadsetButton { .. } => "headset button",
         InputEvent::Touch { .. } => "touch",
         InputEvent::Pen(_) => "pen",
     }
@@ -1032,5 +1065,24 @@ mod tests {
         assert_eq!(plain.set_battery(low).unwrap_err().code, ErrorCode::InvalidArgs);
         assert!(serde_json::to_value(&plain).unwrap().get("battery").is_none(), "no battery, no field");
         assert_eq!(State::new(DeviceKind::Mouse).set_battery(low).unwrap_err().code, ErrorCode::WrongKind);
+        let mut headset = State::plugged(DeviceKind::Headset, true).unwrap();
+        headset.set_battery(low).unwrap();
+        assert_eq!(headset.battery(), Some(low));
+    }
+
+    #[test]
+    fn a_headset_holds_its_hook_until_released_last() {
+        let mut s = State::new(DeviceKind::Headset);
+        assert!(s.apply(&InputEvent::HeadsetButton { button: HeadsetButton::Hook, down: true }).unwrap());
+        assert!(s.apply(&InputEvent::HeadsetButton { button: HeadsetButton::VolumeUp, down: true }).unwrap());
+        assert!(!s.apply(&InputEvent::HeadsetButton { button: HeadsetButton::Hook, down: true }).unwrap());
+        assert_eq!(serde_json::to_value(&s).unwrap(), json!({ "kind": "headset", "held": ["hook", "volume-up"], "source": "silence", "recording": false }));
+        assert_eq!(s.apply(&InputEvent::Key { key: Key::A, down: true }).unwrap_err().code, ErrorCode::WrongKind);
+        let events = s.release_all();
+        assert_eq!(events.last(), Some(&InputEvent::HeadsetButton { button: HeadsetButton::Hook, down: false }), "{events:?}");
+        for e in events {
+            s.apply(&e).unwrap();
+        }
+        assert_eq!(s, State::new(DeviceKind::Headset));
     }
 }

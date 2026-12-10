@@ -20,6 +20,10 @@ administrator has to install.
   - `os.pnp`: the device tree, with each node's driver.
   - `os.com_ports`: a serial port's or GPS receiver's `COMx` name.
   - `os.disks`: a stick's `\\.\PhysicalDriveN` and its drive letters.
+- A headset is USB only, because it is one device: no other backend can give apps a speaker,
+  a microphone and call buttons that belong together. Linux and a Linux guest are verified. On
+  Windows, usbaudio and HidUsb should take it under usbccgp, but this is not yet verified.
+  macOS has no backend for it.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on
   the display. Use `--via idd` instead.
 

@@ -109,7 +109,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Sensors
             | DeviceKind::Battery
             | DeviceKind::Smartcard
-            | DeviceKind::Display => None,
+            | DeviceKind::Display
+            | DeviceKind::Headset => None,
         }
     }
 
@@ -241,6 +242,9 @@ impl UsbDevice {
                 DeviceKind::Display => !nodes.drm.is_empty() || !sys::has_module("gud"),
                 // Browsers and libfido2 reach a security key through its hidraw node.
                 DeviceKind::SecurityKey => !nodes.hidraw.is_empty(),
+                // snd-usb-audio's card and usbhid's node for the call controls: apps reach
+                // those through hidraw (WebHID, Teams) and the volume keys through evdev.
+                DeviceKind::Headset => !nodes.pcm.is_empty() && !nodes.hidraw.is_empty(),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                     !nodes.events.is_empty()
                 }
@@ -261,6 +265,15 @@ impl UsbDevice {
         }
         Ok(())
     }
+}
+
+/// Where ALSA put a sound card: its number, the device apps open, and its PCM nodes.
+fn alsa(d: &mut Value, nodes: &sys::Nodes) {
+    if let Some((number, id)) = nodes.cards.first() {
+        d["alsa_card"] = json!(number);
+        d["alsa_device"] = json!(format!("hw:CARD={id},DEV=0"));
+    }
+    d["pcm_nodes"] = json!(nodes.pcm);
 }
 
 fn find_by_serial(serial: &str) -> Option<PathBuf> {
@@ -293,12 +306,11 @@ impl Device for UsbDevice {
             d["sysfs"] = json!(f.sysfs);
             match self.kind {
                 DeviceKind::Camera => d["video_nodes"] = json!(f.nodes.video),
-                DeviceKind::Microphone | DeviceKind::Speaker => {
-                    if let Some((number, id)) = f.nodes.cards.first() {
-                        d["alsa_card"] = json!(number);
-                        d["alsa_device"] = json!(format!("hw:CARD={id},DEV=0"));
-                    }
-                    d["pcm_nodes"] = json!(f.nodes.pcm);
+                DeviceKind::Microphone | DeviceKind::Speaker => alsa(&mut d, &f.nodes),
+                DeviceKind::Headset => {
+                    alsa(&mut d, &f.nodes);
+                    d["event_nodes"] = json!(f.nodes.events);
+                    d["hidraw_nodes"] = json!(f.nodes.hidraw);
                 }
                 DeviceKind::Storage => d["block_nodes"] = json!(f.nodes.block),
                 DeviceKind::Serial | DeviceKind::Gps => d["tty_nodes"] = json!(f.nodes.tty),

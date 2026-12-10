@@ -6,7 +6,7 @@ use crate::gesture::{self, FRAME};
 use crate::{capture, disk, feed, host, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -1460,17 +1460,31 @@ impl Hub {
         };
         let name = sound.name();
         slot.device.audio().ok_or_else(|| Error::internal("the microphone lost its audio input"))?.play(sound);
-        *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Microphone { source: name };
+        // A headset's microphone hears it; the rest of the headset's state stays.
+        let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let State::Headset { source, .. } = &mut *state {
+            *source = name;
+        } else {
+            *state = State::Microphone { source: name };
+        }
+        drop(state);
         Ok(describe(&slot))
     }
 
     /// Start recording what a speaker plays, or stop and report it (saving a WAV to `out`).
     async fn record(&self, slot: Arc<Slot>, stop: bool, out: Option<String>) -> Result<Value> {
         let Some(recorder) = slot.device.recorder() else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a speaker or a display", slot.id, slot.kind.name())));
+            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a speaker, headset or display", slot.id, slot.kind.name())));
         };
         let _seq = slot.sequence.lock().await;
-        let set_recording = |on: bool| *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Speaker { recording: on };
+        let set_recording = |on: bool| {
+            let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let State::Headset { recording, .. } = &mut *state {
+                *recording = on;
+            } else {
+                *state = State::Speaker { recording: on };
+            }
+        };
         if !stop {
             if out.is_some() {
                 return Err(Error::invalid(format!("--out goes with --stop: agent-hardware record {} --stop --out <file>", slot.id)));
@@ -2101,6 +2115,7 @@ enum Pressable {
     Key(Key),
     Mouse(MouseButton),
     Pad(GamepadButton),
+    Headset(HeadsetButton),
 }
 
 impl Pressable {
@@ -2109,6 +2124,7 @@ impl Pressable {
             Pressable::Key(key) => InputEvent::Key { key, down },
             Pressable::Mouse(button) => InputEvent::MouseButton { button, down },
             Pressable::Pad(button) => InputEvent::PadButton { button, down },
+            Pressable::Headset(button) => InputEvent::HeadsetButton { button, down },
         }
     }
 }
@@ -2133,6 +2149,7 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Battery => Err(Error::new(ErrorCode::WrongKind, "a battery has nothing to press; use battery")),
         DeviceKind::Smartcard => Err(Error::new(ErrorCode::WrongKind, "a smart card reader has nothing to press; use card")),
         DeviceKind::Display => Err(Error::new(ErrorCode::WrongKind, "a display has nothing to press; use screenshot or record")),
+        DeviceKind::Headset => input.split('+').map(|p| HeadsetButton::parse(p).map(Pressable::Headset)).collect(),
     }
 }
 
