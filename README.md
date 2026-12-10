@@ -40,9 +40,10 @@ agent-hardware status                      # what works here, and the fix for wh
 ```
 
 Bun, pnpm and Yarn install the same package, for Linux (x86_64 and arm64, any distribution),
-Windows (x86_64 and arm64) and Macs (Apple silicon and Intel). The most faithful backends need a one-time `sudo agent-hardware setup` (`--print`
-shows what it would do); the lighter ones need none. [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#setup)
-says what each OS needs.
+Windows (x86_64 and arm64) and Macs (Apple silicon and Intel). The most faithful backends need
+a one-time `sudo agent-hardware setup` (`--print` shows what it would do); the lighter ones
+need none. [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#setup) says what
+each OS needs.
 
 ## Quick start
 
@@ -77,8 +78,6 @@ agent-hardware timeline                    # what the OS did to each device, and
 
 - **Devices persist.** Each session has a daemon that keeps its devices plugged in between
   commands, until `unplug` or `stop`. `--session <name>` keeps separate sets.
-- **Real hardware to the OS.** With `--via usb`, the default where it works, a device is an
-  emulated USB device on a virtual host controller, bound by the OS's own class drivers.
 - **Honest defaults.** Without setup, a device falls back to a lighter backend (uinput,
   SendInput, a pseudo-terminal, PipeWire) and `plug` warns what apps will see differently.
   `status` gives the `fix` for every backend that doesn't work yet.
@@ -116,7 +115,7 @@ with Linux guests. Every backend, and what it can't do, is in
 The binary carries the guide that matches its version:
 
 ```sh
-agent-hardware skills get                  # the loop, every command, backends and errors
+agent-hardware skills get                  # the loop, the commands, backends and errors
 ```
 
 Install the skill into an agent harness:
@@ -131,9 +130,6 @@ Or add this to your `AGENTS.md`:
 Use `agent-hardware` when an app needs real devices. Before the first use, run
 `agent-hardware skills get` and follow it.
 ```
-
-Retry a failed command only when `error.disposition.retry` is `safe`; a `BACKEND_UNAVAILABLE`
-error carries the `fix` to show the user.
 
 ### MCP
 

@@ -9,7 +9,7 @@ is the architecture; read it before changing how devices, backends or the daemon
 ```
 crates/
 ├── agent-hardware/          # the CLI and the per-session daemon
-├── agent-hardware-core/     # device kinds, state, input events, the envelope (OS-independent)
+├── agent-hardware-core/     # device kinds, state, input events, the envelope, the daemon protocol (no OS code, no async)
 ├── agent-hardware-usb/      # USB descriptors and class implementations (OS-independent)
 ├── agent-hardware-linux/    # usb (vhci-hcd), uinput, pty, pulse
 ├── agent-hardware-windows/  # usb (usbip-win2), sendinput, pointer, dshow, mf, cable, com0com, idd
@@ -18,7 +18,10 @@ crates/
 ├── agent-hardware-mfcam/    # the Media Foundation camera's source (DLL)
 ├── agent-hardware-wasm/     # the devices in a web page, for the site's unkernel page (wasm32)
 └── agent-hardware-probe/    # checks what a browser page or a native app sees
-drivers/idd/                 # the Windows Indirect Display driver
+drivers/idd/                 # the Windows Indirect Display driver (C++, UMDF)
+drivers/macos-audio/         # the macOS Audio Server Plug-in (C)
+drivers/macos-smartcard/     # the macOS smart card reader driver (an IFD handler)
+drivers/macos-camera/        # the macOS camera extension (CoreMediaIO)
 packaging/macos/             # AgentHardware.app, signing and notarization
 npm/                         # the npm package, with every platform's build
 skills/agent-hardware/       # the agent guide and its references/, in the binary (`skills get [topic]`)

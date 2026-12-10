@@ -171,13 +171,7 @@ in-box class drivers. Lighter ones need nothing signed:
 | `idd` | display | a monitor on agent-hardware's own Indirect Display driver |
 
 `sendinput` and `pointer` are what keyboards, mice, touchscreens and pens fall back to without
-usbip-win2, as Linux falls back to uinput. `plug` warns that Windows marks their input
-injected, and that it stops at UIPI and the secure desktop. Apps that read Raw Input still
-get it, with no device handle.
-
-A USB microphone's sound passes through its endpoint's effects: Voice Clarity, which Windows
-11 puts on a new microphone, silences noise at once and a steady tone within half a second.
-Test with a tone or noise `--via cable`, or feed speech.
+usbip-win2, as Linux falls back to uinput; `plug` warns how their input differs from a device's.
 
 ### macOS
 
@@ -193,7 +187,8 @@ Test with a tone or noise `--via cable`, or feed speech.
 | `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
 
 What each backend reports in `get`, and its limits, are in
-[references/backends.md](skills/agent-hardware/references/backends.md).
+[references/backends.md](skills/agent-hardware/references/backends.md); each device's, with
+its OS quirks, in [references/devices.md](skills/agent-hardware/references/devices.md).
 
 ## Virtual machines
 
@@ -220,24 +215,15 @@ Linux compiled to WebAssembly in the tab and plugs the same USB devices into it;
 
 ## Platform status
 
-**Linux** (including WSL2): keyboard, mouse (relative, or absolute with `--absolute`), gamepad
-(HID, or XInput with `--xinput`), touchscreen, pen, webcam, microphone, speaker, USB storage,
-serial port, security key, GPS receiver, sensors, battery and smart card reader, on the host or
-in QEMU guests; displays where the kernel has `gud` (in QEMU guests from WSL, whose kernel lacks
-it).
+**Linux** (including WSL2) and **Windows 11**: every device, checked with
+[agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app. On
+Linux displays need the kernel's `gud`, which WSL's lacks (plug them into a QEMU guest). QEMU
+guests are verified on Linux hosts; on Windows hosts they are untested.
 
-**Windows 11**: the same devices, with the backends above, checked with
-[agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app (the
-DirectShow camera with ffmpeg); QEMU guests there are untested.
-
-**macOS**: keyboards and mice (posted input), serial ports and GPS receivers (pseudo-terminals),
-USB sticks (disk images), monitors (CoreGraphics virtual displays), microphones and speakers (an
-Audio Server Plug-in), and smart cards (a reader driver). Gamepads, touchscreens, pens, security
-keys, sensors and batteries (and keyboards and mice that are devices), and cameras, need an
-`AgentHardware.app` signed with a provisioning profile that grants the HID and System Extension
-entitlements. A development profile grants both but runs only on the Macs it lists; the
-notarized Developer ID build that releases ship runs on any Mac and has the cameras, but not the
-HID devices, until Apple grants HID Virtual Device for distribution.
+**macOS**: every device but the gamepad, touchscreen, pen, security key, sensors and battery,
+and keyboards and mice that are devices rather than posted input, which need the HID entitlement
+Apple grants development builds only. Cameras need an `AgentHardware.app` signed with a
+provisioning profile: the notarized one releases ship has them.
 
 ## Install
 
@@ -249,10 +235,9 @@ agent-hardware status
 Bun, pnpm and Yarn install the same package. It carries the CLI for Linux (x86_64 and arm64),
 Windows (x86_64 and arm64) and Macs, where it is the notarized `AgentHardware.app`, universal for
 Apple silicon and Intel. The Linux builds are static (musl), so they run on any distribution,
-Alpine and old glibc ones included. Its install
-script links the native executable in place of the Node launcher, so calls skip Node; without it
-(npm blocks install scripts unless allowed, Bun unless trusted) the launcher runs it, about
-30 ms slower.
+Alpine and old glibc ones included. Its install script links the native executable in place of
+the Node launcher, so calls skip Node; without it (npm blocks install scripts unless allowed,
+Bun unless trusted) the launcher runs it, about 30 ms slower.
 
 On another OS or CPU the package still installs, so a project that lists it installs
 everywhere, and `agent-hardware` says there is no build for it and exits 1; build from source
@@ -276,7 +261,7 @@ first.
 
 ```sh
 agent-hardware install                     # what backends need, whether it's installed, and how
-sudo agent-hardware install ffmpeg qemu    # with the OS's package manager (Windows: winget, no sudo)
+sudo agent-hardware install ffmpeg qemu    # the OS's package manager (Windows: winget, no sudo; add usbip-win2)
 sudo agent-hardware setup --print          # agent-hardware's own machine-wide steps
 sudo agent-hardware setup                  # Windows: from an elevated PowerShell
 ```
@@ -294,13 +279,6 @@ afterwards (on WSL: `wsl --terminate <distro>` from Windows).
 
 ### Windows
 
-```powershell
-agent-hardware status          # each backend, and the fix for those that don't work yet
-agent-hardware install usbip-win2 ffmpeg qemu   # with winget
-agent-hardware setup --print   # the steps, and the script
-agent-hardware setup           # from an elevated PowerShell
-```
-
 `install` uses winget for what has a package (usbip-win2, ffmpeg, QEMU, and dism for the Windows
 Hypervisor Platform). com0com has no package: `install com0com`, elevated, downloads the signed
 3.0.0.0 build from its SourceForge project, checks the zip and its installer against SHA-256
@@ -308,7 +286,7 @@ hashes pinned in agent-hardware, and runs the installer silently. VB-CABLE's lic
 let another program install it, so `install` names its site instead.
 
 `setup` wires a com0com pair for agent-hardware, registers the `mf` camera's source DLL, and
-installs the display driver once it is built. The display driver is user-mode, so it loads
+installs the display driver. The display driver is user-mode, so it loads
 without test signing; `setup` trusts its test certificate. Once usbip-win2 or the display driver
 is there, `setup` also installs the `agent-hardware-broker` service, which attaches USB devices
 and creates displays for you, so agent-hardware itself never needs to run elevated. Rerun

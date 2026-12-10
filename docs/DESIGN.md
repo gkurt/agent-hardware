@@ -23,7 +23,7 @@ Taken from agent-desktop and kept on purpose:
    run), and `details`. Agents branch on codes, never on messages.
 2. **No model inside.** The agent's loop decides; this tool does exactly what it is told.
 3. **Observe, act, re-observe.** `get` reports what a device sent and what the OS told it
-   (keyboard LEDs, rumble later); the agent checks the app with its other tools.
+   (keyboard LEDs, rumble, a display's mode); the agent checks the app with its other tools.
 4. **Secrets stay out of argv**: `type --stdin`.
 5. **Platform adapters behind one trait** (`Backend`, the equivalent of agent-desktop's
    `PlatformAdapter`), one crate per OS, chosen at compile time.
@@ -102,8 +102,8 @@ serves it with usbredir, the protocol of QEMU's `usb-redir` device (spice's
 `usbredirproto.h`): the daemon listens on a socket, adds a QMP `chardev-add` that connects
 to it and a `device_add usb-redir` on the guest's xHCI bus. The guest enumerates the device
 on its own USB stack and binds its in-box driver, so a Windows guest should get
-real-looking hardware with no driver signing on our side (not yet tried). Unlike USB/IP, usbredir carries configuration
-and alternate-setting changes as their own packets, and interrupt and isochronous IN data
+real-looking hardware with no driver signing on our side (not yet tried). Unlike USB/IP,
+usbredir carries configuration and alternate-setting changes as their own packets, and interrupt and isochronous IN data
 is pushed by the device once the guest starts an endpoint; the server paces isochronous IN
 packets by the device's packet time, as the USB/IP server does. QEMU's xHCI support needs
 64-bit packet ids, 32-bit bulk lengths and endpoint max-packet info, all offered. The
@@ -113,26 +113,15 @@ stream.
 
 `vm exec` is the guest agent's `guest-exec`; `vm screenshot` is QMP `screendump` (PNG);
 `vm wait` polls `guest-sync-delimited` until the agent answers. Verified with an Ubuntu
-24.04 guest, all fourteen devices at once: keyboard (key events in the guest's input layer), USB
-stick (mounted and written by the guest), serial port (a conversation with a program in the
-guest), camera (`v4l2-ctl` captures 30 frames at 15 fps in the fed color), microphone
-(`arecord` hears the fed tone at its pitch and level, in real time), touchscreen
-(hid-multitouch switches it to multi-touch and tracks each contact), pen (pressure and tool
-through hid-generic), security key (getInfo over the guest's hidraw), speaker (`aplay`'s
-tone recorded sample-exact, the guest's mixer volume applied), GPS receiver (NMEA read from
-the guest's tty), sensors (IIO accelerometer and light values through hid-sensor-hub),
-battery (the charge through hiddev, as UPower reads a UPS) and smart card reader (pcscd,
-libccid and OpenSC make a PKCS#11 signature that verifies against the card's certificate)
-and display (gud's framebuffer console, then pixels written to its fbdev and modetest's
-pattern at a mode it set, each read back exactly in a screenshot, and a recording through
-that mode change decoded back to both pictures at the native size, then weston's desktop
-with a terminal running what the USB keyboard typed, then a second display and mutter
-laying the two out, one turned and offset, which the USB mouse's pointer crossing between
-them shows in their screenshots), and every character of the six keyboard layouts `type`
-knows, read back through the guest's XKB with its Compose rules. One difference from the host:
-a recording ends with about 120 ms of silence after the sound, the URBs snd-usb-audio had
-queued, which QEMU's xHCI sends where vhci-hcd drops them. Next: QEMU's own
-emulated devices (swtpm, multiple displays) as more `--vm` kinds, and a Windows guest in CI.
+24.04 guest holding fourteen kinds at once, each checked from inside the guest through its own
+driver (key events, a mounted and written stick, `v4l2-ctl` frames, `arecord` hearing the fed
+tone, hid-multitouch contacts, a PKCS#11 signature through pcscd, IIO sensor values, a UPS
+charge, NMEA on a tty), the display from gud's console through weston and two displays laid
+out by mutter, and every character of the six keyboard layouts `type` knows, read back
+through the guest's XKB. One difference from the host: a recording ends with about 120 ms of
+silence after the sound, the URBs snd-usb-audio had queued, which QEMU's xHCI sends where
+vhci-hcd drops them. Next: QEMU's own emulated devices (swtpm, multiple displays) as more
+`--vm` kinds, and a Windows guest in CI.
 
 ### In a web page: unkernel
 
@@ -167,24 +156,24 @@ spawn no thread there, the page calling their `epoch` and `tick` on a timer inst
 
 ## Devices
 
-| kind | Linux | Windows | macOS | status |
-|---|---|---|---|---|
-| keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) | **done** |
-| mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) | **done** |
-| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) | **done** |
-| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) | **done** |
-| pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) | **done** |
-| camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) | **done** |
-| microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) | **done** |
-| speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal | **done** |
-| storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) | **done** |
-| serial | usb (CDC-ACM), pty | usb, com0com | pty | **done** |
-| security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) | **done** |
-| GPS | usb (CDC-ACM, NMEA 0183), pty | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty | **done** |
-| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid (entitled) | **done** |
-| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) | **done** |
-| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) | **done** |
-| display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) | **done** |
+| kind | Linux | Windows | macOS |
+|---|---|---|---|
+| keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
+| mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
+| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) |
+| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
+| pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
+| camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
+| microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) |
+| speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal |
+| storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) |
+| serial | usb (CDC-ACM), pty | usb, com0com | pty |
+| security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) |
+| GPS | usb (CDC-ACM, NMEA 0183), pty | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty |
+| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid (entitled) |
+| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) |
+| smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
+| display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model: `feed <id> <source>` points a camera at a pattern, an
 image or a looping video. The camera streams at its own frame rate, repeating the newest
@@ -389,40 +378,23 @@ Windows has no GUD driver; there a display is a monitor on agent-hardware's own 
 
 ## Host settings
 
-Status: default audio devices are **done** on Linux (`pulse`) and Windows
-(`policy-config`): `plug --default`, `configure --default|--reset` and `host audio`. Verified
-on WSLg's PulseAudio (setting, stacking two microphones and putting back past the first,
-`--reset`, and a daemon killed with SIGKILL whose successor put the default back) and on
-Windows 11 with VB-CABLE (a cable microphone the default for all three roles and the
-previous one back for all three, on unplug and after `taskkill /F`). Finding a USB device's
-endpoint is not yet run on either OS. On macOS the defaults go through CoreAudio
-(`coreaudio`), with the `hal` backend's devices as the endpoints; verified on macOS 27 (a
-`hal` microphone and speaker the default input, output and alert device, the built-in ones
-back on unplug, and after SIGKILL, when the plug-in removed the devices). Display layout and `host
-displays` are **done on macOS** (`coregraphics`), verified on macOS 27 with a 4K monitor and
-the built-in display: placing beside the primary and beside another of ours, a mode and with
-it the size placed with, the primary (the user's displays move with it and come back on
-unplug), refusing an overlap, a mode not offered and a rotation, the user's own move winning
-over the put-back, and after SIGKILL. **Windows** (`displayconfig`) is done, verified on
-Windows 11 26300 with an `idd` display beside two 4K monitors: beside the primary, below
-another display, a mode, a rotation, the primary and its put-back on unplug, and refusing an
-overlap, and a rotation with a mode (the source mode keeps the monitor's unrotated size).
-Windows gives each set of monitors the layout its persistence database holds for that set
-whenever the set changes, as macOS does: plugging an `idd` display turned on a monitor the
-user had off, and unplugging it turned off one they had on, as the database's entries
-differed from the live layout. So `idd` notes the user's displays before a plug and before an
-unplug, and once Windows has settled puts them back as they were (which are on, where, in
-which mode), unsaved, ours right of theirs (`displays::keep_others`); the plug side is
-verified, the unplug side runs the same code. **Linux** is done: X11 (`randr`) verified against Xvfb, and Mutter 46, KWin 5.27 and sway
-1.9 (`wlr-output-management`) against their headless sessions in WSL (beside and below
-another output, a rotation and back, the primary where there is one, scale 2 on KWin and sway,
-`--compositor` choosing the family found and refusing one absent, and everything put back).
-Their headless outputs offer one mode each, so a mode change is verified on Xvfb only.
-
 A plugged device is often only half useful until the OS is told about it. Many apps record
 only from the default microphone, and a new display lands wherever the OS puts it, while an
 agent usually wants it at a known position and mode. Host settings close that gap. They
 cover the settings that belong to a device agent-hardware plugged, and no others.
+
+Default audio devices are verified on WSLg's PulseAudio, PipeWire, Windows 11 (VB-CABLE) and
+macOS 27, each also with a daemon killed outright whose successor put the default back; finding
+a USB microphone's or speaker's endpoint is not yet run. Display layout is verified on macOS 27
+(also after SIGKILL), on Windows 11 with an `idd` display beside two monitors, and on Linux as
+[Verification](#verification) says.
+
+Windows gives each set of monitors the layout its persistence database holds for that set
+whenever the set changes, as macOS does: plugging an `idd` display turned on a monitor the
+user had off, and unplugging it turned off one they had on. So `idd` notes the user's displays
+before a plug and before an unplug, and once Windows has settled puts them back as they were
+(on, where, in which mode), unsaved, ours right of theirs (`displays::keep_others`); the plug
+side is verified, the unplug side runs the same code.
 
 ### Scope
 
@@ -558,7 +530,9 @@ x11|mutter|kwin|wlr` on `plug` and `configure` overrides a wrong guess.
 
 ### Verification
 
-Each Linux implementation is tested in WSL against a headless session of its compositor:
+Each Linux implementation is tested in WSL against a headless session of its compositor
+(Mutter 46, KWin 5.27, Sway 1.9; their headless outputs offer one mode each, so a mode change
+is verified on Xvfb only):
 `mutter --headless --virtual-monitor`, `kwin_wayland --virtual`, Sway with
 `WLR_BACKENDS=headless`, and Xvfb with RandR. Where the kernel has `gud` (not WSL's), the
 test plugs a GUD display and places it. Elsewhere it places the compositor's own headless
@@ -579,19 +553,6 @@ checks that the next start restores everything.
 - A layout the user cannot see is the worst failure: making our display primary moves the
   taskbar or panel onto a screen nobody watches. `--primary` is never implied by any
   other flag, and `unplug` puts the primary back first.
-
-## Platform plan
-
-1. **Linux** (now). Developed and tested in WSL2, whose kernel ships `vhci-hcd`, `uinput`,
-   `uvcvideo`, `snd-usb-audio`, `usb-storage`, `cdc-acm` and `/dev/kvm`. Gaps: no `uhid`,
-   no `dummy_hcd`/gadget, no VKMS, no `gud`, so those paths need a full Linux VM or CI runner.
-2. **VM tier** on Linux/WSL2 (done; KVM when available).
-3. **Windows** (done; see [Windows](#windows)): named-pipe daemon; usbip-win2 for tier 2;
-   a DirectShow filter and Win11's virtual camera for cameras; virtual audio cables; com0com;
-   an IddCx display driver; QEMU under WHPX.
-4. **macOS** (started; see [macOS](#macos)): pseudo-terminals, disk images, CoreGraphics
-   virtual displays and an Audio Server Plug-in. Cameras need a CMIO system extension signed
-   with a provisioning profile; HID needs Apple's virtual HID entitlement, so it is last.
 
 ## Windows
 
@@ -963,64 +924,12 @@ step of `setup`.
 
 ## Layout
 
-```
-crates/
-  agent-hardware-core    device kinds, input vocabulary, State, Backend/Device traits,
-                         envelope, error codes, daemon protocol. No OS code, no async.
-  agent-hardware-usb     USB descriptors, HID (input, digitizers, FIDO, sensors, power
-                         devices), UVC, UAC (microphone, speaker), mass storage, CDC-ACM
-                         (serial, GPS) and CCID (PIV) class functions, USB/IP and usbredir
-                         servers.
-                         OS-independent, unit-tested on every OS.
-  agent-hardware-linux   backends: usb (vhci-hcd), uinput, pty, pulse; `setup` script; platform probe.
-  agent-hardware-windows backends: usb (usbip-win2), dshow, mf, cable, com0com, idd, sendinput,
-                         pointer; setup
-                         requirements; platform probe.
-  agent-hardware-macos   backends: pty, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio; host settings (CoreAudio
-                         default devices, CoreGraphics display layout);
-                         setup (the audio plug-in and the reader driver, compiled in by build.rs);
-                         platform probe.
-  agent-hardware-vcam    the DirectShow camera filter (a COM DLL) and its shared-memory
-                         contract with the dshow backend.
-  agent-hardware-mfcam   the Media Foundation camera source (a COM DLL) for the mf backend.
-  agent-hardware         the CLI and the daemon (one binary; `daemon` is a hidden command);
-                         QEMU guests (vm.rs).
-  agent-hardware-wasm    the USB class functions, typing, camera patterns, sounds and NMEA for
-                         a web page (wasm-bindgen), driving unkernel's guest on the site.
-  agent-hardware-probe   end-to-end checks from an app's side: a web page reports what a
-                         browser sees, native steps check what an app sees through the OS
-                         (serial, PC/SC, files, display modes), a runner drives the CLI
-                         through scenarios (JSON).
-drivers/idd/          the IddCx display driver (C++, UMDF), its INF and build/install scripts.
-drivers/macos-audio/  the Audio Server Plug-in (C) for macOS microphones and speakers.
-skills/agent-hardware/   the agent guide (SKILL.md) and its references/ (devices, backends,
-                         commands), served by `skills get [topic]`.
-```
+The crates and folders are listed in [CONTRIBUTING.md](../CONTRIBUTING.md#layout).
 
 ## CLI grammar
 
-Verb-first, device id first after the verb, kebab-case, like agent-desktop:
-
-```
-status | plug <kind> [--via] | unplug <id>|--all | list | get <id>
-press <id> <combo> | hold <id> <combo> | release <id> [<combo>] | type <id> <text>|--stdin
-move <id> <dx> <dy> | click <id> [button] | scroll <id> <dy> [--dx]
-stick <id> <left|right> <x> <y> | trigger <id> <left|right> <0..1>
-feed <id> <bars|color:<c>|silence|tone[:hz]|noise|file> [--loop]
-record <id> [--fps] | record <id> --stop [--out <file.wav|.mp4|.mkv|.mov|.webm|.gif>]
-files <id> [--out <dir>]
-send <id> <text>|--hex <hex> | read <id> [--wait-ms] [--max] | expect <id> <pattern> [--regex] [--timeout-ms]
-position <id> [<lat,lon>...] [--alt] [--speed] [--heading] [--satellites] [--hdop] | position <id> --lost
-sensor <id> <accel|gyro|magnet|light> <values...> | battery <id> [<percent>] [--plugged|--unplugged] [--charging true|false] [--minutes <n>] [--allow-critical]
-card <id> <insert|remove> | approve <id> [--deny]
-screenshot <id> --out <file.png> [--settle-ms] [--timeout-ms]
-vm start <image> [--name] [--memory] [--cpus] [--persist] [--user-data|--no-seed] [--cdrom] [--accel]
-vm stop <name>|--all | vm list | vm get <name> | vm wait <name> | vm exec <name> -- <argv...>
-vm screenshot <name> --out <file.png> | plug <kind> --vm <name>
-stop | setup [--print] | install [<name>...|all] [--print] | skills get
-wait <ms> | wait <id> --until <path>[=|!=value] [--timeout-ms] | batch [<json>] [--bail] | mcp
-timeline [<id>] [--since <seq>]
-```
+Verb-first, device id first after the verb, kebab-case, like agent-desktop (`press kbd1
+ctrl+s`, `vm exec vm1 -- lsusb`); `--help` and the agent guide list every command.
 
 `timeline` is `get`'s `observed` over time. The daemon samples every device's `observed`
 every 20 ms and logs each leaf that changed, so it covers every device and backend with no
