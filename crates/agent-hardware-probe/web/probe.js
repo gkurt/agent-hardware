@@ -551,10 +551,11 @@ async function handle(cmd) {
       return {};
     // What the page has now, for a failed run's report: its focus, and each pad as the
     // Gamepad API gives it (a timestamp that stopped moving is a pad the browser stopped
-    // updating).
+    // updating; `now` is the page's clock, which the timestamps count on).
     case 'state':
       return {
         ...focusState(),
+        now: round(performance.now(), 1),
         pads: Array.from(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [])
           .filter(Boolean)
           .map((gp) => ({

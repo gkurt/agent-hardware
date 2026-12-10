@@ -214,6 +214,7 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
     }
     if cfg!(target_os = "linux") {
         out.push_str(&format!("\n      browser has open: {}", browser_nodes().join(" ")));
+        out.push_str(&format!("\n      browser threads: {}", browser_threads().join("; ")));
     }
     out
 }
@@ -284,6 +285,34 @@ fn browser_nodes() -> Vec<String> {
         }
     }
     nodes.into_iter().collect()
+}
+
+/// The browser's gamepad polling threads, and any of its threads waiting in the kernel
+/// uninterruptibly, each with its state and the kernel function it waits in. Chrome reads a
+/// pad's joystick node on its gamepad polling thread only: a pad whose timestamp stopped
+/// moving while the kernel still sends events points to that thread.
+fn browser_threads() -> Vec<String> {
+    let mut threads = Vec::new();
+    for proc in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let comm = std::fs::read_to_string(proc.path().join("comm")).unwrap_or_default();
+        if !["chrome", "chromium", "msedge"].iter().any(|b| comm.trim().starts_with(b)) {
+            continue;
+        }
+        for task in std::fs::read_dir(proc.path().join("task")).into_iter().flatten().flatten() {
+            let name = std::fs::read_to_string(task.path().join("comm")).unwrap_or_default();
+            let name = name.trim();
+            // The state is the field after the parenthesised name, which may hold spaces.
+            let stat = std::fs::read_to_string(task.path().join("stat")).unwrap_or_default();
+            let state = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()).unwrap_or("?").to_string();
+            if !name.to_lowercase().contains("gamepad") && state != "D" {
+                continue;
+            }
+            let wchan = std::fs::read_to_string(task.path().join("wchan")).unwrap_or_default();
+            let wchan = if wchan.is_empty() || wchan == "0" { "-".to_string() } else { wchan };
+            threads.push(format!("{} {} \"{name}\" {state} in {wchan}", proc.file_name().to_string_lossy(), task.file_name().to_string_lossy()));
+        }
+    }
+    threads
 }
 
 fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
