@@ -1,6 +1,6 @@
 {
   "name": "mouse-absolute",
-  "about": "An absolute mouse (plug mouse --absolute, a USB tablet) puts the pointer where it was aimed, then clicks and scrolls there: it maps 0..1 onto the screen the page is on, as a touchscreen does. The page reports the mouse's position outside pointer lock, the first of each 50 ms, so the scenario checks each move before the next; it moves twice, since a pointer already at its point (left there by another backend's run) reports nothing. It waits a second after plugging: X adds the device some 140 ms after the kernel makes it (CI's Xorg log, 2026-12-10), and a move before that is lost for good, since the kernel drops an absolute position equal to the last, so retrying the move sends nothing.",
+  "about": "An absolute mouse (plug mouse --absolute, a USB tablet) puts the pointer where it was aimed, then clicks and scrolls there: it maps 0..1 onto the screen the page is on, as a touchscreen does. The page reports the mouse's position outside pointer lock, the first of each 50 ms, so the scenario checks each move before the next; it moves twice, since a pointer already at its point (left there by another backend's run) reports nothing. It waits a second after plugging: X adds the device some 140 ms after the kernel makes it (CI's Xorg log, 2026-12-10), and a move before that is lost for good, since the kernel drops an absolute position equal to the last, so retrying the move sends nothing. Chrome before 160 on X11 reports it as a pen: it took any pointer with absolute X and Y valuators for a stylus (chromium d73f623594, \"Do not classify absolute pointer devices as styluses\", first in 160.0.8156.0; CI's Chrome 158, 2026-12-10), so pen is accepted beside mouse.",
   "kind": "mouse",
   "skip": {
     "wsl": "WSLg's compositor takes keyboard and mouse input from Windows over RDP, not from the WSL kernel's input devices (as for the relative mouse)."
@@ -25,7 +25,7 @@
     {
       "expect": {
         "type": "pointer",
-        "pointer_type": "mouse",
+        "pointer_type": { "$any": ["mouse", "pen"] },
         "sx": { "$near": ["$at.result.lx", 0.02] },
         "sy": { "$near": ["$at.result.cy", 0.02] }
       },
@@ -36,7 +36,7 @@
     {
       "expect": {
         "type": "pointer",
-        "pointer_type": "mouse",
+        "pointer_type": { "$any": ["mouse", "pen"] },
         "sx": { "$near": ["$at.result.cx", 0.02] },
         "sy": { "$near": ["$at.result.cy", 0.02] }
       },

@@ -46,7 +46,7 @@ of:
 |---|---|
 | `{"plug": "<kind>", "as": "<alias>", "args": [...]}` | plugs a device; `{run}` in an argument becomes a word unique to the run |
 | `{"run": ["<command>", "$alias", ...], "check": <pattern>, "as": "<alias>"}` | runs a CLI command; `$alias` is the device's id, `$alias.a.b` a field of what that step returned; `check` matches the command's data |
-| `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | asks the page to do something and waits for it (`focus-text`, `arm-pointer-lock`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `reset`); `$alias.result.x` is its result |
+| `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | asks the page to do something and waits for it (`focus-text`, `arm-pointer-lock`, `zero-motion`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `reset`); `$alias.result.x` is its result |
 | `{"native": {"do": "<command>", "os": "$alias.os", ...}, "check": <pattern>, "as": "<alias>", "tries": n}` | does what a native app does (below), in this process; `tries` runs it again, 300 ms apart, while it fails or until `check` matches |
 | `{"expect": <pattern>, "timeout_ms": n}` | waits for a page event matching the pattern, after the last plug, run or page step |
 | `{"restart_browser": "why"}` | closes the browser and opens a new one, for what a browser takes in only once |

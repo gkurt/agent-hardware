@@ -515,6 +515,11 @@ async function handle(cmd) {
       // acceleration applied) instead of the device's own counts.
       armPointerLock = { raw: cmd.raw !== false };
       return {};
+    case 'zero-motion':
+      // Count motion from here: what came before (Chrome's first motion under the lock on
+      // X11) is not the move a step checks.
+      motion = { dx: 0, dy: 0 };
+      return {};
     case 'unlock-pointer':
       if (document.pointerLockElement) document.exitPointerLock();
       return {};
