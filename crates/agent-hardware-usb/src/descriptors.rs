@@ -48,17 +48,28 @@ pub struct HidInterface {
     pub max_packet: u16,
     /// Polling interval in frames (milliseconds at full speed).
     pub interval: u8,
+    /// An interrupt OUT endpoint number, for a device whose host sends output reports on
+    /// one (HID 1.11 §4.4: optional; without it they go by SET_REPORT). A game controller's
+    /// driver sends rumble and lights there.
+    pub out_endpoint: Option<u8>,
 }
 
-/// Configuration 1: one HID interface with one interrupt IN endpoint, bus powered, 100 mA.
+/// Configuration 1: one HID interface with an interrupt IN endpoint, and an interrupt OUT one
+/// where it has one; bus powered, 100 mA.
 pub fn hid_configuration(hid: &HidInterface) -> Vec<u8> {
-    let mut body = Vec::with_capacity(25);
-    // Interface 0, alt 0, one endpoint, class HID.
-    body.extend_from_slice(&[9, DT_INTERFACE, 0, 0, 1, 0x03, hid.subclass, hid.protocol, 0]);
+    let mut body = Vec::with_capacity(32);
+    // Interface 0, alt 0, its endpoints, class HID.
+    let endpoints = 1 + hid.out_endpoint.is_some() as u8;
+    body.extend_from_slice(&[9, DT_INTERFACE, 0, 0, endpoints, 0x03, hid.subclass, hid.protocol, 0]);
     body.extend_from_slice(&hid_descriptor(hid.report_descriptor_len));
     body.extend_from_slice(&[7, DT_ENDPOINT, 0x80 | hid.endpoint, 0x03]);
     body.extend_from_slice(&hid.max_packet.to_le_bytes());
     body.push(hid.interval);
+    if let Some(out) = hid.out_endpoint {
+        body.extend_from_slice(&[7, DT_ENDPOINT, out, 0x03]);
+        body.extend_from_slice(&hid.max_packet.to_le_bytes());
+        body.push(hid.interval);
+    }
 
     let total = (9 + body.len()) as u16;
     let mut d = vec![9, DT_CONFIGURATION];
@@ -123,6 +134,7 @@ mod tests {
             endpoint: 1,
             max_packet: 8,
             interval: 1,
+            out_endpoint: None,
         });
         assert_eq!(c.len(), 34);
         assert_eq!(u16::from_le_bytes([c[2], c[3]]), 34);

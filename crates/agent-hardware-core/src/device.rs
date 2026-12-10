@@ -1,6 +1,6 @@
 use crate::{
-    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
-    Pattern, PenState, Monitor, Point, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES,
+    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GamepadModel, GpsState, Inbox, InputEvent, Key, LineEvent, ModemLines, MouseButton,
+    Pattern, PenState, Monitor, Motion, PadBattery, Point, Readings, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES, PAD_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -49,15 +49,14 @@ impl DeviceKind {
         DeviceKind::Smartcard,
         DeviceKind::Display,
     ];
-    /// The product name the OS shows when the agent gives none: an Xbox 360 controller
-    /// (`xinput`) and an absolute mouse have their own.
-    pub fn default_name(self, xinput: bool, absolute: bool) -> &'static str {
+    /// The product name the OS shows when the agent gives none: each gamepad model and an
+    /// absolute mouse have their own.
+    pub fn default_name(self, model: GamepadModel, absolute: bool) -> &'static str {
         match self {
-            DeviceKind::Gamepad if xinput => "agent-hardware Xbox 360 Controller",
             DeviceKind::Mouse if absolute => "agent-hardware Absolute Mouse",
             DeviceKind::Keyboard => "agent-hardware Keyboard",
             DeviceKind::Mouse => "agent-hardware Mouse",
-            DeviceKind::Gamepad => "agent-hardware Gamepad",
+            DeviceKind::Gamepad => model.default_name(),
             DeviceKind::Camera => "agent-hardware Camera",
             DeviceKind::Microphone => "agent-hardware Microphone",
             DeviceKind::Speaker => "agent-hardware Speaker",
@@ -343,9 +342,9 @@ pub struct PlugSpec {
     pub card: CardSpec,
     /// A display's native mode. Ignored by other kinds.
     pub display: DisplayMode,
-    /// A gamepad that is an Xbox 360 controller, what XInput reads, instead of a HID
-    /// gamepad. Ignored by other kinds.
-    pub xinput: bool,
+    /// Which controller a gamepad is (`plug gamepad --model`): agent-hardware's own HID
+    /// gamepad, or a real controller's protocol. Ignored by other kinds.
+    pub model: GamepadModel,
     /// A mouse that reports absolute positions (a USB tablet, as QEMU calls it) instead of
     /// relative motion. Ignored by other kinds.
     pub absolute: bool,
@@ -549,6 +548,9 @@ pub enum State {
         at: Option<Point>,
     },
     Gamepad {
+        /// Which controller it is; left out for the generic HID gamepad.
+        #[serde(skip_serializing_if = "GamepadModel::is_generic")]
+        model: GamepadModel,
         held: BTreeSet<GamepadButton>,
         #[serde(serialize_with = "crate::input::serialize_point")]
         left_stick: [f32; 2],
@@ -558,6 +560,13 @@ pub enum State {
         left_trigger: f32,
         #[serde(serialize_with = "crate::input::serialize_f32")]
         right_trigger: f32,
+        /// What its motion sensors read, on a model that has them.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        motion: Option<Motion>,
+        /// The fingers on its touchpad, on a model that has one: 0..1 of the pad's width and
+        /// height from its top left, as a touchscreen's.
+        #[serde(skip_serializing_if = "Option::is_none", serialize_with = "pad_fingers")]
+        touchpad: Option<[Option<Point>; PAD_TOUCHES]>,
         /// Its own battery, when plugged with one (`--battery`).
         #[serde(skip_serializing_if = "Option::is_none")]
         battery: Option<PeripheralBattery>,
@@ -609,6 +618,13 @@ fn touching<S: serde::Serializer>(contacts: &[Option<Point>; MAX_TOUCHES], s: S)
     map.end()
 }
 
+/// A touchpad's fingers as `{"0": [x, y], ...}`, like a touchscreen's.
+fn pad_fingers<S: serde::Serializer>(contacts: &Option<[Option<Point>; PAD_TOUCHES]>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    let mut all = [None; MAX_TOUCHES];
+    all[..PAD_TOUCHES].copy_from_slice(&contacts.unwrap_or_default());
+    touching(&all, s)
+}
+
 /// A USB HID boot keyboard reports at most six non-modifier keys at once.
 pub const MAX_HELD_KEYS: usize = 6;
 
@@ -618,11 +634,14 @@ impl State {
             DeviceKind::Keyboard => State::Keyboard { held: BTreeSet::new() },
             DeviceKind::Mouse => State::Mouse { held: BTreeSet::new(), absolute: false, at: None },
             DeviceKind::Gamepad => State::Gamepad {
+                model: GamepadModel::Generic,
                 held: BTreeSet::new(),
                 left_stick: [0.0; 2],
                 right_stick: [0.0; 2],
                 left_trigger: 0.0,
                 right_trigger: 0.0,
+                motion: None,
+                touchpad: None,
                 battery: None,
             },
             DeviceKind::Camera => State::Camera { source: Pattern::Bars.name() },
@@ -674,6 +693,29 @@ impl State {
             }
         }
         Ok(state)
+    }
+
+    /// A gamepad of `model` at rest, as plugged: with its motion sensors and touchpad where
+    /// it has them, and a full battery where it has one of its own or was plugged `battery`.
+    pub fn gamepad(model: GamepadModel, battery: bool) -> Result<Self> {
+        let battery = match (model.battery(), battery) {
+            (PadBattery::Native, _) | (PadBattery::Optional, true) => Some(PeripheralBattery::default()),
+            (PadBattery::Optional, false) | (PadBattery::None(_), false) => None,
+            (PadBattery::None(why), true) => {
+                return Err(Error::new(ErrorCode::Unsupported, format!("{why}: plug the generic gamepad --battery, or a model with a battery (dualsense, dualshock4, switch-pro)")))
+            }
+        };
+        Ok(State::Gamepad {
+            model,
+            held: BTreeSet::new(),
+            left_stick: [0.0; 2],
+            right_stick: [0.0; 2],
+            left_trigger: 0.0,
+            right_trigger: 0.0,
+            motion: model.has_motion().then(Motion::default),
+            touchpad: model.has_touchpad().then_some([None; PAD_TOUCHES]),
+            battery,
+        })
     }
 
     /// The device's own battery, if it was plugged with one.
@@ -771,7 +813,41 @@ impl State {
             (State::Mouse { .. }, InputEvent::MouseMove { dx, dy } | InputEvent::MouseWheel { dx, dy }) => {
                 Ok(*dx != 0 || *dy != 0)
             }
-            (State::Gamepad { held, .. }, InputEvent::PadButton { button, down }) => Ok(toggle(held, *button, *down)),
+            (State::Gamepad { model, held, .. }, InputEvent::PadButton { button, down }) => {
+                if !model.has(*button) {
+                    let valid: Vec<_> = GamepadButton::ALL.iter().filter(|b| model.has(**b)).map(|b| b.name()).collect();
+                    return Err(Error::invalid(format!("a {} gamepad has no {} button", model.name(), button.name())).with_details(json!({ "valid": valid })));
+                }
+                Ok(toggle(held, *button, *down))
+            }
+            (State::Gamepad { model, motion, .. }, InputEvent::Motion(next)) => {
+                let Some(motion) = motion else {
+                    return Err(Error::new(ErrorCode::WrongKind, format!("a {} gamepad has no motion sensors; dualsense, dualshock4 and switch-pro do", model.name())));
+                };
+                for (values, sensor) in [(&next.accel, crate::Sensor::Accel), (&next.gyro, crate::Sensor::Gyro)] {
+                    if values.iter().any(|v| !v.is_finite() || v.abs() > sensor.limit()) {
+                        return Err(Error::invalid(format!("{} readings are within ±{}", sensor.name(), sensor.limit())));
+                    }
+                }
+                let changed = motion != next;
+                *motion = *next;
+                Ok(changed)
+            }
+            (State::Gamepad { model, touchpad, .. }, InputEvent::Touch { points }) => {
+                let Some(touchpad) = touchpad else {
+                    return Err(Error::new(ErrorCode::WrongKind, format!("a {} gamepad has no touchpad; dualsense and dualshock4 do", model.name())));
+                };
+                if points[PAD_TOUCHES..].iter().any(Option::is_some) {
+                    return Err(Error::invalid(format!("a gamepad's touchpad tracks {PAD_TOUCHES} fingers, 0 and 1")));
+                }
+                for p in points.iter().flatten() {
+                    point(*p)?;
+                }
+                let next: [Option<Point>; PAD_TOUCHES] = std::array::from_fn(|i| points[i]);
+                let changed = *touchpad != next;
+                *touchpad = next;
+                Ok(changed)
+            }
             (State::Gamepad { left_stick, right_stick, .. }, InputEvent::Stick { stick, x, y }) => {
                 let value = [unit(*x, -1.0)?, unit(*y, -1.0)?];
                 let slot = match stick {
@@ -820,9 +896,14 @@ impl State {
                 keys.into_iter().map(|key| InputEvent::Key { key, down: false }).collect()
             }
             State::Mouse { held, .. } => held.iter().map(|&button| InputEvent::MouseButton { button, down: false }).collect(),
-            State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } => {
+            State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, touchpad, .. } => {
                 let mut events: Vec<_> =
                     held.iter().map(|&button| InputEvent::PadButton { button, down: false }).collect();
+                // Fingers lift; the motion sensors keep reading how the pad lies, as a sensor
+                // hub's do.
+                if touchpad.is_some_and(|t| t.iter().any(Option::is_some)) {
+                    events.push(InputEvent::Touch { points: [None; MAX_TOUCHES] });
+                }
                 for (stick, at) in [(Stick::Left, left_stick), (Stick::Right, right_stick)] {
                     if *at != [0.0, 0.0] {
                         events.push(InputEvent::Stick { stick, x: 0.0, y: 0.0 });
@@ -930,6 +1011,7 @@ fn event_name(event: &InputEvent) -> &'static str {
         InputEvent::Trigger { .. } => "trigger",
         InputEvent::Touch { .. } => "touch",
         InputEvent::Pen(_) => "pen",
+        InputEvent::Motion(_) => "motion",
     }
 }
 
@@ -1032,5 +1114,32 @@ mod tests {
         assert_eq!(plain.set_battery(low).unwrap_err().code, ErrorCode::InvalidArgs);
         assert!(serde_json::to_value(&plain).unwrap().get("battery").is_none(), "no battery, no field");
         assert_eq!(State::new(DeviceKind::Mouse).set_battery(low).unwrap_err().code, ErrorCode::WrongKind);
+    }
+
+    #[test]
+    fn each_gamepad_model_has_its_own_buttons_motion_touchpad_and_battery() {
+        let mut ds = State::gamepad(GamepadModel::DualSense, false).unwrap();
+        assert_eq!(ds.battery(), Some(PeripheralBattery::default()), "a DualSense always has its battery");
+        assert!(ds.apply(&InputEvent::PadButton { button: GamepadButton::MicMute, down: true }).unwrap());
+        assert_eq!(ds.apply(&InputEvent::PadButton { button: GamepadButton::Paddle1, down: true }).unwrap_err().code, ErrorCode::InvalidArgs);
+        let mut points = [None; MAX_TOUCHES];
+        points[1] = Some([0.25, 0.5]);
+        assert!(ds.apply(&InputEvent::Touch { points }).unwrap());
+        points[2] = Some([0.5, 0.5]);
+        assert_eq!(ds.apply(&InputEvent::Touch { points }).unwrap_err().code, ErrorCode::InvalidArgs, "two fingers at most");
+        let tilted = Motion { accel: [0.0, -crate::G, 0.0], gyro: [0.0, 0.0, 90.0] };
+        assert!(ds.apply(&InputEvent::Motion(tilted)).unwrap());
+        let v = serde_json::to_value(&ds).unwrap();
+        assert_eq!((v["model"].as_str(), &v["touchpad"], &v["motion"]["gyro"]), (Some("dualsense"), &json!({ "1": [0.25, 0.5] }), &json!([0.0, 0.0, 90.0])));
+        let rest = ds.release_all();
+        assert!(rest.contains(&InputEvent::Touch { points: [None; MAX_TOUCHES] }));
+        assert!(!rest.iter().any(|e| matches!(e, InputEvent::Motion(_))), "motion is how the pad lies, not something held");
+
+        let mut x = State::gamepad(GamepadModel::Xbox360, false).unwrap();
+        assert_eq!(x.apply(&InputEvent::Motion(Motion::default())).unwrap_err().code, ErrorCode::WrongKind);
+        assert_eq!(x.apply(&InputEvent::PadButton { button: GamepadButton::Share, down: true }).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert_eq!(State::gamepad(GamepadModel::XboxSeries, true).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(State::gamepad(GamepadModel::Generic, false).unwrap(), State::new(DeviceKind::Gamepad));
+        assert!(serde_json::to_value(State::new(DeviceKind::Gamepad)).unwrap().get("model").is_none());
     }
 }

@@ -174,8 +174,10 @@ impl Backend for IoHidBackend {
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let (function, _) = UsbFunction::new(spec)?;
-        if matches!(function, UsbFunction::Xbox(_)) {
-            return Err(Error::new(ErrorCode::Unsupported, "an Xbox 360 controller (--xinput) is not a HID device: plug the gamepad without it"));
+        // Xbox pads are no HID devices, and the HID ones (PlayStation, Switch) have not been
+        // tried with IOHIDUserDevice, whose input the macOS GameController framework reads.
+        if matches!(function, UsbFunction::Pad(_)) {
+            return Err(Error::new(ErrorCode::Unsupported, format!("iohid makes the generic HID gamepad, not a {} controller: plug the gamepad without --model, or into a VM", spec.model.name())));
         }
         let bridge = Arc::new(HidBridge::new(function.function()).map_err(|e| Error::internal(format!("enumerating the {}: {e}", spec.kind.name())))?);
         let id = function.identity().clone();

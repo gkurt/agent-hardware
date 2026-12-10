@@ -107,10 +107,19 @@ pub enum Command {
         /// driver uses only RSA keys, so CNG, certutil and Windows logins need rsa2048.
         #[arg(long, conflicts_with = "key")]
         algorithm: Option<String>,
-        /// Gamepad: an Xbox 360 controller instead of a HID gamepad. Most Windows games read
-        /// gamepads through XInput, which takes only this kind; Linux drives it with xpad.
+        /// Gamepad: an Xbox 360 controller instead of a HID gamepad, the same as `--model
+        /// xbox360`. Most Windows games read gamepads through XInput, which takes only this
+        /// kind; Linux drives it with xpad.
         #[arg(long)]
         xinput: bool,
+        /// Gamepad: which controller it is: generic (default, agent-hardware's own HID
+        /// gamepad), xbox360, xbox-series, xbox-elite2, dualsense, dualshock4 or switch-pro.
+        /// A model speaks the real controller's USB protocol, with its buttons, motion
+        /// sensors, touchpad and battery, so its own driver binds (xpad, hid-playstation,
+        /// hid-nintendo); those drivers match the controller's vendor and product ids, so a
+        /// model uses them. USB only: --via usb or --vm.
+        #[arg(long)]
+        model: Option<String>,
         /// Mouse: one that reports absolute positions (a USB tablet, as QEMU calls it), so
         /// `move --to x,y` puts the pointer at a point of the screen; it no longer moves by counts.
         #[arg(long)]
@@ -784,6 +793,7 @@ impl Command {
                 key,
                 algorithm,
                 xinput,
+                model,
                 absolute: absolute_mouse,
                 battery,
                 default,
@@ -809,6 +819,7 @@ impl Command {
                 algorithm: algorithm.clone(),
                 refresh: *refresh,
                 xinput: *xinput,
+                model: model.clone(),
                 absolute: *absolute_mouse,
                 battery: *battery,
                 default: *default,

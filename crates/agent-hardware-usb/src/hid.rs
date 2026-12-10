@@ -136,10 +136,10 @@ pub const ABSOLUTE_MOUSE_REPORT_DESCRIPTOR: &[u8] = &[
     0xC0, 0xC0,
 ];
 
-/// Sixteen buttons, a hat switch, four 16-bit stick axes and two 10-bit triggers.
+/// Twenty-four buttons, a hat switch, four 16-bit stick axes and two 10-bit triggers.
 pub const GAMEPAD_REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, // Generic Desktop, Gamepad, Application
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x10, 0x81, 0x02, // buttons 1-16
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x18, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x18, 0x81, 0x02, // buttons 1-24
     0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14, // hat: 0-7, 0-315 degrees
     0x75, 0x04, 0x95, 0x01, 0x81, 0x42, // ... 4 bits, null state
     0x65, 0x00, 0x35, 0x00, 0x45, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x01, // padding; reset unit and physical range
@@ -151,7 +151,7 @@ pub const GAMEPAD_REPORT_DESCRIPTOR: &[u8] = &[
 
 pub const KEYBOARD_REPORT_LEN: usize = 8;
 pub const MOUSE_REPORT_LEN: usize = 7;
-pub const GAMEPAD_REPORT_LEN: usize = 15;
+pub const GAMEPAD_REPORT_LEN: usize = 16;
 
 /// The report ID a device's own input report takes once a battery numbers its reports (HID
 /// 1.11 §6.2.2.7: when one report has an ID, every report has one).
@@ -359,6 +359,7 @@ pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
         endpoint: 1,
         max_packet,
         interval,
+        out_endpoint: None,
     })
 }
 
@@ -409,22 +410,22 @@ pub fn report(state: &State) -> Vec<u8> {
         State::Mouse { .. } => mouse_report(state, 0, 0, 0, 0),
         State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } => {
             let mut r = vec![0u8; GAMEPAD_REPORT_LEN];
-            let mut buttons = 0u16;
+            let mut buttons = 0u32;
             for &b in held {
                 if let Some(n) = gamepad_button_number(b) {
                     buttons |= 1 << (n - 1);
                 }
             }
-            r[0..2].copy_from_slice(&buttons.to_le_bytes());
-            r[2] = hat(held);
+            r[0..3].copy_from_slice(&buttons.to_le_bytes()[..3]);
+            r[3] = hat(held);
             let axes = [left_stick[0], -left_stick[1], right_stick[0], -right_stick[1]];
             for (i, v) in axes.iter().enumerate() {
                 let raw = (v * 32767.0).round() as i16;
-                r[3 + i * 2..5 + i * 2].copy_from_slice(&raw.to_le_bytes());
+                r[4 + i * 2..6 + i * 2].copy_from_slice(&raw.to_le_bytes());
             }
             for (i, v) in [left_trigger, right_trigger].iter().enumerate() {
                 let raw = (*v * 1023.0).round() as u16;
-                r[11 + i * 2..13 + i * 2].copy_from_slice(&raw.to_le_bytes());
+                r[12 + i * 2..14 + i * 2].copy_from_slice(&raw.to_le_bytes());
             }
             r
         }
@@ -477,8 +478,10 @@ pub fn steps(total: i32, max: i32) -> Vec<i32> {
 /// Button number on the Button page. hid-input maps button *n* of a Gamepad collection to
 /// `BTN_GAMEPAD + n - 1`: 1 SOUTH, 2 EAST, 3 C, 4 NORTH, 5 WEST, 6 Z, 7 TL, 8 TR,
 /// 9 TL2, 10 TR2, 11 SELECT, 12 START, 13 MODE, 14 THUMBL, 15 THUMBR. Face buttons are
-/// positional (Documentation/input/gamepad.rst): Xbox Y is north, X is west.
-/// The d-pad travels on the hat switch instead.
+/// positional (Documentation/input/gamepad.rst): Xbox Y is north, X is west. Buttons past 16
+/// become `BTN_TRIGGER_HAPPY1` onward (hid-input.c, `HID_UP_BUTTON` in a gamepad): Share,
+/// Mic and the touchpad click are 1 to 3, and the paddles 5 to 8 in the order xpad gives an
+/// Elite's (P1, P3, P2, P4: the order of their bits in its report). The d-pad travels on the hat switch instead.
 fn gamepad_button_number(b: GamepadButton) -> Option<u16> {
     use GamepadButton::*;
     Some(match b {
@@ -493,12 +496,19 @@ fn gamepad_button_number(b: GamepadButton) -> Option<u16> {
         Guide => 13,
         LeftStick => 14,
         RightStick => 15,
+        Share => 17,
+        MicMute => 18,
+        Touchpad => 19,
+        Paddle1 => 21,
+        Paddle3 => 22,
+        Paddle2 => 23,
+        Paddle4 => 24,
         DpadUp | DpadDown | DpadLeft | DpadRight => return None,
     })
 }
 
 /// Hat switch value: 0 = up, clockwise in 45° steps, 8 (out of range) = centered.
-fn hat(held: &std::collections::BTreeSet<GamepadButton>) -> u8 {
+pub(crate) fn hat(held: &std::collections::BTreeSet<GamepadButton>) -> u8 {
     let x = held.contains(&GamepadButton::DpadRight) as i8 - held.contains(&GamepadButton::DpadLeft) as i8;
     let y = held.contains(&GamepadButton::DpadDown) as i8 - held.contains(&GamepadButton::DpadUp) as i8;
     match (x, y) {
@@ -515,7 +525,7 @@ fn hat(held: &std::collections::BTreeSet<GamepadButton>) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use agent_hardware_core::InputEvent;
 
@@ -566,17 +576,18 @@ mod tests {
     #[test]
     fn gamepad_report() {
         let mut s = State::new(DeviceKind::Gamepad);
-        assert_eq!(report(&s)[2], 8, "hat centered");
+        assert_eq!(report(&s)[3], 8, "hat centered");
         s.apply(&InputEvent::PadButton { button: GamepadButton::A, down: true }).unwrap();
+        s.apply(&InputEvent::PadButton { button: GamepadButton::Paddle4, down: true }).unwrap();
         s.apply(&InputEvent::PadButton { button: GamepadButton::DpadUp, down: true }).unwrap();
         s.apply(&InputEvent::Stick { stick: agent_hardware_core::Stick::Left, x: 1.0, y: 1.0 }).unwrap();
         s.apply(&InputEvent::Trigger { trigger: agent_hardware_core::Trigger::Right, value: 1.0 }).unwrap();
         let r = report(&s);
         assert_eq!(r.len(), GAMEPAD_REPORT_LEN);
-        assert_eq!(&r[0..3], &[1, 0, 0]);
-        assert_eq!(i16::from_le_bytes([r[3], r[4]]), 32767);
-        assert_eq!(i16::from_le_bytes([r[5], r[6]]), -32767, "stick up is HID -Y");
-        assert_eq!(u16::from_le_bytes([r[13], r[14]]), 1023);
+        assert_eq!(&r[0..4], &[1, 0, 0x80, 0], "A is button 1, the last paddle button 24, the hat up");
+        assert_eq!(i16::from_le_bytes([r[4], r[5]]), 32767);
+        assert_eq!(i16::from_le_bytes([r[6], r[7]]), -32767, "stick up is HID -Y");
+        assert_eq!(u16::from_le_bytes([r[14], r[15]]), 1023);
     }
 
     #[test]
@@ -586,10 +597,10 @@ mod tests {
         assert!(steps(0, 127).is_empty());
     }
 
-    /// Bits each report ID's input or feature items add up to, walking the descriptor as a
+    /// Bits each report ID's input, output or feature items add up to, walking the descriptor as a
     /// host's parser does (HID 1.11 §6.2.2): Report Size, Report Count and Report ID are global
     /// and saved by Push, restored by Pop.
-    fn report_bits(d: &[u8]) -> std::collections::BTreeMap<(u8, u8), u32> {
+    pub(crate) fn report_bits(d: &[u8]) -> std::collections::BTreeMap<(u8, u8), u32> {
         let (mut size, mut count, mut id) = (0u32, 0u32, 0u8);
         let mut stack = Vec::new();
         let mut bits = std::collections::BTreeMap::new();
@@ -604,7 +615,7 @@ mod tests {
                 0x84 => id = value as u8,
                 0xA4 => stack.push((size, count, id)),
                 0xB4 => (size, count, id) = stack.pop().expect("Pop without Push"),
-                0x80 | 0xB0 => *bits.entry((prefix & 0xFC, id)).or_insert(0) += size * count,
+                0x80 | 0x90 | 0xB0 => *bits.entry((prefix & 0xFC, id)).or_insert(0) += size * count,
                 0xA0 => depth += 1,
                 0xC0 => depth -= 1,
                 _ => {}

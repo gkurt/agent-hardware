@@ -5,7 +5,7 @@
 use crate::gesture::{self, FRAME};
 use crate::{capture, disk, feed, host, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
+    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
@@ -888,9 +888,23 @@ impl Hub {
             Request::Sensor { device, sensor, values } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
-                let State::Sensors(mut readings) = current(&slot) else { return Err(wrong_kind(&slot, "sensor takes a sensor hub")) };
-                readings.set(Sensor::parse(&sensor)?, &values)?;
-                report(&slot, State::Sensors(readings))?;
+                let sensor = Sensor::parse(&sensor)?;
+                match current(&slot) {
+                    State::Sensors(mut readings) => {
+                        readings.set(sensor, &values)?;
+                        report(&slot, State::Sensors(readings))?;
+                    }
+                    // A pad's motion sensors: the same verbs and units, as one motion event.
+                    State::Gamepad { motion: Some(motion), .. } => {
+                        if !matches!(sensor, Sensor::Accel | Sensor::Gyro) {
+                            return Err(Error::invalid(format!("a gamepad has an accelerometer and a gyroscope, no {} sensor", sensor.name())));
+                        }
+                        let mut readings = Readings { accel: motion.accel, gyro: motion.gyro, ..Readings::default() };
+                        readings.set(sensor, &values)?;
+                        apply(&slot, InputEvent::Motion(Motion { accel: readings.accel, gyro: readings.gyro }))?;
+                    }
+                    _ => return Err(wrong_kind(&slot, "sensor takes a sensor hub, or a gamepad with motion sensors (--model dualsense, dualshock4 or switch-pro)")),
+                }
                 Ok(describe(&slot))
             }
             Request::Battery { device, level, plugged, charging, minutes, allow_critical } => {
@@ -946,9 +960,9 @@ impl Hub {
                         tokio::time::sleep(hold).await;
                     }
                     match slot.kind {
-                        DeviceKind::Touchscreen => {
+                        DeviceKind::Touchscreen | DeviceKind::Gamepad => {
                             let mut now = contacts(&slot)?;
-                            let finger = free_fingers(&now, 1)?[0];
+                            let finger = free_fingers(&now, 1, finger_limit(&slot))?[0];
                             now[finger] = Some(at);
                             apply(&slot, InputEvent::Touch { points: now })?;
                             tokio::time::sleep(hold).await;
@@ -963,7 +977,7 @@ impl Hub {
                             };
                             pen_path(&slot, &[at], pressure, hold).await?;
                         }
-                        _ => return Err(wrong_kind(&slot, "tap takes a touchscreen or a pen (click a mouse)")),
+                        _ => return Err(wrong_kind(&slot, "tap takes a touchscreen, a gamepad's touchpad or a pen (click a mouse)")),
                     }
                 }
                 Ok(describe(&slot))
@@ -978,14 +992,15 @@ impl Hub {
                 }
                 let path = gesture::along(&points, gesture::steps(ms));
                 match slot.kind {
-                    DeviceKind::Touchscreen => {
+                    DeviceKind::Touchscreen | DeviceKind::Gamepad => {
                         let n = fingers as usize;
-                        if n == 0 || n > MAX_TOUCHES {
-                            return Err(Error::invalid(format!("--fingers must be 1 to {MAX_TOUCHES}")));
+                        let limit = finger_limit(&slot);
+                        if n == 0 || n > limit {
+                            return Err(Error::invalid(format!("--fingers must be 1 to {limit}")));
                         }
                         let frames = path.iter().map(|p| gesture::side_by_side(*p, n, spacing)).collect::<Result<Vec<_>>>()?;
                         let _seq = slot.sequence.lock().await;
-                        let ids = free_fingers(&contacts(&slot)?, n)?;
+                        let ids = free_fingers(&contacts(&slot)?, n, limit)?;
                         touch_path(&slot, &ids, &frames).await?;
                     }
                     DeviceKind::Pen => {
@@ -998,14 +1013,14 @@ impl Hub {
                         let _seq = slot.sequence.lock().await;
                         pen_path(&slot, &path, pressure, Duration::ZERO).await?;
                     }
-                    _ => return Err(wrong_kind(&slot, "swipe takes a touchscreen or a pen (move a mouse)")),
+                    _ => return Err(wrong_kind(&slot, "swipe takes a touchscreen, a gamepad's touchpad or a pen (move a mouse)")),
                 }
                 Ok(describe(&slot))
             }
             Request::Pinch { device, center, from, to, ms, angle } => {
                 let slot = self.slot(&device)?;
-                if slot.kind != DeviceKind::Touchscreen {
-                    return Err(wrong_kind(&slot, "pinch takes a touchscreen"));
+                if !matches!(slot.kind, DeviceKind::Touchscreen | DeviceKind::Gamepad) {
+                    return Err(wrong_kind(&slot, "pinch takes a touchscreen or a gamepad's touchpad"));
                 }
                 point(center)?;
                 if ![from, to, angle].iter().all(|v| v.is_finite()) || from <= 0.0 || to <= 0.0 {
@@ -1016,18 +1031,18 @@ impl Hub {
                     .map(|i| gesture::pair(center, from + (to - from) * i as f32 / steps as f32, angle).map(Vec::from))
                     .collect::<Result<Vec<_>>>()?;
                 let _seq = slot.sequence.lock().await;
-                let ids = free_fingers(&contacts(&slot)?, 2)?;
+                let ids = free_fingers(&contacts(&slot)?, 2, finger_limit(&slot))?;
                 touch_path(&slot, &ids, &frames).await?;
                 Ok(describe(&slot))
             }
             Request::Touch { device, action, at, finger } => {
                 let slot = self.slot(&device)?;
-                if slot.kind != DeviceKind::Touchscreen {
-                    return Err(wrong_kind(&slot, "touch takes a touchscreen (pen takes a pen)"));
+                if !matches!(slot.kind, DeviceKind::Touchscreen | DeviceKind::Gamepad) {
+                    return Err(wrong_kind(&slot, "touch takes a touchscreen or a gamepad's touchpad (pen takes a pen)"));
                 }
                 let f = finger as usize;
-                if f >= MAX_TOUCHES {
-                    return Err(Error::invalid(format!("fingers are 0 to {}", MAX_TOUCHES - 1)));
+                if f >= finger_limit(&slot) {
+                    return Err(Error::invalid(format!("fingers are 0 to {}", finger_limit(&slot) - 1)));
                 }
                 let _seq = slot.sequence.lock().await;
                 let mut now = contacts(&slot)?;
@@ -1164,7 +1179,7 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, absolute, battery, default, role, placement } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, default, role, placement } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1198,21 +1213,30 @@ impl Hub {
         if default && vm.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, "--default sets this computer's default; a device in a VM is the guest's"));
         }
-        if kind != DeviceKind::Gamepad && xinput {
-            return Err(Error::invalid("--xinput is for gamepads"));
+        if kind != DeviceKind::Gamepad && (xinput || model.is_some()) {
+            return Err(Error::invalid("--xinput and --model are for gamepads"));
         }
+        let model = match (model.as_deref().map(GamepadModel::parse).transpose()?, xinput) {
+            (None, false) => GamepadModel::Generic,
+            (None, true) | (Some(GamepadModel::Xbox360), _) => GamepadModel::Xbox360,
+            (Some(m), false) => m,
+            (Some(_), true) => return Err(Error::invalid("--xinput is --model xbox360: give one or the other")),
+        };
         if battery && !kind.carries_battery() {
             return Err(Error::invalid(format!("--battery is for {}: a {} has no battery of its own", battery_kinds(), kind.name())));
         }
-        if battery && xinput {
-            return Err(Error::new(ErrorCode::Unsupported, "an Xbox 360 controller (--xinput) reports no battery over USB: plug the HID gamepad --battery"));
-        }
+        // A model with no way to report a battery refuses --battery; one with its own has it
+        // whether asked or not.
+        let rest = match kind {
+            DeviceKind::Gamepad => State::gamepad(model, battery)?,
+            _ => State::plugged(kind, battery)?,
+        };
         if kind != DeviceKind::Mouse && absolute {
             return Err(Error::invalid("--absolute is for mice: touchscreens and pens are absolute already"));
         }
-        // An Xbox 360 controller exists only as a USB device, so uinput can't be the one.
-        let via = match (xinput, via) {
-            (true, Some(Via::Uinput)) => return Err(Error::invalid("--xinput is a USB device: use --via usb or --vm")),
+        // A controller model exists only as a USB device, so uinput can't be the one.
+        let via = match (model.usb_only(), via) {
+            (true, Some(Via::Uinput)) => return Err(Error::invalid(format!("--model {} is a USB device: use --via usb or --vm", model.name()))),
             (true, None) if vm.is_none() => Some(Via::Usb),
             (_, via) => via,
         };
@@ -1297,15 +1321,16 @@ impl Hub {
             serial: usb_serial(&std::env::var(USER_VAR).unwrap_or_default(), &self.session, &id),
             id: id.clone(),
             kind,
-            name: name.unwrap_or_else(|| kind.default_name(xinput, absolute).to_string()),
-            vendor_id: vendor_id.unwrap_or(kind.default_usb_ids(absolute).0),
-            product_id: product_id.unwrap_or(kind.default_usb_ids(absolute).1),
+            name: name.unwrap_or_else(|| kind.default_name(model, absolute).to_string()),
+            // A model's driver binds by the real controller's ids, so the model brings them.
+            vendor_id: vendor_id.unwrap_or(model.ids().unwrap_or(kind.default_usb_ids(absolute)).0),
+            product_id: product_id.unwrap_or(model.ids().unwrap_or(kind.default_usb_ids(absolute)).1),
             video,
             disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
             key: key.clone(),
             card,
             display,
-            xinput,
+            model,
             absolute,
             battery,
         };
@@ -1334,7 +1359,7 @@ impl Hub {
                 DeviceKind::SecurityKey => State::SecurityKey { presence: key.presence },
                 DeviceKind::Display => State::Display { native: display, recording: false },
                 DeviceKind::Mouse if absolute => State::Mouse { held: Default::default(), absolute: true, at: None },
-                _ => State::plugged(kind, battery)?,
+                _ => rest,
             }),
             sequence: tokio::sync::Mutex::new(()),
             feeding: Mutex::new(None),
@@ -2306,10 +2331,24 @@ fn wrong_kind(slot: &Slot, what: &str) -> Error {
 }
 
 /// The fingers a touchscreen has down now.
+/// The fingers down on a touchscreen, or on a gamepad's touchpad (whose fingers are 0 and 1).
 fn contacts(slot: &Slot) -> Result<[Option<Point>; MAX_TOUCHES]> {
     match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
         State::Touchscreen { contacts } => Ok(*contacts),
-        _ => Err(wrong_kind(slot, "touch takes a touchscreen")),
+        State::Gamepad { touchpad: Some(pad), .. } => {
+            let mut all = [None; MAX_TOUCHES];
+            all[..PAD_TOUCHES].copy_from_slice(pad);
+            Ok(all)
+        }
+        _ => Err(wrong_kind(slot, "touch takes a touchscreen, or a gamepad with a touchpad (--model dualsense or dualshock4)")),
+    }
+}
+
+/// How many fingers the device tracks: a touchscreen's ten, a gamepad touchpad's two.
+fn finger_limit(slot: &Slot) -> usize {
+    match slot.kind {
+        DeviceKind::Gamepad => PAD_TOUCHES,
+        _ => MAX_TOUCHES,
     }
 }
 
@@ -2320,11 +2359,12 @@ fn pen_state(slot: &Slot) -> Result<PenState> {
     }
 }
 
-/// `n` fingers not already down, lowest first: a gesture leaves held fingers where they are.
-fn free_fingers(now: &[Option<Point>; MAX_TOUCHES], n: usize) -> Result<Vec<usize>> {
-    let free: Vec<usize> = (0..MAX_TOUCHES).filter(|f| now[*f].is_none()).take(n).collect();
+/// `n` fingers not already down, lowest first, of the `limit` the device tracks: a gesture
+/// leaves held fingers where they are.
+fn free_fingers(now: &[Option<Point>; MAX_TOUCHES], n: usize, limit: usize) -> Result<Vec<usize>> {
+    let free: Vec<usize> = (0..limit).filter(|f| now[*f].is_none()).take(n).collect();
     if free.len() < n {
-        return Err(Error::invalid(format!("{n} more fingers would make more than {MAX_TOUCHES} on the screen; lift some first")));
+        return Err(Error::invalid(format!("{n} more fingers would make more than {limit} down; lift some first")));
     }
     Ok(free)
 }
