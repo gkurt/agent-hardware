@@ -6,6 +6,7 @@
 //! and a value, each with a two-byte length; a further value of the same attribute has an
 //! empty name (§3.1.5).
 
+use agent_hardware_core::find;
 use std::collections::VecDeque;
 
 /// Delimiter tags (RFC 8010 §3.5.1).
@@ -435,10 +436,6 @@ enum Step {
     More,
     Again,
     Event(HttpEvent),
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// An HTTP/1.1 response with a Content-Length.

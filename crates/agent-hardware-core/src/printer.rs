@@ -6,7 +6,7 @@
 //! decoded here, so the daemon can save each as a PNG the agent can look at. PDF is kept as
 //! the PDF it is: rendering it would need a PDF interpreter, which this crate does not hold.
 
-use crate::{Error, Result};
+use crate::{find, Error, Result};
 use serde::Serialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -46,6 +46,7 @@ impl PrinterState {
                     next = PrinterState::default();
                     continue;
                 }
+                "ready" | "idle" | "ok" => return Err(Error::invalid(format!("'{c}': ready clears every condition and cannot be turned off; set a condition instead"))),
                 "out-of-paper" | "paper-out" | "no-paper" | "media-empty" => &mut next.out_of_paper,
                 "jam" | "paper-jam" | "media-jam" => &mut next.jam,
                 "offline" => &mut next.offline,
@@ -198,10 +199,7 @@ pub const OCTET_STREAM: &str = "application/octet-stream";
 /// The document's format from its first bytes, as a printer's auto-sensing does.
 pub fn sniff(data: &[u8]) -> &'static str {
     // A PJL wrapper (`ESC%-12345X@PJL ...`) comes before the language it switches to.
-    let body = match data.windows(9).position(|w| w == b"\x1b%-12345X") {
-        Some(0) => pjl_body(data),
-        _ => data,
-    };
+    let body = if data.starts_with(b"\x1b%-12345X") { pjl_body(data) } else { data };
     let starts = |p: &[u8]| body.starts_with(p);
     if starts(b"%PDF-") {
         PDF
@@ -259,10 +257,6 @@ fn pdf_pages(data: &[u8]) -> Option<u32> {
         i = j;
     }
     (n > 0).then_some(n)
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// One decoded raster page: 8-bit RGB, top row first.
@@ -535,6 +529,8 @@ mod tests {
         assert_eq!(s.with(&["ready".into()]).unwrap(), PrinterState::default());
         assert!(s.with(&["smoke".into()]).is_err());
         assert!(s.with(&[]).is_err());
+        let off = s.with(&["ready=off".into()]).unwrap_err();
+        assert!(off.message.contains("cannot be turned off"), "{}", off.message);
     }
 
     #[test]

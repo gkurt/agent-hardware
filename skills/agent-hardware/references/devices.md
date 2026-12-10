@@ -286,7 +286,9 @@ The host prints to it like this:
 `jobs prn1` lists every job, oldest first. `jobs prn1 --out ./printed` saves them; `--job 3`
 picks one. Each job is saved as the host sent it, and raster pages are also saved as PNG.
 PDF and PostScript are not rendered. A job's `state` is IPP's: `completed`, `canceled`,
-`aborted`, `pending` (Create-Job, waiting for its document) or `processing-stopped`.
+`aborted`, `pending` (Create-Job, waiting for its document) or `processing-stopped`. A pending job
+whose document stops coming for 120 s is aborted, and one canceled or aborted before its
+document was whole has none to save.
 
 `printer prn1 out-of-paper` sets a condition. The others are `jam`, `offline` and `toner-low`,
 and `name=off` clears one. `printer prn1 ready` clears them all.

@@ -6,7 +6,7 @@ use crate::gesture::{self, FRAME};
 use crate::{capture, disk, feed, host, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MouseButton, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     Result, Sensor, Sound, State, Stick, Trigger, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -2060,7 +2060,11 @@ async fn jobs(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result
             let mut entry = json!(j);
             let Some(doc) = document else {
                 entry["files"] = json!([]);
-                entry["not_saved"] = json!(if j.kept { "the job has no document yet" } else { "the printer no longer holds this job's document" });
+                entry["not_saved"] = json!(match j.state {
+                    JobState::Pending => "the job's document has not all arrived yet",
+                    JobState::Canceled | JobState::Aborted => "the job ended before the printer kept a whole document",
+                    JobState::Completed | JobState::ProcessingStopped => "the printer no longer holds this job's document: it keeps 512 MiB of documents, and drops the oldest",
+                });
                 listed.push(entry);
                 continue;
             };
