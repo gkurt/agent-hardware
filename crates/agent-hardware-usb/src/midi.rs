@@ -29,8 +29,9 @@ const IN_EP: u8 = 2;
 /// Bulk endpoints at full speed have at most 64-byte packets (USB 2.0 §5.8.3): 16 events.
 const MAX_PACKET: u16 = 64;
 const MS_INTERFACE: u16 = 1;
-/// Events the device holds for the host before the oldest go: a host that never opens the
-/// port must not grow the daemon without bound.
+/// Event packets the device holds for the host before the oldest messages go: a host that
+/// never opens the port must not grow the daemon without bound. Whole messages go, so the host
+/// never gets half a SysEx, and `lost` counts them.
 const MAX_PENDING: usize = 64 * 1024;
 
 const CS_INTERFACE: u8 = 0x24;
@@ -178,14 +179,23 @@ pub struct MidiView {
     /// Event packets sent by the agent that the host has not read yet. They wait until an
     /// app opens the port, which is when Linux's and Windows' drivers start reading.
     pub pending: usize,
+    /// Messages sent by the agent that the host never got: the oldest, past [`MAX_PENDING`]
+    /// packets, and the rest of one the host was reading when it configured the device again.
+    pub lost: u64,
     /// The host's latest messages, read or not, oldest first.
     pub recent: Vec<MidiEvent>,
 }
 
 struct Port {
     configured: bool,
-    outbox: VecDeque<[u8; 4]>,
+    /// The agent's messages for the host, each as its event packets, oldest first.
+    outbox: VecDeque<Vec<[u8; 4]>>,
+    /// How many packets of the first message the host has read already.
+    started: usize,
+    /// Packets in `outbox` the host has not read.
+    queued: usize,
     delivered: u64,
+    lost: u64,
     /// One per cable, so a message split over packets is put back together per port.
     parsers: Vec<MidiParser>,
 }
@@ -213,7 +223,15 @@ impl UsbMidi {
             device_descriptor,
             configuration,
             plugged: Instant::now(),
-            port: Mutex::new(Port { configured: false, outbox: VecDeque::new(), delivered: 0, parsers: vec![MidiParser::default(); ports as usize] }),
+            port: Mutex::new(Port {
+                configured: false,
+                outbox: VecDeque::new(),
+                started: 0,
+                queued: 0,
+                delivered: 0,
+                lost: 0,
+                parsers: vec![MidiParser::default(); ports as usize],
+            }),
             inbox: Mutex::new(MidiInbox::default()),
             ready: Notify::new(),
         }))
@@ -233,7 +251,7 @@ impl UsbMidi {
             (inbox.received(), inbox.len(), inbox.dropped(), inbox.recent().cloned().collect())
         };
         let p = self.lock();
-        MidiView { configured: p.configured, ports: self.ports, received, unread, dropped, delivered: p.delivered, pending: p.outbox.len(), recent }
+        MidiView { configured: p.configured, ports: self.ports, received, unread, dropped, delivered: p.delivered, pending: p.queued, lost: p.lost, recent }
     }
 }
 
@@ -247,10 +265,18 @@ impl MidiPort for UsbMidi {
         {
             let mut p = self.lock();
             for m in messages {
-                p.outbox.extend(packets(port - 1, m));
+                let message = packets(port - 1, m);
+                p.queued += message.len();
+                p.outbox.push_back(message);
             }
-            let over = p.outbox.len().saturating_sub(MAX_PENDING);
-            p.outbox.drain(..over);
+            // The oldest message the host has not begun goes first; the one it is reading
+            // stays whole.
+            while p.queued > MAX_PENDING {
+                let oldest = usize::from(p.started > 0);
+                let Some(gone) = p.outbox.remove(oldest) else { break };
+                p.queued -= gone.len();
+                p.lost += 1;
+            }
         }
         self.ready.notify_one();
         Ok(())
@@ -267,7 +293,19 @@ impl Function for UsbMidi {
         const SET_INTERFACE: u8 = 0x0B;
         match (setup.kind(), setup.recipient(), setup.request) {
             (0, 0, SET_CONFIGURATION) => {
-                self.lock().configured = setup.value == 1;
+                let mut p = self.lock();
+                p.configured = setup.value == 1;
+                // The host starts over, as after a reset: a message it was sending is gone, and
+                // so is the rest of one it was reading, which a fresh parser on its side would
+                // take for stray data bytes. Whole messages still queued keep: the agent sent
+                // them for whoever opens the port.
+                p.parsers.iter_mut().for_each(|parser| *parser = MidiParser::default());
+                if p.started > 0 {
+                    let rest = p.outbox.pop_front().map_or(0, |m| m.len()) - p.started;
+                    p.queued -= rest;
+                    p.started = 0;
+                    p.lost += 1;
+                }
                 ControlReply::Ack
             }
             // Each interface has only alternate setting 0 (§6.1.1: no MIDI 2.0 setting).
@@ -280,14 +318,28 @@ impl Function for UsbMidi {
         if ep != IN_EP as u32 {
             return None;
         }
+        // Whole event packets only (§4: a transfer carries 32-bit packets).
+        let room = max_len / 4;
         let mut p = self.lock();
-        if p.outbox.is_empty() {
+        if p.queued == 0 || room == 0 {
             return None;
         }
-        // Whole event packets only (§4: a transfer carries 32-bit packets).
-        let n = p.outbox.len().min((max_len / 4).max(1));
-        p.delivered += n as u64;
-        Some(p.outbox.drain(..n).flatten().collect())
+        let mut out = Vec::with_capacity(room.min(p.queued) * 4);
+        while out.len() / 4 < room {
+            let Some(first) = p.outbox.front() else { break };
+            let (from, len) = (p.started, first.len());
+            let n = (len - from).min(room - out.len() / 4);
+            out.extend(first[from..from + n].iter().flatten());
+            if from + n == len {
+                p.outbox.pop_front();
+                p.started = 0;
+            } else {
+                p.started = from + n;
+            }
+            p.queued -= n;
+            p.delivered += n as u64;
+        }
+        Some(out)
     }
 
     fn has_in(&self, ep: u32) -> bool {
@@ -427,5 +479,44 @@ mod tests {
         assert_eq!(reply_dir(&mut host, true).await.data, [0x1F, 0xFA, 0, 0]);
         let v = dev.view();
         assert_eq!((v.received, v.unread, v.delivered, v.pending, v.recent.len()), (3, 3, 3, 0, 3));
+    }
+
+    fn configure(dev: &UsbMidi) {
+        assert!(matches!(dev.control(Setup { request_type: 0, request: 0x09, value: 1, index: 0, length: 0 }, &[]), ControlReply::Ack));
+    }
+
+    #[test]
+    fn the_outbox_keeps_messages_whole() {
+        let dev = UsbMidi::new(identity(), 1).unwrap();
+        configure(&dev);
+        assert_eq!(dev.poll_in(IN_EP as u32, 3), None, "no room for a packet");
+
+        // A sysex of 7 packets, read 4 then 3, then a note.
+        let sysex = MidiMessage::SysEx { data: [vec![0xF0], vec![1; 18], vec![0xF7]].concat(), truncated: false };
+        let note = MidiMessage::NoteOn { channel: 0, note: 60, velocity: 1 };
+        dev.send(1, &[sysex.clone(), note.clone()]).unwrap();
+        assert_eq!(dev.poll_in(IN_EP as u32, 16).unwrap().len(), 16);
+        assert_eq!(dev.poll_in(IN_EP as u32, 64).unwrap().len(), 16, "the rest of the sysex and the note");
+        assert_eq!(dev.view().pending, 0);
+
+        // Past MAX_PENDING the oldest whole messages go, never the one being read.
+        let per = packets(0, &sysex).len();
+        dev.send(1, std::slice::from_ref(&sysex)).unwrap();
+        dev.poll_in(IN_EP as u32, 4).unwrap();
+        let more = MAX_PENDING / per + 1;
+        dev.send(1, &vec![sysex.clone(); more]).unwrap();
+        let v = dev.view();
+        assert!(v.pending <= MAX_PENDING && v.lost >= 1, "{} pending, {} lost", v.pending, v.lost);
+        assert_eq!(v.pending % per, per - 1, "the sysex being read is whole, and so is each other");
+
+        // A new configuration drops the rest of the one being read, and resets the parsers.
+        configure(&dev);
+        let v2 = dev.view();
+        assert_eq!((v2.pending % per, v2.lost), (0, v.lost + 1));
+        dev.bulk_out(OUT_EP as u32, &[0x04, 0xF0, 1, 2]);
+        configure(&dev);
+        dev.bulk_out(OUT_EP as u32, &[0x09, 0x90, 60, 1]);
+        let texts: Vec<String> = dev.inbox().unread().iter().map(|e| e.line()).collect();
+        assert_eq!(texts, vec!["note-on C4 1 channel=1"], "the half sysex did not survive");
     }
 }

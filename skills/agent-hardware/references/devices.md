@@ -443,14 +443,18 @@ Out of the host, the device decodes what apps send. `read midi1` returns every m
 the last read, with `ms` since plug, `port`, `type`, its fields, `hex` and a `text` such as
 `note-on E4 100 channel=2` or `sysex f0 7d 01 f7`. `expect midi1 "note-on A4"` waits for a
 message whose text contains this, ignoring case. A port other than 1 adds ` port=N` to the
-text it searches. `--regex`
-takes a pattern. Up to 100,000 unread messages are kept, and the oldest are dropped past that.
+text it searches. `--regex` takes a pattern. Up to 100,000 unread messages, or 16 MiB of
+them, are kept, and the oldest are dropped past that. A `midi` or `play` goes through while an
+`expect` waits.
 
 `get midi1` shows:
 
 - `state.held`, the notes held, by port and channel.
-- `observed.received`, `unread`, `dropped`, `delivered` (messages sent to the host) and
-  `pending` (USB-MIDI packets the host has not read yet).
+- `observed.received`, `unread` and `dropped`: the host's messages.
+- `observed.delivered` and `pending`: USB-MIDI event packets the host has read, and those
+  waiting for it. The host reads them only while an app has the port open.
+- `observed.lost`: messages the host never got. Past 64K pending packets, the oldest whole
+  messages go.
 - `observed.last` and `recent`, the last messages the host sent.
 
 MIDI 2.0 (Universal MIDI Packets) is not offered.

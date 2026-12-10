@@ -658,8 +658,16 @@ byte inside another message come out right, as they would from a 5-pin DIN port.
 MIDI messages are not `InputEvent`s. A SysEx has any length, so a message cannot be `Copy`.
 Like a serial port, the device has its own trait, `MidiPort`, with `send` and an inbox that
 `read` and `expect` use. Core's `MidiState` keeps the notes held on each port and channel,
-so `release` lets go of them. The inbox keeps up to 100,000 unread messages and drops the
-oldest past that, and `get` counts what it dropped.
+so `release` lets go of them. The inbox keeps up to 100,000 unread messages, or 16 MiB of
+them, since a SysEx can be 64 KiB. It drops the oldest past that, and `get` counts what it
+dropped. `read` and `expect` take turns on a lock of their own, so a `midi` or `play` goes
+through while an `expect` waits.
+
+The device holds up to 64K event packets for the host, which reads them only once an app
+opens the port. Past that it drops the oldest whole messages, never part of one, and `get`
+counts them as `lost`. A new SET_CONFIGURATION starts both ways over: the parsers forget a
+half-received message, and the rest of a message the host was reading is dropped, since the
+host's own parser starts afresh too. Whole messages still queued stay.
 
 MIDI 2.0 is not offered. USB MIDI 2.0 puts Universal MIDI Packets on alternate setting 1 of
 the same interface, and hosts fall back to MIDI 1.0 when it is absent.

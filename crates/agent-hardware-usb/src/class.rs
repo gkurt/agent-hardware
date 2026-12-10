@@ -383,6 +383,7 @@ impl UsbFunction {
                     "dropped": v.dropped,
                     "delivered": v.delivered,
                     "pending": v.pending,
+                    "lost": v.lost,
                     "recent": v.recent.iter().map(|e| e.json()).collect::<Vec<_>>(),
                 })
             }

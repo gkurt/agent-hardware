@@ -61,6 +61,10 @@ struct Slot {
     state: Mutex<State>,
     /// Serializes multi-event actions (a tap, a typed string) on one device.
     sequence: tokio::sync::Mutex<()>,
+    /// Makes a MIDI device's readers (`read`, `expect`) take turns, so each message is
+    /// reported once. It is apart from `sequence`, so a `midi` or `play` goes through while an
+    /// `expect` waits, and an `expect` waits while a `play` plays.
+    reading: tokio::sync::Mutex<()>,
     /// A camera's running video decoder.
     feeding: Mutex<Option<feed::Feeding>>,
     /// A display's running recording.
@@ -593,7 +597,7 @@ impl Hub {
             Request::Read { device, wait_ms, max } => {
                 let slot = self.slot(&device)?;
                 if let Some(port) = slot.device.midi() {
-                    let _seq = slot.sequence.lock().await;
+                    let _reading = slot.reading.lock().await;
                     return midi::read(port, wait_ms, max).await;
                 }
                 let port = serial_port(&slot)?;
@@ -604,7 +608,7 @@ impl Hub {
             Request::Expect { device, pattern, regex, timeout_ms } => {
                 let slot = self.slot(&device)?;
                 if let Some(port) = slot.device.midi() {
-                    let _seq = slot.sequence.lock().await;
+                    let _reading = slot.reading.lock().await;
                     return midi::expect(port, &pattern, regex, timeout_ms).await;
                 }
                 let port = serial_port(&slot)?;
@@ -1441,6 +1445,7 @@ impl Hub {
                 _ => rest,
             }),
             sequence: tokio::sync::Mutex::new(()),
+            reading: tokio::sync::Mutex::new(()),
             feeding: Mutex::new(None),
             filming: Mutex::new(None),
             image: disk_image,

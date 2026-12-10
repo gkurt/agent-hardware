@@ -20,6 +20,9 @@ pub const MAX_SYSEX: usize = 64 * 1024;
 /// The most unread messages kept from the host. Past this the oldest go, and `dropped`
 /// counts them, as with a serial port's unread bytes.
 pub const MAX_UNREAD_MESSAGES: usize = 100_000;
+/// The most bytes of unread messages kept from the host. A SysEx can be 64 KiB, so the count
+/// alone would let the inbox grow to gigabytes. Past this the oldest go too.
+pub const MAX_UNREAD_BYTES: usize = 16 * 1024 * 1024;
 /// How many of the host's latest messages `get` shows, read or not.
 pub const RECENT_MESSAGES: usize = 16;
 /// A note's velocity when the agent gives none: mezzo-forte. A note-off's is 64, which the
@@ -98,6 +101,27 @@ impl MidiMessage {
             MidiMessage::ActiveSensing => vec![0xFE],
             MidiMessage::Reset => vec![0xFF],
             MidiMessage::Undefined(bytes) => bytes.clone(),
+        }
+    }
+
+    /// How many bytes [`to_bytes`](Self::to_bytes) gives, without making them.
+    pub fn wire_len(&self) -> usize {
+        match self {
+            MidiMessage::SysEx { data, .. } | MidiMessage::Undefined(data) => data.len(),
+            MidiMessage::NoteOff { .. }
+            | MidiMessage::NoteOn { .. }
+            | MidiMessage::PolyPressure { .. }
+            | MidiMessage::ControlChange { .. }
+            | MidiMessage::PitchBend { .. }
+            | MidiMessage::SongPosition(_) => 3,
+            MidiMessage::ProgramChange { .. } | MidiMessage::ChannelPressure { .. } | MidiMessage::TimeCode(_) | MidiMessage::SongSelect(_) => 2,
+            MidiMessage::TuneRequest
+            | MidiMessage::Clock
+            | MidiMessage::Start
+            | MidiMessage::Continue
+            | MidiMessage::Stop
+            | MidiMessage::ActiveSensing
+            | MidiMessage::Reset => 1,
         }
     }
 
@@ -214,6 +238,9 @@ pub struct MidiParser {
     /// The status byte data bytes belong to: a channel message's lasts (running status); a
     /// system common message's only until it is complete.
     status: Option<u8>,
+    /// Whether the last status byte has had no message yet: data is owed to it. Running
+    /// status owes nothing once a message is complete.
+    owed: bool,
     data: Vec<u8>,
     sysex: Option<(Vec<u8>, bool)>,
 }
@@ -249,11 +276,15 @@ impl MidiParser {
                 }
                 self.data.clear();
                 self.status = None;
+                self.owed = false;
                 match byte {
                     0xF0 => self.sysex = Some((vec![0xF0], false)),
                     0xF6 => out.push(MidiMessage::TuneRequest),
                     0xF4 | 0xF5 => out.push(MidiMessage::Undefined(vec![byte])),
-                    _ => self.status = Some(byte),
+                    _ => {
+                        self.status = Some(byte);
+                        self.owed = true;
+                    }
                 }
             }
             _ => {
@@ -274,6 +305,7 @@ impl MidiParser {
                     return;
                 }
                 let d = std::mem::take(&mut self.data);
+                self.owed = false;
                 // System common messages carry no running status (Detailed Specification,
                 // "Running Status": they cancel it).
                 if status >= 0xF0 {
@@ -293,10 +325,10 @@ impl MidiParser {
         out
     }
 
-    /// Whether a message has begun and not ended: data owed to a status byte, or a system
-    /// exclusive message without its F7.
+    /// Whether a message has begun and not ended: a status byte with none of its data yet,
+    /// some of its data, or a system exclusive message without its F7.
     pub fn pending(&self) -> bool {
-        self.sysex.is_some() || !self.data.is_empty() || self.status.is_some_and(|s| s >= 0xF0)
+        self.sysex.is_some() || self.owed || !self.data.is_empty()
     }
 }
 
@@ -579,6 +611,8 @@ impl MidiEvent {
 pub struct MidiInbox {
     unread: VecDeque<MidiEvent>,
     recent: VecDeque<MidiEvent>,
+    /// The MIDI bytes of the unread messages.
+    bytes: usize,
     received: u64,
     dropped: u64,
 }
@@ -590,11 +624,13 @@ impl MidiInbox {
             self.recent.pop_front();
         }
         self.recent.push_back(event.clone());
-        if self.unread.len() == MAX_UNREAD_MESSAGES {
-            self.unread.pop_front();
+        self.bytes += event.message.wire_len();
+        self.unread.push_back(event);
+        while self.unread.len() > MAX_UNREAD_MESSAGES || self.bytes > MAX_UNREAD_BYTES {
+            let Some(old) = self.unread.pop_front() else { break };
+            self.bytes -= old.message.wire_len();
             self.dropped += 1;
         }
-        self.unread.push_back(event);
     }
 
     /// The unread messages, oldest first, without consuming them.
@@ -605,7 +641,9 @@ impl MidiInbox {
     /// Take the first `n` unread messages.
     pub fn take(&mut self, n: usize) -> Vec<MidiEvent> {
         let n = n.min(self.unread.len());
-        self.unread.drain(..n).collect()
+        let taken: Vec<_> = self.unread.drain(..n).collect();
+        self.bytes -= taken.iter().map(|e| e.message.wire_len()).sum::<usize>();
+        taken
     }
 
     pub fn len(&self) -> usize {
@@ -626,7 +664,8 @@ impl MidiInbox {
         self.received
     }
 
-    /// Messages lost because nobody read them before [`MAX_UNREAD_MESSAGES`] more arrived.
+    /// Messages lost because nobody read them before [`MAX_UNREAD_MESSAGES`] more, or
+    /// [`MAX_UNREAD_BYTES`] of them, arrived.
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -763,7 +802,7 @@ mod tests {
         assert_eq!(one("song-position 300").to_bytes(), [0xF2, 44, 2]);
         assert_eq!(one("clock").to_bytes(), [0xF8]);
         assert_eq!(parse_command(&words("raw 90 3c 64 3e 64 f8"), 0, 100).unwrap().len(), 3, "running status, then a clock");
-        for bad in ["", "note-on", "note-on C4 200", "cc 7", "bend 9000", "sysex 7e 80", "raw 90 3c", "raw 3c", "clock 1", "chord C4"] {
+        for bad in ["", "note-on", "note-on C4 200", "cc 7", "bend 9000", "sysex 7e 80", "raw 90 3c", "raw 3c", "raw 90 3c 64 80", "raw f2", "clock 1", "chord C4"] {
             assert!(parse_command(&words(bad), 0, 100).is_err(), "{bad}");
         }
     }
@@ -833,5 +872,17 @@ mod tests {
         assert_eq!((inbox.len(), inbox.dropped()), (MAX_UNREAD_MESSAGES, 3));
         assert_eq!(inbox.recent().count(), RECENT_MESSAGES);
         assert_eq!(inbox.take(2)[0].ms, 3);
+
+        // Large SysEx messages are bounded by bytes before the count.
+        let mut inbox = MidiInbox::default();
+        let big = MidiMessage::SysEx { data: vec![0; MAX_SYSEX], truncated: false };
+        let fit = MAX_UNREAD_BYTES / MAX_SYSEX;
+        for ms in 0..(fit as u64 + 2) {
+            inbox.push(MidiEvent { ms, port: 1, message: big.clone() });
+        }
+        assert_eq!((inbox.len(), inbox.dropped()), (fit, 2));
+        inbox.take(fit);
+        inbox.push(MidiEvent { ms: 0, port: 1, message: MidiMessage::Clock });
+        assert_eq!(inbox.len(), 1, "taking frees the bytes");
     }
 }
