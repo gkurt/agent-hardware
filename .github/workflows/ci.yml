@@ -262,7 +262,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-libinput \
             pulseaudio pulseaudio-utils alsa-utils \
-            pcscd libccid upower usbutils acl xinput
+            pcscd libccid upower usbutils acl xinput strace
+          # A failed probe run traces the browser's gamepad polling thread for half a second,
+          # which needs ptrace on a process the probe did not start itself.
+          sudo sysctl -w kernel.yama.ptrace_scope=0
           # What prints to a USB printer and scans from a USB scanner on Linux: ipp-usb shares
           # them over localhost and announces them through Avahi, where CUPS and sane-airscan
           # find them. Their services start on install and when the device appears.

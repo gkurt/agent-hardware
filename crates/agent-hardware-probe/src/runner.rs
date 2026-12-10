@@ -214,7 +214,13 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
     }
     if cfg!(target_os = "linux") {
         out.push_str(&format!("\n      browser has open: {}", browser_nodes().join(" ")));
-        out.push_str(&format!("\n      browser threads: {}", browser_threads().join("; ")));
+        // A thread's traced reads follow it, indented.
+        for line in browser_threads() {
+            match line.strip_prefix("  ") {
+                Some(read) => out.push_str(&format!("\n        {read}")),
+                None => out.push_str(&format!("\n      browser thread {line}")),
+            }
+        }
     }
     out
 }
@@ -329,7 +335,46 @@ fn browser_threads() -> Vec<String> {
             (Some(before), Some(after)) => format!("{line}, woke {} times in 0.5 s", after.saturating_sub(before)),
             _ => line,
         })
+        .flat_map(|line| {
+            let traced = if line.contains("\"Gamepad polling\"") { trace_reads(&line) } else { Vec::new() };
+            std::iter::once(line).chain(traced)
+        })
         .collect()
+}
+
+/// The polling thread's `read`s for half a second, by strace, each distinct call once with
+/// how often it came: whether Chrome still reads a pad's joystick node, and what the kernel
+/// answers. A thread whose reads of the node all return EAGAIN while the kernel has events
+/// for new readers is a reader joydev stopped feeding; no read of the node is Chrome skipping
+/// the pad. Needs strace, and ptrace allowed (`kernel.yama.ptrace_scope` 0 when the probe did
+/// not start the browser).
+fn trace_reads(line: &str) -> Vec<String> {
+    if !installed("strace") {
+        return vec!["  (no strace to trace its reads)".into()];
+    }
+    let Some(tid) = line.split_whitespace().nth(1) else { return Vec::new() };
+    let child = std::process::Command::new("strace")
+        .args(["-y", "-qq", "-e", "trace=read", "-p", tid])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+    let Ok(mut child) = child else { return vec!["  (strace did not start)".into()] };
+    std::thread::sleep(Duration::from_millis(500));
+    let _ = child.kill();
+    let output = child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stderr).into_owned()).unwrap_or_default();
+    // Count each call by its file and result, leaving out the buffer's address and contents.
+    let mut calls = std::collections::BTreeMap::<String, usize>::new();
+    for l in output.lines() {
+        let call = match (l.split_once(", "), l.rsplit_once(" = ")) {
+            (Some((head, _)), Some((_, result))) => format!("{head}, ...) = {result}"),
+            _ => l.to_string(),
+        };
+        *calls.entry(call).or_default() += 1;
+    }
+    if calls.is_empty() {
+        return vec![format!("  strace: no reads ({})", output.lines().next().unwrap_or("nothing printed"))];
+    }
+    calls.into_iter().take(12).map(|(call, n)| format!("  {n}x {call}")).collect()
 }
 
 fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
