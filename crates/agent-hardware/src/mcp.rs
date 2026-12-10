@@ -294,7 +294,9 @@ mod tests {
         let tools = tools();
         let parsed = |name: &str, args: Value| crate::parse_words(&find(&tools, name).words(&args).unwrap()).map(|c| format!("{c:?}"));
         let moved = parsed("move", json!({ "device": "mouse1", "dx": -40, "dy": 12 })).unwrap();
-        assert!(moved.contains("dx: -40") && moved.contains("dy: 12"), "{moved}");
+        assert!(moved.contains("dx: Some(-40)") && moved.contains("dy: Some(12)") && moved.contains("to: None"), "{moved}");
+        let moved_to = parsed("move", json!({ "device": "mouse2", "to": "0.5,0.25" })).unwrap();
+        assert!(moved_to.contains("dx: None") && moved_to.contains("to: Some([0.5, 0.25])"), "{moved_to}");
         let position = parsed("position", json!({ "device": "gps1", "points": ["-33.86,151.21"], "alt": 4 })).unwrap();
         assert!(position.contains("-33.86,151.21") && position.contains("alt: Some(4.0)"), "{position}");
         let exec = parsed("vm_exec", json!({ "name": "vm1", "command": ["ls", "-la"], "timeout_ms": 5000 })).unwrap();
