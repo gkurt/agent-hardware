@@ -1,3 +1,17 @@
+## agent-hardware@0.3.0
+
+### Intel Macs, Windows on Arm, and any Linux distribution
+
+The macOS app is universal, for Apple silicon and Intel; Windows has an Arm64 build, its camera DLLs included; and the Linux builds are static (musl), so they run on Alpine and on distributions with an older glibc. On an OS or CPU with no build, `agent-hardware` says so.
+
+### The guide says Windows' Voice Clarity silences a USB microphone's tone and noise, and to use `--via cable` for them
+
+
+
+### Keyboards press F13 to F24
+
+Keys on no ordinary keyboard, for testing without disturbing an app and for the shortcuts macro pads bind; macOS has F13 to F20. A `press` or `hold` that fails part way releases the keys it pressed.
+
 ## agent-hardware@0.2.0
 
 ### Virtual hardware for AI agents
