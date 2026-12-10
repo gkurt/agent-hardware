@@ -500,8 +500,8 @@ fn gamepad_button_number(b: GamepadButton) -> Option<u16> {
         MicMute => 18,
         Touchpad => 19,
         Paddle1 => 21,
-        Paddle3 => 22,
-        Paddle2 => 23,
+        Paddle2 => 22,
+        Paddle3 => 23,
         Paddle4 => 24,
         DpadUp | DpadDown | DpadLeft | DpadRight => return None,
     })

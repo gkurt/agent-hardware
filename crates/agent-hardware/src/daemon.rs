@@ -1295,6 +1295,15 @@ impl Hub {
                 (Some(b), caveat)
             }
         };
+        // Windows' own driver for Xbox One controllers starts with GIP's announce and identify
+        // exchange, which these pads leave out (xpad needs neither), so say so on every `get`.
+        let warning = match (cfg!(windows) && backend.is_some(), model) {
+            (true, GamepadModel::XboxSeries | GamepadModel::XboxElite2) => {
+                let gip = "Windows' Xbox controller driver (GIP) waits for a controller to announce itself and answer its identify request; this pad does neither (it speaks only what Linux's xpad needs), so Windows apps are not expected to see it (untested). Plug --model xbox360 for XInput";
+                Some(warning.map_or(gip.to_string(), |w| format!("{w}. {gip}")))
+            }
+            _ => warning,
+        };
 
         let id = match id {
             Some(id) => {
@@ -2330,7 +2339,6 @@ fn wrong_kind(slot: &Slot, what: &str) -> Error {
     Error::new(ErrorCode::WrongKind, format!("{} is a {}; {what}", slot.id, slot.kind.name()))
 }
 
-/// The fingers a touchscreen has down now.
 /// The fingers down on a touchscreen, or on a gamepad's touchpad (whose fingers are 0 and 1).
 fn contacts(slot: &Slot) -> Result<[Option<Point>; MAX_TOUCHES]> {
     match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {

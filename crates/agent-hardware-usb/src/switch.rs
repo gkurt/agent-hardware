@@ -19,6 +19,7 @@ use crate::pad::{bluetooth_address, saturate, Controller};
 use crate::server::{ControlReply, Function, Setup};
 use agent_hardware_core::{GamepadButton, PeripheralBattery, State, G};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -45,9 +46,15 @@ const SUBCMD_ENABLE_VIBRATION: u8 = 0x48;
 /// The controller type the device info reply names: `JOYCON_CTLR_TYPE_PRO`.
 const TYPE_PRO: u8 = 0x03;
 
-/// How often the controller streams report 0x30. The driver counts 8 to 17 ms between
-/// reports as a healthy stream (`JC_INPUT_REPORT_MIN_DELTA`, `..._MAX_DELTA`).
-const STREAM_INTERVAL: Duration = Duration::from_millis(8);
+/// How often the controller streams report 0x30: a steady stream, as the controller's. The
+/// driver dates each report's IMU samples by its average gap between reports, not by when
+/// they arrive, and starts from 15 ms (`JC_IMU_DFLT_AVG_DELTA_MS`), inside the 8 to 17 ms it
+/// counts as healthy (`JC_INPUT_REPORT_MIN_DELTA`, `..._MAX_DELTA`). So the stream keeps to
+/// 15 ms and sends nothing between: an extra report would run motion time fast.
+const STREAM_INTERVAL: Duration = Duration::from_millis(15);
+/// States waiting for their turn in the stream. Each goes out in a report of its own, so a
+/// tap shorter than a report's gap is still seen; past this many, the oldest go.
+const MAX_CHANGES: usize = 32;
 
 /// The stick calibration the flash holds: centre 2048, 1500 counts either way, packed as
 /// the factory data is (two 12-bit values in three bytes).
@@ -88,6 +95,8 @@ struct Inner {
     timer: u8,
     /// Whether the driver set report mode 0x30, so the stream runs.
     streaming: bool,
+    /// States not yet in the stream, oldest first; the newest is also `body`.
+    changes: VecDeque<[u8; REPORT_LEN]>,
 }
 
 pub struct SwitchPro {
@@ -102,7 +111,7 @@ impl SwitchPro {
             mac: bluetooth_address(&identity.serial),
             // Release 2.00, an 8 ms polling interval, as the controller.
             shell: HidShell::with_out(identity, report_descriptor(), 8, 0x0200),
-            inner: Mutex::new(Inner { outputs: Outputs::default(), body: [0; REPORT_LEN], timer: 0, streaming: false }),
+            inner: Mutex::new(Inner { outputs: Outputs::default(), body: [0; REPORT_LEN], timer: 0, streaming: false, changes: VecDeque::new() }),
         });
         pad.lock().body = body(rest);
         pad
@@ -114,8 +123,14 @@ impl SwitchPro {
 
     /// A report `id` with the pad's state, its timer counting reports.
     fn report(inner: &mut Inner, id: u8) -> Vec<u8> {
+        let body = inner.body;
+        Self::report_of(inner, id, &body)
+    }
+
+    /// A report `id` carrying `body`, its timer counting reports.
+    fn report_of(inner: &mut Inner, id: u8, body: &[u8; REPORT_LEN]) -> Vec<u8> {
         inner.timer = inner.timer.wrapping_add(1);
-        let mut r = inner.body.to_vec();
+        let mut r = body.to_vec();
         r[0] = id;
         r[1] = inner.timer;
         r
@@ -355,14 +370,16 @@ impl Controller for SwitchPro {
     fn push(&self, state: &State) {
         let mut inner = self.lock();
         inner.body = body(state);
-        // In report mode 0x30 every change goes out at once, between the stream's reports;
-        // before it, the driver is still asking for calibration and takes only replies.
+        // In report mode 0x30 the change waits for its turn in the stream; before it, the
+        // driver is still asking for calibration and takes only replies.
         if !inner.streaming {
             return;
         }
-        let r = Self::report(&mut inner, INPUT_IMU_DATA);
-        drop(inner);
-        self.shell.push(r);
+        if inner.changes.len() >= MAX_CHANGES {
+            inner.changes.pop_front();
+        }
+        let next = inner.body;
+        inner.changes.push_back(next);
     }
 
     fn observed(&self) -> Value {
@@ -432,14 +449,18 @@ impl Function for SwitchPro {
         Some(STREAM_INTERVAL)
     }
 
-    /// One report of the stream, unless the host has yet to take the last: a host that
-    /// stopped polling finds the newest state, not a backlog.
+    /// One report of the stream: the oldest change still waiting, or the pad as it is. Nothing
+    /// while the host has yet to take the last report, so a host that stopped polling finds
+    /// at most a few changes waiting, not a backlog.
     fn tick(&self) {
         let mut inner = self.lock();
         if !inner.streaming || self.shell.pending() {
             return;
         }
-        let r = Self::report(&mut inner, INPUT_IMU_DATA);
+        let r = match inner.changes.pop_front() {
+            Some(body) => Self::report_of(&mut inner, INPUT_IMU_DATA, &body),
+            None => Self::report(&mut inner, INPUT_IMU_DATA),
+        };
         drop(inner);
         self.shell.push(r);
     }
@@ -507,6 +528,8 @@ mod tests {
         s.apply(&InputEvent::Motion(Motion { accel: [0.0, 0.0, -G], gyro: [0.0, 100.0, 0.0] })).unwrap();
         s.set_battery(PeripheralBattery { level: 40, plugged: true, charging: true }).unwrap();
         p.push(&s);
+        assert!(p.shell.poll_in(1, 64).is_none(), "a change waits for the stream's next report");
+        p.tick();
         let r = take(&p);
         assert_eq!((r[2], r[3], r[4]), (0x51, 0x04, 0x20), "medium and charging; B; capture");
         let x = u16::from(r[6]) | u16::from(r[7] & 0x0F) << 8;
@@ -515,6 +538,20 @@ mod tests {
         assert_eq!(i16::from_le_bytes([r[19], r[20]]), 1425, "100 °/s toward the triggers is the controller's x");
         p.tick();
         assert_eq!(take(&p)[3], 0x04, "the stream repeats the state");
+    }
+
+    #[test]
+    fn a_quick_tap_keeps_its_own_reports() {
+        let (p, mut s) = pad();
+        subcmd(&p, 0x03, &[0x30]);
+        for down in [true, false] {
+            s.apply(&InputEvent::PadButton { button: GamepadButton::A, down }).unwrap();
+            p.push(&s);
+        }
+        p.tick();
+        assert_eq!(take(&p)[3], 0x04, "the press");
+        p.tick();
+        assert_eq!(take(&p)[3], 0x00, "then the release, a report later");
     }
 
     #[test]

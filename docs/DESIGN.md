@@ -498,14 +498,23 @@ set (`observed`).
 - `switch-pro` is a HID device that `hid-nintendo` drives. The driver handshakes over USB
   commands (0x80), then sends subcommands that the pad answers in 0x21 reports: device info,
   SPI flash reads of the factory calibration, report mode, IMU and vibration enables and
-  LEDs. The pad then streams report 0x30 every 8 ms, which the driver also uses to time its
-  commands, so the function ticks.
+  LEDs. The pad then streams report 0x30 every 15 ms, so the function ticks. Nothing goes out
+  between the stream's reports: the driver dates the IMU samples by its average gap between
+  reports (15 ms to start with), not by their arrival, so an extra report would run motion
+  time fast. A change waits for the next report, and changes quicker than that queue, one
+  per report, so a short tap is still seen.
 - `xbox-series` and `xbox-elite2` speak GIP, the Xbox One protocol, on a vendor interface
   (FF/47/D0) that xpad binds for Microsoft's vendor id. xpad's power-on packet starts the
-  input packets. The guide button has a packet of its own. The Elite 2 reports bcdDevice below
-  5.0, so xpad reads its paddles where that firmware put them. Windows' GIP driver expects the
-  controller to identify and authenticate itself, which these do not, so on Windows they are
-  documented as not working, and `--model xbox360` is the one for XInput.
+  input packets. xpad powers the pad on each time a program opens it, and polls only while it
+  is open, so each power-on drops the packets that waited and starts from the pad as it is.
+  The guide button has a packet of its own. The Elite 2 reports bcdDevice below 5.0, so xpad
+  reads its paddles where that firmware put them: P1 to P4 in bits 0 to 3.
+- On Windows, the GIP pads are not expected to work, though this is untested. Windows' own
+  driver for Xbox One controllers starts with GIP's announce and identify exchange: the
+  controller announces itself, and the host asks for its metadata. These pads send no
+  announce and ignore the identify request, because xpad needs neither. They implement no
+  GIP security handshake either. `plug` and `get` say so in `warning` there, and
+  `--model xbox360` is the one for XInput.
 - `xbox360` is the `--xinput` controller above.
 
 Battery formats follow the controller: the PlayStation pads give a level in tenths and a

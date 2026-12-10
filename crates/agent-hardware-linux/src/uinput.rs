@@ -407,9 +407,10 @@ fn pad_code(b: GamepadButton) -> Option<KeyCode> {
         Share => KeyCode::BTN_TRIGGER_HAPPY1,
         MicMute => KeyCode::BTN_TRIGGER_HAPPY2,
         Touchpad => KeyCode::BTN_TRIGGER_HAPPY3,
+        // P1 to P4 as xpad reports an Elite pad's paddles (`xpad_btn_paddles`).
         Paddle1 => KeyCode::BTN_TRIGGER_HAPPY5,
-        Paddle3 => KeyCode::BTN_TRIGGER_HAPPY6,
-        Paddle2 => KeyCode::BTN_TRIGGER_HAPPY7,
+        Paddle2 => KeyCode::BTN_TRIGGER_HAPPY6,
+        Paddle3 => KeyCode::BTN_TRIGGER_HAPPY7,
         Paddle4 => KeyCode::BTN_TRIGGER_HAPPY8,
         DpadUp | DpadDown | DpadLeft | DpadRight => return None,
     })

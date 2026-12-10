@@ -294,7 +294,7 @@ impl GamepadModel {
             GamepadModel::Xbox360 => PadBattery::None("an Xbox 360 controller reports no battery over USB"),
             // GIP has a battery message, but xpad reads none from a wired controller, and a
             // wired one is powered by the cable.
-            GamepadModel::XboxSeries | GamepadModel::XboxElite2 => PadBattery::None("a wired Xbox controller reports no battery xpad reads"),
+            GamepadModel::XboxSeries | GamepadModel::XboxElite2 => PadBattery::None("a wired Xbox Series or Elite controller reports no battery over USB"),
         }
     }
 

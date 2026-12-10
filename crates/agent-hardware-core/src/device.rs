@@ -744,12 +744,23 @@ impl State {
     /// would never hear about.
     pub fn set_battery(&mut self, next: PeripheralBattery) -> Result<()> {
         let kind = self.kind();
+        // A model that has no way to report a battery says why, since --battery can't help.
+        let no_battery = match self {
+            State::Gamepad { model, .. } => match model.battery() {
+                PadBattery::None(why) => Some(why),
+                PadBattery::Native | PadBattery::Optional => None,
+            },
+            _ => None,
+        };
         match self.battery_slot() {
             Some(Some(b)) => {
                 *b = next;
                 Ok(())
             }
-            Some(None) => Err(Error::invalid(format!("this {} was plugged without a battery: plug {} --battery", kind.name(), kind.name()))),
+            Some(None) => Err(match no_battery {
+                Some(why) => Error::new(ErrorCode::Unsupported, format!("{why}, so it has no battery to set")),
+                None => Error::invalid(format!("this {} was plugged without a battery: plug {} --battery", kind.name(), kind.name())),
+            }),
             None => Err(Error::new(ErrorCode::WrongKind, format!("a {} has no battery; battery takes a battery, or a device plugged --battery", kind.name()))),
         }
     }
@@ -1142,6 +1153,9 @@ mod tests {
         assert_eq!(x.apply(&InputEvent::Motion(Motion::default())).unwrap_err().code, ErrorCode::WrongKind);
         assert_eq!(x.apply(&InputEvent::PadButton { button: GamepadButton::Share, down: true }).unwrap_err().code, ErrorCode::InvalidArgs);
         assert_eq!(State::gamepad(GamepadModel::XboxSeries, true).unwrap_err().code, ErrorCode::Unsupported);
+        let err = x.set_battery(PeripheralBattery::default()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unsupported);
+        assert!(!err.message.contains("--battery"), "the Xbox models refuse --battery, so the error says why instead: {}", err.message);
         assert_eq!(State::gamepad(GamepadModel::Generic, false).unwrap(), State::new(DeviceKind::Gamepad));
         assert!(serde_json::to_value(State::new(DeviceKind::Gamepad)).unwrap().get("model").is_none());
     }

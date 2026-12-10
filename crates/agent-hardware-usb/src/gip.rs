@@ -36,7 +36,9 @@ const CMD_INPUT: u8 = 0x20;
 /// "Internal" in a header's options: a system message.
 const OPT_INTERNAL: u8 = 0x20;
 /// An input packet's payload: buttons, triggers and sticks (14 bytes), then the Elite's
-/// paddles at 18 and the Series' share button at 22 (counted from the packet's start).
+/// paddles at 18 and the Series' share button at 22 (counted from the packet's start). xpad
+/// up to 6.x reads the share button at byte 22; later xpad reads it at `len - 26` for the
+/// Series (`MAP_SHARE_OFFSET`), which a 48-byte packet also puts at 22.
 const INPUT_PAYLOAD: u8 = 0x2C;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -60,7 +62,10 @@ struct Inner {
     delivered: u64,
 }
 
-const MAX_QUEUED: usize = 4096;
+/// Packets waiting for the host. xpad polls only while a program has the pad's event node
+/// open, and powers the pad on again at each open, which drops what waited; this bound only
+/// keeps a pad nobody opens from growing without end.
+const MAX_QUEUED: usize = 64;
 
 pub struct GipPad {
     identity: Identity,
@@ -71,8 +76,8 @@ pub struct GipPad {
 }
 
 impl GipPad {
-    /// The pad, at rest as `rest` says.
-    /// The pad (a Series or an Elite 2: core keeps to each one's buttons).
+    /// The pad (a Series or an Elite 2: core keeps to each one's buttons), at rest as `rest`
+    /// says.
     pub fn new(identity: Identity, rest: &State) -> Arc<GipPad> {
         // Class 0xFF throughout, 64-byte control packets. xpad reads an Elite 2's paddles
         // where firmware before 5.0 put them, which it tells by bcdDevice below 0x0500.
@@ -99,6 +104,16 @@ impl GipPad {
         }
         inner.queue.push_back(packet);
         self.ready.notify_one();
+    }
+
+    /// Start the reports over from the pad as it is now: what waited from before is stale.
+    fn restart(&self, inner: &mut Inner) {
+        inner.queue.clear();
+        if inner.guide {
+            self.queue(inner, vec![CMD_VIRTUAL_KEY, OPT_INTERNAL, 0, 2, 1, 0x5B]);
+        }
+        let packet = inner.last.clone();
+        self.queue(inner, packet);
     }
 }
 
@@ -142,11 +157,12 @@ fn input(state: &State) -> Vec<u8> {
             GamepadButton::RightBumper => (5, 5),
             GamepadButton::LeftStick => (5, 6),
             GamepadButton::RightStick => (5, 7),
-            // Elite Series 2, firmware before 5.0: P1, P3, P2, P4 in bits 0 to 3, with byte
-            // 19 (the profile's mapping) 0 for the default profile, which xpad needs.
+            // Elite Series 2, firmware before 5.0: P1 to P4 in bits 0 to 3 (upper right, lower
+            // right, upper left, lower left: xpad's `xpad_btn_paddles`, and SDL's Elite
+            // mapping), with byte 19 (the profile) 0 for the default profile, which xpad needs.
             GamepadButton::Paddle1 => (18, 0),
-            GamepadButton::Paddle3 => (18, 1),
-            GamepadButton::Paddle2 => (18, 2),
+            GamepadButton::Paddle2 => (18, 1),
+            GamepadButton::Paddle3 => (18, 2),
             GamepadButton::Paddle4 => (18, 3),
             // The Series' share button.
             GamepadButton::Share => (22, 0),
@@ -223,7 +239,11 @@ impl Function for GipPad {
     fn control(&self, setup: Setup, _data: &[u8]) -> ControlReply {
         const SET_CONFIGURATION: u8 = 0x09;
         if (setup.kind(), setup.recipient(), setup.request) == (0, 0, SET_CONFIGURATION) {
-            self.lock().outputs.configured = setup.value == 1;
+            // A new configuration is a new start: the pad waits for xpad's power-on again.
+            let mut inner = self.lock();
+            inner.outputs.configured = setup.value == 1;
+            inner.outputs.powered = false;
+            inner.queue.clear();
             return ControlReply::Ack;
         }
         standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall)
@@ -252,19 +272,16 @@ impl Function for GipPad {
         ep == u32::from(EP_OUT)
     }
 
-    /// Power on (0x05, payload 0x00) starts the reports with the pad as it is; rumble (0x09)
+    /// Power on (0x05, payload 0x00) starts the reports over, with the pad as it is: xpad sends
+    /// it each time a program opens the pad (`xpad_start_input`); rumble (0x09)
     /// sets the motors; an LED command (0x0A) sets the guide button's light. Others are
     /// taken and ignored.
     fn bulk_out(&self, _ep: u32, data: &[u8]) -> bool {
         let mut inner = self.lock();
         match data {
-            [CMD_POWER, _, _, _, 0x00, ..] if !inner.outputs.powered => {
+            [CMD_POWER, _, _, _, 0x00, ..] => {
                 inner.outputs.powered = true;
-                if inner.guide {
-                    self.queue(&mut inner, vec![CMD_VIRTUAL_KEY, OPT_INTERNAL, 0, 2, 1, 0x5B]);
-                }
-                let packet = inner.last.clone();
-                self.queue(&mut inner, packet);
+                self.restart(&mut inner);
             }
             // Payload: a sub-command, the motors it sets (bit 0 right, 1 left, 2 right
             // trigger, 3 left trigger), then left trigger, right trigger, left, right.
@@ -331,15 +348,31 @@ mod tests {
     }
 
     #[test]
+    fn each_power_on_starts_over_from_the_pad_as_it_is() {
+        let p = pad(GamepadModel::XboxSeries);
+        p.bulk_out(2, &[CMD_POWER, OPT_INTERNAL, 1, 1, 0x00]);
+        let mut s = State::gamepad(GamepadModel::XboxSeries, false).unwrap();
+        for down in [true, false, true] {
+            s.apply(&InputEvent::PadButton { button: GamepadButton::A, down }).unwrap();
+            p.push(&s);
+        }
+        // The program closed the pad and opened it again: xpad powers it on anew.
+        p.bulk_out(2, &[CMD_POWER, OPT_INTERNAL, 2, 1, 0x00]);
+        let now = p.poll_in(2, 64).unwrap();
+        assert_eq!((now[0], now[4]), (CMD_INPUT, 0x10), "A, as it is held now");
+        assert!(p.poll_in(2, 64).is_none(), "no backlog from before");
+    }
+
+    #[test]
     fn paddles_and_rumble() {
         let p = pad(GamepadModel::XboxElite2);
         p.bulk_out(2, &[CMD_POWER, OPT_INTERNAL, 1, 1, 0x00]);
         p.poll_in(2, 64).unwrap();
         let mut s = State::gamepad(GamepadModel::XboxElite2, false).unwrap();
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Paddle2, down: true }).unwrap();
+        s.apply(&InputEvent::PadButton { button: GamepadButton::Paddle3, down: true }).unwrap();
         p.push(&s);
         let r = p.poll_in(2, 64).unwrap();
-        assert_eq!((r[18], r[19]), (0x04, 0), "P2 is bit 2, in the default profile");
+        assert_eq!((r[18], r[19]), (0x04, 0), "P3 (upper left) is bit 2, in the default profile");
         p.bulk_out(2, &[CMD_RUMBLE, 0, 1, 9, 0, 0x0F, 10, 20, 100, 50, 0xFF, 0, 0xFF]);
         assert_eq!(p.observed()["rumble"], json!({ "left": 1.0, "right": 0.5, "left_trigger": 0.1, "right_trigger": 0.2 }));
     }
