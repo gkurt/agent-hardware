@@ -6,7 +6,7 @@ What each kind does, what `get` shows of it, and where it differs from what you 
 
 A keyboard sends keys, not characters: the OS turns them into text through its layout.
 
-- `type` reads the layout from this computer (Windows: the foreground window's; Linux: the
+- `type` uses the host's layout (Windows: the foreground window's; Linux: the
   system XKB setting, not a desktop's per-user one) and reports it as `layout` with
   `layout_source: host`. `--layout` (us, gb, de, fr, es, it, tr) overrides it, as for a VM's
   keyboard, which types `us` otherwise.
@@ -81,7 +81,7 @@ start a recording, trigger it, stop; `silent` and `duration_ms` say whether and 
 
 ## Default audio devices
 
-`--default` (on `plug` or `configure`) changes this computer's setting for as long as the
+`--default` (on `plug` or `configure`) changes the host's setting for as long as the
 device is plugged. `unplug`, `stop` and the next daemon after a crash put back what it
 replaced; `unplug` reports each role in `data.restored` (`restored`, and `to` or `reason`). A
 default changed since (by the user, or another device) is left alone.
@@ -175,9 +175,9 @@ as the system battery, Linux's UPower (after `setup`) and NUT as a UPS.
 - `get bat1` shows `observed.status` (charging, discharging, ac-present, below-limit,
   shutdown-imminent, ...) and the OS's `warning_level` and `low_level`. Under the low level
   the OS may warn, hibernate or shut down: do that in a VM.
-- On this computer, a state the OS would act on (on battery at or under the critical level)
-  is refused with `DISRUPTIVE`. `--allow-critical` goes ahead; only the user can agree to
-  this computer going down.
+- On the host (not in a VM), a critical level on battery power fails with `DISRUPTIVE`,
+  because the OS would sleep, hibernate or shut down. `--allow-critical` does it anyway; use
+  it only if the user said so.
 
 ## Smart card reader
 
@@ -225,7 +225,7 @@ with an EDID naming it `agent-hw` at 96 dpi; the OS picks. A new display starts 
 
 ### Placement
 
-Position, mode and primary are this computer's settings. Moving the user's displays is
+Position, mode and primary are the host's settings. Moving the user's displays is
 undone on unplug (after a crash, by the next daemon) unless they were arranged since. `host
 displays` lists them all.
 

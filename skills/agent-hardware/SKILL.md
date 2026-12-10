@@ -28,7 +28,7 @@ Each line is `agent-hardware <command>`.
 keyboard
   plug keyboard                  # --via usb|uinput|sendinput|cgevent, --id, --name
   press kbd1 ctrl+shift+t
-  type kbd1 "hello, world"       # this computer's layout; --layout us|gb|de|fr|es|it|tr; --stdin for secrets
+  type kbd1 "hello, world"       # the host's layout; --layout us|gb|de|fr|es|it|tr; --stdin for secrets
   hold kbd1 shift                # down until release
   release kbd1                   # no target: everything
 
@@ -61,7 +61,7 @@ camera
   feed cam1 bars                 # or color:#00ff80, ./face.jpg, ./clip.mp4 (ffmpeg)
 
 microphone and speaker           # --via pulse (Linux), cable (Windows), hal (macOS)
-  plug microphone                # --default: this computer's default input while plugged
+  plug microphone                # --default: the host's default input while plugged
   feed mic1 ./hello.wav          # once, then silence; --loop; or tone:1000, noise, silence
   plug speaker
   record spk1                    # start
@@ -159,30 +159,28 @@ Branch on `error.code`; retry only when `error.disposition.retry` is `safe`.
 
 | code | meaning |
 |---|---|
-| `INVALID_ARGS` | bad key, button or number; `details.valid` lists the names |
-| `UNKNOWN_DEVICE` | no such id in this session; `details.devices` lists them |
-| `UNKNOWN_VM` | no such VM in this session; `details.vms` lists them |
-| `WRONG_KIND` | the action doesn't apply to that device (`stick` on a keyboard) |
-| `BACKEND_UNAVAILABLE` | the backend exists but isn't set up; follow `fix` |
-| `UNSUPPORTED` | nothing on this OS can do that yet |
-| `PERMISSION_DENIED` | the OS refused (a locked session, the secure desktop, a camera privacy setting) |
-| `DAEMON_UNAVAILABLE` | the CLI could not reach or start the session's daemon |
-| `DEVICE_GONE` | the OS detached the device; `get`/`list`, then plug a new one |
-| `DISRUPTIVE` | it would make this computer act on itself (a critical battery: sleep, hibernate, shut down); `details.policy` says how. Use a VM, or the flag `fix` names only if the user agreed |
-| `INSTALL_FAILED` | a package manager command failed; `details.results` has its output. Not safe to retry: run `install` or `uninstall` with no names first |
-| `TIMEOUT` | `expect` saw no match (`details.unread`), `approve` found no request, `screenshot` no mode or settled screen, `wait --until` never saw its value (`details.value`) |
-| `INTERNAL` | a bug or an unexpected OS answer |
+| `INVALID_ARGS` | A bad key, button or number. `details.valid` lists the valid names. |
+| `UNKNOWN_DEVICE` | No device with that id in this session. `details.devices` lists them. |
+| `UNKNOWN_VM` | No VM with that name in this session. `details.vms` lists them. |
+| `WRONG_KIND` | The command doesn't work on that kind of device, like `stick` on a keyboard. |
+| `BACKEND_UNAVAILABLE` | The backend isn't set up yet. `fix` says how. |
+| `UNSUPPORTED` | This OS can't do it. |
+| `PERMISSION_DENIED` | The OS said no: a locked screen, or a privacy setting. |
+| `DAEMON_UNAVAILABLE` | The CLI couldn't start or reach the session's daemon. |
+| `DEVICE_GONE` | The OS removed the device. Check `list`, then plug a new one. |
+| `DISRUPTIVE` | The host would sleep, hibernate or shut down, because the battery level is critical. Do it in a VM instead. Use `--allow-critical` only if the user said so. |
+| `INSTALL_FAILED` | The package manager failed. `details.results` has its output. Run `install` or `uninstall` alone to see what is left before trying again. |
+| `TIMEOUT` | The wait ran out: `expect` saw no match, `approve` had no request, `screenshot` got no picture, or `wait --until` never saw the value. `details` has the last thing seen. |
+| `INTERNAL` | A bug, or an answer from the OS we didn't expect. |
 
 ## Before you rely on a device
 
-- A keyboard sends keys, not characters: `type` uses this computer's layout and fails
-  `UNSUPPORTED` on one it can't type; `press` names keys by US position.
-- A microphone plays only while an app records; a speaker records only what apps play to it,
-  and most apps play to the default output (`configure spk1 --default`).
-- A stick's files show up once the OS flushes its writes (eject, or `sync`).
-- A serial port: you are the device; script it as expect, send, expect.
-- A security key forgets its credentials when unplugged.
-- On this computer, a battery state the OS would act on is refused (`DISRUPTIVE`): use a VM.
+- `press` names keys by where they are on a US keyboard, whatever the layout.
+- A microphone plays only while an app is recording. A speaker records only what apps play to
+  it, and most apps play to the default output (`configure spk1 --default`).
+- Files saved to a stick show up only after the OS writes them out (eject, or `sync`).
+- On a serial port you are the device: wait for what the app sends, then answer.
+- A security key forgets its passkeys when unplugged.
 
 ## More
 
