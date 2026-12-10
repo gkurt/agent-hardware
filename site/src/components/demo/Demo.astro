@@ -13,7 +13,12 @@ import Scene from './Scene.astro';
       <span class="prompt">$</span><span id="nowLine" class="line">agent-hardware</span><span class="caret"></span>
       <span class="reply">ok</span>
     </p>
-    <button id="tour" class="tour" type="button">▶ Play the tour</button>
+    <!-- Both labels are always laid out, so the button keeps one size; console.ts shows one of them. -->
+    <button id="tour" class="tour" type="button">
+      <span class="play">▶ Play the tour</span>
+      <span class="halt">■ Stop the tour</span>
+    </button>
+    <button id="unplugAll" class="all" type="button" title="agent-hardware stop" disabled>&#x23CF;&#xFE0E; Unplug all</button>
   </div>
 
   <div id="stage" class="stage">
@@ -67,7 +72,7 @@ import Scene from './Scene.astro';
     clip-path: inset(50%);
   }
 
-  /* the command line and the tour */
+  /* the command line, the tour and unplugging everything */
   .bar {
     display: flex;
     justify-content: center;
@@ -129,10 +134,8 @@ import Scene from './Scene.astro';
   .now:global(.done) .caret {
     display: none;
   }
-  .tour {
+  .bar button {
     border: 2.5px solid var(--edge);
-    background: var(--sun);
-    color: #1f1b2e;
     border-radius: 99px;
     padding: 8px 20px;
     font-weight: 700;
@@ -143,16 +146,43 @@ import Scene from './Scene.astro';
       transform 0.1s,
       box-shadow 0.1s;
   }
-  .tour:hover {
+  .bar button:hover:enabled {
     transform: translate(-1px, -1px);
     box-shadow: 5px 6px 0 var(--drop);
   }
-  .tour:active {
+  .bar button:active:enabled {
     transform: translate(3px, 4px);
     box-shadow: 1px 1px 0 var(--drop);
   }
+  .tour {
+    display: inline-grid;
+    background: var(--sun);
+    color: #1f1b2e;
+  }
+  .tour span {
+    grid-area: 1 / 1;
+  }
   .tour:global(.playing) {
     background: var(--coral);
+  }
+  .tour .halt,
+  .tour:global(.playing) .play {
+    visibility: hidden;
+  }
+  .tour:global(.playing) .halt {
+    visibility: visible;
+  }
+  .all {
+    background: var(--surface);
+    color: var(--ink);
+  }
+  /* with nothing plugged in it is pale, as an unplugged device is */
+  .bar .all:disabled {
+    border-color: var(--ghost);
+    background: none;
+    color: var(--ghost);
+    box-shadow: none;
+    cursor: default;
   }
 
   /* the scene; a narrow window shows part of it and scrolls sideways */

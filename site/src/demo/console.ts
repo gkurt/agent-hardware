@@ -16,6 +16,8 @@ const plugged = new Set<Device>();
 let selected: Device = devices[0]!;
 let queue = Promise.resolve();
 let touring = false;
+/** Goes up when a tour starts and when one stops, so a tour that was stopped can tell, even after another began. */
+let tourNo = 0;
 /** The command line running now, highlighted in the panel. */
 let running: string | null = null;
 
@@ -145,15 +147,23 @@ async function act(d: Device, c: Command) {
   });
 }
 
+/** `stop`: unplugs every device at once. */
+async function stop(): Promise<Data> {
+  const all = [...plugged];
+  await Promise.all(all.map((d) => unplug(d)));
+  return { stopped: true, unplugged: all.map((d) => d.id) };
+}
+
 const globals: Record<string, () => Promise<Data>> = {
   list: async () => ({ devices: [...plugged].map(describe) }),
   timeline: async () => timeline.recent(10),
-  stop: async () => {
-    const all = [...plugged];
-    await Promise.all(all.map((d) => unplug(d)));
-    return { stopped: true, unplugged: all.map((d) => d.id) };
-  },
+  stop,
 };
+
+/** Runs `stop` if anything is plugged in: the unplug-all button, and how a tour begins and how it is stopped. */
+async function unplugAll() {
+  if (plugged.size > 0) await exec('stop', stop);
+}
 
 /** Queues work so commands run one at a time, as a session's daemon runs them. */
 function enqueue(work: () => Promise<void>) {
@@ -183,6 +193,7 @@ function render() {
   state.textContent = plugged.has(d) ? `plugged in · ${d.id}` : 'unplugged';
   state.classList.toggle('on', plugged.has(d));
   $('#devBlurb').textContent = d.blurb;
+  $<HTMLButtonElement>('#unplugAll').disabled = plugged.size === 0;
 
   const box = $<HTMLDivElement>('#cmds');
   box.replaceChildren();
@@ -208,12 +219,13 @@ function pick(d: Device) {
 /* ---------- the tour ---------- */
 
 async function playTour() {
+  const mine = ++tourNo;
   touring = true;
-  const button = $('#tour');
-  button.textContent = '■ Stop the tour';
-  button.classList.add('playing');
+  $('#tour').classList.add('playing');
+  // a tour starts with nothing plugged in, whatever the visitor left
+  await enqueue(unplugAll);
   for (const step of tour) {
-    if (!touring) break;
+    if (mine !== tourNo) return;
     if (step.global) {
       const run = globals[step.global];
       if (run) await enqueue(() => exec(step.global ?? '', run));
@@ -226,14 +238,14 @@ async function playTour() {
     }
     await sleep(400);
   }
-  stopTour();
+  if (mine === tourNo) stopTour();
 }
 
+/** Ends the tour where it is. The command that is running still finishes. */
 function stopTour() {
   touring = false;
-  const button = $('#tour');
-  button.textContent = '▶ Play the tour';
-  button.classList.remove('playing');
+  tourNo++;
+  $('#tour').classList.remove('playing');
 }
 
 export function start() {
@@ -257,6 +269,8 @@ export function start() {
     if (run) b.addEventListener('click', () => user(() => exec(name, run)));
   }
   $('#clear').addEventListener('click', clearOutput);
-  $('#tour').addEventListener('click', () => (touring ? stopTour() : void playTour()));
+  // stopping the tour leaves nothing plugged in, as its end does
+  $('#tour').addEventListener('click', () => (touring ? user(unplugAll) : void playTour()));
+  $('#unplugAll').addEventListener('click', () => user(unplugAll));
   select(selected);
 }
