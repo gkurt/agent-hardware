@@ -316,12 +316,12 @@ registration and the display driver) and leaves test signing as it is.
 Every command prints one JSON envelope:
 
 ```json
-{ "version": "0.1.0", "ok": true, "command": "plug", "data": { "id": "pad1", "kind": "gamepad", "via": "usb" } }
+{ "version": "0.2.0", "ok": true, "command": "plug", "data": { "id": "pad1", "kind": "gamepad", "via": "usb" } }
 ```
 
 ```json
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "ok": false,
   "command": "plug",
   "error": {

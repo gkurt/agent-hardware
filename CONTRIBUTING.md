@@ -21,7 +21,7 @@ drivers/idd/                 # the Windows Indirect Display driver
 packaging/macos/             # AgentHardware.app, signing and notarization
 npm/                         # the npm package, with every platform's build
 skills/agent-hardware/       # the agent guide, shipped in the binary (`skills get`)
-site/                        # the homepage
+site/                        # the homepage, deployed to GitHub Pages on push (deploy-docs.yml)
 ```
 
 ## Checks

@@ -11,9 +11,11 @@
 </p>
 
 <p align="center">
+  <a href="https://gkurt.com/agent-hardware/">Website</a> ·
   <a href="https://github.com/gkurt/agent-hardware/blob/main/API.md">API</a> ·
   <a href="https://github.com/gkurt/agent-hardware/blob/main/skills/agent-hardware/SKILL.md">Agent guide</a> ·
   <a href="https://github.com/gkurt/agent-hardware/blob/main/docs/DESIGN.md">Design</a> ·
+  <a href="https://github.com/gkurt/agent-hardware/blob/main/CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/gkurt/agent-hardware/releases">Releases</a>
 </p>
 
@@ -54,7 +56,7 @@ agent-hardware stop                        # unplug everything
 Each command prints one JSON envelope:
 
 ```json
-{"version":"0.1.0","ok":true,"command":"plug","data":{"id":"kbd1","kind":"keyboard","via":"usb",...}}
+{"version":"0.2.0","ok":true,"command":"plug","data":{"id":"kbd1","kind":"keyboard","via":"usb",...}}
 ```
 
 A few more:
