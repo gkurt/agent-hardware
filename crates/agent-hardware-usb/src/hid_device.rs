@@ -1,10 +1,11 @@
-//! A HID class device (USB HID 1.11): keyboard, mouse, gamepad, touchscreen or pen.
+//! A HID class device (USB HID 1.11): keyboard, mouse, gamepad, touchscreen or pen, with a
+//! battery of its own where it was plugged with one.
 
 use crate::descriptors::{self, Identity};
 use crate::hid;
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{DeviceKind, Point, MAX_TOUCHES};
-use std::collections::VecDeque;
+use agent_hardware_core::{DeviceKind, PeripheralBattery, Point, MAX_TOUCHES};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
 use tokio::sync::Notify;
@@ -23,7 +24,9 @@ pub struct HostView {
 
 struct Inner {
     host: HostView,
-    current: Vec<u8>,
+    /// The newest input report of each report ID (0 where reports are unnumbered), which a
+    /// GET_REPORT for input answers with.
+    current: BTreeMap<u8, Vec<u8>>,
     queue: VecDeque<Vec<u8>>,
     /// The fingers the last touch report put down, so the next one can end those that lifted.
     touches: [Option<Point>; MAX_TOUCHES],
@@ -37,8 +40,11 @@ const REPORT_FEATURE: u8 = 3;
 /// which pushes reports, and [`crate::serve`], which delivers them.
 pub struct HidDevice {
     kind: DeviceKind,
-    /// Its report descriptor: the kind's, or an absolute mouse's.
-    descriptor: &'static [u8],
+    /// Its report descriptor: the kind's, or an absolute mouse's, with a battery's report
+    /// where it has one.
+    descriptor: Vec<u8>,
+    /// The ID its own reports carry when a battery numbered them ([`hid::MAIN_REPORT_ID`]).
+    numbered: Option<u8>,
     identity: Identity,
     interface: descriptors::HidInterface,
     device_descriptor: Vec<u8>,
@@ -53,29 +59,52 @@ pub struct HidDevice {
 const MAX_QUEUED: usize = 4096;
 
 impl HidDevice {
-    /// A HID device of `kind`; `None` if the kind is not HID (a camera).
-    pub fn new(kind: DeviceKind, identity: Identity) -> Option<Arc<Self>> {
-        Self::with(kind, hid::report_descriptor(kind)?, agent_hardware_core::State::new(kind), identity)
+    /// A HID device of `kind`, with a battery of its own when `battery` is given; `None` if
+    /// the kind is not HID (a camera).
+    pub fn new(kind: DeviceKind, identity: Identity, battery: Option<PeripheralBattery>) -> Option<Arc<Self>> {
+        Self::with(kind, hid::report_descriptor(kind)?, agent_hardware_core::State::new(kind), identity, battery)
     }
 
     /// A mouse that reports absolute positions (`plug mouse --absolute`).
     pub fn absolute_mouse(identity: Identity) -> Arc<Self> {
         let idle = agent_hardware_core::State::Mouse { held: Default::default(), absolute: true, at: None };
-        Self::with(DeviceKind::Mouse, hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR, idle, identity).expect("a mouse is HID")
+        Self::with(DeviceKind::Mouse, hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR, idle, identity, None).expect("a mouse is HID")
     }
 
-    fn with(kind: DeviceKind, descriptor: &'static [u8], idle: agent_hardware_core::State, identity: Identity) -> Option<Arc<Self>> {
+    fn with(
+        kind: DeviceKind,
+        descriptor: &'static [u8],
+        idle: agent_hardware_core::State,
+        identity: Identity,
+        battery: Option<PeripheralBattery>,
+    ) -> Option<Arc<Self>> {
         let mut interface = hid::interface(kind)?;
+        let (descriptor, numbered) = match battery {
+            Some(_) => (hid::with_battery(descriptor), Some(hid::MAIN_REPORT_ID)),
+            None => (descriptor.to_vec(), None),
+        };
         interface.report_descriptor_len = descriptor.len() as u16;
+        if numbered.is_some() {
+            // Room for the report ID in front of the kind's own report.
+            interface.max_packet = 64;
+        }
+        let mut inner = Inner { host: HostView::default(), current: BTreeMap::new(), queue: VecDeque::new(), touches: [None; MAX_TOUCHES] };
         let idle = hid::report(&idle);
+        inner.current.insert(numbered.unwrap_or(0), numbered.into_iter().chain(idle).collect());
+        if let Some(battery) = battery {
+            // The charge the device has when it is plugged in, as a wireless pad reports on
+            // connecting; until the host takes it, GET_REPORT answers with it.
+            Self::queue(&mut inner, hid::battery_report(&battery));
+        }
         Some(Arc::new(HidDevice {
             kind,
             descriptor,
+            numbered,
             device_descriptor: descriptors::device(&identity, 64, 0x00, 0x00, 0x00),
             configuration: descriptors::hid_configuration(&interface),
             identity,
             interface,
-            inner: Mutex::new(Inner { host: HostView::default(), current: idle, queue: VecDeque::new(), touches: [None; MAX_TOUCHES] }),
+            inner: Mutex::new(inner),
             ready: Notify::new(),
             started: Instant::now(),
         }))
@@ -93,13 +122,36 @@ impl HidDevice {
         self.lock().host
     }
 
-    /// Queue an input report. Every report reaches the host in order, so a press and its
-    /// release are both seen even when queued within one polling interval.
+    /// Whether the device was plugged with a battery of its own.
+    pub fn has_battery(&self) -> bool {
+        self.numbered.is_some()
+    }
+
+    /// Queue an input report of the kind's own layout (unnumbered), led by its report ID
+    /// where a battery numbered the reports. Every report reaches the host in order, so a
+    /// press and its release are both seen even when queued within one polling interval.
     pub fn push_report(&self, report: Vec<u8>) {
+        let report = match self.numbered {
+            Some(id) => std::iter::once(id).chain(report).collect(),
+            None => report,
+        };
         let mut inner = self.lock();
         Self::queue(&mut inner, report);
         drop(inner);
         self.ready.notify_one();
+    }
+
+    /// Queue the battery's report. Refused (false) for a device plugged without a battery,
+    /// whose descriptor has no such report.
+    pub fn push_battery(&self, battery: &PeripheralBattery) -> bool {
+        if self.numbered.is_none() {
+            return false;
+        }
+        let mut inner = self.lock();
+        Self::queue(&mut inner, hid::battery_report(battery));
+        drop(inner);
+        self.ready.notify_one();
+        true
     }
 
     /// Queue a touch report for the fingers now down, ending any that lifted since the last.
@@ -114,11 +166,14 @@ impl HidDevice {
         self.ready.notify_one();
     }
 
+    /// Queue `report` as it goes on the wire. Numbered reports are filed by their ID,
+    /// unnumbered ones under 0.
     fn queue(inner: &mut Inner, report: Vec<u8>) {
         if inner.queue.len() >= MAX_QUEUED {
             inner.queue.pop_front();
         }
-        inner.current = report.clone();
+        let id = if inner.current.contains_key(&0) { 0 } else { report.first().copied().unwrap_or(0) };
+        inner.current.insert(id, report.clone());
         inner.queue.push_back(report);
     }
 
@@ -145,7 +200,7 @@ impl Function for HidDevice {
             }
             // HID class descriptors are requested from the interface.
             (0, 1, GET_DESCRIPTOR) => match setup.value.to_le_bytes()[1] {
-                descriptors::DT_HID_REPORT => ControlReply::Data(self.descriptor.to_vec()),
+                descriptors::DT_HID_REPORT => ControlReply::Data(self.descriptor.clone()),
                 descriptors::DT_HID => {
                     ControlReply::Data(descriptors::hid_descriptor(self.interface.report_descriptor_len).to_vec())
                 }
@@ -157,7 +212,8 @@ impl Function for HidDevice {
                 if kind == REPORT_FEATURE {
                     hid::feature_report(self.kind, id, inner.host.input_mode).map_or(ControlReply::Stall, ControlReply::Data)
                 } else {
-                    ControlReply::Data(inner.current.clone())
+                    let id = if inner.current.contains_key(&0) { 0 } else { id };
+                    inner.current.get(&id).cloned().map_or(ControlReply::Stall, ControlReply::Data)
                 }
             }
             (1, 1, HID_SET_REPORT) => {
@@ -165,7 +221,8 @@ impl Function for HidDevice {
                 let mut inner = self.lock();
                 match kind {
                     REPORT_OUTPUT => {
-                        if let Some(&byte) = data.first() {
+                        // A numbered output report starts with its ID.
+                        if let Some(&byte) = data.get(self.numbered.is_some() as usize) {
                             inner.host.output_report = Some(byte);
                         }
                     }
@@ -230,7 +287,7 @@ mod tests {
 
     #[tokio::test]
     async fn enumerates_and_delivers_reports() {
-        let device = HidDevice::new(DeviceKind::Keyboard, identity()).unwrap();
+        let device = HidDevice::new(DeviceKind::Keyboard, identity(), None).unwrap();
         let (mut host, dev_end) = tokio::io::duplex(64 * 1024);
         let task = tokio::spawn(serve(dev_end, device.clone()));
 
@@ -269,6 +326,44 @@ mod tests {
         assert_eq!((r.command, r.seqnum, r.status), (RET_UNLINK, 10, STATUS_UNLINKED));
 
         // Detach: the host closes its end and serve returns cleanly.
+        drop(host);
+        timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_battery_has_its_own_numbered_report() {
+        let full = PeripheralBattery::default();
+        let device = HidDevice::new(DeviceKind::Gamepad, identity(), Some(full)).unwrap();
+        assert!(device.has_battery());
+        let (mut host, dev_end) = tokio::io::duplex(64 * 1024);
+        let task = tokio::spawn(serve(dev_end, device.clone()));
+        let descriptor = control_in(&mut host, 1, get_descriptor(0x22, 0, 1, 255)).await.data;
+        assert_eq!(descriptor, hid::with_battery(hid::GAMEPAD_REPORT_DESCRIPTOR));
+
+        // GET_REPORT(input) by ID, as Linux reads the charge before any input report.
+        let get_input = |id: u8| [0xA1, 0x01, id, 1, 0, 0, 64, 0];
+        assert_eq!(control_in(&mut host, 2, get_input(hid::BATTERY_REPORT_ID)).await.data, vec![hid::BATTERY_REPORT_ID, 100, 0]);
+        let pad = control_in(&mut host, 3, get_input(hid::MAIN_REPORT_ID)).await.data;
+        assert_eq!((pad[0], pad.len()), (hid::MAIN_REPORT_ID, 1 + hid::GAMEPAD_REPORT_LEN));
+
+        // The charge at plug comes first, then the pad's numbered report and the new charge.
+        let low = PeripheralBattery { level: 15, plugged: true, charging: true };
+        let mut state = State::new(DeviceKind::Gamepad);
+        state.apply(&InputEvent::PadButton { button: agent_hardware_core::GamepadButton::A, down: true }).unwrap();
+        device.push_report(hid::report(&state));
+        assert!(device.push_battery(&low));
+        let mut got = Vec::new();
+        for seq in 4..7 {
+            host.write_all(&cmd_submit(seq, true, 1, 64, [0; 8], &[])).await.unwrap();
+            got.push(reply_dir(&mut host, true).await.data);
+        }
+        assert_eq!(got[0], vec![hid::BATTERY_REPORT_ID, 100, 0]);
+        assert_eq!((got[1][0], got[1][1]), (hid::MAIN_REPORT_ID, 1), "button 1, after the ID");
+        assert_eq!(got[2], vec![hid::BATTERY_REPORT_ID, 15, 1]);
+        assert_eq!(control_in(&mut host, 7, get_input(hid::BATTERY_REPORT_ID)).await.data, got[2]);
+
+        // A device plugged without one has no battery report to send.
+        assert!(!HidDevice::new(DeviceKind::Gamepad, identity(), None).unwrap().push_battery(&low));
         drop(host);
         timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
     }

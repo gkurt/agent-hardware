@@ -209,7 +209,7 @@ timer.
 |---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
 | mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
-| gamepad | usb (HID, or Xbox 360 with `--xinput`), uinput | usb: HID for DirectInput, Xbox 360 for XInput (xusb22) | iohid (HID, entitled builds only; not `--xinput`) |
+| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualShock 4, Switch Pro; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 for XInput (xusb22); the HID models | iohid (the HID gamepad, entitled builds only; no `--model`) |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
 | pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
@@ -407,6 +407,28 @@ guest is what goes down, which is the point, so nothing is refused there. An age
 low batteries on its own host once hibernated it. That is why the guard is the honest
 default.
 
+A peripheral can have a battery of its own (`plug gamepad --battery`). That battery is not the
+host's, so it is not a Power Device: a wireless controller or headset reports its charge with
+HID Battery Strength (Generic Device Controls page 0x06, usage 0x20). Core keeps it in the
+kind's `State` as a `PeripheralBattery` (level, plugged, charging), and
+`DeviceKind::carries_battery` lists the kinds that may have one. `battery <id>` sets it, as it
+sets a battery device, and the daemon hands the new state to `Device::report`.
+
+`hid::with_battery` adds the battery to an unnumbered report descriptor. The device's own
+reports become report 1, and report 11 holds Battery Strength (0..100) and Battery System
+Charging (0x85:0x44, one bit). The battery has a report of its own because Linux reads the
+charge with a GET_REPORT before any input report arrives, and takes the byte after the report
+ID (`hidinput_query_battery_capacity`). hid-input registers a `power_supply` of scope Device,
+`hid-<serial>-battery`, the kind of supply UPower lists as a device's battery (the guest below
+had no UPower to check). It updates the charging state
+only from input reports, which usbhid polls only while a program has the device open, as with
+a real controller. It has no "full" state, so a full battery on its cable reads Discharging.
+This is verified in an Ubuntu 24.04 guest (Linux 6.8): the charge followed each change at
+once, and the charging state followed while a reader held the event node open. WSL's kernel
+lacks `CONFIG_HID_BATTERY_STRENGTH`, so there it is only a HID report. uinput cannot carry a
+battery (evdev has no battery events), and the wired Xbox 360 protocol has no battery field.
+So both refuse `--battery`, and `plug` without `--via` picks a backend that can carry it.
+
 A smart card reader is CCID 1.1, the class every OS has a driver for. It has one slot, short
 APDU exchange, and T=1. Behind it is a PIV card (NIST SP 800-73-4). The card supports:
 
@@ -491,6 +513,49 @@ for any vendor, 0x1209 included, and reports it as "Generic X-Box pad". In a Lin
 xpad reads the buttons, sticks and triggers, and lights the player LED. It also passes a
 game's force-feedback rumble back to the device, and `get` shows it. Windows binding is
 untested.
+
+`--model` makes a gamepad a real controller, so that the driver written for it binds: games
+and SDL treat these pads by name, read their motion sensors and touchpads, and set their
+lights. Each speaks its controller's USB protocol, as Linux's drivers read it, and uses the
+controller's vendor and product ids, since those drivers match nothing else. They share
+`UsbFunction::Pad`, a `Controller` that takes the whole pad state and gives back what the host
+set (`observed`).
+
+- `dualsense` and `dualshock4` are HID devices that `hid-playstation` drives. The 64-byte
+  input report carries sticks, buttons, triggers, the gyro and accelerometer, two touchpad
+  fingers and the battery. The driver reads the pairing, firmware and calibration feature
+  reports first, and refuses a pad that lacks one. The calibration makes the motion units
+  exact: 8192 per g, and 1024 per °/s after the driver's scaling. Output reports on the
+  interrupt OUT endpoint set rumble, lightbar, player LEDs, the mic LED and the adaptive
+  triggers' effects.
+- `switch-pro` is a HID device that `hid-nintendo` drives. The driver handshakes over USB
+  commands (0x80), then sends subcommands that the pad answers in 0x21 reports: device info,
+  SPI flash reads of the factory calibration, report mode, IMU and vibration enables and
+  LEDs. The pad then streams report 0x30 every 15 ms, so the function ticks. Nothing goes out
+  between the stream's reports: the driver dates the IMU samples by its average gap between
+  reports (15 ms to start with), not by their arrival, so an extra report would run motion
+  time fast. A change waits for the next report, and changes quicker than that queue, one
+  per report, so a short tap is still seen.
+- `xbox-series` and `xbox-elite2` speak GIP, the Xbox One protocol, on a vendor interface
+  (FF/47/D0) that xpad binds for Microsoft's vendor id. xpad's power-on packet starts the
+  input packets. xpad powers the pad on each time a program opens it, and polls only while it
+  is open, so each power-on drops the packets that waited and starts from the pad as it is.
+  The guide button has a packet of its own. The Elite 2 reports bcdDevice below 5.0, so xpad
+  reads its paddles where that firmware put them: P1 to P4 in bits 0 to 3.
+- On Windows, the GIP pads are not expected to work, though this is untested. Windows' own
+  driver for Xbox One controllers starts with GIP's announce and identify exchange: the
+  controller announces itself, and the host asks for its metadata. These pads send no
+  announce and ignore the identify request, because xpad needs neither. They implement no
+  GIP security handshake either. `plug` and `get` say so in `warning` there, and
+  `--model xbox360` is the one for XInput.
+- `xbox360` is the `--xinput` controller above.
+
+Battery formats follow the controller: the PlayStation pads give a level in tenths and a
+charging state, and the Switch pad a level of 0 to 4 with charging and powered bits. The Xbox
+pads have no battery field over USB, so they refuse `--battery`. Motion uses the sensor hub's
+frame (x right, y away from the player, z out of the face, accel as the pull of gravity), so
+`sensor` means the same on a hub and on a pad. Each function maps that frame onto its
+controller's axes.
 
 A display is a GUD device (include/drm/gud.h). Vendor requests on endpoint 0 describe the
 display: descriptor, formats, connectors, modes and EDID. They also carry the host's state:
@@ -1291,3 +1356,8 @@ command's words. So the CLI and the MCP tools cannot drift apart.
 - **XInput on a Windows guest.** The Xbox 360 controller is verified with Linux's xpad. It
   is also verified on a Windows host over usbip-win2: xusb22 binds it, XInputGetState reads
   it, and Chrome maps it as a standard gamepad. A Windows guest is still unconfirmed.
+- **Gamepad models off Linux.** Every model is verified in an Ubuntu 24.04 guest (6.8, with
+  `linux-modules-extra`). Each binds its driver. Buttons, sticks, triggers, motion, touchpad
+  and the extra buttons reach evdev. The batteries show as power supplies, and rumble and
+  lights come back in `get`. The PlayStation and Switch pads are untested on Windows and
+  macOS hosts. The GIP pads are not expected to work on Windows.

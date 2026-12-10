@@ -1,4 +1,6 @@
-//! Batteries: how full, and whether the charger is plugged in.
+//! Batteries: how full, and whether the charger is plugged in. A `battery` device is the
+//! host's own battery ([`BatteryState`]); a peripheral that runs on a battery of its own, such
+//! as a wireless gamepad, carries a [`PeripheralBattery`] in its state instead.
 
 use crate::{Error, Result};
 use serde::Serialize;
@@ -31,18 +33,7 @@ impl BatteryState {
     /// The state after the agent's change. Unset values follow from the rest: charging while
     /// plugged in below full, and time left in proportion to the charge.
     pub fn with(self, level: Option<f32>, plugged: Option<bool>, charging: Option<bool>, minutes: Option<u32>) -> Result<BatteryState> {
-        let level = match level {
-            Some(l) if !l.is_finite() || !(0.0..=100.0).contains(&l) => {
-                return Err(Error::invalid(format!("level {l} is outside 0..100 percent")))
-            }
-            Some(l) => l.round() as u8,
-            None => self.level,
-        };
-        let plugged = plugged.unwrap_or(self.plugged);
-        let charging = charging.unwrap_or(plugged && level < 100);
-        if charging && !plugged {
-            return Err(Error::invalid("a battery charges only while plugged in"));
-        }
+        let (level, plugged, charging) = charge(self.level, self.plugged, level, plugged, charging)?;
         if let Some(m) = minutes {
             if m > 100 * FULL_RUNTIME_MIN {
                 return Err(Error::invalid(format!("--minutes is at most {}", 100 * FULL_RUNTIME_MIN)));
@@ -50,6 +41,55 @@ impl BatteryState {
         }
         let minutes = minutes.unwrap_or(FULL_RUNTIME_MIN * level as u32 / 100);
         Ok(BatteryState { level, plugged, charging, minutes })
+    }
+}
+
+/// The level, charger and charging state after a change, the same way for every battery:
+/// charging follows (plugged in and not full) unless the agent sets it.
+fn charge(was_level: u8, was_plugged: bool, level: Option<f32>, plugged: Option<bool>, charging: Option<bool>) -> Result<(u8, bool, bool)> {
+    let level = match level {
+        Some(l) if !l.is_finite() || !(0.0..=100.0).contains(&l) => {
+            return Err(Error::invalid(format!("level {l} is outside 0..100 percent")))
+        }
+        Some(l) => l.round() as u8,
+        None => was_level,
+    };
+    let plugged = plugged.unwrap_or(was_plugged);
+    let charging = charging.unwrap_or(plugged && level < 100);
+    if charging && !plugged {
+        return Err(Error::invalid("a battery charges only while plugged in"));
+    }
+    Ok((level, plugged, charging))
+}
+
+/// The battery inside a peripheral (`plug gamepad --battery`): the device's own charge, which
+/// the OS shows beside the device and never acts on, unlike the host's battery. It goes to the
+/// host as a HID report: Battery Strength (HID Usage Tables 1.5, Generic Device Controls page
+/// 0x06, usage 0x20) and Charging (Battery System page 0x85, usage 0x44). Linux turns these
+/// into a `power_supply` of scope Device; it has no field for the cable, so `plugged` reaches
+/// the host only through `charging`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PeripheralBattery {
+    /// Charge, percent of full.
+    pub level: u8,
+    /// Its charging cable or dock is connected.
+    pub plugged: bool,
+    /// The battery is taking charge: plugged in and not full, unless set otherwise.
+    pub charging: bool,
+}
+
+impl Default for PeripheralBattery {
+    /// Full and off the cable: a wireless device just taken off its charger.
+    fn default() -> Self {
+        PeripheralBattery { level: 100, plugged: false, charging: false }
+    }
+}
+
+impl PeripheralBattery {
+    /// The state after the agent's change, derived as [`BatteryState::with`] derives it.
+    pub fn with(self, level: Option<f32>, plugged: Option<bool>, charging: Option<bool>) -> Result<PeripheralBattery> {
+        let (level, plugged, charging) = charge(self.level, self.plugged, level, plugged, charging)?;
+        Ok(PeripheralBattery { level, plugged, charging })
     }
 }
 
@@ -108,5 +148,15 @@ mod tests {
         assert!(!held.charging && held.minutes == 30);
         assert!(low.with(None, None, Some(true), None).is_err(), "charging on battery");
         assert!(full.with(Some(101.0), None, None, None).is_err());
+    }
+
+    #[test]
+    fn a_peripheral_battery_derives_charging_the_same_way() {
+        let off = PeripheralBattery::default();
+        let low = off.with(Some(20.0), None, None).unwrap();
+        assert_eq!(low, PeripheralBattery { level: 20, plugged: false, charging: false });
+        assert!(low.with(None, Some(true), None).unwrap().charging, "on the cable below full");
+        assert!(!off.with(None, Some(true), None).unwrap().charging, "full on the cable");
+        assert!(low.with(None, None, Some(true)).is_err(), "charging off the cable");
     }
 }

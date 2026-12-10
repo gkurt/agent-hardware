@@ -108,6 +108,11 @@ impl Backend for UsbBackend {
         }
     }
 
+    /// The same HID function as on Linux, battery report included.
+    fn battery(&self, kind: DeviceKind) -> bool {
+        kind.carries_battery()
+    }
+
     fn caveat(&self, kind: DeviceKind) -> Option<String> {
         match kind {
             // USB has no display class, and Windows has no driver for GUD.

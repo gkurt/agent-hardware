@@ -56,12 +56,19 @@ pub enum Request {
         /// Display: the native refresh rate, Hz.
         #[serde(default)]
         refresh: Option<u32>,
-        /// Gamepad: an Xbox 360 controller, for XInput.
+        /// Gamepad: an Xbox 360 controller, for XInput; the same as `model: "xbox360"`.
         #[serde(default)]
         xinput: bool,
+        /// Gamepad: which controller it is (`GamepadModel`'s names): `generic` (default),
+        /// `xbox360`, `xbox-series`, `xbox-elite2`, `dualsense`, `dualshock4`, `switch-pro`.
+        #[serde(default)]
+        model: Option<String>,
         /// Mouse: absolute positions (a USB tablet) instead of relative motion.
         #[serde(default)]
         absolute: bool,
+        /// Gamepad: a battery of its own, whose charge `battery` sets and the host reads.
+        #[serde(default)]
+        battery: bool,
         /// Microphone or speaker: make it the OS's default once plugged (see `Configure`).
         #[serde(default)]
         default: bool,

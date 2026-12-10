@@ -129,6 +129,11 @@ impl Backend for IoHidBackend {
         }
     }
 
+    /// The bridge serves the USB function's report descriptor, battery report included.
+    fn battery(&self, kind: DeviceKind) -> bool {
+        kind.carries_battery()
+    }
+
     /// What macOS makes of each kind, as seen on macOS 27 (2026-12-09): the device always
     /// appears to apps that read HID devices, but macOS itself acts on some kinds only.
     fn caveat(&self, kind: DeviceKind) -> Option<String> {
@@ -170,8 +175,10 @@ impl Backend for IoHidBackend {
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let (function, _) = UsbFunction::new(spec)?;
-        if matches!(function, UsbFunction::Xbox(_)) {
-            return Err(Error::new(ErrorCode::Unsupported, "an Xbox 360 controller (--xinput) is not a HID device: plug the gamepad without it"));
+        // Xbox pads are no HID devices, and the HID ones (PlayStation, Switch) have not been
+        // tried with IOHIDUserDevice, whose input the macOS GameController framework reads.
+        if matches!(function, UsbFunction::Pad(_)) {
+            return Err(Error::new(ErrorCode::Unsupported, format!("iohid makes the generic HID gamepad, not a {} controller: plug the gamepad without --model, or into a VM", spec.model.name())));
         }
         let bridge = Arc::new(HidBridge::new(function.function()).map_err(|e| Error::internal(format!("enumerating the {}: {e}", spec.kind.name())))?);
         let id = function.identity().clone();
@@ -449,7 +456,7 @@ mod tests {
             product: "Keyboard".into(),
             serial: "AH-test".into(),
         };
-        let keyboard = agent_hardware_usb::HidDevice::new(DeviceKind::Keyboard, identity).unwrap();
+        let keyboard = agent_hardware_usb::HidDevice::new(DeviceKind::Keyboard, identity, None).unwrap();
         let bridge = Arc::new(HidBridge::new(keyboard).unwrap());
         let properties = Owned::dictionary(&[("ReportDescriptor", &Owned::data(bridge.report_descriptor()))]);
         let refused = UserDevice::create(&properties, bridge, "kbd1").err().expect("an unsigned process gets no HID device");

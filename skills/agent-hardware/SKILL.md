@@ -40,11 +40,17 @@ mouse
   plug mouse --absolute          # a tablet: move mouse2 --to 0.5,0.5 (0..1 of the main display)
 
 gamepad
-  plug gamepad                   # --xinput: an Xbox 360 controller, what most Windows games read
+  plug gamepad                   # a HID gamepad; --model xbox360 is what most Windows games read
+  plug gamepad --model dualsense # or dualshock4, switch-pro, xbox-series, xbox-elite2; USB only
   press pad1 a                   # a b x y lb rb back start guide ls rs up down left right
+                                 # share mic touchpad p1..p4, on the models that have them
   stick pad1 left 0 1            # -1..1, +y up; stays until moved
   trigger pad1 rt 0.5            # 0..1
   release pad1                   # buttons up, sticks centered
+  plug gamepad --battery         # its own battery, full; not with uinput or an Xbox model
+  battery pad2 15 --plugged      # its charge; --plugged is its cable, so it charges
+  sensor pad1 gyro 0 0 90        # dualsense, dualshock4, switch-pro: accel and gyro
+  touch pad1 down 0.5,0.5        # dualsense, dualshock4: the touchpad; tap, swipe; fingers 0-1
 
 touchscreen and pen              # points are x,y in 0..1, 0,0 top left
   plug touchscreen

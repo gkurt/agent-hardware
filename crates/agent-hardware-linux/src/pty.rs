@@ -458,8 +458,9 @@ mod tests {
             key: Default::default(),
             card: Default::default(),
             display: Default::default(),
-            xinput: false,
+            model: agent_hardware_core::GamepadModel::Generic,
             absolute: false,
+            battery: false,
         }
     }
 

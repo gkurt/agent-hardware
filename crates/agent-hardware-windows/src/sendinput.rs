@@ -212,7 +212,7 @@ fn inputs(event: &InputEvent) -> Option<Vec<INPUT>> {
             }
             v
         }
-        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } | InputEvent::Touch { .. } | InputEvent::Pen(_) => {
+        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } | InputEvent::Touch { .. } | InputEvent::Pen(_) | InputEvent::Motion(_) => {
             return None
         }
     })

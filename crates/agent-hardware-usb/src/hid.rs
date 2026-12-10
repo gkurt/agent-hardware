@@ -14,7 +14,8 @@
 //! on each axis, with the physical size of a 15.6" 16:9 panel.
 
 use crate::descriptors::HidInterface;
-use agent_hardware_core::{DeviceKind, GamepadButton, Key, MouseButton, PenState, Point, State, MAX_TOUCHES};
+use crate::hid_reports::{Items, DATA_VAR, CONST_VAR};
+use agent_hardware_core::{DeviceKind, GamepadButton, Key, MouseButton, PenState, PeripheralBattery, Point, State, MAX_TOUCHES};
 use std::sync::LazyLock;
 
 /// Logical maximum of a touch or pen coordinate: the screen's far edge.
@@ -135,10 +136,10 @@ pub const ABSOLUTE_MOUSE_REPORT_DESCRIPTOR: &[u8] = &[
     0xC0, 0xC0,
 ];
 
-/// Sixteen buttons, a hat switch, four 16-bit stick axes and two 10-bit triggers.
+/// Twenty-four buttons, a hat switch, four 16-bit stick axes and two 10-bit triggers.
 pub const GAMEPAD_REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, // Generic Desktop, Gamepad, Application
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x10, 0x81, 0x02, // buttons 1-16
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x18, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x18, 0x81, 0x02, // buttons 1-24
     0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14, // hat: 0-7, 0-315 degrees
     0x75, 0x04, 0x95, 0x01, 0x81, 0x42, // ... 4 bits, null state
     0x65, 0x00, 0x35, 0x00, 0x45, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x01, // padding; reset unit and physical range
@@ -150,7 +151,88 @@ pub const GAMEPAD_REPORT_DESCRIPTOR: &[u8] = &[
 
 pub const KEYBOARD_REPORT_LEN: usize = 8;
 pub const MOUSE_REPORT_LEN: usize = 7;
-pub const GAMEPAD_REPORT_LEN: usize = 15;
+pub const GAMEPAD_REPORT_LEN: usize = 16;
+
+/// The report ID a device's own input report takes once a battery numbers its reports (HID
+/// 1.11 §6.2.2.7: when one report has an ID, every report has one).
+pub const MAIN_REPORT_ID: u8 = 1;
+/// The report ID of a peripheral battery's input report. Apart from the IDs any kind's
+/// descriptor already uses, so a kind keeps its own numbering.
+pub const BATTERY_REPORT_ID: u8 = 0x0B;
+/// A battery report's length: its ID, the charge and the charging flag.
+pub const BATTERY_REPORT_LEN: usize = 3;
+
+/// `descriptor` (an unnumbered one) with a battery of the device's own: the device's reports
+/// become report [`MAIN_REPORT_ID`], and the application collection gains report
+/// [`BATTERY_REPORT_ID`]. That report holds Battery Strength (HID Usage Tables 1.5, Generic
+/// Device Controls 0x06:0x20, 0..100 percent) and Charging (Battery System 0x85:0x44, one
+/// bit), as input items. Linux's hid-input maps both to `EV_PWR` and registers a
+/// `power_supply` of scope Device (`hidinput_setup_battery`). Before the first input report
+/// it reads the charge with GET_REPORT, taking the byte after the report ID
+/// (`hidinput_query_battery_capacity`), which is why the battery has a report of its own with
+/// the charge first. The battery goes in the descriptor's first application collection.
+pub fn with_battery(descriptor: &[u8]) -> Vec<u8> {
+    const REPORT_ID: u8 = 0x84;
+    const COLLECTION: u8 = 0xA0;
+    const END_COLLECTION: u8 = 0xC0;
+    // Item offsets, walked as a host's parser does (HID 1.11 §6.2.2.2: the low two bits of
+    // a short item's prefix give its data size, 3 meaning four bytes).
+    let mut items = Vec::new();
+    let mut i = 0;
+    while i < descriptor.len() {
+        let size = match descriptor[i] & 0b11 {
+            3 => 4,
+            n => n as usize,
+        };
+        items.push((i, descriptor[i] & 0xFC, descriptor.get(i + 1).copied()));
+        i += 1 + size;
+    }
+    assert!(items.iter().all(|&(_, tag, _)| tag != REPORT_ID), "a battery numbers an unnumbered descriptor");
+    let (open, _, _) = *items.iter().find(|&&(_, tag, data)| tag == COLLECTION && data == Some(super::hid_reports::APPLICATION)).expect("an application collection");
+    // The End Collection that closes it: the first one back at depth zero.
+    let mut depth = 0;
+    let close = items
+        .iter()
+        .filter(|&&(at, _, _)| at > open)
+        .find_map(|&(at, tag, _)| {
+            match tag {
+                COLLECTION => depth += 1,
+                END_COLLECTION if depth == 0 => return Some(at),
+                END_COLLECTION => depth -= 1,
+                _ => {}
+            }
+            None
+        })
+        .expect("the application collection is closed");
+    let mut battery = Items::default();
+    battery
+        .report_id(BATTERY_REPORT_ID)
+        .usage_page(0x06)
+        .usage(0x20)
+        .logical(0, 100)
+        .fields(8, 1)
+        .input(DATA_VAR)
+        .usage_page(0x85)
+        .usage(0x44)
+        .logical(0, 1)
+        .fields(1, 1)
+        .input(DATA_VAR)
+        .fields(7, 1)
+        .input(CONST_VAR);
+    let after_open = open + 2;
+    let mut out = Vec::with_capacity(descriptor.len() + 2 + battery.0.len());
+    out.extend_from_slice(&descriptor[..after_open]);
+    out.extend_from_slice(&[REPORT_ID | 1, MAIN_REPORT_ID]);
+    out.extend_from_slice(&descriptor[after_open..close]);
+    out.extend_from_slice(&battery.0);
+    out.extend_from_slice(&descriptor[close..]);
+    out
+}
+
+/// The battery's input report, as [`with_battery`] lays it out.
+pub fn battery_report(battery: &PeripheralBattery) -> Vec<u8> {
+    vec![BATTERY_REPORT_ID, battery.level.min(100), battery.charging as u8]
+}
 
 /// The report descriptor for a HID kind; `None` for kinds that are not HID (cameras).
 pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
@@ -277,6 +359,7 @@ pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
         endpoint: 1,
         max_packet,
         interval,
+        out_endpoint: None,
     })
 }
 
@@ -325,24 +408,24 @@ pub fn report(state: &State) -> Vec<u8> {
             r
         }
         State::Mouse { .. } => mouse_report(state, 0, 0, 0, 0),
-        State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger } => {
+        State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } => {
             let mut r = vec![0u8; GAMEPAD_REPORT_LEN];
-            let mut buttons = 0u16;
+            let mut buttons = 0u32;
             for &b in held {
                 if let Some(n) = gamepad_button_number(b) {
                     buttons |= 1 << (n - 1);
                 }
             }
-            r[0..2].copy_from_slice(&buttons.to_le_bytes());
-            r[2] = hat(held);
+            r[0..3].copy_from_slice(&buttons.to_le_bytes()[..3]);
+            r[3] = hat(held);
             let axes = [left_stick[0], -left_stick[1], right_stick[0], -right_stick[1]];
             for (i, v) in axes.iter().enumerate() {
                 let raw = (v * 32767.0).round() as i16;
-                r[3 + i * 2..5 + i * 2].copy_from_slice(&raw.to_le_bytes());
+                r[4 + i * 2..6 + i * 2].copy_from_slice(&raw.to_le_bytes());
             }
             for (i, v) in [left_trigger, right_trigger].iter().enumerate() {
                 let raw = (*v * 1023.0).round() as u16;
-                r[11 + i * 2..13 + i * 2].copy_from_slice(&raw.to_le_bytes());
+                r[12 + i * 2..14 + i * 2].copy_from_slice(&raw.to_le_bytes());
             }
             r
         }
@@ -395,8 +478,10 @@ pub fn steps(total: i32, max: i32) -> Vec<i32> {
 /// Button number on the Button page. hid-input maps button *n* of a Gamepad collection to
 /// `BTN_GAMEPAD + n - 1`: 1 SOUTH, 2 EAST, 3 C, 4 NORTH, 5 WEST, 6 Z, 7 TL, 8 TR,
 /// 9 TL2, 10 TR2, 11 SELECT, 12 START, 13 MODE, 14 THUMBL, 15 THUMBR. Face buttons are
-/// positional (Documentation/input/gamepad.rst): Xbox Y is north, X is west.
-/// The d-pad travels on the hat switch instead.
+/// positional (Documentation/input/gamepad.rst): Xbox Y is north, X is west. Buttons past 16
+/// become `BTN_TRIGGER_HAPPY1` onward (hid-input.c, `HID_UP_BUTTON` in a gamepad): Share,
+/// Mic and the touchpad click are 1 to 3, and the paddles 5 to 8 in the order xpad gives an
+/// Elite's (P1, P3, P2, P4: the order of their bits in its report). The d-pad travels on the hat switch instead.
 fn gamepad_button_number(b: GamepadButton) -> Option<u16> {
     use GamepadButton::*;
     Some(match b {
@@ -411,12 +496,19 @@ fn gamepad_button_number(b: GamepadButton) -> Option<u16> {
         Guide => 13,
         LeftStick => 14,
         RightStick => 15,
+        Share => 17,
+        MicMute => 18,
+        Touchpad => 19,
+        Paddle1 => 21,
+        Paddle2 => 22,
+        Paddle3 => 23,
+        Paddle4 => 24,
         DpadUp | DpadDown | DpadLeft | DpadRight => return None,
     })
 }
 
 /// Hat switch value: 0 = up, clockwise in 45° steps, 8 (out of range) = centered.
-fn hat(held: &std::collections::BTreeSet<GamepadButton>) -> u8 {
+pub(crate) fn hat(held: &std::collections::BTreeSet<GamepadButton>) -> u8 {
     let x = held.contains(&GamepadButton::DpadRight) as i8 - held.contains(&GamepadButton::DpadLeft) as i8;
     let y = held.contains(&GamepadButton::DpadDown) as i8 - held.contains(&GamepadButton::DpadUp) as i8;
     match (x, y) {
@@ -433,7 +525,7 @@ fn hat(held: &std::collections::BTreeSet<GamepadButton>) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use agent_hardware_core::InputEvent;
 
@@ -484,17 +576,18 @@ mod tests {
     #[test]
     fn gamepad_report() {
         let mut s = State::new(DeviceKind::Gamepad);
-        assert_eq!(report(&s)[2], 8, "hat centered");
+        assert_eq!(report(&s)[3], 8, "hat centered");
         s.apply(&InputEvent::PadButton { button: GamepadButton::A, down: true }).unwrap();
+        s.apply(&InputEvent::PadButton { button: GamepadButton::Paddle4, down: true }).unwrap();
         s.apply(&InputEvent::PadButton { button: GamepadButton::DpadUp, down: true }).unwrap();
         s.apply(&InputEvent::Stick { stick: agent_hardware_core::Stick::Left, x: 1.0, y: 1.0 }).unwrap();
         s.apply(&InputEvent::Trigger { trigger: agent_hardware_core::Trigger::Right, value: 1.0 }).unwrap();
         let r = report(&s);
         assert_eq!(r.len(), GAMEPAD_REPORT_LEN);
-        assert_eq!(&r[0..3], &[1, 0, 0]);
-        assert_eq!(i16::from_le_bytes([r[3], r[4]]), 32767);
-        assert_eq!(i16::from_le_bytes([r[5], r[6]]), -32767, "stick up is HID -Y");
-        assert_eq!(u16::from_le_bytes([r[13], r[14]]), 1023);
+        assert_eq!(&r[0..4], &[1, 0, 0x80, 0], "A is button 1, the last paddle button 24, the hat up");
+        assert_eq!(i16::from_le_bytes([r[4], r[5]]), 32767);
+        assert_eq!(i16::from_le_bytes([r[6], r[7]]), -32767, "stick up is HID -Y");
+        assert_eq!(u16::from_le_bytes([r[14], r[15]]), 1023);
     }
 
     #[test]
@@ -504,10 +597,10 @@ mod tests {
         assert!(steps(0, 127).is_empty());
     }
 
-    /// Bits each report ID's input or feature items add up to, walking the descriptor as a
+    /// Bits each report ID's input, output or feature items add up to, walking the descriptor as a
     /// host's parser does (HID 1.11 §6.2.2): Report Size, Report Count and Report ID are global
     /// and saved by Push, restored by Pop.
-    fn report_bits(d: &[u8]) -> std::collections::BTreeMap<(u8, u8), u32> {
+    pub(crate) fn report_bits(d: &[u8]) -> std::collections::BTreeMap<(u8, u8), u32> {
         let (mut size, mut count, mut id) = (0u32, 0u32, 0u8);
         let mut stack = Vec::new();
         let mut bits = std::collections::BTreeMap::new();
@@ -522,7 +615,7 @@ mod tests {
                 0x84 => id = value as u8,
                 0xA4 => stack.push((size, count, id)),
                 0xB4 => (size, count, id) = stack.pop().expect("Pop without Push"),
-                0x80 | 0xB0 => *bits.entry((prefix & 0xFC, id)).or_insert(0) += size * count,
+                0x80 | 0x90 | 0xB0 => *bits.entry((prefix & 0xFC, id)).or_insert(0) += size * count,
                 0xA0 => depth += 1,
                 0xC0 => depth -= 1,
                 _ => {}
@@ -532,6 +625,26 @@ mod tests {
         assert_eq!(i, d.len(), "items end on the last byte");
         assert_eq!((depth, stack.len()), (0, 0), "every collection and push is closed");
         bits
+    }
+
+    #[test]
+    fn a_battery_numbers_the_reports_and_adds_its_own() {
+        let d = with_battery(GAMEPAD_REPORT_DESCRIPTOR);
+        let bits = report_bits(&d);
+        assert_eq!(bits[&(0x80, MAIN_REPORT_ID)], GAMEPAD_REPORT_LEN as u32 * 8, "the pad's report, unchanged");
+        assert_eq!(bits[&(0x80, BATTERY_REPORT_ID)], (BATTERY_REPORT_LEN as u32 - 1) * 8);
+        assert!(!bits.contains_key(&(0x80, 0)), "every report is numbered");
+        // The ID leads the collection's items, and the battery closes it.
+        assert_eq!(&d[..8], &[0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x85, MAIN_REPORT_ID]);
+        assert_eq!(*d.last().unwrap(), 0xC0);
+        let charging = PeripheralBattery { level: 40, plugged: true, charging: true };
+        assert_eq!(battery_report(&charging), vec![BATTERY_REPORT_ID, 40, 1]);
+        // Any unnumbered kind can take one.
+        for d in [KEYBOARD_REPORT_DESCRIPTOR, MOUSE_REPORT_DESCRIPTOR, ABSOLUTE_MOUSE_REPORT_DESCRIPTOR, &PEN_REPORT_DESCRIPTOR] {
+            let bits = report_bits(&with_battery(d));
+            assert_eq!(bits[&(0x80, BATTERY_REPORT_ID)], 16);
+            assert_eq!(bits[&(0x80, MAIN_REPORT_ID)], report_bits(d)[&(0x80, 0)]);
+        }
     }
 
     #[test]

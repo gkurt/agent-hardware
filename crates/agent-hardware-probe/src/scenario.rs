@@ -76,6 +76,7 @@ const FILES: &[(&str, &str)] = scenarios![
     "mouse-absolute.json",
     "gamepad.json",
     "gamepad-xinput.json",
+    "gamepad-dualsense.json",
     "camera.json",
     "microphone.json",
     "speaker.json",

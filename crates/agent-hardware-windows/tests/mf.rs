@@ -14,7 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use agent_hardware_core::{yuv, Backend, CardSpec, DeviceKind, DisplayMode, ErrorCode, KeySpec, Pattern, PlugSpec, Via, VideoFormat};
+use agent_hardware_core::{GamepadModel, yuv, Backend, CardSpec, DeviceKind, DisplayMode, ErrorCode, KeySpec, Pattern, PlugSpec, Via, VideoFormat};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
@@ -40,8 +40,9 @@ fn spec() -> PlugSpec {
         key: KeySpec::default(),
         card: CardSpec::default(),
         display: DisplayMode::default(),
-        xinput: false,
+        model: GamepadModel::Generic,
         absolute: false,
+        battery: false,
     }
 }
 

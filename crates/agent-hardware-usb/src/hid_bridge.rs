@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn a_keyboard_types_and_hears_its_leds() {
-        let kbd = HidDevice::new(DeviceKind::Keyboard, identity()).unwrap();
+        let kbd = HidDevice::new(DeviceKind::Keyboard, identity(), None).unwrap();
         let bridge = HidBridge::new(kbd.clone()).unwrap();
         assert_eq!(bridge.report_descriptor(), hid::KEYBOARD_REPORT_DESCRIPTOR);
         assert!(kbd.host_view().configured);
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn every_hid_kind_enumerates() {
         for kind in [DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Touchscreen, DeviceKind::Pen] {
-            let f = HidDevice::new(kind, identity()).unwrap();
+            let f = HidDevice::new(kind, identity(), None).unwrap();
             assert_eq!(HidBridge::new(f).unwrap().report_descriptor(), hid::report_descriptor(kind).unwrap(), "{kind:?}");
         }
         let tablet = HidBridge::new(HidDevice::absolute_mouse(identity())).unwrap();
@@ -239,7 +239,7 @@ mod tests {
             assert!(!HidBridge::new(f).unwrap().report_descriptor().is_empty());
         }
         // A touchscreen's maximum contact count is a feature report the host reads.
-        let touch = HidBridge::new(HidDevice::new(DeviceKind::Touchscreen, identity()).unwrap()).unwrap();
+        let touch = HidBridge::new(HidDevice::new(DeviceKind::Touchscreen, identity(), None).unwrap()).unwrap();
         let max = touch.get_report(ReportType::Feature, hid::CONTACT_MAX_REPORT_ID, 64).unwrap();
         assert_eq!(max, [hid::CONTACT_MAX_REPORT_ID, agent_hardware_core::MAX_TOUCHES as u8]);
     }

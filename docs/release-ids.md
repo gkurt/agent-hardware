@@ -37,8 +37,14 @@ separate ids:
 - Several kinds share one class. Keyboard, mouse, gamepad, touchscreen, pen and sensors are
   all HID. Tools such as `lsusb` and Windows' Device Manager tell them apart by id.
 
-The Xbox 360 controller (`plug gamepad --xinput`) can keep the gamepad's id. xpad and Windows
-bind it by its interface class and the XUSB10 compatible id, not by VID:PID.
+The Xbox 360 controller (`plug gamepad --model xbox360`) can keep the gamepad's id. xpad and
+Windows bind it by its interface class and the XUSB10 compatible id, not by VID:PID.
+
+The other gamepad models (`dualsense`, `dualshock4`, `switch-pro`, `xbox-series`,
+`xbox-elite2`) use the real controllers' ids, Sony's, Nintendo's and Microsoft's. Their
+drivers (`hid-playstation`, `hid-nintendo`, xpad) bind them only by those ids, so no id of our
+own can stand in. A model is something the user asks for by name, so the default device stays
+on 0x1209.
 
 ## The pull request
 

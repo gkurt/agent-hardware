@@ -108,14 +108,28 @@ pub enum Command {
         /// driver uses only RSA keys, so CNG, certutil and Windows logins need rsa2048.
         #[arg(long, conflicts_with = "key")]
         algorithm: Option<String>,
-        /// Gamepad: an Xbox 360 controller instead of a HID gamepad. Most Windows games read
-        /// gamepads through XInput, which takes only this kind; Linux drives it with xpad.
+        /// Gamepad: an Xbox 360 controller instead of a HID gamepad, the same as `--model
+        /// xbox360`. Most Windows games read gamepads through XInput, which takes only this
+        /// kind; Linux drives it with xpad.
         #[arg(long)]
         xinput: bool,
+        /// Gamepad: which controller it is: generic (default, agent-hardware's own HID
+        /// gamepad), xbox360, xbox-series, xbox-elite2, dualsense, dualshock4 or switch-pro.
+        /// A model speaks the real controller's USB protocol, with its buttons, motion
+        /// sensors, touchpad and battery, so its own driver binds (xpad, hid-playstation,
+        /// hid-nintendo); those drivers match the controller's vendor and product ids, so a
+        /// model uses them. USB only: --via usb or --vm.
+        #[arg(long)]
+        model: Option<String>,
         /// Mouse: one that reports absolute positions (a USB tablet, as QEMU calls it), so
         /// `move --to x,y` puts the pointer at a point of the screen; it no longer moves by counts.
         #[arg(long)]
         absolute: bool,
+        /// Gamepad: a battery of its own, full when plugged. `battery <id> <percent>` sets its
+        /// charge, and the host shows it beside the device (Linux: a power_supply of scope
+        /// Device, where the kernel has HID battery support; WSL's has none). Needs a backend with HID reports: usb, iohid or a VM, not uinput.
+        #[arg(long)]
+        battery: bool,
         /// Microphone or speaker: make it this computer's default once plugged, as
         /// `configure --default` does. If that fails, the device is unplugged again.
         #[arg(long)]
@@ -361,7 +375,8 @@ pub enum Command {
 
     /// Set what one sensor of a sensor hub reads: accel x y z in m/s² (or a pose: flat,
     /// face-down, portrait, portrait-flipped, landscape-left, landscape-right), gyro x y z in
-    /// degrees a second, magnet x y z in microtesla, light in lux.
+    /// degrees a second, magnet x y z in microtesla, light in lux. A gamepad with motion
+    /// sensors (--model dualsense, dualshock4, switch-pro) takes accel and gyro.
     #[command(allow_negative_numbers = true)]
     Sensor {
         device: String,
@@ -373,6 +388,8 @@ pub enum Command {
 
     /// Set a battery: its charge in percent, and whether the charger is plugged in. Charging
     /// follows (plugged in and not full) unless set; time left follows the charge unless set.
+    /// Also sets the battery of a device plugged with one (`plug gamepad --battery`), where
+    /// --plugged means its charging cable; such a battery has no time left (--minutes).
     Battery {
         device: String,
         /// Percent, 0 to 100.
@@ -423,7 +440,8 @@ pub enum Command {
         action: String,
     },
 
-    /// Tap a touchscreen or a pen at a point: x,y from 0,0 (top left) to 1,1 (bottom right).
+    /// Tap a touchscreen, a gamepad's touchpad or a pen at a point: x,y from 0,0 (top left) to
+    /// 1,1 (bottom right).
     Tap {
         device: String,
         #[arg(value_parser = parse_point)]
@@ -474,14 +492,15 @@ pub enum Command {
         angle: f32,
     },
 
-    /// One touchscreen finger: down at x,y, move to x,y, or up. It stays down between commands.
+    /// One finger on a touchscreen or a gamepad's touchpad (--model dualsense, dualshock4): down
+    /// at x,y, move to x,y, or up. It stays down between commands.
     Touch {
         device: String,
         /// down | move | up
         action: String,
         #[arg(value_parser = parse_point)]
         at: Option<Point>,
-        /// Which finger, 0 to 9: several can be down at once.
+        /// Which finger, 0 to 9 (0 or 1 on a touchpad): several can be down at once.
         #[arg(long, default_value_t = 0)]
         finger: u8,
     },
@@ -800,7 +819,9 @@ impl Command {
                 key,
                 algorithm,
                 xinput,
+                model,
                 absolute: absolute_mouse,
+                battery,
                 default,
                 role,
                 placement,
@@ -824,7 +845,9 @@ impl Command {
                 algorithm: algorithm.clone(),
                 refresh: *refresh,
                 xinput: *xinput,
+                model: model.clone(),
                 absolute: *absolute_mouse,
+                battery: *battery,
                 default: *default,
                 role: role.clone(),
                 placement: placement.args(),

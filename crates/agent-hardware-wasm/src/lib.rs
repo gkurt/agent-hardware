@@ -16,7 +16,7 @@
 //!   microphone's sounds and the GPS receiver's sentences, for kwcam, kwsnd and kwserial; a
 //!   storage device's medium is also the page's kwblk disk ([`Device::read_medium`]).
 
-use agent_hardware_core::{
+use agent_hardware_core::{GamepadModel, 
     parse_combo, CardSpec, DeviceKind, DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout,
     MouseButton, Pattern, PlugSpec, Player, Sensor, Sound, State,
     VideoFormat, SAMPLE_RATE, VERSION,
@@ -82,7 +82,7 @@ impl Device {
         let spec = PlugSpec {
             id: id.into(),
             kind,
-            name: kind.default_name(false, false).into(),
+            name: kind.default_name(GamepadModel::Generic, false).into(),
             vendor_id,
             product_id,
             serial: format!("unkernel-{id}"),
@@ -91,8 +91,9 @@ impl Device {
             key: KeySpec::default(),
             card: CardSpec::default(),
             display: DisplayMode::default(),
-            xinput: false,
+            model: GamepadModel::Generic,
             absolute: false,
+            battery: false,
         };
         let mut medium = None;
         let (usb, speed) = match kind {
@@ -379,7 +380,7 @@ impl Device {
             | UsbFunction::Battery(_)
             | UsbFunction::Smartcard(_)
             | UsbFunction::Display(_)
-            | UsbFunction::Xbox(_) => None,
+            | UsbFunction::Pad(_) => None,
         }
     }
 
@@ -460,7 +461,7 @@ fn kwinput(event: &InputEvent) -> Vec<Value> {
             Some(p) => vec![json!({ "op": "moveTo", "x": p[0], "y": p[1] }), json!({ "op": "tabletButton", "code": BTN_LEFT, "down": pen.touching })],
             None => vec![json!({ "op": "tabletButton", "code": BTN_LEFT, "down": false })],
         },
-        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } => Vec::new(),
+        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } | InputEvent::Motion(_) => Vec::new(),
     }
 }
 

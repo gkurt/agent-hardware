@@ -21,6 +21,9 @@
 //! - [`gud`] and [`GudDisplay`]: a monitor (Generic USB Display).
 //! - [`printer`] and [`UsbPrinter`]: a printer (Printer Class, IPP over USB), with [`ipp`] its
 //!   protocol.
+//! - [`pad`]: game controllers that speak their own protocol: [`xbox`] (Xbox 360, XInput),
+//!   [`gip`] (Xbox One, Series and Elite 2), [`playstation`] (DualSense, DualShock 4) and
+//!   [`switch`] (Switch Pro Controller).
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached, and
 //!   [`usbip_net`]: the import handshake before it on a network connection.
 //! - [`usbredir`]: QEMU's USB redirection protocol, to plug a device into a VM.
@@ -35,7 +38,11 @@ pub mod ctap;
 pub mod fido;
 pub mod descriptors;
 pub mod gps;
+pub mod gip;
 pub mod gud;
+pub mod pad;
+pub mod playstation;
+pub mod switch;
 pub mod xbox;
 pub mod hid;
 pub mod hid_bridge;
@@ -62,6 +69,10 @@ pub use cdc::{CdcAcm, SerialView};
 pub use fido::FidoKey;
 pub use gps::GpsDevice;
 pub use gud::GudDisplay;
+pub use gip::GipPad;
+pub use pad::Controller;
+pub use playstation::{PlayStationPad, Sony};
+pub use switch::SwitchPro;
 pub use xbox::XboxPad;
 pub use sensors::SensorHub;
 pub use battery::BatteryDevice;

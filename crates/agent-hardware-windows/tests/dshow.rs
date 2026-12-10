@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_hardware_core::{yuv, Backend, CardSpec, DeviceKind, DisplayMode, KeySpec, Pattern, PlugSpec, Via, VideoFormat};
+use agent_hardware_core::{GamepadModel, yuv, Backend, CardSpec, DeviceKind, DisplayMode, KeySpec, Pattern, PlugSpec, Via, VideoFormat};
 use agent_hardware_vcam::format::Geometry;
 use agent_hardware_vcam::registry::{self, Registration};
 
@@ -41,8 +41,9 @@ fn spec(tag: &str) -> PlugSpec {
         key: KeySpec::default(),
         card: CardSpec::default(),
         display: DisplayMode::default(),
-        xinput: false,
+        model: GamepadModel::Generic,
         absolute: false,
+        battery: false,
     }
 }
 

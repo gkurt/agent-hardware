@@ -148,24 +148,187 @@ named_enum!(MouseButton, "mouse button" {
 });
 
 named_enum!(
-    /// Gamepad buttons, named by position on an Xbox-style layout (A = bottom face button).
+    /// Gamepad buttons, named by position on an Xbox-style layout (A = bottom face button),
+    /// whatever the pad prints on them: on a PlayStation pad A is Cross and Back is
+    /// Create/Share; on a Switch Pro Controller A is the bottom button (labelled B), as
+    /// hid-nintendo maps it. Which buttons a pad has depends on its [`GamepadModel`].
     GamepadButton, "gamepad button" {
-    A => "a" | "south",
-    B => "b" | "east",
-    X => "x" | "west",
-    Y => "y" | "north",
-    LeftBumper => "lb" | "l1",
-    RightBumper => "rb" | "r1",
-    Back => "back" | "select" | "view",
-    Start => "start" | "menu",
-    Guide => "guide" | "home" | "mode",
+    A => "a" | "south" | "cross",
+    B => "b" | "east" | "circle",
+    X => "x" | "west" | "square",
+    Y => "y" | "north" | "triangle",
+    LeftBumper => "lb" | "l1" | "l",
+    RightBumper => "rb" | "r1" | "r",
+    Back => "back" | "select" | "view" | "create" | "minus",
+    Start => "start" | "menu" | "options" | "plus",
+    Guide => "guide" | "home" | "mode" | "ps",
     LeftStick => "ls" | "l3",
     RightStick => "rs" | "r3",
     DpadUp => "up" | "dpad-up",
     DpadDown => "down" | "dpad-down",
     DpadLeft => "left" | "dpad-left",
     DpadRight => "right" | "dpad-right",
+    // The Xbox Series share button, the Switch's capture button.
+    Share => "share" | "capture" | "record",
+    // The DualSense's microphone button.
+    MicMute => "mic" | "mute" | "mic-mute",
+    // A PlayStation pad's touchpad, pressed down.
+    Touchpad => "touchpad" | "touchpad-click" | "pad-click",
+    // The Xbox Elite's paddles at the back, as Microsoft numbers them: P1 upper right, P2
+    // lower right, P3 upper left, P4 lower left.
+    Paddle1 => "p1" | "paddle1",
+    Paddle2 => "p2" | "paddle2",
+    Paddle3 => "p3" | "paddle3",
+    Paddle4 => "p4" | "paddle4",
 });
+
+named_enum!(
+    /// Which controller a gamepad is. The generic one is agent-hardware's own HID gamepad;
+    /// the others are a real controller's protocol, so the driver written for it binds:
+    /// Linux's xpad, hid-playstation and hid-nintendo, and on Windows XInput or a game's own
+    /// code. Those drivers match the controller's vendor and product ids, so a model brings
+    /// them (see [`GamepadModel::ids`]).
+    GamepadModel, "gamepad model" {
+    Generic => "generic" | "hid",
+    Xbox360 => "xbox360" | "xinput" | "x360",
+    XboxSeries => "xbox-series" | "xboxone" | "xbox-one" | "series",
+    XboxElite2 => "xbox-elite2" | "elite2" | "elite",
+    DualSense => "dualsense" | "ps5",
+    DualShock4 => "dualshock4" | "ds4" | "ps4",
+    SwitchPro => "switch-pro" | "procon" | "switch",
+});
+
+/// How a gamepad model lets the host know its charge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadBattery {
+    /// In its own input reports, always: the real controller has a battery.
+    Native,
+    /// Only when plugged `--battery`: the HID Battery Strength report agent-hardware adds.
+    Optional,
+    /// Not at all over USB; the reason says why.
+    None(&'static str),
+}
+
+impl GamepadModel {
+    pub fn is_generic(&self) -> bool {
+        *self == GamepadModel::Generic
+    }
+
+    /// The vendor and product ids the model's driver matches, or `None` for agent-hardware's
+    /// own (pid.codes 0x1209, which xpad lists for the Xbox 360 class).
+    pub fn ids(self) -> Option<(u16, u16)> {
+        match self {
+            GamepadModel::Generic | GamepadModel::Xbox360 => None,
+            // xpad.c's device table: "Xbox Series S|X Controller" and "Xbox Elite Series 2".
+            GamepadModel::XboxSeries => Some((0x045e, 0x0b12)),
+            GamepadModel::XboxElite2 => Some((0x045e, 0x0b00)),
+            // hid-ids.h: USB_DEVICE_ID_SONY_PS5_CONTROLLER and PS4_CONTROLLER_2.
+            GamepadModel::DualSense => Some((0x054c, 0x0ce6)),
+            GamepadModel::DualShock4 => Some((0x054c, 0x09cc)),
+            // hid-ids.h: USB_DEVICE_ID_NINTENDO_PROCON.
+            GamepadModel::SwitchPro => Some((0x057e, 0x2009)),
+        }
+    }
+
+    /// The product name the OS shows.
+    pub fn default_name(self) -> &'static str {
+        match self {
+            GamepadModel::Generic => "agent-hardware Gamepad",
+            GamepadModel::Xbox360 => "agent-hardware Xbox 360 Controller",
+            GamepadModel::XboxSeries => "agent-hardware Xbox Series Controller",
+            GamepadModel::XboxElite2 => "agent-hardware Xbox Elite Series 2 Controller",
+            GamepadModel::DualSense => "agent-hardware DualSense Wireless Controller",
+            GamepadModel::DualShock4 => "agent-hardware DualShock 4 Wireless Controller",
+            GamepadModel::SwitchPro => "agent-hardware Pro Controller",
+        }
+    }
+
+    /// Whether the model has `button`.
+    pub fn has(self, button: GamepadButton) -> bool {
+        use GamepadButton as B;
+        let extra = match button {
+            B::A | B::B | B::X | B::Y | B::LeftBumper | B::RightBumper | B::Back | B::Start | B::Guide | B::LeftStick | B::RightStick | B::DpadUp | B::DpadDown | B::DpadLeft | B::DpadRight => return true,
+            B::Share | B::MicMute | B::Touchpad | B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4 => button,
+        };
+        match self {
+            GamepadModel::Generic => true,
+            GamepadModel::Xbox360 => false,
+            GamepadModel::XboxSeries | GamepadModel::SwitchPro => extra == B::Share,
+            GamepadModel::XboxElite2 => matches!(extra, B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4),
+            GamepadModel::DualSense => matches!(extra, B::MicMute | B::Touchpad),
+            GamepadModel::DualShock4 => extra == B::Touchpad,
+        }
+    }
+
+    /// The button `button` names on this model. A PlayStation pad's Share (DualShock 4) or
+    /// Create (DualSense) button is its select button, which hid-playstation reports as
+    /// BTN_SELECT, as it does `back`.
+    pub fn resolve(self, button: GamepadButton) -> GamepadButton {
+        match (self, button) {
+            (GamepadModel::DualSense | GamepadModel::DualShock4, GamepadButton::Share) => GamepadButton::Back,
+            _ => button,
+        }
+    }
+
+    /// Whether the model has an accelerometer and a gyroscope.
+    pub fn has_motion(self) -> bool {
+        match self {
+            GamepadModel::DualSense | GamepadModel::DualShock4 | GamepadModel::SwitchPro => true,
+            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 => false,
+        }
+    }
+
+    /// Whether the model has a touchpad (two fingers).
+    pub fn has_touchpad(self) -> bool {
+        match self {
+            GamepadModel::DualSense | GamepadModel::DualShock4 => true,
+            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 | GamepadModel::SwitchPro => false,
+        }
+    }
+
+    pub fn battery(self) -> PadBattery {
+        match self {
+            GamepadModel::DualSense | GamepadModel::DualShock4 | GamepadModel::SwitchPro => PadBattery::Native,
+            GamepadModel::Generic => PadBattery::Optional,
+            // The wired 360 protocol has no battery field: only the wireless receiver's does.
+            GamepadModel::Xbox360 => PadBattery::None("an Xbox 360 controller reports no battery over USB"),
+            // GIP has a battery message, but xpad reads none from a wired controller, and a
+            // wired one is powered by the cable.
+            GamepadModel::XboxSeries | GamepadModel::XboxElite2 => PadBattery::None("a wired Xbox Series or Elite controller reports no battery over USB"),
+        }
+    }
+
+    /// A USB device whatever the backend: only the generic gamepad can be a uinput one.
+    pub fn usb_only(self) -> bool {
+        !self.is_generic()
+    }
+}
+
+/// The most fingers a gamepad's touchpad tracks at once.
+pub const PAD_TOUCHES: usize = 2;
+
+/// A pad's motion sensors. Axes and units are the sensor hub's ([`crate::Readings`]): x
+/// to the pad's right, y toward its far edge (the triggers), z out of its face; m/s² and
+/// degrees a second. The accelerometer reports the pull of gravity, so a pad lying face up
+/// reads z = -1 g. Each backend turns these into the controller's own axes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Motion {
+    #[serde(serialize_with = "serialize_vec3")]
+    pub accel: [f32; 3],
+    #[serde(serialize_with = "serialize_vec3")]
+    pub gyro: [f32; 3],
+}
+
+impl Default for Motion {
+    /// Lying still, face up.
+    fn default() -> Self {
+        Motion { accel: [0.0, 0.0, -crate::G], gyro: [0.0; 3] }
+    }
+}
+
+pub(crate) fn serialize_vec3<S: serde::Serializer>(v: &[f32; 3], s: S) -> std::result::Result<S::Ok, S::Error> {
+    [rounded(v[0]), rounded(v[1]), rounded(v[2])].serialize(s)
+}
 
 named_enum!(Stick, "stick" { Left => "left" | "l", Right => "right" | "r" });
 
@@ -248,6 +411,8 @@ pub enum InputEvent {
     /// event, so the OS sees them move in the same frame.
     Touch { points: [Option<Point>; MAX_TOUCHES] },
     Pen(PenState),
+    /// A pad's motion sensors, both at once: what they read now.
+    Motion(Motion),
 }
 
 #[cfg(test)]
@@ -261,6 +426,9 @@ mod tests {
         }
         for b in GamepadButton::ALL {
             assert_eq!(GamepadButton::from_name(b.name()), Some(*b));
+        }
+        for m in GamepadModel::ALL {
+            assert_eq!(GamepadModel::from_name(m.name()), Some(*m));
         }
     }
 

@@ -5,7 +5,7 @@
 //! `cargo run -p agent-hardware-usb --example usbip_export -- [<kind>] [<addr>]`, by default
 //! a keyboard on 0.0.0.0:3240. A keyboard types "a" once a second once attached.
 
-use agent_hardware_core::{CardSpec, DeviceKind, DisplayMode, InputEvent, Key, KeySpec, PlugSpec, State, VideoFormat};
+use agent_hardware_core::{GamepadModel, CardSpec, DeviceKind, DisplayMode, InputEvent, Key, KeySpec, PlugSpec, State, VideoFormat};
 use agent_hardware_usb::usbip_net::{self, Export, Handshake};
 use agent_hardware_usb::{serve, UsbFunction};
 use std::time::Duration;
@@ -27,8 +27,9 @@ async fn main() -> std::io::Result<()> {
         key: KeySpec::default(),
         card: CardSpec::default(),
         display: DisplayMode::default(),
-        xinput: false,
+        model: GamepadModel::Generic,
         absolute: false,
+        battery: false,
     };
     let (func, speed) = UsbFunction::new(&spec).map_err(|e| std::io::Error::other(e.message))?;
     let export = Export::new(1, 2, speed);
