@@ -418,6 +418,11 @@ Branch on `error.code`. Retry only when `error.disposition.retry` is `safe`.
   `duration_ms` show progress). `observed.volume_db` and `muted` are the capture volume and
   mute the OS or an app set; the microphone applies them, as hardware would. For speech, make
   a file with any text-to-speech tool and feed it.
+- On Windows a USB microphone's sound goes through its endpoint's effects before apps get
+  it: Voice Clarity, which Windows 11 puts on a new microphone, silences noise at once and a
+  steady tone within half a second, while speech passes. `observed.ms_sent` still climbs, so
+  the device looks fine. To test with a tone or noise, plug it `--via cable`, whose endpoint
+  has no effects, or feed speech.
 - A speaker records only between `record` and `record --stop`, and only what the OS sends
   it: time when nothing plays is not in the recording, so a sound's length is its own. To
   check that an app made a sound, start a recording, trigger it, then stop: `silent: false`

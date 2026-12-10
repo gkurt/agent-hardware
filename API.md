@@ -171,7 +171,12 @@ in-box class drivers. Lighter ones need nothing signed:
 
 `sendinput` and `pointer` are what keyboards, mice, touchscreens and pens fall back to without
 usbip-win2, as Linux falls back to uinput. `plug` warns that Windows marks their input
-injected, and that it stops at UIPI and the secure desktop.
+injected, and that it stops at UIPI and the secure desktop. Apps that read Raw Input still
+get it, with no device handle.
+
+A USB microphone's sound passes through its endpoint's effects: Voice Clarity, which Windows
+11 puts on a new microphone, silences noise at once and a steady tone within half a second.
+Test with a tone or noise `--via cable`, or feed speech.
 
 ### macOS
 
