@@ -1,10 +1,10 @@
 core:changelogs:
-  - content: "---\npackages:\n  agent-hardware:\n    type: patch\n---\n\n### Hardened releases\n\nEvery release archive now comes with an SBOM, `<archive>.cdx.json`: the crates it is built from, as CycloneDX, attested to the archive. `checksums.txt` gets a provenance attestation of its own. serde_json moves to 1.0.157, past two advisories, and serde off a yanked release.\n\nBehind the release: every GitHub Action is pinned to a commit SHA, workflows are read-only by default, and publishing waits for a reviewer in a `release` environment that npm's trusted publisher is tied to. CI audits the dependencies with cargo-deny and bun audit, and Dependabot opens security updates only.\n"
-    filename: release-hardening.md
+  - content: "---\npackages:\n  agent-hardware:\n    type: patch\n---\n\n### QEMU guests boot under WHPX on Windows\n\n`vm start` on a Windows host gave the guest a CPU with VMX, which WHPX cannot run, so the guest stopped before its firmware started. The guest's CPU now leaves VMX and SVM out under WHPX.\n\n### `configure --default` works right after plugging a USB microphone or speaker on Windows\n\n`plug` now returns once Windows has made the device's sound endpoints, so `configure --default` no longer fails with \"no endpoint yet\". A headset waits for both of its endpoints.\n\n### The headset is verified on Windows\n\nWindows binds a USB headset as a headset: \"Headset Earphone\" and \"Headset Microphone\", with its call controls under Windows' own HID telephony driver. The DualSense, DualShock 4 and Switch Pro models work on Windows too. The Xbox Series and Elite 2 models are confirmed not to, and their warning says so.\n"
+    filename: windows-verification.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - release-hardening.md
+      - windows-verification.md
     id: npm:agent-hardware
     updated: true
   - id: npm:agent-hardware-site
