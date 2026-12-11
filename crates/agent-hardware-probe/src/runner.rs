@@ -197,8 +197,9 @@ pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() 
     result
 }
 
-/// The session's devices as `list` reports them (what each observed, its OS nodes), on Linux
-/// the input and hidraw nodes the browser has open, and the page's focus and pads.
+/// The page's focus and pads, the session's devices as `list` reports them (what each
+/// observed, its OS nodes), and on Linux each joystick's state as the kernel has it, what the
+/// kernel gave since each pad was plugged, and the input and hidraw nodes the browser has open.
 fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
     let mut out = String::new();
     if let Some(shared) = page_of {
@@ -210,12 +211,7 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
             out.push_str(&format!("\n      device {}: observed {} os {}", d["id"], d["observed"], d["os"]));
             #[cfg(target_os = "linux")]
             for event in d["os"]["event_nodes"].as_array().into_iter().flatten().filter_map(|e| e.as_str()) {
-                out.push_str(&grab_state(event));
                 out.push_str(&joystick_state(event));
-            }
-            #[cfg(target_os = "linux")]
-            if d["kind"] == "gamepad" {
-                out.push_str(&pad_liveness(cli, d, page_of));
             }
         }
     }
@@ -231,13 +227,6 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
     }
     if cfg!(target_os = "linux") {
         out.push_str(&format!("\n      browser has open: {}", browser_nodes().join(" ")));
-        // A thread's traced reads follow it, indented.
-        for line in browser_threads() {
-            match line.strip_prefix("  ") {
-                Some(read) => out.push_str(&format!("\n        {read}")),
-                None => out.push_str(&format!("\n      browser thread {line}")),
-            }
-        }
     }
     out
 }
@@ -253,70 +242,6 @@ fn js_beside(event: &str) -> Option<String> {
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .find(|n| n.starts_with("js"))
-}
-
-/// What one more report from a pad reaches: `release` it with its first joystick node and its
-/// hidraw nodes open, and count what each gets. hidraw has every report the HID core takes,
-/// before the driver parses it, and joydev every event the driver makes of it. A pad whose
-/// reports reach hidraw and no joystick event follows is one whose driver stopped making
-/// events; events a new reader gets while the browser's reader gets none are joydev's; and
-/// the page's state after it says whether the browser saw it.
-#[cfg(target_os = "linux")]
-fn pad_liveness(cli: &Cli, device: &Value, page_of: Option<&Shared>) -> String {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    // Each read of a hidraw node gives one report; a joystick node gives 8-byte events.
-    let drain = |file: &mut std::fs::File| -> Vec<usize> {
-        let mut reads = Vec::new();
-        let mut buf = [0u8; 4096];
-        while let Ok(n) = file.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            reads.push(n);
-        }
-        reads
-    };
-    let open = |path: &str| std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path);
-    let Some(id) = device["id"].as_str() else { return String::new() };
-    let first_event = device["os"]["event_nodes"][0].as_str().unwrap_or_default();
-    let mut nodes: Vec<(String, std::fs::File)> = Vec::new();
-    for path in js_beside(first_event).map(|js| format!("/dev/input/{js}")).into_iter().chain(
-        device["os"]["hidraw_nodes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(String::from),
-    ) {
-        match open(&path) {
-            Ok(file) => nodes.push((path, file)),
-            Err(e) => return format!("\n      after `release {id}`: {path}: {e}"),
-        }
-    }
-    // The joystick node's replay comes at the first read; take it now, so what follows
-    // counts only the release.
-    for (_, file) in &mut nodes {
-        drain(file);
-    }
-    let before = device["observed"]["reports_delivered"].as_u64();
-    if let Err(e) = cli.ok(&["release".to_string(), id.to_string()]) {
-        return format!("\n      after `release {id}`: {e}");
-    }
-    std::thread::sleep(Duration::from_millis(500));
-    let mut got = Vec::new();
-    for (path, file) in &mut nodes {
-        let reads = drain(file);
-        got.push(match path.starts_with("/dev/input/js") {
-            true => format!("{path} got {} events", reads.iter().sum::<usize>() / 8),
-            false => format!("{path} got {} reports", reads.len()),
-        });
-    }
-    let after = cli.ok(&["get".to_string(), id.to_string()]).ok().and_then(|d| d["observed"]["reports_delivered"].as_u64());
-    let delivered = match (before, after) {
-        (Some(b), Some(a)) => format!("the device delivered {} more reports", a.saturating_sub(b)),
-        _ => "the device's reports unknown".to_string(),
-    };
-    let page_now = page_of.map(|shared| {
-        let now = page(shared, json!({"do": "state"}), PAGE_TIMEOUT).map(|done| done["result"].clone());
-        format!("; page now: {}", now.unwrap_or_else(|e| json!(e)))
-    });
-    format!("\n      after `release {id}`: {delivered}; {}{}", got.join("; "), page_now.unwrap_or_default())
 }
 
 /// What the kernel gave a reader of each plugged pad's hidraw and first event nodes since
@@ -375,32 +300,6 @@ fn record_pad(plugged: &Value) {
                 }
             }
         });
-    }
-}
-
-/// Whether another program holds an event node's input device grabbed (EVIOCGRAB): while
-/// one does, the kernel sends the device's events to that program alone, so joydev and every
-/// other reader get none, though the device's state still changes. EVIOCGRAB fails with
-/// EBUSY when another program has the grab; a grab taken here is released at once.
-#[cfg(target_os = "linux")]
-fn grab_state(event: &str) -> String {
-    use std::os::fd::AsRawFd;
-    // _IOW('E', 0x90, int), linux/input.h.
-    const EVIOCGRAB: u32 = 0x4004_4590;
-    let file = match std::fs::File::open(event) {
-        Ok(f) => f,
-        Err(e) => return format!("\n      {event}: {e}"),
-    };
-    // SAFETY: EVIOCGRAB takes an int by value; the descriptor is open for the whole call.
-    let taken = unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB as _, 1 as libc::c_int) };
-    if taken == 0 {
-        // SAFETY: as above; 0 releases the grab just taken.
-        unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB as _, 0 as libc::c_int) };
-        return format!("\n      {event}: not grabbed");
-    }
-    match std::io::Error::last_os_error() {
-        e if e.raw_os_error() == Some(libc::EBUSY) => format!("\n      {event}: GRABBED by another program, so no other reader gets its events"),
-        e => format!("\n      {event}: grab test failed: {e}"),
     }
 }
 
@@ -468,90 +367,6 @@ fn browser_nodes() -> Vec<String> {
         }
     }
     nodes.into_iter().collect()
-}
-
-/// The browser's gamepad polling threads, and any of its threads waiting in the kernel
-/// uninterruptibly, each with its state, the kernel function it waits in and how often it
-/// woke in half a second. Chrome reads a pad's joystick node on its gamepad polling thread
-/// only, every 4 ms while it polls: a pad whose timestamp stopped moving while the kernel
-/// still sends events points to that thread, and the wakeups tell a thread that still polls
-/// from one that paused.
-fn browser_threads() -> Vec<String> {
-    let switches = |task: &Path| -> Option<u64> {
-        let status = std::fs::read_to_string(task.join("status")).ok()?;
-        status.lines().find_map(|l| l.strip_prefix("voluntary_ctxt_switches:")).and_then(|n| n.trim().parse().ok())
-    };
-    let mut threads = Vec::new();
-    for proc in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let comm = std::fs::read_to_string(proc.path().join("comm")).unwrap_or_default();
-        if !["chrome", "chromium", "msedge"].iter().any(|b| comm.trim().starts_with(b)) {
-            continue;
-        }
-        for task in std::fs::read_dir(proc.path().join("task")).into_iter().flatten().flatten() {
-            let name = std::fs::read_to_string(task.path().join("comm")).unwrap_or_default();
-            let name = name.trim().to_string();
-            // The state is the field after the parenthesised name, which may hold spaces.
-            let stat = std::fs::read_to_string(task.path().join("stat")).unwrap_or_default();
-            let state = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()).unwrap_or("?").to_string();
-            if !name.to_lowercase().contains("gamepad") && state != "D" {
-                continue;
-            }
-            let wchan = std::fs::read_to_string(task.path().join("wchan")).unwrap_or_default();
-            let wchan = if wchan.is_empty() || wchan == "0" { "-".to_string() } else { wchan };
-            let id = format!("{} {}", proc.file_name().to_string_lossy(), task.file_name().to_string_lossy());
-            threads.push((task.path(), switches(&task.path()), format!("{id} \"{name}\" {state} in {wchan}")));
-        }
-    }
-    if threads.is_empty() {
-        return Vec::new();
-    }
-    std::thread::sleep(Duration::from_millis(500));
-    threads
-        .into_iter()
-        .map(|(task, before, line)| match (before, switches(&task)) {
-            (Some(before), Some(after)) => format!("{line}, woke {} times in 0.5 s", after.saturating_sub(before)),
-            _ => line,
-        })
-        .flat_map(|line| {
-            let traced = if line.contains("\"Gamepad polling\"") { trace_reads(&line) } else { Vec::new() };
-            std::iter::once(line).chain(traced)
-        })
-        .collect()
-}
-
-/// The polling thread's `read`s for half a second, by strace, each distinct call once with
-/// how often it came: whether Chrome still reads a pad's joystick node, and what the kernel
-/// answers. A thread whose reads of the node all return EAGAIN while the kernel has events
-/// for new readers is a reader joydev stopped feeding; no read of the node is Chrome skipping
-/// the pad. Needs strace, and ptrace allowed (`kernel.yama.ptrace_scope` 0 when the probe did
-/// not start the browser).
-fn trace_reads(line: &str) -> Vec<String> {
-    if !installed("strace") {
-        return vec!["  (no strace to trace its reads)".into()];
-    }
-    let Some(tid) = line.split_whitespace().nth(1) else { return Vec::new() };
-    let child = std::process::Command::new("strace")
-        .args(["-y", "-qq", "-e", "trace=read", "-p", tid])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn();
-    let Ok(mut child) = child else { return vec!["  (strace did not start)".into()] };
-    std::thread::sleep(Duration::from_millis(500));
-    let _ = child.kill();
-    let output = child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stderr).into_owned()).unwrap_or_default();
-    // Count each call by its file and result, leaving out the buffer's address and contents.
-    let mut calls = std::collections::BTreeMap::<String, usize>::new();
-    for l in output.lines() {
-        let call = match (l.split_once(", "), l.rsplit_once(" = ")) {
-            (Some((head, _)), Some((_, result))) => format!("{head}, ...) = {result}"),
-            _ => l.to_string(),
-        };
-        *calls.entry(call).or_default() += 1;
-    }
-    if calls.is_empty() {
-        return vec![format!("  strace: no reads ({})", output.lines().next().unwrap_or("nothing printed"))];
-    }
-    calls.into_iter().take(12).map(|(call, n)| format!("  {n}x {call}")).collect()
 }
 
 fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
