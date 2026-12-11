@@ -94,6 +94,11 @@ backend of it there. The environment tags are the OS (`linux`, `windows`, `macos
 ipp-usb, `scanimage` and sane-airscan, are not installed. The printer and scanner scenarios
 skip on them, so they run on any Linux machine that has the packages, WSL included.
 
+## What it found (2026-12-11, macOS 27.2, Chrome 159)
+
+- midi (coremidi) passes. Chrome lists the CoreMIDI virtual source and destination by the
+  device's name, and notes and SysEx pass both ways.
+
 ## What it found (2026-12-08, Windows 11, Chrome 158)
 
 - USB cameras, microphones and speakers lost "agent-hardware" from their names. Their names

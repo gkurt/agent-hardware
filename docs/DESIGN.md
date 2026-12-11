@@ -221,7 +221,7 @@ timer.
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | none (no way to add a USB device) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | none (no way to add a USB device) |
-| midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | none (no way to add a USB device) |
+| midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -733,9 +733,9 @@ host's own parser starts afresh too. Whole messages still queued stay.
 MIDI 2.0 is not offered. USB MIDI 2.0 puts Universal MIDI Packets on alternate setting 1 of
 the same interface, and hosts fall back to MIDI 1.0 when it is absent.
 
-Non-USB backends are possible but not built: an ALSA sequencer client on Linux, a
-CoreMIDI virtual source and destination on macOS, and the Windows MIDI Services loopback on
-Windows. Each would show apps a port without a device behind it.
+macOS has a non-USB backend, `coremidi` (see macOS below). Others are possible but not built:
+an ALSA sequencer client on Linux, and the Windows MIDI Services loopback on Windows. Each
+would show apps a port without a device behind it.
 
 The MIDI device is verified end to end like this:
 
@@ -1419,6 +1419,30 @@ user, except for one step of `setup`.
     application, used in place of *Pen*, gets no events at all.
   - These were found with a throwaway entitled tool that made HID devices from any
     descriptor, and an NSEvent monitor.
+- **`coremidi`**: a MIDI device is a CoreMIDI virtual source and virtual destination for
+  each port, made by the daemon's CoreMIDI client. It needs no entitlement and no install.
+  Every CoreMIDI app lists them as it lists an instrument's ports, and so does Chrome's Web
+  MIDI.
+  - The device is the USB device's MIDI side without the USB. What the agent sends goes out
+    with `MIDIReceived`, a SysEx in packets of 256 bytes. What apps send arrives in the
+    destination's read block, which feeds the same per-port MIDI 1.0 parser and inbox as the
+    USB device's. So `read`, `expect` and `timeline` give the same messages.
+  - A source has no transmit buffer. CoreMIDI hands a message to the apps connected at that
+    moment, and to no one when none is, as a cable with nothing at its other end. CoreMIDI
+    does not say who is connected. So `observed` has `sent` (messages handed to CoreMIDI)
+    where the USB device has `delivered` and `pending`.
+  - Names follow macOS's own USB MIDI driver. A one-port device's endpoints are named after
+    the device. With more ports, each is "<device> Port N", as the driver names the
+    entities of a class-compliant interface without jack names. `get` reads back the display
+    names CoreMIDI gives apps (`os.endpoints`).
+  - Each endpoint's unique id is derived from the device's serial and port, so a DAW that
+    remembers ports by id finds them again in the next session.
+  - The client is made on the main thread, which runs the daemon's run loop. The MIDI
+    server removes a client's endpoints when its process ends. So a daemon killed with
+    SIGKILL takes its ports with it (verified, principle 7).
+  - Verified on macOS 27.2: the probe's MIDI scenario passes in Chrome 159, notes and SysEx
+    both ways. A CoreMIDI client lists two ports each way with the names `get` reports, and
+    messages pass both ways on each port.
 - **Distributing `AgentHardware.app`**: a development profile grants both entitlements, but
   the app then runs only on the Macs the profile lists.
   - For any Mac, the build needs Developer ID profiles (the app's and the extension's), and

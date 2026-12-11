@@ -300,6 +300,9 @@ pub enum Via {
     /// fed through the extension's sink stream. The extension is a system extension, activated
     /// from an app signed with a provisioning profile that grants them.
     Cmio,
+    /// macOS: a MIDI device as CoreMIDI virtual endpoints, a source and a destination per
+    /// port, which every CoreMIDI app (and Web MIDI) lists as it lists an instrument's ports.
+    CoreMidi,
 }
 
 impl Via {
@@ -324,6 +327,7 @@ impl Via {
             Via::Ifd => "ifd",
             Via::IoHid => "iohid",
             Via::Cmio => "cmio",
+            Via::CoreMidi => "coremidi",
         }
     }
 
@@ -350,8 +354,9 @@ impl Via {
             "ifd" | "ifdhandler" | "reader-driver" => Ok(Some(Via::Ifd)),
             "iohid" | "iohiduserdevice" | "hid" => Ok(Some(Via::IoHid)),
             "cmio" | "camera-extension" | "coremediaio" => Ok(Some(Via::Cmio)),
+            "coremidi" | "core-midi" => Ok(Some(Via::CoreMidi)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi or vm)"
             ))),
         }
     }

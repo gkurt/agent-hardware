@@ -14,7 +14,7 @@ crates/
 ├── agent-hardware-usb/      # USB descriptors and class implementations (OS-independent)
 ├── agent-hardware-linux/    # usb (vhci-hcd), uinput, pty, pulse
 ├── agent-hardware-windows/  # usb (usbip-win2), sendinput, pointer, dshow, mf, cable, com0com, idd
-├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty
+├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty, coremidi
 ├── agent-hardware-vcam/     # the DirectShow camera's COM server (DLL)
 ├── agent-hardware-mfcam/    # the Media Foundation camera's source (DLL)
 ├── agent-hardware-wasm/     # the devices in a web page, for the site's unkernel page (wasm32)

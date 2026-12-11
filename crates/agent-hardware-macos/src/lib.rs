@@ -17,6 +17,8 @@
 //! - [`cmio`]: cameras of agent-hardware's camera extension, a CoreMediaIO system extension,
 //!   which macOS activates only for an app signed with a provisioning profile that grants it;
 //!   unavailable, saying so, until it is active.
+//! - [`coremidi`]: MIDI devices as CoreMIDI virtual sources and destinations, one of each per
+//!   port.
 #![cfg(target_os = "macos")]
 
 mod cf;
@@ -25,6 +27,7 @@ mod cgevent;
 mod cgvirtual;
 pub mod cmio;
 mod coreaudio;
+mod coremidi;
 mod diskimage;
 mod hal;
 mod host;
@@ -51,6 +54,7 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(cgevent::CgEventBackend),
         Box::new(ifd::IfdBackend),
         Box::new(cmio::CmioBackend),
+        Box::new(coremidi::CoreMidiBackend),
     ]
 }
 

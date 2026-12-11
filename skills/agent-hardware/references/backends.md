@@ -25,8 +25,8 @@ administrator has to install.
   a microphone and call buttons that belong together. Linux and a Linux guest are verified. On
   Windows, usbaudio and HidUsb should take it under usbccgp, but this is not yet verified.
   macOS has no backend for it.
-- A MIDI device is USB only. Linux's snd-usb-audio and Windows' usbaudio.sys bind it. macOS
-  has no backend for it.
+- On Linux and Windows, a MIDI device is USB only. Linux's snd-usb-audio and Windows'
+  usbaudio.sys bind it. macOS uses `coremidi` instead.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on
   the display. Use `--via idd` instead.
 
@@ -284,6 +284,19 @@ readers in /etc/reader.conf. The readers stay there, empty, while no card is plu
 - `card insert` and `card remove` work.
 - When the daemon exits, it takes its cards out.
 - A third card fails with `BACKEND_UNAVAILABLE`.
+
+### `coremidi`
+
+The only backend for MIDI devices. Each port is a CoreMIDI virtual source and destination,
+which apps list as an instrument's ports. It needs no setup.
+
+- `os.endpoints` gives each port's source and destination with the name apps list
+  (`name`, or `name Port N` with more than one port) and the `unique_id` they remember it
+  by. The id stays the same from session to session.
+- `observed.sent` counts the messages handed to CoreMIDI. It has no `pending` or
+  `delivered`: a message goes to the apps that have the port open at that moment, and is
+  lost when none has. Open the port in the app before you send.
+- When the daemon exits, even when killed, its ports go away.
 
 ## Preparing a machine
 

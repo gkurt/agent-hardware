@@ -229,7 +229,8 @@ line such as `note-on E4 100 channel=2` or `sysex f0 7d 01 f7`, and `--regex` ta
 pattern. `get` shows the notes held, the last messages and the counts both ways.
 
 It is a USB MIDI 1.0 device (USB Device Class Definition for MIDI Devices 1.0), so it carries
-MIDI 1.0 messages. MIDI 2.0 and its Universal MIDI Packets are not offered.
+MIDI 1.0 messages. On macOS it is CoreMIDI virtual ports, which carry the same messages.
+MIDI 2.0 and its Universal MIDI Packets are not offered.
 
 Displays:
 
@@ -297,6 +298,7 @@ differs from a real device's.
 | `diskimage` | storage | a disk image attached as a removable disk |
 | `cgvirtual` | display | a CoreGraphics virtual display. Needs the Screen Recording permission |
 | `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
+| `coremidi` | midi | a CoreMIDI virtual source and destination for each port |
 
 [references/backends.md](skills/agent-hardware/references/backends.md) says what each
 backend reports in `get`, and its limits.
@@ -362,8 +364,12 @@ ipp-usb and sane-airscan's `scanimage`.
 
 Those need the HID entitlement, and Apple grants it to development builds only.
 
-The printer, the scanner and the MIDI device have no macOS backend. They are USB devices,
-and agent-hardware has no way to add one to a Mac.
+The printer and the scanner have no macOS backend. They are USB devices, and agent-hardware
+has no way to add one to a Mac.
+
+The MIDI device is CoreMIDI virtual ports (`coremidi`), not a USB device. Apps list them as
+they list an instrument's ports. A message sent while no app has the port open is lost, as
+on a cable with nothing at its other end: there is no USB buffer to hold it.
 
 Cameras need an `AgentHardware.app` signed with a provisioning profile. The notarized app
 that releases ship has one.

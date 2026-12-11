@@ -127,7 +127,7 @@ scanner                          # eSCL over USB; Linux and Windows; plug printe
   scans scan1 --out ./scanned    # what apps scanned, as they got it
   scanner scan1 jam              # cover-open, offline; ready clears them all
 
-midi                             # USB MIDI 1.0; Linux and Windows
+midi                             # USB MIDI 1.0 (Linux, Windows); CoreMIDI ports (macOS)
   plug midi                      # --ports 2: two ports each way
   midi midi1 note-on C4          # note-off cc program bend aftertouch sysex raw clock start stop ...
                                  # --channel 1..16, --velocity, --port
@@ -178,7 +178,7 @@ that works on the host.
 | Windows | `cable`, `com0com`, `idd` | microphone, speaker; serial, gps; display |
 | macOS | `cgevent`, `iohid` | keyboard, mouse; HID kinds (development builds only) |
 | macOS | `hal`, `cmio`, `ifd` | microphone, speaker; camera; smart card |
-| macOS | `pty`, `diskimage`, `cgvirtual` | serial, gps; storage; display |
+| macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi` | serial, gps; storage; display; midi |
 
 `install`, `setup`, `uninstall` and `teardown` change the host. Run them only when the user
 asks. Add `--print` to see what they would do without doing it.

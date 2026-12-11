@@ -483,8 +483,9 @@ when an app quits mid-scan, no longer keeps the scanner busy.
 
 ## MIDI
 
-A MIDI device is a USB MIDI 1.0 interface. `--ports N` (1 to 16, default 1) gives it N ports
-each way, as a multi-port interface has. Each port is a USB-MIDI cable.
+A MIDI device is a USB MIDI 1.0 interface, or on macOS CoreMIDI virtual ports. `--ports N`
+(1 to 16, default 1) gives it N ports each way, as a multi-port interface has. Over USB, each
+port is a USB-MIDI cable.
 
 - On Linux, snd-usb-audio makes it an ALSA card with a rawmidi device. `get` shows
   `os.alsa_rawmidi` (`hw:CARD=MIDI,DEV=0`) and `os.rawmidi_nodes` (`/dev/snd/midiC<n>D0`).
@@ -493,7 +494,11 @@ each way, as a multi-port interface has. Each port is a USB-MIDI cable.
 - On Windows, `usbaudio.sys` binds it. WinMM and Web MIDI list one input and one output per
   port. With more than one port, Windows names them `MIDIIN2 (name)`, `MIDIOUT2 (name)` and so
   on. WinMM cuts names to 31 characters.
-- macOS has no backend for it.
+- On macOS, each port is a CoreMIDI virtual source and destination (`--via coremidi`). Apps
+  and Web MIDI list one input and one output per port. A one-port device's are named after
+  the device; with more ports, they are `name Port 1`, `name Port 2` and so on, as macOS
+  names a USB interface's ports. `os.endpoints` shows each name and unique id. A message
+  sent while no app has the port open is lost.
 
 Into the host, `midi` sends one message:
 
@@ -523,10 +528,11 @@ them, are kept, and the oldest are dropped past that. A `midi` or `play` goes th
 
 - `state.held`, the notes held, by port and channel.
 - `observed.received`, `unread` and `dropped`: the host's messages.
-- `observed.delivered` and `pending`: USB-MIDI event packets the host has read, and those
-  waiting for it. The host reads them only while an app has the port open.
-- `observed.lost`: messages the host never got. Past 64K pending packets, the oldest whole
-  messages go.
+- `observed.delivered` and `pending` (USB): USB-MIDI event packets the host has read, and
+  those waiting for it. The host reads them only while an app has the port open.
+- `observed.sent` (macOS): messages handed to CoreMIDI for the apps that had the port open.
+- `observed.lost`: messages the host never got. Over USB, past 64K pending packets, the
+  oldest whole messages go. On macOS, those CoreMIDI refused.
 - `observed.last` and `recent`, the last messages the host sent.
 
 MIDI 2.0 (Universal MIDI Packets) is not offered.
