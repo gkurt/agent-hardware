@@ -1,6 +1,6 @@
 {
   "name": "agent-hardware",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Virtual peripherals for AI agents: keyboards, cameras, displays and more that the OS treats as real hardware",
