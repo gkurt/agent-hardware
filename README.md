@@ -99,7 +99,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 | Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹ |
 | Webcam | usb | usb, mf, dshow | cmio¹ |
 | Microphone, speaker | usb, pulse | usb, cable | hal |
-| Headset | usb | usb⁴ | hal⁵ |
+| Headset | usb | usb | hal⁴ |
 | USB stick | usb | usb | diskimage |
 | Serial port, GPS receiver | usb, pty | usb, com0com | pty |
 | Security key, sensors, battery | usb | usb | iohid¹ |
@@ -111,13 +111,12 @@ agent-hardware timeline                    # what the OS did to each device, and
 ¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
-⁴ Not yet verified.
-⁵ Its sound only: macOS gets no call buttons or battery without the HID entitlement.
+⁴ Its sound only: macOS gets no call buttons or battery without the HID entitlement.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),
-which checks what a browser page or a native app sees. QEMU guests are verified on Linux hosts
-with Linux guests. Every backend, and what it can't do, is in
+which checks what a browser page or a native app sees. QEMU guests are verified on Linux and
+Windows hosts with Linux guests. Every backend, and what it can't do, is in
 [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#backends).
 
 Cloud sandboxes such as E2B, Modal or Vercel run a kernel you can't change, so some devices

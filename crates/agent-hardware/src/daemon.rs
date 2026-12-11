@@ -1406,7 +1406,7 @@ impl Hub {
         // exchange, which these pads leave out (xpad needs neither), so say so on every `get`.
         let warning = match (cfg!(windows) && backend.is_some(), model) {
             (true, GamepadModel::XboxSeries | GamepadModel::XboxElite2) => {
-                let gip = "Windows' Xbox controller driver (GIP) waits for a controller to announce itself and answer its identify request; this pad does neither (it speaks only what Linux's xpad needs), so Windows apps are not expected to see it (untested). Plug --model xbox360 for XInput";
+                let gip = "Windows' Xbox controller driver (GIP) waits for a controller to announce itself and answer its identify request; this pad does neither (it speaks only what Linux's xpad needs), so Windows never powers it on and apps do not see it. Plug --model xbox360 for XInput";
                 Some(warning.map_or(gip.to_string(), |w| format!("{w}. {gip}")))
             }
             _ => warning,

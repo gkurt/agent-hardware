@@ -290,6 +290,9 @@ struct UsbDevice {
 /// The driver service a kind's class driver runs as, for knowing it bound.
 fn bound(kind: DeviceKind, tree: &Node) -> bool {
     let has = |service: &str| tree.walk().iter().any(|n| n.started && n.service.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(service)));
+    // MMDevAPI makes the endpoints apps open (SWD\MMDEVAPI devnodes of class AudioEndpoint)
+    // a second or two after usbaudio starts. Until then `configure --default` finds none.
+    let endpoints = || tree.walk().iter().filter(|n| n.started && n.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("AudioEndpoint"))).count();
     match kind {
         // HidUsb binds the device first and the input class driver its collection about
         // 300 ms later; keys and motion sent in between reach no app.
@@ -305,10 +308,11 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         // xusb22 for an Xbox 360 controller, HidUsb for a HID gamepad.
         DeviceKind::Gamepad => has("HidUsb") || has("xusb22"),
         DeviceKind::Camera => has("usbvideo"),
-        DeviceKind::Microphone | DeviceKind::Speaker => has("usbaudio"),
+        DeviceKind::Microphone | DeviceKind::Speaker => has("usbaudio") && endpoints() >= 1,
         // usbccgp splits the composite: usbaudio takes the audio interfaces, HidUsb the call
-        // controls. Both, so a press is not sent before Windows can read it.
-        DeviceKind::Headset => has("usbaudio") && has("HidUsb"),
+        // controls. Both, so a press is not sent before Windows can read it, and both
+        // endpoints, the earphones and the microphone.
+        DeviceKind::Headset => has("usbaudio") && has("HidUsb") && endpoints() >= 2,
         DeviceKind::Storage => has("disk"),
         DeviceKind::Serial | DeviceKind::Gps => has("usbser"),
         // The in-box CCID driver is a UMDF driver, so its service is the reflector.

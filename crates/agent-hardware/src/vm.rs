@@ -304,8 +304,16 @@ impl Vm {
             "-machine".into(),
             format!("q35,accel={accel}"),
             "-cpu".into(),
-            // WHPX does not implement `-cpu host`.
-            if accel == "kvm" { "host" } else { "max" }.into(),
+            // WHPX does not implement `-cpu host`. Nor does it give its guests nested
+            // virtualization, yet `max` offers them VMX: QEMU 11.1 on an i9-12900K stopped
+            // before the firmware printed anything, with "WHPX: Unexpected VP exit code 4".
+            // Without VMX (and SVM, its AMD twin) the guest boots.
+            match accel {
+                "kvm" => "host",
+                "whpx" => "max,-vmx,-svm",
+                _ => "max",
+            }
+            .into(),
             "-m".into(),
             format!("{}M", spec.memory_mb),
             "-smp".into(),

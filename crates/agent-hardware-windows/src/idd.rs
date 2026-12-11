@@ -149,8 +149,9 @@ impl Backend for IddBackend {
         // Windows gives the new set of monitors the layout its database holds for it, which may
         // turn the user's monitors on or off, or move them: put theirs back, ours beside them.
         if let (Some(before), Some(ours)) = (before, device.display_id()) {
-            if sys::wait_for(ACTIVE_TIMEOUT, || displays::active(&ours).then_some(())).is_some() {
-                keep(&before, &ours, "plug");
+            match sys::wait_for(ACTIVE_TIMEOUT, || displays::active(&ours).then_some(())) {
+                Some(()) => keep(&before, &ours, "plug"),
+                None => not_shown("plug"),
             }
         }
         Ok(Box::new(device))
@@ -173,6 +174,13 @@ fn keep(before: &displays::Snapshot, ours: &str, when: &str) {
         }
         std::thread::sleep(SETTLE);
     }
+}
+
+/// Windows had not finished showing ours (or taking it away) within [`ACTIVE_TIMEOUT`], so
+/// [`keep`] never ran. One plug in five on Windows 11 26300 left a monitor the user had off
+/// turned on, with nothing logged; this line tells that case apart from a failed `keep`.
+fn not_shown(when: &str) {
+    eprintln!("idd {when}: Windows did not change the display set within {ACTIVE_TIMEOUT:?}, so the other displays were left as Windows put them");
 }
 
 /// A unique part for a section name: this process and a counter, so names never repeat within
@@ -547,8 +555,9 @@ impl Device for IddDevice {
         // As at plug: the set without ours gets its database layout, so the user's monitors
         // go back to how they were with ours still there.
         if let (Some(before), Some(ours)) = (before, ours) {
-            if sys::wait_for(ACTIVE_TIMEOUT, || (!displays::active(&ours)).then_some(())).is_some() {
-                keep(&before, &ours, "unplug");
+            match sys::wait_for(ACTIVE_TIMEOUT, || (!displays::active(&ours)).then_some(())) {
+                Some(()) => keep(&before, &ours, "unplug"),
+                None => not_shown("unplug"),
             }
         }
         Ok(())

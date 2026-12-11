@@ -325,8 +325,8 @@ The guest's own drivers bind it.
 A VM is also the place for a device that would act on the host. For example, a critical
 battery then makes the guest hibernate, not the host.
 
-This is verified with Linux guests. Windows guests should work the same way, but they are
-untested. On Windows hosts, QEMU guests run under WHPX. That is untested too.
+This is verified with Linux guests, on Linux hosts under KVM and on Windows hosts under WHPX.
+Windows guests should work the same way, but they are untested.
 
 The website's [unkernel page](https://gkurt.com/agent-hardware/unkernel) works in a browser. It
 boots Linux compiled to WebAssembly in the tab and plugs the same USB devices into it. Its
@@ -336,8 +336,7 @@ guest has an `agent-hardware` command that runs a subset of these commands.
 
 **Linux** (including WSL2) and **Windows 11**: every device works. Each was checked with
 [agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app.
-The headset is the exception: it is verified on Linux through the kernel and PipeWire, and
-not yet on Windows. The scanner is checked on Windows through WIA, and on Linux through
+The scanner is checked on Windows through WIA, and on Linux through
 ipp-usb and sane-airscan's `scanimage`.
 
 - On Linux, displays need the kernel's `gud` driver. WSL's kernel lacks it, so plug displays
@@ -355,7 +354,7 @@ ipp-usb and sane-airscan's `scanimage`.
   sequencer is not.
 - On Windows, `usbaudio.sys` binds the MIDI device and WinMM lists its ports. WinMM cuts a
   port name to 31 characters.
-- QEMU guests are verified on Linux hosts. On Windows hosts they are untested.
+- QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 
 **macOS**: every device works except these:
 

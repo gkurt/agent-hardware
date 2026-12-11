@@ -37,7 +37,7 @@ const CLOUD: Row[] = [
 ];
 
 const NOTES = [
-  'Linux PC and Windows 11: every kind, tested with agent-hardware-probe (the headset is not yet verified on Windows).',
+  'Linux PC and Windows 11: every kind, tested with agent-hardware-probe.',
   "macOS: no gamepad, touchscreen, pen, security key, sensors or battery, and only the headset's sound, as they need Apple's HID entitlement.",
   'QEMU guests on a Mac host are undocumented, so they score nothing.',
   'WSL2 and GitHub Actions: display or USB audio only in a guest.',

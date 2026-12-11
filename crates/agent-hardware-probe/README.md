@@ -112,6 +112,14 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
   `AgentHardware.app`. Chrome on macOS names the pad without its vendor and product ids, so
   the scenario matches "DualSense Wireless Controller".
 
+## What it found (2026-12-11, Windows 11, Chrome 158)
+
+- headset (usb) passes. Windows names its endpoints "Headset Earphone" and "Headset
+  Microphone", of form factor Headset.
+- gamepad-dualsense (usb) passes. So do the same steps with `--model dualshock4` and
+  `--model switch-pro`, run with `--file`. The `xbox-series` model fails as expected: Chrome
+  lists no pad, because Windows' `dc1-controller` never powers it on.
+
 ## What it found (2026-12-08, Windows 11, Chrome 158)
 
 - USB cameras, microphones and speakers lost "agent-hardware" from their names. Their names

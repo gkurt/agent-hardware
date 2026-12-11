@@ -22,9 +22,9 @@ administrator has to install.
   - `os.com_ports`: a serial port's or GPS receiver's `COMx` name.
   - `os.disks`: a stick's `\\.\PhysicalDriveN` and its drive letters.
 - On Linux and Windows a headset is USB only, because it is one device: no other backend can
-  give apps a speaker, a microphone and call buttons that belong together. Linux and a Linux
-  guest are verified. On Windows, usbaudio and HidUsb should take it under usbccgp, but this
-  is not yet verified. On macOS `hal` makes its sound half.
+  give apps a speaker, a microphone and call buttons that belong together. On Windows,
+  usbaudio and HidUsb take it under usbccgp, and Windows names its endpoints "Headset
+  Earphone" and "Headset Microphone". On macOS `hal` makes its sound half.
 - On Linux and Windows, a MIDI device is USB only. Linux's snd-usb-audio and Windows'
   usbaudio.sys bind it. macOS uses `coremidi` instead.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on
@@ -36,8 +36,8 @@ The same USB device, plugged into a QEMU guest with `--vm <name>`. The guest's o
 take it. This is verified with Linux guests. Windows guests are untested.
 
 On Windows hosts, QEMU uses WHPX when the Windows Hypervisor Platform is on (`--accel whpx`).
-Otherwise the guest is emulated, and `vm start` gives a `warning`. QEMU on Windows hosts is
-untested.
+Otherwise the guest is emulated, and `vm start` gives a `warning`. Under WHPX the guest's CPU
+has no VMX or SVM, because WHPX offers guests no nested virtualization.
 
 ## Linux
 

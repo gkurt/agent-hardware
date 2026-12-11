@@ -211,7 +211,7 @@ timer.
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
 | microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) |
 | speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal |
-| headset | usb (UAC 1.0 speaker and microphone with HID call controls; `--battery` adds its own battery) | usb (not yet verified) | hal (its sound only: a microphone and a speaker of one name) |
+| headset | usb (UAC 1.0 speaker and microphone with HID call controls; `--battery` adds its own battery) | usb | hal (its sound only: a microphone and a speaker of one name) |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) |
 | serial | usb (CDC-ACM), pty | usb, com0com | pty |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) |
@@ -305,8 +305,12 @@ switch and Flash unmapped. Softphones read those from hidraw or WebHID, as they 
 headsets. The kernel's `LED_MUTE` comes back as the output report. udev's
 `78-sound-card.rules` sets `SOUND_FORM_FACTOR=headset` because the product name holds
 "Headset", and WirePlumber shows the device with form factor headset and a "Headset
-Microphone" input. This is verified on WSL's kernel 6.18 with PipeWire 1.0. Windows binds
-usbaudio and HidUsb under usbccgp, which is not yet verified over usbip-win2. macOS has no
+Microphone" input. This is verified on WSL's kernel 6.18 with PipeWire 1.0. On Windows 11
+over usbip-win2, usbccgp splits it: usbaudio takes the audio, and HidUsb the call controls.
+Windows' own HID telephony driver (UMDF) takes the Telephony collection as a "HID-compliant
+headset". Its endpoints are "Headset Earphone" and "Headset Microphone", of form factor
+Headset. Hook, flash and the battery report reach an app that opens the collection, and an
+output report from it comes back as `observed.leds`. macOS has no
 headset backend: its audio plug-in makes separate devices, and iohid has no audio.
 
 A headset is not a default sound device. `plug headset --default` is refused, because the
@@ -656,8 +660,9 @@ set (`observed`).
   is open, so each power-on drops the packets that waited and starts from the pad as it is.
   The guide button has a packet of its own. The Elite 2 reports bcdDevice below 5.0, so xpad
   reads its paddles where that firmware put them: P1 to P4 in bits 0 to 3.
-- On Windows, the GIP pads are not expected to work, though this is untested. Windows' own
-  driver for Xbox One controllers starts with GIP's announce and identify exchange: the
+- On Windows, the GIP pads do not work. Windows' own driver for Xbox One controllers,
+  `dc1-controller`, binds them but never sends the power-on packet, so no app sees them
+  (verified on Windows 11 26300 in Chrome). It starts with GIP's announce and identify exchange: the
   controller announces itself, and the host asks for its metadata. These pads send no
   announce and ignore the identify request, because xpad needs neither. They implement no
   GIP security handshake either. `plug` and `get` say so in `warning` there, and
@@ -755,8 +760,9 @@ cover the settings that belong to a device agent-hardware plugged, and no others
 
 Default audio devices are verified on WSLg's PulseAudio, PipeWire, Windows 11 (VB-CABLE) and
 macOS 27. On each, a daemon was also killed outright, and its successor put the default
-back. Finding a USB microphone's or speaker's endpoint has not been run yet. Display layout
-is verified:
+back. On Windows 11 a USB microphone and speaker are verified too, with a daemon killed the
+same way. MMDevAPI makes a USB device's endpoint a second or two after usbaudio starts, so
+`plug` waits for it. Display layout is verified:
 
 - on macOS 27, also after SIGKILL;
 - on Windows 11, with an `idd` display beside two monitors;
@@ -767,8 +773,11 @@ database holds for that set. macOS does the same. Plugging an `idd` display turn
 monitor the user had turned off. Unplugging it turned off a monitor they had on. So `idd`
 notes the user's displays before a plug and before an unplug. Once Windows has settled, it
 puts them back as they were: on or off, where, and in which mode. It does not save this
-layout, and it places ours to the right of theirs (`displays::keep_others`). The plug side
-is verified. The unplug side runs the same code.
+layout, and it places ours to the right of theirs (`displays::keep_others`). Both sides are verified
+on Windows 11 26300 with a second monitor turned off: Windows turned it on for a moment at
+plug, and `keep_others` turned it off again. Once in five plugs it stayed on, with nothing in
+the daemon's log. `keep_others` runs only after Windows shows ours, and waits 5 s for that, so
+the daemon now logs a plug or unplug that Windows did not finish in time.
 
 ### Scope
 
@@ -1216,12 +1225,18 @@ display driver is there for it to serve. `status` reports `broker` under `platfo
 and `idd` are unavailable when neither elevation nor the broker can plug them.
 
 The protocol and its checks are tested over a real pipe, with stand-in actions. The service
-itself needs the elevated setup, and has not yet run on a test machine.
+runs on the Windows 11 test machine, where an unelevated daemon plugs USB devices and `idd`
+displays through it.
 
 **VMs.** QEMU's QMP, guest-agent and usbredir endpoints are loopback TCP ports, not Unix
 sockets. QEMU is found on PATH or in `Program Files\qemu`. `--accel auto` picks WHPX when
 the Windows Hypervisor Platform is enabled, that is, when WinHvPlatform.dll loads. Every QEMU
-process is in a job object that kills it when the daemon exits. This is untested on Windows.
+process is in a job object that kills it when the daemon exits. Under WHPX the guest's CPU is
+`max` without VMX or SVM: WHPX gives guests no nested virtualization, and with VMX offered,
+QEMU 11.1 stopped before the firmware ran ("WHPX: Unexpected VP exit code 4"). This is
+verified on Windows 11 26300 with an Ubuntu 24.04 guest. A keyboard, a headset and a DualSense
+plugged with `--vm` bind their drivers, and the DualSense's input reaches evdev. Killing the
+daemon took QEMU with it.
 
 **`install` and `setup`.** These are two commands, because they change different things.
 
@@ -1627,5 +1642,7 @@ command's words. So the CLI and the MCP tools cannot drift apart.
 - **Gamepad models off Linux.** Every model is verified in an Ubuntu 24.04 guest (6.8, with
   `linux-modules-extra`). Each binds its driver. Buttons, sticks, triggers, motion, touchpad
   and the extra buttons reach evdev. The batteries show as power supplies, and rumble and
-  lights come back in `get`. The PlayStation and Switch pads are untested on Windows and
-  macOS hosts. The GIP pads are not expected to work on Windows.
+  lights come back in `get`. On a Windows 11 host, the DualSense, DualShock 4 and Switch Pro
+  get Chrome's standard mapping. The GIP pads do not work there: Windows' `dc1-controller`
+  binds them but never powers them on. The PlayStation and Switch pads are untested on macOS
+  hosts.
