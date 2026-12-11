@@ -82,7 +82,8 @@ pub fn requirements() -> Vec<Requirement> {
         } else {
             package([&[extra.as_str()], &["kernel-modules-extra"], &[]])
         },
-        note: Some("Debian and Ubuntu ship it in linux-modules-extra; Arch's kernel has it built in".into()),
+        // On WSL no distribution package carries the module, so naming one would mislead.
+        note: (!wsl).then(|| "Debian and Ubuntu ship it in linux-modules-extra; Arch's kernel has it built in".into()),
     };
     vec![
         modules("vhci-hcd", "--via usb: every device kind as a standard USB device", "the kernel's USB/IP host controller module"),
