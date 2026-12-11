@@ -125,6 +125,8 @@ work there and others don't.
 [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#cloud-sandboxes) has a
 matrix of what works in which.
 
+![How many device kinds each platform can plug: on the host, or in a QEMU guest](https://raw.githubusercontent.com/gkurt/agent-hardware/main/docs/images/platform-support.svg)
+
 ## For AI agents
 
 The binary carries the guide that matches its version:

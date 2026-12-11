@@ -327,6 +327,10 @@ A change to user-facing behaviour updates its docs in the same change. The docs 
 [README.md](README.md), [API.md](API.md), [docs/DESIGN.md](docs/DESIGN.md),
 [skills/agent-hardware/SKILL.md](skills/agent-hardware/SKILL.md) and [AGENTS.md](AGENTS.md).
 
+`docs/images/platform-support.svg`, the chart in README and API.md, is drawn by
+`bun scripts/platform-chart.ts` from the numbers at its top. When "Platform status" or "Cloud
+sandboxes" in API.md changes, update them and rerun it.
+
 Every change that ships gets a changelog entry. `bun run tegami` writes `.tegami/<slug>.md`.
 Don't edit `version` in `package.json` or `Cargo.toml`. Merging the release PR bumps both.
 [docs/RELEASING.md](docs/RELEASING.md) says how releases are made.
