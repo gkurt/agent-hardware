@@ -29,6 +29,7 @@ const CLOUD: Row[] = [
   { name: 'E2B', host: 9, guestOnly: 11, guest: 'emulated' },
   { name: 'Modal, VM runtime', host: 9, guestOnly: 11, guest: 'emulated' },
   { name: 'Fly.io Machines', host: 4, guestOnly: 16, guest: 'emulated' },
+  { name: 'Fly.io Sprites', host: 4, guestOnly: 16, guest: 'emulated' },
   { name: 'Vercel Sandbox', host: 4, guestOnly: 16, guest: 'emulated' },
   { name: 'Modal, gVisor', host: 4, guestOnly: 16, guest: 'emulated' },
   { name: 'Claude Code on the web', host: 4, guestOnly: 16, guest: 'emulated' },

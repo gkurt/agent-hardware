@@ -415,18 +415,20 @@ Each column is a group of features, by the kernel support it needs:
 | Claude Code on the web [^ccweb] | Firecracker, Linux 6.18 without module support | yes | yes | no | no | no | no | emulated |
 | Codex cloud, Replit, CodeSandbox, Google Cloud Shell [^container] | unprivileged container | yes | likely | no | no | no | no | emulated |
 | Fly.io Machines [^fly] | microVM, Linux 6.12 without USB, uinput or sound | yes | yes | no | no | no | no | emulated |
+| Fly.io Sprites [^sprites] | container in a Fly microVM, Linux 6.12 | yes | yes | no | no | no | no | emulated |
 | Vercel Sandbox [^vercel] | Firecracker, Linux 6.18 with module loading off | yes | yes | no | no | no | no | emulated |
 | Cloudflare Sandbox [^cloudflare] | microVM, Linux 6.18 without module support | yes | yes | no | no | no | no | fast (KVM) |
 | Full VM with a stock Ubuntu cloud kernel [^cloudvm] | full VM, `linux-azure` or `linux-aws` | yes | yes | yes | yes | no | yes | where nested KVM is on |
 
 "yes" in the GitHub Actions row is tested: this repository's CI runs every
 [probe](crates/agent-hardware-probe/README.md) scenario there. "yes" and "no" in the E2B row
-come from E2B's published kernel config. The Modal, Vercel, Fly.io, Cloudflare and Claude Code on the web rows were run:
-their kernels were read in a sandbox, and agent-hardware 0.3.0 plugged a serial port, and
-passed a tone through a microphone and a speaker. In Modal's VM runtime, a keyboard and a
-mouse were plugged over uinput too, and the keys typed reached evdev. The other rows come from the providers' docs and
-from reports by their users, as the notes say. "likely" means the feature needs only user
-space, but nobody has run it there yet.
+come from E2B's published kernel config. The Modal, Vercel, Fly.io (Machines and Sprites),
+Cloudflare and Claude Code on the web rows were run: their kernels were read in a sandbox,
+and agent-hardware 0.3.0 plugged a serial port, and passed a tone through a microphone and a
+speaker. In Modal's VM runtime, a keyboard and a mouse were plugged over uinput too, and the
+keys typed reached evdev. The other rows come from the providers' docs and from reports by
+their users, as the notes say. "likely" means the feature needs only user space, but nobody
+has run it there yet.
 
 These sandboxes are unknown: Daytona, GitHub Codespaces, Ona (Gitpod),
 Morph Cloud, Runloop, Northflank and Blaxel. Most are VMs with root, so a run of
@@ -476,8 +478,11 @@ Checked in December 2026. Providers change their kernels, so treat a row as a st
     and its config has no `CONFIG_USB_SUPPORT`, `CONFIG_INPUT_UINPUT` or `CONFIG_SOUND`, so
     no module could add them. It has `CONFIG_KVM`, but the CPU shows no `vmx`, and there is
     no `/dev/kvm`. A Machine runs as root, and PulseAudio refuses root unless it runs with
-    `--system`, so run `pulse` as another user. Sprites add a container between your code and
-    the kernel.
+    `--system`, so run `pulse` as another user.
+[^sprites]: The same `6.12.119-fly` kernel as a Machine, so the same gaps, with a container
+    between your code and it: no `/lib/modules`, and no `CAP_SYS_MODULE`. You are the
+    `sprite` user, with sudo. As on Vercel, apt can't run `gpgv` from its sandbox user, so
+    `apt-get` needs `-o APT::Sandbox::User=root`.
 [^vercel]: Kernel `6.18.56`, booted with `nomodule` and `kernel.modules_disabled=1`, so it
     loads no modules, and it ships none. Its config has no `CONFIG_INPUT_UINPUT`,
     `CONFIG_USB`, `CONFIG_SOUND`, `CONFIG_DRM` or `CONFIG_VIRTUALIZATION`. Sandboxes have
