@@ -584,9 +584,10 @@ The sections below say what `setup` does on each OS.
 Rerun `setup` after upgrading.
 
 Some kernels can't load modules at all, such as a Firecracker microVM's in a cloud sandbox.
-Either it is built without module support, or it has switched loading off for good
-(`kernel.modules_disabled`). Such a kernel has only the drivers built into it. When it has neither `uinput` nor
-`vhci-hcd`, `setup` refuses before changing anything, and `status` and `install` say so
+Such a kernel is built without module support, or has switched loading off for good
+(`kernel.modules_disabled`), or has no modules to load (no `/lib/modules/<release>`, as in
+gVisor or a container). It has only the drivers built into it. When it has neither `uinput`
+nor `vhci-hcd`, `setup` refuses before changing anything, and `status` and `install` say so
 instead of suggesting `setup`. `pty` and `pulse` still work there. For every other kind, plug
 the devices into a QEMU guest (see [Virtual machines](#virtual-machines)). Without
 `/dev/kvm`, the guest is emulated, and it runs many times slower.

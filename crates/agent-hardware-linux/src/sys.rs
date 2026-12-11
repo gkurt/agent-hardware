@@ -18,12 +18,22 @@ pub const NO_MODULES_FIX: &str = "this kernel cannot be given the module: plug t
 /// (Documentation/admin-guide/sysctl/kernel.rst, modules_disabled). Vercel's sandboxes boot so.
 const MODULES_DISABLED: &str = "/proc/sys/kernel/modules_disabled";
 
+/// Where modprobe looks for the running kernel's modules, `/lib/modules/<release>`.
+fn modules_dir() -> Option<PathBuf> {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+    Some(Path::new("/lib/modules").join(release.trim()))
+}
+
 /// Whether the running kernel can load modules. A kernel built without `CONFIG_MODULES`, such
 /// as a Firecracker microVM's, has no `/proc/modules` (kernel/module/procfs.c). One built with
-/// it may still have loading switched off for good, with `modules_disabled`. Either way, it has
-/// only the drivers built into it.
+/// it may still have loading switched off for good, with `modules_disabled`. And with no
+/// `/lib/modules/<release>`, modprobe has nothing to load: gVisor shows an empty
+/// `/proc/modules` and has none, and a container rarely has its host's. Each way, only the
+/// drivers already there are.
 pub fn loads_modules() -> bool {
-    Path::new("/proc/modules").exists() && std::fs::read_to_string(MODULES_DISABLED).map_or(true, |s| s.trim() != "1")
+    Path::new("/proc/modules").exists()
+        && std::fs::read_to_string(MODULES_DISABLED).map_or(true, |s| s.trim() != "1")
+        && modules_dir().is_some_and(|d| d.is_dir())
 }
 
 /// Why a backend is unavailable when the device `module` makes is missing, and its fix:
@@ -111,8 +121,7 @@ pub fn has_module(name: &str) -> bool {
     if Path::new("/sys/module").join(name.replace('-', "_")).exists() {
         return true;
     }
-    let Ok(release) = std::fs::read_to_string("/proc/sys/kernel/osrelease") else { return false };
-    let dir = Path::new("/lib/modules").join(release.trim());
+    let Some(dir) = modules_dir() else { return false };
     let file = format!("/{name}.ko");
     ["modules.dep", "modules.builtin"].iter().any(|list| {
         std::fs::read_to_string(dir.join(list)).is_ok_and(|s| s.lines().any(|l| l.split(':').next().is_some_and(|m| m.contains(&file))))
@@ -306,8 +315,8 @@ SUBSYSTEM=="tty", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660", ENV{{ID_
 KERNEL=="kvm", SUBSYSTEM=="misc", RUN+="/bin/sh -c 'command -v setfacl >/dev/null && setfacl -m g:{GROUP}:rw /dev/kvm || true'"
 EOF
 # Nothing to load where a module is built in, or where the kernel cannot load modules.
-[ -e {UINPUT} ] || [ ! -e /proc/modules ] || grep -qsx 1 {MODULES_DISABLED} || modprobe uinput
-[ -e {VHCI} ] || [ ! -e /proc/modules ] || grep -qsx 1 {MODULES_DISABLED} || modprobe vhci-hcd
+[ -e {UINPUT} ] || [ ! -e /proc/modules ] || grep -qsx 1 {MODULES_DISABLED} || [ ! -d /lib/modules/"$(uname -r)" ] || modprobe uinput
+[ -e {VHCI} ] || [ ! -e /proc/modules ] || grep -qsx 1 {MODULES_DISABLED} || [ ! -d /lib/modules/"$(uname -r)" ] || modprobe vhci-hcd
 udevadm control --reload
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=kvm
@@ -450,8 +459,9 @@ mod tests {
     #[test]
     fn setup_runs_no_modprobe_on_a_kernel_that_cannot_load_modules() {
         // The script's module lines, with a modprobe that always fails and neither module's
-        // device present; /proc/modules missing is a kernel without CONFIG_MODULES, and
-        // modules_disabled at 1 is one that has switched loading off.
+        // device present; /proc/modules missing is a kernel without CONFIG_MODULES,
+        // modules_disabled at 1 is one that has switched loading off, and no /lib/modules is
+        // one with nothing to load (gVisor's, a container's).
         let script = setup_script(None, false);
         let lines: Vec<&str> = script.lines().filter(|l| l.contains("modprobe")).collect();
         assert_eq!(lines.len(), 2, "{script}");
@@ -459,13 +469,18 @@ mod tests {
         let disabled = std::env::temp_dir().join(format!("agent-hardware-modules-disabled-{}", std::process::id()));
         std::fs::write(&disabled, "1\n").unwrap();
         let part = lines.join("\n").replace(UINPUT, missing).replace(VHCI, missing);
-        let run = |proc_modules: &str, modules_disabled: &str| {
-            let part = part.replace("/proc/modules", proc_modules).replace(MODULES_DISABLED, modules_disabled);
+        let run_in = |proc_modules: &str, modules_disabled: &str, lib_modules: &str| {
+            let part = part
+                .replace("/proc/modules", proc_modules)
+                .replace(MODULES_DISABLED, modules_disabled)
+                .replace("/lib/modules/\"$(uname -r)\"", lib_modules);
             let part = format!("set -eu\nmodprobe() {{ return 1; }}\n{part}");
             std::process::Command::new("sh").arg("-c").arg(part).status().unwrap().success()
         };
+        let run = |proc_modules: &str, modules_disabled: &str| run_in(proc_modules, modules_disabled, "/");
         assert!(run(missing, missing), "no /proc/modules: nothing to modprobe");
         assert!(run("/", disabled.to_str().unwrap()), "modules_disabled at 1: nothing to modprobe");
+        assert!(run_in("/", missing, missing), "no /lib/modules/<release>: nothing to modprobe");
         assert!(!run("/", missing), "with /proc/modules, a missing module is still modprobed (and its failure stops setup)");
         let _ = std::fs::remove_file(&disabled);
     }
