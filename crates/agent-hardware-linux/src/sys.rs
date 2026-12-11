@@ -14,11 +14,16 @@ pub const FIX: &str = "sudo agent-hardware setup";
 pub const NO_MODULES_FIX: &str = "this kernel cannot be given the module: plug the device into a QEMU guest instead \
      (`agent-hardware vm start <image>`, then `agent-hardware plug <kind> --vm <name>`), or use a machine whose kernel has it";
 
+/// Set to 1, module loading is off until the next boot: the sysctl cannot be set back to 0
+/// (Documentation/admin-guide/sysctl/kernel.rst, modules_disabled). Vercel's sandboxes boot so.
+const MODULES_DISABLED: &str = "/proc/sys/kernel/modules_disabled";
+
 /// Whether the running kernel can load modules. A kernel built without `CONFIG_MODULES`, such
-/// as a Firecracker microVM's, has no `/proc/modules` (kernel/module/procfs.c), and has only
-/// the drivers built into it.
+/// as a Firecracker microVM's, has no `/proc/modules` (kernel/module/procfs.c). One built with
+/// it may still have loading switched off for good, with `modules_disabled`. Either way, it has
+/// only the drivers built into it.
 pub fn loads_modules() -> bool {
-    Path::new("/proc/modules").exists()
+    Path::new("/proc/modules").exists() && std::fs::read_to_string(MODULES_DISABLED).map_or(true, |s| s.trim() != "1")
 }
 
 /// Why a backend is unavailable when the device `module` makes is missing, and its fix:
@@ -301,8 +306,8 @@ SUBSYSTEM=="tty", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660", ENV{{ID_
 KERNEL=="kvm", SUBSYSTEM=="misc", RUN+="/bin/sh -c 'command -v setfacl >/dev/null && setfacl -m g:{GROUP}:rw /dev/kvm || true'"
 EOF
 # Nothing to load where a module is built in, or where the kernel cannot load modules.
-[ -e {UINPUT} ] || [ ! -e /proc/modules ] || modprobe uinput
-[ -e {VHCI} ] || [ ! -e /proc/modules ] || modprobe vhci-hcd
+[ -e {UINPUT} ] || [ ! -e /proc/modules ] || grep -qsx 1 {MODULES_DISABLED} || modprobe uinput
+[ -e {VHCI} ] || [ ! -e /proc/modules ] || grep -qsx 1 {MODULES_DISABLED} || modprobe vhci-hcd
 udevadm control --reload
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=kvm
@@ -445,18 +450,24 @@ mod tests {
     #[test]
     fn setup_runs_no_modprobe_on_a_kernel_that_cannot_load_modules() {
         // The script's module lines, with a modprobe that always fails and neither module's
-        // device present; /proc/modules missing is a kernel without CONFIG_MODULES.
+        // device present; /proc/modules missing is a kernel without CONFIG_MODULES, and
+        // modules_disabled at 1 is one that has switched loading off.
         let script = setup_script(None, false);
         let lines: Vec<&str> = script.lines().filter(|l| l.contains("modprobe")).collect();
         assert_eq!(lines.len(), 2, "{script}");
         let missing = "/nonexistent/agent-hardware";
+        let disabled = std::env::temp_dir().join(format!("agent-hardware-modules-disabled-{}", std::process::id()));
+        std::fs::write(&disabled, "1\n").unwrap();
         let part = lines.join("\n").replace(UINPUT, missing).replace(VHCI, missing);
-        let run = |proc_modules: &str| {
-            let part = format!("set -eu\nmodprobe() {{ return 1; }}\n{}", part.replace("/proc/modules", proc_modules));
+        let run = |proc_modules: &str, modules_disabled: &str| {
+            let part = part.replace("/proc/modules", proc_modules).replace(MODULES_DISABLED, modules_disabled);
+            let part = format!("set -eu\nmodprobe() {{ return 1; }}\n{part}");
             std::process::Command::new("sh").arg("-c").arg(part).status().unwrap().success()
         };
-        assert!(run(missing), "no /proc/modules: nothing to modprobe");
-        assert!(!run("/"), "with /proc/modules, a missing module is still modprobed (and its failure stops setup)");
+        assert!(run(missing, missing), "no /proc/modules: nothing to modprobe");
+        assert!(run("/", disabled.to_str().unwrap()), "modules_disabled at 1: nothing to modprobe");
+        assert!(!run("/", missing), "with /proc/modules, a missing module is still modprobed (and its failure stops setup)");
+        let _ = std::fs::remove_file(&disabled);
     }
 
     #[test]
