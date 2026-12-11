@@ -3,13 +3,13 @@
 // devices' own commands. Every wait is the page's clock, which clock.ts holds, so a render sees each frame once.
 
 import { $, sleep, tween } from '#demo/dom.ts';
-import { lookAt, wow } from '#demo/face.ts';
-import { dim, idle, startClock } from '#demo/screen.ts';
+import { lookAt, tickFace, wow } from '#demo/face.ts';
+import { idle, startClock } from '#demo/screen.ts';
 import { fit, plug, plugged } from '#demo/session.ts';
 import { startStage } from '#demo/stage.ts';
 import type { Device } from '#demo/types.ts';
 import { devices } from '#devices/index.ts';
-import { computer } from '#devices/layout.ts';
+import { computer, type Point } from '#devices/layout.ts';
 
 /** Which video: the whole one, or the short one that loops at the top of the README. */
 export type Cut = 'full' | 'readme';
@@ -29,7 +29,9 @@ interface View {
 const STAGE = 950 / 1920;
 
 const views = {
-  /** The computer by itself, as it wakes. */
+  /** Everything, lower and smaller, with room above it for the name. The whole video starts and ends here. */
+  named: { x: 720, y: 306, w: 1990 },
+  /** The computer by itself, as it looks about. */
   computer: { x: 720, y: 292, w: 1150 },
   /** The computer's screen and face, with the keyboard in front of it. */
   keyboard: { x: 720, y: 456, w: 1310 },
@@ -37,10 +39,8 @@ const views = {
   camera: { x: 720, y: 281, w: 1124 },
   /** The monitor beside the computer. */
   display: { x: 566, y: 284, w: 1132 },
-  /** Everything. */
+  /** Everything. The short cut stays here: it loops, and a view that jumped back at each loop would jar. */
   all: { x: 720, y: 390, w: 1572 },
-  /** Everything, lower and smaller, under the name and the install command. */
-  end: { x: 720, y: 306, w: 1990 },
 } satisfies Record<string, View>;
 
 /** The devices in the order the last of them plug in: once round the computer, from its head. */
@@ -77,7 +77,7 @@ function device(kind: string): Device {
 
 /* ---------- the view ---------- */
 
-let view: View = views.computer;
+let view: View = views.all;
 
 function look(at: View) {
   view = at;
@@ -134,21 +134,22 @@ async function demo(kind: string, at: View, rest: number) {
 
 /* ---------- the beats ---------- */
 
-/** The name and what it is. A render's first frame is this, whole, because that frame is the video's thumbnail. */
+/** Where the name is, in scene units: above the scene. The computer looks up at it. */
+const NAME: Point = [720, -400];
+
+/**
+ * The name and what it is, over the computer among its devices, which looks up at it. A render's first frame is this,
+ * whole, because that frame is the video's thumbnail. Then the name leaves, and the view goes in to the computer.
+ */
 async function title() {
   await sleep(1500);
+  $('#title').classList.add('off');
+  await move(views.computer, 900);
 }
 
-/** The computer is asleep among the unplugged devices. It opens its eyes, yawns and looks about. */
-async function wake() {
-  const face = $('#face');
+/** The computer looks about at the unplugged devices beside it. */
+async function lookAbout() {
   const [x, y] = computer.at;
-  await sleep(500);
-  face.classList.add('waking');
-  face.classList.remove('asleep');
-  dim(false);
-  await sleep(450);
-  face.classList.remove('waking');
   wow(420);
   lookAt([x - 300, y + 260], 420);
   await sleep(420);
@@ -175,13 +176,13 @@ async function pileIn() {
   await sleep(700);
 }
 
-/** The name and the install command, over everything plugged in. The computer looks up at them. */
+/** The whole video's end: the name and the install command, over everything plugged in. The computer looks up at them. */
 async function end(hold: number) {
   show('#say', false);
-  const moved = move(views.end, 1000);
+  const moved = move(views.named, 1000);
   await sleep(300);
   show('#mark');
-  lookAt([720, -400], 60_000);
+  lookAt(NAME, 60_000);
   await sleep(350);
   const now = $<HTMLElement>('#now');
   $('#nowLine').textContent = '';
@@ -195,31 +196,40 @@ async function end(hold: number) {
   await sleep(hold);
 }
 
+/** The short cut's end: the install command, typed where the agent's commands were. The computer looks up at it. */
+async function install(hold: number) {
+  show('#say', false);
+  lookAt(NAME, 60_000);
+  await sleep(400);
+  await type('npm install -g agent-hardware');
+  wow(500);
+  await sleep(hold);
+}
+
 /** Plays the video from its first frame to its last. */
 export async function play(cut: Cut) {
+  const full = cut === 'full';
   startStage();
   startClock();
   idle(false);
-  dim(true);
-  $('#face').classList.add('asleep');
-  look(views.computer);
+  look(full ? views.named : views.all);
+  // the README's own heading is right above the short cut, so that one has no title
+  if (full) lookAt(NAME, 60_000);
+  else $('#title').classList.add('off');
   for (const label of document.querySelectorAll('#scene .label')) fit(label);
-  // the video starts with the scene as this left it: nothing fades to it
+  // The video starts with the scene as this left it. Nothing fades to it, and the eyes, which turn a little each
+  // frame, are already on what they look at.
   for (const animation of document.getAnimations()) if (animation instanceof CSSTransition) animation.finish();
+  for (let frame = 0; frame < 30; frame++) tickFace(performance.now());
 
-  // The README's own heading is right above the short cut, so that one starts on the scene, with no fade: its first
-  // frame is what shows before it plays.
-  const stage = $<HTMLElement>('#stage');
-  if (cut === 'full') await title();
-  else for (const e of [stage, $<HTMLElement>('#title')]) e.style.transition = 'none';
-  $('#title').classList.add('off');
-  stage.classList.add('on');
-  await wake();
-  await demo('keyboard', views.keyboard, 600);
-  if (cut === 'full') {
+  if (full) await title();
+  else await sleep(400);
+  await lookAbout();
+  await demo('keyboard', full ? views.keyboard : views.all, 600);
+  if (full) {
     await demo('camera', views.camera, 1000);
     await demo('display', views.display, 700);
   }
   await pileIn();
-  await end(cut === 'full' ? 2400 : 2000);
+  await (full ? end(2400) : install(2000));
 }

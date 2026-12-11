@@ -244,13 +244,14 @@ another OS differs a little. Two pictures of the same card can also differ by th
 pixel or two, so a changed `og.png` alone does not mean that the card changed.
 
 The intro video is the demo's scene, played by a script. `video/intro.astro` is its page, and
-`video/script.ts` says what happens in it, in order. The computer wakes, the agent's commands
-plug devices in and use them, and it ends on every cord out and the install command. The
-script calls the demo's own code: `plug` in `demo/session.ts`, and each device's commands. So
-the video follows the drawings and their motion as they change. Only the dev server has the
-page, at http://localhost:4321/agent-hardware/video. In a browser it plays as a page does.
-Add `?cut=readme` for the short cut, `?at=12` to start 12 seconds in, and `&hold` to stay on
-that frame. To render it:
+`video/script.ts` says what happens in it, in order. It starts on the name over the computer
+and its devices. That first frame is what a site shows before the video plays. Then the
+agent's commands plug devices in and use them, and it ends on every cord out and the install
+command. The script calls the demo's own code: `plug` in `demo/session.ts`, and each device's
+commands. So the video follows the drawings and their motion as they change. Only the dev
+server has the page, at http://localhost:4321/agent-hardware/video. In a browser it plays as
+a page does. Add `?cut=readme` for the short cut, `?at=12` to start 12 seconds in, and `&hold`
+to stay on that frame. To render it:
 
 ```bash
 bun run --cwd site video          # both cuts
@@ -262,7 +263,8 @@ browser as the card. It writes two files to `site/video/`, which is not committe
 
 - `intro.mp4` is the whole video: 1920 × 1080, 60 frames a second, H.264.
 - `intro-readme.webp` is the short cut, as a picture that loops: 960 × 540, 20 frames a second.
-  GitHub plays such a picture in a README, but not a video file from the repository.
+  GitHub plays such a picture in a README, but not a video file from the repository. It has no
+  title, and it keeps one view of the whole scene, so that nothing jumps when it starts again.
 
 The script renders a frame at a time. The page holds its own clock (`video/clock.ts`): its
 timers, animation frames, CSS transitions and animations move only when the script moves the

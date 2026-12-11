@@ -1,6 +1,7 @@
 ---
-// The intro video, 1920 × 1080. It is the demo's own scene, played by a script (script.ts): the computer wakes, an
-// agent's commands plug devices in and use them, and it ends on every cord out and the install command.
+// The intro video, 1920 × 1080. It is the demo's own scene, played by a script (script.ts): it starts on the name over
+// the computer and its devices, an agent's commands plug devices in and use them, and it ends on every cord out and the
+// install command.
 //
 // Only the dev server has this page, at /video (astro.config.ts). Opened in a browser it plays as a page does, scaled
 // to the window: `?cut=readme` plays the short cut, and `?at=12` starts 12 seconds in. scripts/video.ts opens it with
@@ -113,11 +114,6 @@ import '#styles/global.css';
     height: 950px;
     overflow: hidden;
     pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.5s;
-  }
-  .stage:global(.on) {
-    opacity: 1;
   }
   .stage::after {
     content: '';
@@ -131,13 +127,6 @@ import '#styles/global.css';
     height: 950px;
     overflow: hidden;
   }
-  /* asleep, its eyes are shut; they open slowly */
-  .stage :global(#face.asleep .lid) {
-    transform: scaleY(0.07);
-  }
-  .stage :global(#face.waking .lid) {
-    transition: transform 0.35s ease-out;
-  }
 
   /* the name: large on the title, smaller over the scene at the end */
   .mark {
@@ -148,13 +137,13 @@ import '#styles/global.css';
   .mark span {
     color: var(--coral);
   }
+  /* the title is over the scene, in the room that the first view leaves above it */
   .title {
     position: absolute;
-    inset: 0;
+    inset: 50px 0 auto;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     transition:
       opacity 0.4s,
       transform 0.5s cubic-bezier(0.5, 0, 0.8, 0.4);
