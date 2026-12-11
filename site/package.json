@@ -12,6 +12,7 @@
     "preview": "astro preview",
     "typecheck": "bun run wasm && astro check",
     "og": "node scripts/og.ts",
+    "video": "node scripts/video.ts",
     "test:unkernel": "bun run wasm && node --test test/unkernel.ts"
   },
   "dependencies": {

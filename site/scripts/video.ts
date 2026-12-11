@@ -1,0 +1,118 @@
+// Renders the intro video: `bun run --cwd site video` writes video/intro.mp4, and video/intro-readme.webp for the top
+// of the README. `bun run --cwd site video full` or `... video readme` renders one of them.
+//
+// The video is a page that only the dev server has (src/video/intro.astro), and the page holds its own clock
+// (src/video/clock.ts). This starts a dev server and opens the page in a headless Chrome, Chromium or Edge at
+// 1920 × 1080. For each frame it moves the page's clock on by one frame's time and saves what the browser shows.
+// ffmpeg, which must be on the PATH, makes the file from the frames. So each frame shows the page at exactly that
+// frame's time, however long the browser took to draw it.
+
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { dev } from 'astro';
+import { findBrowser, openPage, type Send } from './browser.ts';
+
+const WIDTH = 1920;
+const HEIGHT = 1080;
+const site = path.resolve(import.meta.dirname, '..');
+const out = path.join(site, 'video');
+
+interface Cut {
+  /** The frames a second that are rendered. */
+  fps: number;
+  file: string;
+  /** What ffmpeg does with the frames after it has read them: its arguments, with a space between each. */
+  encode: string;
+}
+
+const cuts: Record<string, Cut> = {
+  // H.264 as every player and site takes it: 4:2:0, tagged BT.709, and with its index at the front so that it can
+  // start playing before it has all arrived.
+  full: {
+    fps: 60,
+    file: 'intro.mp4',
+    encode:
+      '-vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 ' +
+      '-c:v libx264 -preset slow -crf 17 -movflags +faststart -an',
+  },
+  // GitHub shows a video file from the repository as a link, but plays an animated picture. So the README's is a
+  // WebP that loops, at half the size.
+  readme: {
+    fps: 20,
+    file: 'intro-readme.webp',
+    encode: `-vf scale=${WIDTH / 2}:${HEIGHT / 2}:flags=lanczos -c:v libwebp_anim -lossless 0 -q:v 72 -compression_level 6 -loop 0 -an`,
+  },
+};
+
+/** Runs an expression in the page, waits for what it promises, and gives the value. */
+async function evaluate(send: Send, expression: string): Promise<unknown> {
+  const reply = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  const thrown = reply['exceptionDetails'];
+  if (thrown !== undefined) throw new Error(`the page threw: ${JSON.stringify(thrown)}`);
+  const result = reply['result'];
+  return typeof result === 'object' && result !== null && 'value' in result ? result.value : undefined;
+}
+
+/** Renders one cut of the page at `url` into its file. */
+async function render(browser: string, url: string, name: string, cut: Cut) {
+  const file = path.join(out, cut.file);
+  const reading = ['-f', 'image2pipe', '-framerate', String(cut.fps), '-c:v', 'png', '-i', '-'];
+  const ffmpeg = spawn('ffmpeg', ['-y', '-loglevel', 'error', ...reading, ...cut.encode.split(' '), file], {
+    stdio: ['pipe', 'inherit', 'inherit'],
+  });
+  const encoded = new Promise<void>((resolve, reject) => {
+    ffmpeg.on('error', (e) => reject(new Error(`could not run ffmpeg, which must be on the PATH: ${e.message}`)));
+    ffmpeg.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with ${code}`))));
+  });
+  // a failure while the frames are still coming is reported by the write that meets it
+  encoded.catch(() => {});
+  ffmpeg.stdin.on('error', () => {});
+
+  const { send, close } = await openPage(browser, WIDTH, HEIGHT);
+  try {
+    await send('Page.navigate', { url: `${url}?render&cut=${name}` });
+    const loaded = `new Promise((done) => (document.readyState === 'complete' ? done() : addEventListener('load', done)))`;
+    await evaluate(send, `${loaded}.then(() => ready)`);
+    const step = 1000 / cut.fps;
+    for (let frame = 0, over = false; ; frame++) {
+      // the first frame is the page before its clock has moved
+      const shot = await send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
+      if (ffmpeg.exitCode !== null) break;
+      if (!ffmpeg.stdin.write(Buffer.from(String(shot['data']), 'base64'))) await once(ffmpeg.stdin, 'drain');
+      if (frame % cut.fps === 0) process.stdout.write(`\r${cut.file}: ${frame / cut.fps} s`);
+      if (over) break;
+      over = (await evaluate(send, `video.step(${step})`)) === true;
+    }
+  } finally {
+    await close();
+    ffmpeg.stdin.end();
+  }
+  await encoded;
+  console.log(`\rWrote ${path.relative(process.cwd(), file)}`);
+}
+
+const asked = process.argv.slice(2);
+const unknown = asked.find((name) => !(name in cuts));
+if (unknown !== undefined) {
+  console.error(`There is no cut called ${unknown}. The cuts are: ${Object.keys(cuts).join(', ')}.`);
+  process.exit(1);
+}
+const browser = findBrowser();
+if (!browser) {
+  console.error('No Chrome, Chromium or Edge found. Set CHROME_PATH to one.');
+  process.exit(1);
+}
+
+await mkdir(out, { recursive: true });
+// Hot reloading is off, so that saving a file while this runs does not reload the page in the middle of the video.
+const server = await dev({ root: site, logLevel: 'warn', devToolbar: { enabled: false }, vite: { server: { hmr: false } } });
+try {
+  const url = `http://localhost:${server.address.port}/agent-hardware/video`;
+  const page = await fetch(url);
+  if (!page.ok) throw new Error(`${url} answered ${page.status}`);
+  for (const [name, cut] of Object.entries(cuts)) if (asked.length === 0 || asked.includes(name)) await render(browser, url, name, cut);
+} finally {
+  await server.stop();
+}

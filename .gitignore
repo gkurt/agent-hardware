@@ -4,6 +4,8 @@
 /site/src/unkernel/wasm
 # The IddCx display driver's Windows build output
 /drivers/idd/out
+# The intro video's renders (`bun run --cwd site video`)
+/site/video
 
 # dependencies (bun install)
 node_modules

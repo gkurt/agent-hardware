@@ -2,10 +2,9 @@
 // the CLI would, one JSON envelope per command. The line above the scene shows the command as it is typed.
 
 import { devices } from '#devices/index.ts';
-import { extend, portOf, retract } from './arms.ts';
 import { $, sleep } from './dom.ts';
-import { lookAt, wow } from './face.ts';
-import { close, idle, startClock } from './screen.ts';
+import { idle, startClock } from './screen.ts';
+import { describe, fit, graphic, plug, plugged, unplug } from './session.ts';
 import { reveal, startStage } from './stage.ts';
 import * as timeline from './timeline.ts';
 import { tour } from './tour.ts';
@@ -14,7 +13,6 @@ import type { Command, Data, Device } from './types.ts';
 const VERSION = '0.2.0';
 /** The tour's pace, in ms: each character of a command as it is typed, and the rests after a plug and after a command. */
 const TOUR = { key: 14, afterPlug: 500, afterCommand: 1000 };
-const plugged = new Set<Device>();
 let selected: Device = devices[0]!;
 let queue = Promise.resolve();
 let touring = false;
@@ -24,60 +22,8 @@ let tourNo = 0;
 let running: string | null = null;
 
 const byKind = new Map(devices.map((d) => [d.kind, d]));
-const graphic = (d: Device) => $(`#d-${CSS.escape(d.kind)}`);
 const lineOf = (c: Command) => (typeof c.line === 'function' ? c.line() : c.line);
 const plugLine = (d: Device) => (plugged.has(d) ? `unplug ${d.id}` : (d.plug ?? `plug ${d.kind}`));
-const describe = (d: Device) => ({ id: d.id, kind: d.kind, via: 'usb' });
-
-/* ---------- plugging ---------- */
-
-/** Fits a label's pill to its text. */
-function fit(label: Element) {
-  const box = $<SVGTextElement>('text', label).getBBox();
-  const pill = $('rect', label);
-  pill.setAttribute('x', String(box.x - 9));
-  pill.setAttribute('width', String(box.width + 18));
-}
-
-/** Draws the device as plugged in or not: in its colours or pale, and labelled with its id or its kind. */
-function turn(d: Device, on: boolean) {
-  const g = graphic(d);
-  // `shift` lets the colours turn over a moment; see Scene.astro
-  g.classList.add('shift');
-  setTimeout(() => g.classList.remove('shift'), 450);
-  g.classList.toggle('on', on);
-  const label = $('.label', g);
-  $('text', label).textContent = on ? d.id : d.kind;
-  fit(label);
-}
-
-async function plug(d: Device): Promise<Data> {
-  timeline.byAgent(d.id, 'plug', [d.kind]);
-  plugged.add(d);
-  idle(false);
-  // the computer looks at the device, reaches its cord out to it, and the device comes to life
-  const port = portOf(d.kind);
-  if (port) lookAt(port, 1500);
-  wow(900);
-  await extend(d.kind);
-  turn(d, true);
-  await sleep(350);
-  timeline.byOs(d.id, 'bound', null, d.os['driver'] ?? 'usbhid');
-  await d.onPlug?.();
-  return { ...describe(d), name: `agent-hardware ${d.kind}`, os: d.os };
-}
-
-async function unplug(d: Device): Promise<Data> {
-  timeline.byAgent(d.id, 'unplug', []);
-  plugged.delete(d);
-  turn(d, false);
-  d.onUnplug?.();
-  close(d.app);
-  idle(plugged.size === 0);
-  await retract(d.kind);
-  await sleep(150);
-  return { unplugged: [d.id] };
-}
 
 /* ---------- running commands ---------- */
 

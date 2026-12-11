@@ -204,9 +204,11 @@ publishes that.
 site/src/
 ├── pages/index.astro        # the page: hero, demo, how it works, quick start
 ├── components/              # the page's sections; demo/ holds the scene, computer and screen
-├── demo/                    # the demo's runtime: the console, the screen, the timeline, the
-│                            # tour, the computer's cords (arms.ts) and its face (face.ts)
+├── demo/                    # the demo's runtime: the console, what is plugged in (session.ts),
+│                            # the screen, the timeline, the tour, the computer's cords (arms.ts)
+│                            # and its face (face.ts)
 ├── og/card.astro            # the card a link to the site shows where it is shared
+├── video/                   # the intro video: its page, its script, and the clock a render steps
 └── devices/<kind>/          # one folder per device
     ├── Graphic.astro        # how it looks, in its own coordinates
     ├── App.astro            # the app it opens on the computer's screen, if any
@@ -240,6 +242,35 @@ of those browsers that it finds where the OS installs them, or the one `CHROME_P
 The card's text is set in the machine's own fonts, as the page's is. So a picture taken on
 another OS differs a little. Two pictures of the same card can also differ by the shade of a
 pixel or two, so a changed `og.png` alone does not mean that the card changed.
+
+The intro video is the demo's scene, played by a script. `video/intro.astro` is its page, and
+`video/script.ts` says what happens in it, in order. The computer wakes, the agent's commands
+plug devices in and use them, and it ends on every cord out and the install command. The
+script calls the demo's own code: `plug` in `demo/session.ts`, and each device's commands. So
+the video follows the drawings and their motion as they change. Only the dev server has the
+page, at http://localhost:4321/agent-hardware/video. In a browser it plays as a page does.
+Add `?cut=readme` for the short cut, `?at=12` to start 12 seconds in, and `&hold` to stay on
+that frame. To render it:
+
+```bash
+bun run --cwd site video          # both cuts
+bun run --cwd site video readme   # one of them: full or readme
+```
+
+This runs `site/scripts/video.ts` in Node (24+). It needs `ffmpeg` on the PATH, and the same
+browser as the card. It writes two files to `site/video/`, which is not committed:
+
+- `intro.mp4` is the whole video: 1920 × 1080, 60 frames a second, H.264.
+- `intro-readme.webp` is the short cut, as a picture that loops: 960 × 540, 20 frames a second.
+  GitHub plays such a picture in a README, but not a video file from the repository.
+
+The script renders a frame at a time. The page holds its own clock (`video/clock.ts`): its
+timers, animation frames, CSS transitions and animations move only when the script moves the
+clock on by one frame's time. So each frame shows the page at exactly that frame's time,
+however long the browser took to draw it. A render takes a few minutes. Code that the video
+plays must tell the time as the demo's does: by `setTimeout`, `requestAnimationFrame`,
+`performance.now()`, CSS, or `element.animate()`. The text is set in the machine's own fonts,
+so a render on another OS differs a little.
 
 `pages/unkernel.astro` boots [unkernel](https://github.com/pithings/unkernel), which is Linux
 compiled to WebAssembly. It plugs agent-hardware's devices into it. `src/unkernel/` holds:

@@ -9,12 +9,15 @@ export default defineConfig({
   vite: { optimizeDeps: { exclude: ['unkernel'] } },
   integrations: [
     {
-      // The Open Graph card is a page of the dev server only, at /og. The site publishes the
-      // picture of it, public/og.png, which scripts/og.ts takes.
-      name: 'og-card',
+      // Pages that only the dev server has. A script makes a file of each, and the site has neither page.
+      name: 'dev-pages',
       hooks: {
         'astro:config:setup': ({ command, injectRoute }) => {
-          if (command === 'dev') injectRoute({ pattern: '/og', entrypoint: './src/og/card.astro' });
+          if (command !== 'dev') return;
+          // The Open Graph card. scripts/og.ts takes the picture of it, public/og.png.
+          injectRoute({ pattern: '/og', entrypoint: './src/og/card.astro' });
+          // The intro video. scripts/video.ts renders it into video/.
+          injectRoute({ pattern: '/video', entrypoint: './src/video/intro.astro' });
         },
       },
     },
