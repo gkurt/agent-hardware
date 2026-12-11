@@ -83,6 +83,7 @@ step finds a COM port on Windows and a tty on Linux:
 | `print-queue` (`name`), `print` (`queue`, `text`) | Finds the print queue the OS made of the printer named `name`, and prints text on it. On Windows that is `Get-Printer` and `Out-Printer`, which print through the spooler. A queue of an unplugged printer of the same name is passed over. On Linux it is CUPS's `lpstat -e` and `lp`, with the queue ipp-usb's printer gets. |
 | `scan` (`name`, `source`, `dpi`, `at`) | Scans a page from the scanner named `name`, from the glass (`platen`) or the feeder, as an app does, and returns its `width`, `height` and the colour at each point of `at` (inches from the top left). On Windows that is WIA's scripting API, which saves BMP. On Linux it is `scanimage -L` and `scanimage --format=pnm` with the sane-airscan device ipp-usb shares. On macOS it is ImageCaptureCore, as Image Capture uses it, run from JavaScript for Automation (`src/scan.js`), and `sips` turns the PNG into BMP. |
 | `display-mode` | Reads the mode the OS drives the display in. On Windows, that is the current display settings for its GDI name. On Linux, it is the DRM connector's modes. On macOS, it is CoreGraphics' mode for its display id. |
+| `x-input` (`name`) | Asks the X server about the input device named `name`, with `xinput`. It returns `listed`, `enabled` (X reads its events only from then on) and `tool`, whether X has made a tool device for it. xf86-input-libinput makes a pen's tool device when the pen first comes into proximity. |
 
 A pattern matches an event when each of its keys matches. The operators are `$gt`, `$lt`,
 `$near: [target, tolerance]`, `$contains` and `$any: [patterns]`. `$contains` matches a
@@ -90,9 +91,11 @@ substring, or an element of an array. A step's `hint` is added to its failure me
 
 `skip: {"wsl": "why"}` skips a scenario in an environment. `{"wsl:usb": "why"}` skips one
 backend of it there. The environment tags are the OS (`linux`, `windows`, `macos`), `wsl`,
-`ci`, and on Linux `no-print` and `no-scan`. Those two apply where CUPS and ipp-usb, or
-ipp-usb, `scanimage` and sane-airscan, are not installed. The printer and scanner scenarios
-skip on them, so they run on any Linux machine that has the packages, WSL included.
+`ci`, and on Linux `no-print`, `no-scan` and `x11`. The first two apply where CUPS and
+ipp-usb, or ipp-usb, `scanimage` and sane-airscan, are not installed. The printer and scanner
+scenarios skip on them, so they run on any Linux machine that has the packages, WSL included.
+`x11` applies in an X11 session (`DISPLAY` set, no `WAYLAND_DISPLAY`) with `xinput` installed.
+The pen scenario uses it to wait until X has the pen before it restarts the browser.
 
 ## What it found (2026-12-11, macOS 27.2, Chrome 159)
 

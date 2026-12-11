@@ -7,8 +7,22 @@
   },
   "steps": [
     { "plug": "pen", "as": "pen" },
+    {
+      "native": { "do": "x-input", "name": "$pen.name" },
+      "check": { "enabled": true },
+      "tries": 50,
+      "only": ["x11"],
+      "hint": "plug returns before the X server opens the pen, and X drops what came before: the hovers below must reach it, so the browser restart finds its tool device (seen on CI, 2026-12-11)"
+    },
     { "run": ["pen", "$pen", "hover", "0.1,0.1"] },
     { "run": ["pen", "$pen", "hover", "0.2,0.2"] },
+    {
+      "native": { "do": "x-input", "name": "$pen.name" },
+      "check": { "tool": true },
+      "tries": 20,
+      "only": ["x11"],
+      "hint": "xf86-input-libinput makes the pen's tool device when the pen first comes into proximity, which the hovers above should have brought it into"
+    },
     {
       "restart_browser": "Chrome on X11 sends no pointer events from a pen whose tool device X made after the browser started (seen on CI, 2026-12-09); on Windows a restarted browser gets no pen input, so only on Linux.",
       "only": ["linux"]

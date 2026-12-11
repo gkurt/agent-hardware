@@ -2,7 +2,8 @@
 //! a browser cannot reach. A serial port or GPS is opened as a COM port or tty, a USB stick
 //! is read and written where the OS mounted it, a smart card is read over PC/SC, a display's
 //! mode is read from the OS's display settings, a printer is printed to through the spooler
-//! or CUPS, and a scanner is scanned from through WIA or SANE. A step names the device by the `os` object `plug` returned, so one
+//! or CUPS, and a scanner is scanned from through WIA or SANE. On X11, an input device is
+//! looked up in the X server, for steps that must wait until X has it. A step names the device by the `os` object `plug` returned, so one
 //! scenario finds a COM port on Windows and a tty on Linux.
 
 use serde_json::{json, Value};
@@ -100,6 +101,7 @@ impl Native {
             "card-present" => pcsc::present(text(cmd, "reader")?).map(|p| json!({ "present": p })),
             "piv-certificate" => pcsc::piv_certificate(text(cmd, "reader")?),
             "display-mode" => display::mode(&cmd["os"]),
+            "x-input" => x_input::device(text(cmd, "name")?),
             "print-queue" => printing::queue(text(cmd, "name")?),
             "print" => printing::print(text(cmd, "queue")?, text(cmd, "text")?),
             "scan" => scanning::scan(text(cmd, "name")?, cmd["source"].as_str().unwrap_or("platen"), cmd["dpi"].as_u64().unwrap_or(100) as u32, &cmd["at"]),
@@ -1148,6 +1150,37 @@ mod display {
             return Ok(json!({ "name": name, "status": read("status"), "enabled": read("enabled"), "modes": modes, "width": width, "height": height }));
         }
         Err(format!("no DRM connector under {sysfs}: no driver (gud) bound the display"))
+    }
+}
+
+// ---- X input devices ----
+
+/// An input device as the X server has it, read with `xinput`: whether X lists it, whether it
+/// is enabled (X reads its events only from then on), and whether X has made a tool device
+/// for it. xf86-input-libinput makes a tablet's tool device ("<name> Pen (0)") only when a
+/// tool first comes into proximity, so `tool` says that proximity reached X.
+mod x_input {
+    use serde_json::{json, Value};
+    use std::process::Command;
+
+    fn xinput(args: &[&str]) -> Result<String, String> {
+        let out = Command::new("xinput").args(args).output().map_err(|e| format!("xinput: {e} (is the xinput package installed?)"))?;
+        if !out.status.success() {
+            return Err(format!("xinput {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    pub fn device(name: &str) -> Result<Value, String> {
+        let names = xinput(&["list", "--name-only"])?;
+        let listed = names.lines().any(|n| n.trim() == name);
+        let tool = names.lines().any(|n| n.trim().strip_prefix(name).is_some_and(|rest| rest.starts_with(' ')));
+        // `Device Enabled (<atom>):	1` (xinput(1), list-props).
+        let enabled = listed
+            && xinput(&["list-props", name])?
+                .lines()
+                .any(|l| l.trim_start().starts_with("Device Enabled (") && l.rsplit_once(':').is_some_and(|(_, v)| v.trim() == "1"));
+        Ok(json!({ "listed": listed, "enabled": enabled, "tool": tool }))
     }
 }
 

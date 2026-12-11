@@ -89,6 +89,11 @@ pub fn environment() -> Vec<&'static str> {
         if !(ipp_usb && installed("scanimage") && std::path::Path::new("/etc/sane.d/airscan.conf").exists()) {
             tags.push("no-scan");
         }
+        // An X11 session (not Wayland, where XWayland lists its own devices, not the
+        // kernel's), with xinput to ask X about its devices.
+        if std::env::var_os("DISPLAY").is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none() && installed("xinput") {
+            tags.push("x11");
+        }
     }
     // A CI runner: no desktop session, so nothing a session starts (udisks' automount).
     if std::env::var_os("GITHUB_ACTIONS").is_some() || std::env::var("CI").is_ok_and(|v| v == "true") {
