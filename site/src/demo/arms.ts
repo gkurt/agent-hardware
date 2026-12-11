@@ -64,15 +64,16 @@ function trace({ knots, out, into }: Course, bend: (i: number) => number): Vec[]
   return points;
 }
 
-/** Draws the cord as far as it has reached, and puts the plug at its end. */
-function draw(arm: Arm, now: number) {
-  // a cord whips about more while it is still reaching
-  const swing = calm() ? 0 : SWAY * (1 + 2.5 * (1 - arm.reach));
-  const points = trace(arm.course, (i) => swing * Math.sin(now / 650 + arm.phase + i * 1.7));
+/**
+ * A cord as it is drawn: its path as far as it has reached, 0 (drawn back) to 1 (plugged in), and the transform that
+ * puts the plug at its end. `bend` is the sway. A still picture of the scene (Scene.astro's `plugged`) leaves it out.
+ */
+export function cord(course: Course, reach: number, bend: (i: number) => number = () => 0): { d: string; tip: string } {
+  const points = trace(course, bend);
 
   let total = 0;
   for (let i = 1; i < points.length; i++) total += length(points[i - 1]!, points[i]!);
-  let left = total * arm.reach;
+  let left = total * reach;
   let end = points[0]!;
   let before = points[0]!;
   let d = `M${end[0].toFixed(1)} ${end[1].toFixed(1)}`;
@@ -86,12 +87,20 @@ function draw(arm: Arm, now: number) {
     d += `L${end[0].toFixed(1)} ${end[1].toFixed(1)}`;
     left -= piece;
   }
-  for (const path of arm.paths) path.setAttribute('d', d);
 
   // plugged in, the plug points the way the port takes it; before that, the way the cord is heading
-  const heading = arm.reach >= 1 ? arm.course.into : [end[0] - before[0], end[1] - before[1]];
+  const heading = reach >= 1 ? course.into : [end[0] - before[0], end[1] - before[1]];
   const angle = (Math.atan2(heading[1], heading[0]) * 180) / Math.PI;
-  arm.tip.setAttribute('transform', `translate(${end[0].toFixed(1)} ${end[1].toFixed(1)}) rotate(${angle.toFixed(1)})`);
+  return { d, tip: `translate(${end[0].toFixed(1)} ${end[1].toFixed(1)}) rotate(${angle.toFixed(1)})` };
+}
+
+/** Draws the cord as far as it has reached, and puts the plug at its end. */
+function draw(arm: Arm, now: number) {
+  // a cord whips about more while it is still reaching
+  const swing = calm() ? 0 : SWAY * (1 + 2.5 * (1 - arm.reach));
+  const { d, tip } = cord(arm.course, arm.reach, (i) => swing * Math.sin(now / 650 + arm.phase + i * 1.7));
+  for (const path of arm.paths) path.setAttribute('d', d);
+  arm.tip.setAttribute('transform', tip);
 }
 
 const ease = (k: number) => 1 - (1 - k) ** 3;

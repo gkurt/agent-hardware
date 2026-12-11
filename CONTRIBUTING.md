@@ -206,6 +206,7 @@ site/src/
 ├── components/              # the page's sections; demo/ holds the scene, computer and screen
 ├── demo/                    # the demo's runtime: the console, the screen, the timeline, the
 │                            # tour, the computer's cords (arms.ts) and its face (face.ts)
+├── og/card.astro            # the card a link to the site shows where it is shared
 └── devices/<kind>/          # one folder per device
     ├── Graphic.astro        # how it looks, in its own coordinates
     ├── App.astro            # the app it opens on the computer's screen, if any
@@ -221,6 +222,24 @@ A `Graphic` takes its colours from classes, not from values of its own. `sh` is 
 these classes are in `components/demo/Scene.astro`, and the palette is in
 `styles/global.css`. So a new graphic follows the pale and coloured states, and both
 themes, without any code of its own.
+
+`public/og.png` is the card that a link to the site shows where it is shared. Every page names
+it in its Open Graph tags (`layouts/Base.astro`). It is a picture of `og/card.astro`, which
+draws the demo's scene with some devices plugged in, beside the wordmark and the tagline.
+Only the dev server has that page, at http://localhost:4321/agent-hardware/og. After changing
+how the scene, the wordmark or the tagline looks, take the picture again and commit it:
+
+```bash
+bun run --cwd site og
+```
+
+This runs `site/scripts/og.ts` in Node (24+). The script starts a dev server of its own, so
+it also works while `bun run site` is running. It opens the card in a headless Chrome,
+Chromium or Edge, and writes the PNG at 1200 × 630, in the light palette. It uses the first
+of those browsers that it finds where the OS installs them, or the one `CHROME_PATH` names.
+The card's text is set in the machine's own fonts, as the page's is. So a picture taken on
+another OS differs a little. Two pictures of the same card can also differ by the shade of a
+pixel or two, so a changed `og.png` alone does not mean that the card changed.
 
 `pages/unkernel.astro` boots [unkernel](https://github.com/pithings/unkernel), which is Linux
 compiled to WebAssembly. It plugs agent-hardware's devices into it. `src/unkernel/` holds:

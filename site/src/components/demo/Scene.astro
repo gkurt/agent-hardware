@@ -2,8 +2,9 @@
 // The scene: the computer, with every peripheral around it. A device that is not plugged in is drawn pale; clicking
 // one has the computer reach a cord out to it (arms.ts), and opens its commands. The graphics and the apps come from
 // src/devices/<kind>/, and the positions, sizes and cords from layout.ts.
+import { cord } from '#demo/arms.ts';
 import { devices } from '#devices/index.ts';
-import { computer, labelAt, layout, viewBox } from '#devices/layout.ts';
+import { computer, course, labelAt, layout, viewBox } from '#devices/layout.ts';
 import Computer from './Computer.astro';
 import Screen from './Screen.astro';
 
@@ -41,6 +42,15 @@ import StorageGraphic from '#devices/storage/Graphic.astro';
 import TouchscreenApp from '#devices/touchscreen/App.astro';
 import TouchscreenGraphic from '#devices/touchscreen/Graphic.astro';
 
+interface Props {
+  /**
+   * The kinds to draw plugged in, in colour and with their cords out. This is for a still picture of the scene, such
+   * as the card in src/og/. The demo leaves it out, because console.ts plugs the devices in itself.
+   */
+  plugged?: string[];
+}
+const { plugged = [] } = Astro.props;
+
 const graphics: Record<string, (props: Record<string, never>) => unknown> = {
   battery: BatteryGraphic,
   camera: CameraGraphic,
@@ -76,7 +86,11 @@ const placed = devices.map((d) => {
   const Graphic = graphics[d.kind];
   if (!place || !Graphic) throw new Error(`${d.kind}: missing from layout.ts or Scene.astro`);
   const label = labelAt(place);
-  return { device: d, place, Graphic, label, pill: pill(d.kind, label.anchor) };
+  const on = plugged.includes(d.kind);
+  // a plugged device is named by its id, and its cord is at full reach
+  const name = on ? d.id : d.kind;
+  const path = on ? course(place) : null;
+  return { device: d, place, Graphic, label, on, name, pill: pill(name, label.anchor), reach: path && cord(path, 1) };
 });
 ---
 
@@ -85,13 +99,13 @@ const placed = devices.map((d) => {
   <g id="arms">
     {
       placed.map(
-        ({ device, place }) =>
+        ({ device, place, reach }) =>
           place.arm && (
-            <g class="arm" data-kind={device.kind} style="display: none">
-              <path class="arm-edge" />
-              <path class="arm-fill" />
-              <path class="arm-dots" />
-              <g class="arm-tip">
+            <g class="arm" data-kind={device.kind} style={reach ? undefined : 'display: none'}>
+              <path class="arm-edge" d={reach?.d} />
+              <path class="arm-fill" d={reach?.d} />
+              <path class="arm-dots" d={reach?.d} />
+              <g class="arm-tip" transform={reach?.tip}>
                 <rect class="cuff" x="-21" y="-8.5" width="18" height="17" rx="5" />
                 <rect class="plug" x="-4" y="-5" width="11" height="10" rx="1.5" />
               </g>
@@ -104,9 +118,9 @@ const placed = devices.map((d) => {
     <Computer><Screen>{apps.map((App) => <App />)}</Screen></Computer>
   </g>
   {
-    placed.map(({ device, place, Graphic, label, pill }) => (
+    placed.map(({ device, place, Graphic, label, on, name, pill }) => (
       <g
-        class="device"
+        class:list={['device', { on }]}
         id={`d-${device.kind}`}
         data-kind={device.kind}
         transform={`translate(${place.at[0]} ${place.at[1]})`}
@@ -121,7 +135,7 @@ const placed = devices.map((d) => {
         </g>
         <g class="label" transform={`translate(${label.x} ${label.y})`}>
           <rect rx="10.5" {...pill} />
-          <text text-anchor={label.anchor}>{device.kind}</text>
+          <text text-anchor={label.anchor}>{name}</text>
         </g>
       </g>
     ))

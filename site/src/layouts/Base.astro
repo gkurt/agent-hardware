@@ -6,6 +6,13 @@ interface Props {
   description: string;
 }
 const { title, description } = Astro.props;
+
+// What a link to the page shows where it is shared. Every page shows the same card, public/og.png, which
+// `bun run --cwd site og` takes at 1200 × 630. Sites that fetch it need whole URLs.
+const url = new URL(Astro.url.pathname, Astro.site);
+const card = new URL(`${import.meta.env.BASE_URL}/og.png`, Astro.site);
+const cardAlt =
+  'agent-hardware: virtual hardware for AI agents. A smiling coral computer reaches its cords out to a keyboard, a mouse, a webcam, a microphone and other devices.';
 ---
 
 <!doctype html>
@@ -17,7 +24,14 @@ const { title, description } = Astro.props;
     <meta name="description" content={description} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:url" content={new URL(import.meta.env.BASE_URL, Astro.site)} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={url} />
+    <meta property="og:image" content={card} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={cardAlt} />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href={`${import.meta.env.BASE_URL}/favicon.svg`} type="image/svg+xml" />
   </head>
   <body>

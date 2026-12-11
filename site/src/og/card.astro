@@ -1,0 +1,125 @@
+---
+// The Open Graph card, 1200 × 630: the picture a link to the site shows where it is shared. It is the demo's own
+// scene with some devices plugged in, beside the wordmark and the tagline, which are Hero.astro's.
+//
+// Only the dev server has this page, at /og (astro.config.ts). The site publishes a picture of it, public/og.png.
+// `bun run --cwd site og` takes that picture (scripts/og.ts), in the light palette.
+import Scene from '#components/demo/Scene.astro';
+import '#styles/global.css';
+
+// The devices nearest the computer, so that it can be drawn large, with room for the words on its left.
+const plugged = [
+  'battery',
+  'sensors',
+  'camera',
+  'gps',
+  'serial',
+  'touchscreen',
+  'microphone',
+  'keyboard',
+  'mouse',
+  'storage',
+  'security-key',
+  'smartcard',
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1200" />
+    <title>agent-hardware: the Open Graph card</title>
+  </head>
+  <body>
+    <main class="og">
+      <div class="words">
+        <p class="mark">agent<span>-</span>hardware</p>
+        <p class="lede"><strong>Virtual hardware for AI agents.</strong> Keyboards, cameras, displays and more that the OS treats as real.</p>
+      </div>
+      <div class="art"><Scene plugged={plugged} /></div>
+    </main>
+  </body>
+</html>
+
+<script>
+  // The scene draws the devices plugged in. This does what plugging each one in does in the demo, so that the picture
+  // shows it: the battery charged, the pointer on the screen, notes.txt open. Then the keyboard types its first
+  // command, so that the notes say something.
+  import { sleep } from '#demo/dom.ts';
+  import { devices } from '#devices/index.ts';
+  import keyboard from '#devices/keyboard/device.ts';
+
+  async function settle() {
+    const plugged = new Set([...document.querySelectorAll<SVGGElement>('.device.on')].map((g) => g.dataset['kind']));
+    for (const d of devices) if (plugged.has(d.kind)) await d.onPlug?.();
+    await keyboard.commands[0]?.run();
+    // the last key it pressed comes back up
+    await sleep(300);
+  }
+  // scripts/og.ts waits for this before it takes the picture
+  Object.assign(window, { settled: settle() });
+</script>
+
+<style>
+  .og {
+    position: relative;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .words {
+    position: absolute;
+    left: 64px;
+    top: 0;
+    bottom: 0;
+    width: 440px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .mark {
+    margin: 0;
+    font: 700 56px/1.1 var(--mono);
+    letter-spacing: -0.04em;
+  }
+  .mark span {
+    color: var(--coral);
+  }
+  .lede {
+    margin: 18px 0 0;
+    font-size: 27px;
+    line-height: 1.35;
+    color: var(--mute);
+    text-wrap: balance;
+  }
+  .lede strong {
+    display: block;
+    color: var(--ink);
+  }
+
+  /* The scene, 1440 wide in its own units, drawn at 0.76 of its size. The plugged devices span 340..1132 across it and
+     46..732 down it. This puts their left edge 548px across the card, and their middle half way down it. */
+  .art {
+    --scale: 0.76;
+    position: absolute;
+    left: calc(548px - 340px * var(--scale));
+    top: calc(315px - 389px * var(--scale));
+    width: calc(1440px * var(--scale));
+  }
+  /* a still picture: nothing moves, and only what is plugged in shows, without its label or the screen's notices */
+  .art :global(*) {
+    animation: none !important;
+    transition: none !important;
+  }
+  .art :global(.device:not(.on)),
+  .art :global(.label),
+  .art :global(#toast) {
+    display: none;
+  }
+  /* the computer looks at its name */
+  .art :global(.pupil) {
+    transform: translate(-8px, -2px);
+  }
+</style>

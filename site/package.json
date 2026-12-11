@@ -11,6 +11,7 @@
     "build": "bun run wasm && astro build",
     "preview": "astro preview",
     "typecheck": "bun run wasm && astro check",
+    "og": "node scripts/og.ts",
     "test:unkernel": "bun run wasm && node --test test/unkernel.ts"
   },
   "dependencies": {
