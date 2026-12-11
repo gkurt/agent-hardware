@@ -405,7 +405,8 @@ Each column is a group of features, by the kernel support it needs:
 |---|---|---|---|---|---|---|---|---|
 | GitHub Actions, `ubuntu-24.04` (x64) [^gha] | full VM, Ubuntu `linux-azure` 7.0 | yes | yes | yes | yes | no | yes | fast (KVM) |
 | E2B [^e2b] | Firecracker, Linux 6.1 without modules | yes | yes | yes | no | no | no | emulated |
-| Modal, gVisor runtime [^gvisor] | gVisor | yes | likely | no | no | no | no | emulated |
+| Modal, gVisor runtime [^gvisor] | gVisor | yes | yes | no | no | no | no | emulated |
+| Modal, VM runtime [^modalvm] | microVM, Linux 7.3 without module support | yes | yes | yes | no | no | no | emulated |
 | Claude Code on the web [^ccweb] | gVisor (reported) | yes | likely | no | no | no | no | emulated |
 | Codex cloud, Replit, CodeSandbox, Google Cloud Shell [^container] | unprivileged container | yes | likely | no | no | no | no | emulated |
 | Fly.io Machines [^fly] | microVM, Linux 6.12 without USB, uinput or sound | yes | yes | no | no | no | no | emulated |
@@ -415,13 +416,14 @@ Each column is a group of features, by the kernel support it needs:
 
 "yes" in the GitHub Actions row is tested: this repository's CI runs every
 [probe](crates/agent-hardware-probe/README.md) scenario there. "yes" and "no" in the E2B row
-come from E2B's published kernel config. The Vercel, Fly.io and Cloudflare rows were run:
+come from E2B's published kernel config. The Modal, Vercel, Fly.io and Cloudflare rows were run:
 their kernels were read in a sandbox, and agent-hardware 0.3.0 plugged a serial port, and
-passed a tone through a microphone and a speaker. The other rows come from the providers' docs and
+passed a tone through a microphone and a speaker. In Modal's VM runtime, a keyboard and a
+mouse were plugged over uinput too, and the keys typed reached evdev. The other rows come from the providers' docs and
 from reports by their users, as the notes say. "likely" means the feature needs only user
 space, but nobody has run it there yet.
 
-These sandboxes are unknown: Modal's VM runtime, Daytona, GitHub Codespaces, Ona (Gitpod),
+These sandboxes are unknown: Daytona, GitHub Codespaces, Ona (Gitpod),
 Morph Cloud, Runloop, Northflank and Blaxel. Most are VMs with root, so a run of
 `agent-hardware status` in one would settle its row.
 
@@ -448,8 +450,13 @@ Checked in December 2026. Providers change their kernels, so treat a row as a st
     `sudo agent-hardware setup` can give it `/dev/uinput`.
 [^gvisor]: gVisor implements its own kernel in user space. It has no device modules, and it
     can't use KVM ([gVisor compatibility](https://gvisor.dev/docs/user_guide/compatibility/)).
-    Modal's VM runtime is a microVM with its own kernel, which Modal doesn't document. Modal
-    offers nested virtualization there to some Enterprise customers.
+    It shows an empty `/proc/modules`. Modal runs as root, and PulseAudio refuses root unless
+    it runs with `--system`, so run `pulse` as another user.
+[^modalvm]: `Sandbox.create(runtime="vm")`. Kernel `7.3.4`, with no `/proc/modules`. It has
+    `CONFIG_INPUT_UINPUT=y`, so `/dev/uinput` is there, and none of `CONFIG_USB_SUPPORT`,
+    `CONFIG_SOUND` or `CONFIG_DRM`. It has `CONFIG_KVM`, but the CPU shows no `vmx` or `svm`,
+    and there is no `/dev/kvm`. Modal offers nested virtualization to some Enterprise
+    customers. It runs as root, so uinput needs no `setup`, and `pulse` runs as another user.
 [^ccweb]: Anthropic documents an isolated VM where scripts run as root. A user's report from
     October 2025 found a gVisor container inside it.
 [^container]: A container shares its host's kernel, and without privileges it can't load a
