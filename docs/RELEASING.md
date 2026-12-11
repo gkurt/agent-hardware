@@ -83,14 +83,16 @@ npm trust list agent-hardware
 ## Hardening the workflows
 
 - **Every action is pinned to a commit SHA**, with its release in a comment, so a moved tag
-  can't change what runs. Dependabot (`.github/dependabot.yml`) opens a weekly PR that bumps
-  the pins. `dtolnay/rust-toolchain` is pinned to its `stable` branch, which has no releases,
-  so bump that one by hand. A new action gets pinned the same way.
+  can't change what runs. Bump a pin by hand: the new release's commit SHA, and its release
+  in the comment. `dtolnay/rust-toolchain` is pinned to its `stable` branch's commit. A new
+  action gets pinned the same way.
 - **Dependencies are audited.** CI's audit job runs `cargo deny --all-features check`, which
   reads `deny.toml`: RustSec advisories and yanked crates, licences, and crates.io as the only
   source. It also runs `bun run audit-deps`, `bun audit` with the advisories it may ignore.
-  CONTRIBUTING.md says when an advisory may be ignored. Dependabot opens weekly PRs for the
-  Cargo and bun dependencies too.
+  CONTRIBUTING.md says when an advisory may be ignored.
+- **Dependabot opens security updates only** (`.github/dependabot.yml`): no routine bumps, and
+  one PR an ecosystem for the updates that fix vulnerabilities. It needs Dependabot alerts and
+  security updates on in the repository's settings (Settings, Code security).
 - **Workflows are read-only by default.** Each sets `permissions: contents: read` (or none)
   at the top, and a job that needs more, such as signing attestations or pushing a tag, asks
   for it.

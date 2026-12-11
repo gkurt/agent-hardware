@@ -1,27 +1,37 @@
-# Weekly PRs for the actions, the crates and the bun packages. The workflows pin every action
-# to a commit SHA, with its release in a comment, so a moved tag can't change what runs, and
-# Dependabot keeps those pins current. dtolnay/rust-toolchain is pinned to its stable branch,
-# which has no releases, so that one is bumped by hand.
+# Security updates only. open-pull-requests-limit 0 turns off version updates, the routine
+# bumps; a PR comes only when an update fixes a vulnerability, and one PR an ecosystem holds
+# them all. They also need Dependabot alerts and security updates on in the repository's
+# settings (Settings, Code security).
+#
+# So nothing bumps the actions' SHA pins or the crates as routine: update them by hand when
+# needed. CI's audit job (cargo-deny, audit-deps) fails on a known vulnerability either way.
 version: 2
+
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     groups:
-      actions:
+      security:
+        applies-to: security-updates
         patterns: ['*']
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     groups:
-      crates:
-        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ['*']
   - package-ecosystem: bun
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     groups:
-      packages:
-        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ['*']
