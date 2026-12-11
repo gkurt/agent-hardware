@@ -41,7 +41,7 @@ dependencies = [
  "hayro",
  "libc",
  "p256",
- "png 0.17.16",
+ "png",
  "regex",
  "rsa",
  "serde",
@@ -121,7 +121,7 @@ dependencies = [
  "hmac",
  "jpeg-encoder",
  "p256",
- "png 0.17.16",
+ "png",
  "rand_core",
  "rsa",
  "serde_json",
@@ -804,7 +804,7 @@ dependencies = [
  "hashbrown",
  "log",
  "peniko",
- "png 0.18.1",
+ "png",
  "skrifa 0.49.0",
  "smallvec",
  "vello_common",
@@ -1322,19 +1322,6 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
-
-[[package]]
-name = "png"
-version = "0.17.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
-dependencies = [
- "bitflags 1.3.2",
- "crc32fast",
- "fdeflate",
- "flate2",
- "miniz_oxide 0.8.9",
-]
 
 [[package]]
 name = "png"
@@ -1867,7 +1854,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
- "png 0.18.1",
+ "png",
  "smallvec",
  "thiserror",
 ]
@@ -1883,7 +1870,7 @@ dependencies = [
  "fearless_simd_macros",
  "glifo",
  "hashbrown",
- "png 0.18.1",
+ "png",
  "vello_common",
 ]
 
