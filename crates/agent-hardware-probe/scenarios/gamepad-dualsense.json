@@ -1,8 +1,8 @@
 {
   "name": "gamepad-dualsense",
-  "about": "A DualSense (--model dualsense) gets the browser's standard mapping, as the real controller does: cross is button 0, create (share) button 8, the left stick axes 0 and 1 (+y down), the right trigger button 7.",
+  "about": "A DualSense (--model dualsense) gets the browser's standard mapping, as the real controller does: cross is button 0, create (share) button 8, the left stick axes 0 and 1 (+y down), the right trigger button 7. The browser names it as the controller: Linux and Windows add its vendor and product ids, Chrome on macOS (GameController) does not.",
   "kind": "gamepad",
-  "via": ["usb"],
+  "via": ["usb", "iohid"],
   "skip": {
     "wsl:usb": "WSL's kernel has no hid-playstation driver, so hid-generic takes the pad and the browser sees no DualSense (plug still succeeds; get names the missing module)."
   },
@@ -11,10 +11,10 @@
     { "page": { "do": "focus-text" } },
     { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
     { "run": ["press", "$pad", "cross"] },
-    { "expect": { "type": "gamepad", "id": { "$contains": "Vendor: 054c" } }, "timeout_ms": 1000, "tries": 10 },
+    { "expect": { "type": "gamepad", "id": { "$contains": "DualSense Wireless Controller" } }, "timeout_ms": 1000, "tries": 10 },
     { "page": { "do": "resend-gamepads" } },
     {
-      "expect": { "type": "gamepad", "id": { "$contains": "Vendor: 054c" }, "pressed": [] },
+      "expect": { "type": "gamepad", "id": { "$contains": "DualSense Wireless Controller" }, "pressed": [] },
       "hint": "The tap's release must reach the page before the hold: the page samples the pad every 16 ms, and a release shorter than that between the tap and the hold leaves cross held as far as the page sees, so the hold changes nothing it reports."
     },
     { "run": ["hold", "$pad", "cross"] },

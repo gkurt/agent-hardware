@@ -105,6 +105,9 @@ skip on them, so they run on any Linux machine that has the packages, WSL includ
   colour channel. The probe drives ImageCaptureCore from JavaScript for Automation.
 - headset (hal) passes. The microphone and speaker of the headset's name pass both ways. The
   scenario presses no call button, which the macOS headset lacks.
+- gamepad-dualsense (iohid) passes, run with `--cli` pointing at an entitled
+  `AgentHardware.app`. Chrome on macOS names the pad without its vendor and product ids, so
+  the scenario matches "DualSense Wireless Controller".
 
 ## What it found (2026-12-08, Windows 11, Chrome 158)
 

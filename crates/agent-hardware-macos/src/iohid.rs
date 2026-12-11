@@ -18,7 +18,7 @@
 
 use crate::cf::{CFTypeRef, Owned};
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, SecurityKey, State, Via,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, PlugSpec, Result, SecurityKey, State, Via,
 };
 use agent_hardware_usb::hid_bridge::{HidBridge, ReportType};
 use agent_hardware_usb::UsbFunction;
@@ -177,12 +177,15 @@ impl Backend for IoHidBackend {
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
-        let (function, _) = UsbFunction::new(spec)?;
-        // Xbox pads are no HID devices, and the HID ones (PlayStation, Switch) have not been
-        // tried with IOHIDUserDevice, whose input the macOS GameController framework reads.
-        if matches!(function, UsbFunction::Pad(_)) {
-            return Err(Error::new(ErrorCode::Unsupported, format!("iohid makes the generic HID gamepad, not a {} controller: plug the gamepad without --model, or into a VM", spec.model.name())));
+        // Xbox pads speak their own protocol (XInput's, or GIP), not HID, so IOKit has no
+        // report descriptor to take from them.
+        match spec.model {
+            GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 if spec.kind == DeviceKind::Gamepad => {
+                return Err(Error::new(ErrorCode::Unsupported, format!("an {} controller is not a HID device, which is all iohid makes: plug it into a VM", spec.model.name())));
+            }
+            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 | GamepadModel::DualSense | GamepadModel::DualShock4 | GamepadModel::SwitchPro => {}
         }
+        let (function, _) = UsbFunction::new(spec)?;
         let bridge = Arc::new(HidBridge::new(function.function()).map_err(|e| Error::internal(format!("enumerating the {}: {e}", spec.kind.name())))?);
         let id = function.identity().clone();
         let properties = Owned::dictionary(&[
@@ -193,6 +196,8 @@ impl Backend for IoHidBackend {
             ("Manufacturer", &Owned::string(&id.manufacturer)),
             ("Product", &Owned::string(&id.product)),
             ("SerialNumber", &Owned::string(&id.serial)),
+            // GameController recognises a DualSense, DualShock 4 and Switch Pro by their ids
+            // over this transport too (seen on macOS 27.2), so the device says what it is.
             ("Transport", &Owned::string("Virtual")),
             ("RequestTimeout", &Owned::int(REQUEST_TIMEOUT_US)),
         ]);
@@ -249,13 +254,21 @@ fn through_event_system(kind: DeviceKind) -> bool {
 /// from its tip switch: below it, a pen whose tip is down only hovers.
 const PEN_TIP_THRESHOLD: f32 = 0.75;
 
-/// Hand IOKit every input report the function makes, until `stop`. A pen's reports carry its
+/// Hand IOKit every input report the function makes, until `stop`, ticking a function that
+/// keeps time of its own. A pen's reports carry its
 /// touch in their pressure as well, the one way macOS reads it, and a touch that does not
 /// move is nudged, as macOS drops it otherwise.
 fn pump(kind: DeviceKind, device: &UserDevice, bridge: &HidBridge, stop: &AtomicBool, sent: &AtomicU64) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_time().build() else { return };
     runtime.block_on(async {
         let mut last_pen: Option<Vec<u8>> = None;
+        // A function that sends reports on a timer of its own (a Switch Pro's stream) is
+        // ticked here, as the USB server ticks it between transfers.
+        let mut ticker = bridge.tick_interval().map(|period| {
+            let mut t = tokio::time::interval(period);
+            t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            t
+        });
         while !stop.load(Ordering::Acquire) {
             // Registered before looking, so a report pushed in between still wakes it.
             let ready = bridge.ready().notified();
@@ -272,7 +285,15 @@ fn pump(kind: DeviceKind, device: &UserDevice, bridge: &HidBridge, stop: &Atomic
                     sent.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            let _ = tokio::time::timeout(PUMP_IDLE, ready).await;
+            match ticker.as_mut() {
+                Some(ticker) => tokio::select! {
+                    _ = tokio::time::timeout(PUMP_IDLE, ready) => {}
+                    _ = ticker.tick() => bridge.tick(),
+                },
+                None => {
+                    let _ = tokio::time::timeout(PUMP_IDLE, ready).await;
+                }
+            }
         }
     });
 }

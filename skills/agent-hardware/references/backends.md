@@ -238,8 +238,8 @@ and no battery: `plug` warns, and `press` fails with `UNSUPPORTED`.
 ### `iohid`
 
 Keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and batteries as HID
-devices. They send the same reports as over USB. A gamepad `--model` is refused: only the
-generic HID gamepad is made there.
+devices. They send the same reports as over USB. A gamepad `--model` of a PlayStation or
+Switch pad works (devices.md says how far); the Xbox models are not HID, and are refused.
 
 It works only from an `AgentHardware.app` (built by `packaging/macos/build-app.sh`) signed with
 a profile that grants `com.apple.developer.hid.virtual.device`. Apple grants that only to

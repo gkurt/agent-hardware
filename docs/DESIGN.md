@@ -1394,7 +1394,24 @@ user, except for one step of `setup`.
     makes. It hands IOKit's set and get report calls back to the function. A call becomes
     an OUT endpoint write (a security key's CTAPHID packets), or a SET_REPORT /
     GET_REPORT. So reports are byte for byte what they are over USB.
-  - The Xbox 360 pad is not HID, and is refused.
+  - The Xbox pads are not HID, and are refused. The PlayStation and Switch pads are HID
+    functions, which the bridge serves as it does the generic gamepad.
+  - A function that keeps time of its own is ticked by the backend's pump, as the USB server
+    ticks it between transfers. The Switch Pro streams input report 0x30 on that tick; with
+    no tick it sent only its handshake replies, and macOS saw it but none of its input.
+  - Found on macOS 27.2 with an entitled build: the GameController framework takes a
+    DualSense, a DualShock 4 and a Switch Pro over `Transport` `Virtual`, by their vendor and
+    product ids (`GCDualSenseGamepad`, `GCDualShockGamepad`, `_GCNintendoSwitchGamepad`). No
+    other transport is needed. It does the Switch Pro's handshake, sets its player LED, and
+    sets the PlayStation pads' lightbar and player LEDs when they connect, all as output
+    reports that `get` shows.
+  - Verified on macOS 27.2: the probe's DualSense scenario passes in Chrome over `iohid`.
+    Chrome names the pad "DualSense Wireless Controller (STANDARD GAMEPAD)", without the ids
+    Linux and Windows add, so the scenario matches the name. A GameController client read
+    each model's buttons, and the PlayStation pads' sticks. Two things are not settled: the
+    Switch Pro's sticks read 0 in GameController, though its buttons and ZR arrive, and a
+    command-line GameController client's light colour and haptics reached the pad once
+    (rumble), then not again. GameController may drive those only for the frontmost app.
   - macOS makes the device only for a process signed with
     `com.apple.developer.hid.virtual.device`. This is a restricted entitlement that Apple
     grants per app, in a provisioning profile. So the binary must be in an app bundle signed

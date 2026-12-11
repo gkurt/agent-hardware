@@ -360,7 +360,8 @@ ipp-usb and sane-airscan's `scanimage`.
 **macOS**: every device works except these:
 
 - the headset's call buttons and battery: its microphone and speaker work (`hal`),
-- the gamepad, touchscreen, pen, security key, sensors and battery,
+- the gamepad (the generic one, and the PlayStation and Switch models), touchscreen, pen,
+  security key, sensors and battery,
 - keyboards and mice that are devices rather than posted input.
 
 Those need the HID entitlement, and Apple grants it to development builds only.

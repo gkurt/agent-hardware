@@ -90,6 +90,13 @@ the controller's own driver and games see what they expect:
 - The Switch pad streams a report every 15 ms once hid-nintendo starts it. A change goes out
   in the next report, and changes quicker than that each get a report of their own, so a
   short tap is still seen.
+- On macOS, the PlayStation and Switch pads work over `iohid` (`--via iohid`, an entitled
+  `AgentHardware.app` only). The GameController framework, which Chrome and games use there,
+  takes each for the real controller (`GCDualSenseGamepad`, `GCDualShockGamepad`, a Switch
+  Pro Controller). It names buttons by place, so `b` on the Switch pad is its "A Button".
+  macOS sets the lightbar and player LEDs when the pad connects, and `get` shows them. The
+  Switch pad's sticks read 0 in GameController, though its buttons and triggers arrive; the
+  cause is not known yet. The Xbox models are not HID, and `iohid` refuses them.
 
 ## Touchscreen and pen
 

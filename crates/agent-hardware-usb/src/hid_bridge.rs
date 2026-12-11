@@ -81,6 +81,17 @@ impl HidBridge {
         self.function.ready()
     }
 
+    /// How often the function wants [`HidBridge::tick`]: a device that sends reports on a
+    /// timer of its own (a Switch Pro's stream), which a USB server ticks between transfers.
+    pub fn tick_interval(&self) -> Option<std::time::Duration> {
+        self.function.tick_interval()
+    }
+
+    /// Let the function do its timed work, as a USB server does every [`HidBridge::tick_interval`].
+    pub fn tick(&self) {
+        self.function.tick();
+    }
+
     /// Every input report waiting, oldest first, each whole (with its report ID, where the
     /// descriptor numbers reports).
     pub fn take_input(&self) -> Vec<Vec<u8>> {
