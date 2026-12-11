@@ -259,12 +259,18 @@ bun run --cwd site video readme   # one of them: full or readme
 ```
 
 This runs `site/scripts/video.ts` in Node (24+). It needs `ffmpeg` on the PATH, and the same
-browser as the card. It writes two files to `site/video/`, which is not committed:
+browser as the card. It writes two files:
 
-- `intro.mp4` is the whole video: 1920 × 1080, 60 frames a second, H.264.
-- `intro-readme.webp` is the short cut, as a picture that loops: 960 × 540, 20 frames a second.
-  GitHub plays such a picture in a README, but not a video file from the repository. It has no
-  title, and it keeps one view of the whole scene, so that nothing jumps when it starts again.
+- `site/video/intro.mp4` is the whole video: 1920 × 1080, 60 frames a second, H.264. It is for
+  posting, and it is not committed.
+- `site/public/intro.webp` is the short cut, as a picture that loops: 960 × 540, 20 frames a
+  second. The README shows it, because GitHub plays such a picture in a README, but not a
+  video file from the repository. It has no title, and it keeps one view of the whole scene,
+  so that nothing jumps when it starts again.
+
+`intro.webp` is committed. After changing what the short cut shows, render it again and commit
+it. As with `og.png`, two renders differ by the shade of a pixel here and there, so a changed
+`intro.webp` alone does not mean that the video changed.
 
 The script renders a frame at a time. The page holds its own clock (`video/clock.ts`): its
 timers, animation frames, CSS transitions and animations move only when the script moves the

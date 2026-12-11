@@ -16,7 +16,7 @@ export default defineConfig({
           if (command !== 'dev') return;
           // The Open Graph card. scripts/og.ts takes the picture of it, public/og.png.
           injectRoute({ pattern: '/og', entrypoint: './src/og/card.astro' });
-          // The intro video. scripts/video.ts renders it into video/.
+          // The intro video. scripts/video.ts renders it: video/intro.mp4, and public/intro.webp for the README.
           injectRoute({ pattern: '/video', entrypoint: './src/video/intro.astro' });
         },
       },

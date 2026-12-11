@@ -20,6 +20,10 @@
   <a href="https://github.com/gkurt/agent-hardware/releases">Releases</a>
 </p>
 
+<p align="center">
+  <a href="https://gkurt.com/agent-hardware/"><img src="https://raw.githubusercontent.com/gkurt/agent-hardware/main/site/public/intro.webp" alt="An agent's commands plug a keyboard into a computer and type on it. Then every other kind of device plugs in."></a>
+</p>
+
 agent-hardware plugs emulated keyboards, mice, gamepads, touchscreens, pens, webcams,
 microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion
 and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards and

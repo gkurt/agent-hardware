@@ -1,5 +1,5 @@
-// Renders the intro video: `bun run --cwd site video` writes video/intro.mp4, and video/intro-readme.webp for the top
-// of the README. `bun run --cwd site video full` or `... video readme` renders one of them.
+// Renders the intro video: `bun run --cwd site video` writes video/intro.mp4, and public/intro.webp, which the README
+// shows. `bun run --cwd site video full` or `... video readme` renders one of them.
 //
 // The video is a page that only the dev server has (src/video/intro.astro), and the page holds its own clock
 // (src/video/clock.ts). This starts a dev server and opens the page in a headless Chrome, Chromium or Edge at
@@ -17,11 +17,11 @@ import { findBrowser, openPage, type Send } from './browser.ts';
 const WIDTH = 1920;
 const HEIGHT = 1080;
 const site = path.resolve(import.meta.dirname, '..');
-const out = path.join(site, 'video');
 
 interface Cut {
   /** The frames a second that are rendered. */
   fps: number;
+  /** The file it is written to, from the site's folder. */
   file: string;
   /** What ffmpeg does with the frames after it has read them: its arguments, with a space between each. */
   encode: string;
@@ -29,19 +29,19 @@ interface Cut {
 
 const cuts: Record<string, Cut> = {
   // H.264 as every player and site takes it: 4:2:0, tagged BT.709, and with its index at the front so that it can
-  // start playing before it has all arrived.
+  // start playing before it has all arrived. It is for posting, so it goes to video/, which is not committed.
   full: {
     fps: 60,
-    file: 'intro.mp4',
+    file: 'video/intro.mp4',
     encode:
       '-vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 ' +
       '-c:v libx264 -preset slow -crf 17 -movflags +faststart -an',
   },
   // GitHub shows a video file from the repository as a link, but plays an animated picture. So the README's is a
-  // WebP that loops, at half the size.
+  // WebP that loops, at half the size. It is committed, among the site's own files, and the README links to it.
   readme: {
     fps: 20,
-    file: 'intro-readme.webp',
+    file: 'public/intro.webp',
     encode: `-vf scale=${WIDTH / 2}:${HEIGHT / 2}:flags=lanczos -c:v libwebp_anim -lossless 0 -q:v 72 -compression_level 6 -loop 0 -an`,
   },
 };
@@ -57,7 +57,8 @@ async function evaluate(send: Send, expression: string): Promise<unknown> {
 
 /** Renders one cut of the page at `url` into its file. */
 async function render(browser: string, url: string, name: string, cut: Cut) {
-  const file = path.join(out, cut.file);
+  const file = path.join(site, cut.file);
+  await mkdir(path.dirname(file), { recursive: true });
   const reading = ['-f', 'image2pipe', '-framerate', String(cut.fps), '-c:v', 'png', '-i', '-'];
   const ffmpeg = spawn('ffmpeg', ['-y', '-loglevel', 'error', ...reading, ...cut.encode.split(' '), file], {
     stdio: ['pipe', 'inherit', 'inherit'],
@@ -105,7 +106,6 @@ if (!browser) {
   process.exit(1);
 }
 
-await mkdir(out, { recursive: true });
 // Hot reloading is off, so that saving a file while this runs does not reload the page in the middle of the video.
 const server = await dev({ root: site, logLevel: 'warn', devToolbar: { enabled: false }, vite: { server: { hmr: false } } });
 try {
