@@ -8,6 +8,43 @@ pub const GROUP: &str = "agent-hardware";
 
 pub const FIX: &str = "sudo agent-hardware setup";
 
+/// The fix when the kernel lacks a module and cannot load one: setup could only fail, so the
+/// way left is a guest whose own kernel has the drivers. `vm start` falls back to emulation
+/// (TCG) where there is no /dev/kvm.
+pub const NO_MODULES_FIX: &str = "this kernel cannot be given the module: plug the device into a QEMU guest instead \
+     (`agent-hardware vm start <image>`, then `agent-hardware plug <kind> --vm <name>`), or use a machine whose kernel has it";
+
+/// Whether the running kernel can load modules. A kernel built without `CONFIG_MODULES`, such
+/// as a Firecracker microVM's, has no `/proc/modules` (kernel/module/procfs.c), and has only
+/// the drivers built into it.
+pub fn loads_modules() -> bool {
+    Path::new("/proc/modules").exists()
+}
+
+/// Why a backend is unavailable when the device `module` makes is missing, and its fix:
+/// setup when the kernel can load the module, a guest when it cannot.
+pub fn module_missing(module: &str) -> (String, &'static str) {
+    if loads_modules() {
+        (format!("the {module} kernel module is not loaded"), FIX)
+    } else {
+        (format!("this kernel has no {module} built in and cannot load modules"), NO_MODULES_FIX)
+    }
+}
+
+/// `/dev/uinput`, which the uinput module makes.
+pub const UINPUT: &str = "/dev/uinput";
+/// The USB/IP virtual host controller, which the vhci-hcd module makes.
+pub const VHCI: &str = "/sys/devices/platform/vhci_hcd.0";
+
+/// The modules setup loads that this kernel lacks and cannot load, so that setup can say so
+/// before changing anything. Empty wherever modules can be loaded: there, modprobe decides.
+pub fn modules_out_of_reach() -> Vec<&'static str> {
+    if loads_modules() {
+        return Vec::new();
+    }
+    [("uinput", UINPUT), ("vhci-hcd", VHCI)].into_iter().filter(|(_, path)| !Path::new(path).exists()).map(|(m, _)| m).collect()
+}
+
 /// What the OS is, for `status`.
 pub fn platform() -> Value {
     let read = |p: &str| std::fs::read_to_string(p).map(|s| s.trim().to_string()).ok();
@@ -228,7 +265,8 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
 ///   group, so `vm start` runs guests with hardware virtualization. An ACL rather than
 ///   membership of `kvm` because group membership only applies to new logins.
 ///
-/// and loads both modules now and at every boot. With `pcsc`, a polkit rule lets the group
+/// and loads both modules now and at every boot, unless the kernel has them built in or cannot
+/// load modules (see [`modules_out_of_reach`], which setup checks first). With `pcsc`, a polkit rule lets the group
 /// use pcscd from any session (see [`PCSC_RULE`]); without it, setup removes that rule.
 pub fn setup_script(user: Option<&str>, pcsc: bool) -> String {
     let add_user = match user {
@@ -262,8 +300,9 @@ SUBSYSTEM=="block", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660"
 SUBSYSTEM=="tty", ATTRS{{serial}}=="AH*", GROUP="{GROUP}", MODE="0660", ENV{{ID_MM_DEVICE_IGNORE}}="1"
 KERNEL=="kvm", SUBSYSTEM=="misc", RUN+="/bin/sh -c 'command -v setfacl >/dev/null && setfacl -m g:{GROUP}:rw /dev/kvm || true'"
 EOF
-modprobe uinput
-modprobe vhci-hcd
+# Nothing to load where a module is built in, or where the kernel cannot load modules.
+[ -e {UINPUT} ] || [ ! -e /proc/modules ] || modprobe uinput
+[ -e {VHCI} ] || [ ! -e /proc/modules ] || modprobe vhci-hcd
 udevadm control --reload
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
 udevadm trigger --action=add --subsystem-match=misc --sysname-match=kvm
@@ -401,6 +440,23 @@ mod tests {
         run_on(&teardown_script(), &plist);
         assert_eq!(std::fs::read_to_string(&plist).unwrap(), original, "a second teardown changes nothing");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn setup_runs_no_modprobe_on_a_kernel_that_cannot_load_modules() {
+        // The script's module lines, with a modprobe that always fails and neither module's
+        // device present; /proc/modules missing is a kernel without CONFIG_MODULES.
+        let script = setup_script(None, false);
+        let lines: Vec<&str> = script.lines().filter(|l| l.contains("modprobe")).collect();
+        assert_eq!(lines.len(), 2, "{script}");
+        let missing = "/nonexistent/agent-hardware";
+        let part = lines.join("\n").replace(UINPUT, missing).replace(VHCI, missing);
+        let run = |proc_modules: &str| {
+            let part = format!("set -eu\nmodprobe() {{ return 1; }}\n{}", part.replace("/proc/modules", proc_modules));
+            std::process::Command::new("sh").arg("-c").arg(part).status().unwrap().success()
+        };
+        assert!(run(missing), "no /proc/modules: nothing to modprobe");
+        assert!(!run("/"), "with /proc/modules, a missing module is still modprobed (and its failure stops setup)");
     }
 
     #[test]

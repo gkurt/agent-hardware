@@ -72,6 +72,13 @@ pub fn requirements() -> Vec<Requirement> {
         // WSL's kernel is Microsoft's, and its modules come with it, not from the distribution.
         install: if wsl {
             Install::Manual { url: "https://learn.microsoft.com/windows/wsl/wsl-config", steps: "WSL's kernel has no such module; use a full Linux VM or a custom WSL kernel" }
+        } else if !crate::sys::loads_modules() {
+            // A kernel without module support (a Firecracker microVM's, say) loads no package's
+            // modules, and its release has no modules package to install anyway.
+            Install::Manual {
+                url: "https://github.com/gkurt/agent-hardware/blob/main/API.md#virtual-machines",
+                steps: "this kernel cannot load modules; plug devices into a QEMU guest (vm start, then plug --vm), or use a machine whose kernel has the module",
+            }
         } else {
             package([&[extra.as_str()], &["kernel-modules-extra"], &[]])
         },

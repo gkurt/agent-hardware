@@ -7,7 +7,7 @@
 //! `snd-usb-audio`, `usb-storage`, `cdc_acm`). If the daemon dies, the socket closes and the
 //! kernel detaches the device itself, so devices never outlive their owner.
 
-use crate::sys::{self, Nodes, FIX};
+use crate::sys::{self, Nodes, FIX, VHCI};
 use agent_hardware_core::{
     AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, PlugSpec, Monitor, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, Via,
     VideoSink,
@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-const VHCI: &str = "/sys/devices/platform/vhci_hcd.0";
 /// `VDEV_ST_NULL` in vhci's `status` file: the port is free.
 const PORT_FREE: u32 = 4;
 
@@ -49,18 +48,19 @@ impl Backend for UsbBackend {
     }
 
     fn status(&self) -> BackendStatus {
-        let (available, reason) = if !Path::new(VHCI).exists() {
-            (false, Some("the vhci-hcd kernel module is not loaded".to_string()))
+        let (reason, fix) = if !Path::new(VHCI).exists() {
+            let (reason, fix) = sys::module_missing("vhci-hcd");
+            (Some(reason), Some(fix))
         } else if !sys::writable(&vhci("attach")) {
-            (false, Some(format!("no permission to write {}", vhci("attach").display())))
+            (Some(format!("no permission to write {}", vhci("attach").display())), Some(FIX))
         } else {
-            (true, None)
+            (None, None)
         };
         BackendStatus {
             via: Via::Usb,
-            available,
+            available: reason.is_none(),
             kinds: self.kinds().to_vec(),
-            fix: (!available).then(|| FIX.to_string()),
+            fix: fix.map(str::to_string),
             reason,
         }
     }
@@ -120,7 +120,7 @@ impl Backend for UsbBackend {
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let status = self.status();
         if !status.available {
-            return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(FIX));
+            return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(status.fix.unwrap_or_default()));
         }
         let (func, speed) = UsbFunction::new(spec)?;
 

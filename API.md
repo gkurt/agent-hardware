@@ -457,12 +457,20 @@ The sections below say what `setup` does on each OS.
   virtual host controller. It also has access to the nodes of agent-hardware's own devices, so
   their input and disks can be checked.
 - It adds you to that group.
-- It loads the `uinput` and `vhci-hcd` modules, now and at boot.
+- It loads the `uinput` and `vhci-hcd` modules, now and at boot. A module built into the
+  kernel needs no loading.
 - Where pcscd's libccid is installed, it adds the smart card reader to libccid's list of
   readers. libccid drives only the readers it lists.
 - It gives the group the printer's raw node, `/dev/usb/lpN`.
 
 Rerun `setup` after upgrading.
+
+Some kernels can't load modules at all, such as a Firecracker microVM's in a cloud sandbox.
+Such a kernel has only the drivers built into it. When it has neither `uinput` nor
+`vhci-hcd`, `setup` refuses before changing anything, and `status` and `install` say so
+instead of suggesting `setup`. `pty` and `pulse` still work there. For every other kind, plug
+the devices into a QEMU guest (see [Virtual machines](#virtual-machines)). Without
+`/dev/kvm`, the guest is emulated, and it runs many times slower.
 
 pcscd serves only users logged in at the machine. To use smart cards from WSL or SSH, run
 `setup --pcsc`. It adds a polkit rule that lets the group use every reader from any session.

@@ -35,8 +35,22 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     let root = root();
     let user = std::env::var("SUDO_USER").ok().or_else(|| (!root).then(|| std::env::var("USER").ok()).flatten());
     let script = agent_hardware_linux::setup_script(user.as_deref(), pcsc);
+    // A kernel that cannot load modules keeps only what is built into it: setup can grant
+    // access to a module it has, but cannot add one it lacks.
+    let out_of_reach = agent_hardware_linux::modules_out_of_reach();
+    let unavailable = (!out_of_reach.is_empty())
+        .then(|| format!("this kernel cannot load modules and has no {} built in", out_of_reach.join(" or ")));
+    if out_of_reach.len() == 2 && !print_only {
+        // Nothing setup grants would make a device: refuse before changing anything.
+        return Envelope::err(
+            "setup",
+            Error::new(ErrorCode::BackendUnavailable, format!("{}, so setup cannot enable --via usb or --via uinput", unavailable.unwrap_or_default()))
+                .with_fix(agent_hardware_linux::NO_MODULES_FIX)
+                .with_details(json!({ "ran": false, "missing": out_of_reach })),
+        );
+    }
     if print_only || !root {
-        let mut data = json!({ "ran": false, "user": user, "pcsc": pcsc, "script": script, "requirements": agent_hardware_linux::requirements() });
+        let mut data = json!({ "ran": false, "user": user, "pcsc": pcsc, "script": script, "requirements": agent_hardware_linux::requirements(), "unavailable": unavailable });
         if !root && !print_only {
             let run = if pcsc { "sudo agent-hardware setup --pcsc" } else { "sudo agent-hardware setup" };
             data["run"] = json!(run);
@@ -62,6 +76,7 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
                     "pcsc": pcsc,
                     "ledger": ledger::path(),
                     "ledger_error": ledger_error,
+                    "unavailable": unavailable,
                     "next": "Group membership applies to new logins: open a new shell (on WSL, `wsl --terminate <distro>` from Windows), then run `agent-hardware stop` so the daemon restarts with it.",
                 }),
             )

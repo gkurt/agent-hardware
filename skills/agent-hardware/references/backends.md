@@ -320,7 +320,10 @@ tools.
 `setup` makes agent-hardware's own changes to the host. Run it with `sudo` on Linux and macOS,
 and as administrator on Windows.
 
-- Linux: `usb` and `uinput` need it once. `pty` and `pulse` don't.
+- Linux: `usb` and `uinput` need it once. `pty` and `pulse` don't. A kernel that can't load
+  modules (a Firecracker microVM's, for example) has only its built-in drivers. Without
+  `uinput` and `vhci-hcd` there, setup refuses with `BACKEND_UNAVAILABLE`, and the `fix`
+  points to a QEMU guest (`vm start`, then `plug --vm`).
 - macOS: it installs the audio plug-in and the reader driver. From an `AgentHardware.app`, it
   also activates the camera extension.
 - Windows: its `steps` are to wire a com0com pair for `signal`, register the `mf` camera,

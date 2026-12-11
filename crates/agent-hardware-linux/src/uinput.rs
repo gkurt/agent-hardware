@@ -1,7 +1,7 @@
 //! Input devices through `/dev/uinput`. They report `BUS_VIRTUAL`, so they are honest about
 //! being virtual; use the `usb` backend when an application must not be able to tell.
 
-use crate::sys::{self, FIX};
+use crate::sys::{self, FIX, UINPUT};
 use agent_hardware_core::{
     Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton,
     PenState, PlugSpec, Point, Result, State, Stick, Trigger, Via, MAX_TOUCHES,
@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-const UINPUT: &str = "/dev/uinput";
 const AXIS_MAX: i32 = 32767;
 const TRIGGER_MAX: i32 = 1023;
 /// Touch and pen coordinates, as the USB digitizers report them.
@@ -42,18 +41,19 @@ impl Backend for UinputBackend {
 
     fn status(&self) -> BackendStatus {
         let path = Path::new(UINPUT);
-        let (available, reason) = if !path.exists() {
-            (false, Some("the uinput kernel module is not loaded".to_string()))
+        let (reason, fix) = if !path.exists() {
+            let (reason, fix) = sys::module_missing("uinput");
+            (Some(reason), Some(fix))
         } else if !sys::writable(path) {
-            (false, Some(format!("no permission to write {UINPUT}")))
+            (Some(format!("no permission to write {UINPUT}")), Some(FIX))
         } else {
-            (true, None)
+            (None, None)
         };
         BackendStatus {
             via: Via::Uinput,
-            available,
+            available: reason.is_none(),
             kinds: self.kinds().to_vec(),
-            fix: (!available).then(|| FIX.to_string()),
+            fix: fix.map(str::to_string),
             reason,
         }
     }
@@ -61,7 +61,7 @@ impl Backend for UinputBackend {
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let status = self.status();
         if !status.available {
-            return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(FIX));
+            return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(status.fix.unwrap_or_default()));
         }
         if spec.model.usb_only() {
             // A controller's own protocol (XInput's, a DualSense's) is spoken over USB to its
