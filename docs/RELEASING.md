@@ -68,13 +68,28 @@ Some OSes and CPUs have no build. There the install still succeeds, so projects 
 agent-hardware install everywhere. The launcher then says why it can't run.
 
 The package is published with npm trusted publishing. It needs no token. It uses
-`release.yml`'s OIDC identity. The package's owner sets this up once, with their one-time
-code:
+`release.yml`'s OIDC identity, from its `release` environment. The package's owner sets this
+up once, with their one-time code. If `npm trust list` shows an older entry without the
+environment, remove it with `npm trust revoke agent-hardware --id=<its id>`:
 
 ```bash
-npm trust github agent-hardware --file release.yml --repo gkurt/agent-hardware --allow-publish --allow-stage-publish
+npm trust github agent-hardware --file release.yml --repo gkurt/agent-hardware --environment release --allow-publish --allow-stage-publish
 npm trust list agent-hardware
 ```
+
+## Hardening the workflows
+
+- **Every action is pinned to a commit SHA**, with its release in a comment, so a moved tag
+  can't change what runs. Dependabot (`.github/dependabot.yml`) opens a weekly PR that bumps
+  the pins. `dtolnay/rust-toolchain` is pinned to its `stable` branch, which has no releases,
+  so bump that one by hand. A new action gets pinned the same way.
+- **Workflows are read-only by default.** Each sets `permissions: contents: read` (or none)
+  at the top, and a job that needs more, such as signing attestations or pushing a tag, asks
+  for it.
+- **Publishing waits for approval.** `release.yml`'s npm job runs in the `release`
+  environment. Give that environment required reviewers in the repository's settings
+  (Settings, Environments, `release`), and limit it to `v*` tags. Then nothing reaches npm or
+  GitHub Releases until a reviewer approves the run: the release job needs the npm job.
 
 ## Signing and notarizing
 

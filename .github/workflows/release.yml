@@ -41,13 +41,17 @@ defaults:
   run:
     shell: bash
 
+# Read-only by default; a job that needs more says so.
+permissions:
+  contents: read
+
 jobs:
   # A tag that disagrees with the version would ship binaries that report another one.
   check:
     name: Check the tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           set -euo pipefail
           case "$GITHUB_REF" in
@@ -79,11 +83,11 @@ jobs:
       id-token: write # sign the attestation
       attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked -p agent-hardware --target ${{ matrix.target }}
       # A dynamic loader named in the binary (PT_INTERP) would tie it to a C library again.
       - name: Check it is static
@@ -101,10 +105,10 @@ jobs:
           mkdir -p dist/files
           cp target/${{ matrix.target }}/release/agent-hardware LICENSE README.md dist/files/
           tar -C dist/files -czf "dist/agent-hardware-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" .
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.tar.gz
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}
           path: dist/*.tar.gz
@@ -126,11 +130,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The workspace build puts the camera DLLs beside agent-hardware.exe, where the backends
       # look for them; `-p agent-hardware` alone would leave them in deps\.
       - run: cargo build --release --locked --workspace --target ${{ matrix.target }}
@@ -142,10 +146,10 @@ jobs:
           New-Item -ItemType Directory -Force dist/files | Out-Null
           Copy-Item "$out/agent-hardware.exe", "$out/agent_hardware_vcam.dll", "$out/agent_hardware_mfcam.dll", LICENSE, README.md dist/files/
           Compress-Archive -Path dist/files/* -DestinationPath "dist/agent-hardware-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.zip
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}
           path: dist/*.zip
@@ -180,11 +184,11 @@ jobs:
             echo "::error::the macOS app cannot be signed and notarized: missing secrets (MACOS_ names):$missing"
             exit 1
           fi
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # A keychain of the job's own, the default for this run, so codesign finds the identity and
       # notarytool the credentials it stores; deleted at the end.
       - name: Keychain
@@ -219,10 +223,10 @@ jobs:
             --notarize agent-hardware-notary --out target/macos-dist
           mkdir -p dist
           mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-universal-apple-darwin.zip"
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.zip
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-universal-apple-darwin
           path: dist/*.zip
@@ -237,16 +241,19 @@ jobs:
     name: Publish to npm
     needs: [linux, windows, macos]
     runs-on: macos-latest
+    # Publishing waits here for a reviewer of the `release` environment, and the release job
+    # needs this one, so one approval lets both publish. npm's trusted publisher is tied to it.
+    environment: release
     permissions:
       contents: read
       id-token: write # npm trusted publishing, and the package's provenance
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: release
@@ -284,8 +291,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: release
