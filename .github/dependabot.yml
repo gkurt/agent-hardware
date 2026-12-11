@@ -1,6 +1,7 @@
-# The workflows pin every action to a commit SHA, with its release in a comment, so a moved
-# tag can't change what runs. Dependabot keeps those pins current. dtolnay/rust-toolchain is
-# pinned to its stable branch, which has no releases, so that one is bumped by hand.
+# Weekly PRs for the actions, the crates and the bun packages. The workflows pin every action
+# to a commit SHA, with its release in a comment, so a moved tag can't change what runs, and
+# Dependabot keeps those pins current. dtolnay/rust-toolchain is pinned to its stable branch,
+# which has no releases, so that one is bumped by hand.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -10,3 +11,17 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      crates:
+        update-types: [minor, patch]
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      packages:
+        update-types: [minor, patch]

@@ -536,8 +536,9 @@ The third-party drivers that other backends use need Arm64 builds of their own. 
 publishes none, so `com0com` is not available on Windows on Arm.
 
 [Releases](https://github.com/gkurt/agent-hardware/releases) carry the same builds as
-archives. They come with `checksums.txt` and build provenance. Verify the provenance with `gh
-attestation verify <file> --repo gkurt/agent-hardware`. Keep the Windows camera DLLs beside
+archives. They come with `checksums.txt`, build provenance, and an SBOM (`.cdx.json`, the crates
+each archive is built from). Verify the provenance with `gh attestation verify <file> --repo
+gkurt/agent-hardware`. Keep the Windows camera DLLs beside
 the `.exe`. [CONTRIBUTING.md](CONTRIBUTING.md#build-from-source) says how to build from
 source.
 

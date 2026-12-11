@@ -1,0 +1,51 @@
+# cargo-deny's policy for the dependency tree, checked by CI's audit job:
+#   cargo deny --all-features check
+# Every feature, so every backend's crates count, whatever the host builds.
+
+[graph]
+all-features = true
+
+# RustSec advisories. A crate with a known vulnerability, or one that is unmaintained or
+# yanked, fails the check. An advisory that can't be fixed yet goes in `ignore`, with why.
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+  # RSA and crypto-bigint timing side channels. They come from the smart card's and the
+  # security key's emulated keys (rsa 0.9, and p256 0.13's crypto-bigint 0.5). The fixes
+  # are rsa 0.10 and p256 0.14, new major versions whose API changes need the PIV and FIDO2
+  # code moved over and checked. Until then, learning a virtual device's key this way takes
+  # timing many of its signatures, which happen in the daemon on the user's own machine.
+  { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 in the emulated smart card; fixed by rsa 0.10, not yet adopted" },
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 via p256 0.13 in the emulated devices; fixed by p256 0.14, not yet adopted" },
+]
+
+# The licences the tree uses today, all permissive. A crate under any other fails the check:
+# add its licence here only after reading it. IJG is the JPEG library's.
+[licenses]
+version = 2
+confidence-threshold = 0.93
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "IJG",
+  "MIT",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# The workspace's own crates depend on each other by path.
+allow-wildcard-paths = true
+
+# Crates come from crates.io only: no other registry, and no git dependencies.
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

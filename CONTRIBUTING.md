@@ -43,7 +43,18 @@ bun run fix        # Lint autofix + format
 bun check          # Type check scripts/
 bun run --cwd site typecheck   # Type check the site (astro check)
 bun run checks     # Everything above
+bun run audit-deps # Known vulnerabilities in the bun dependencies
+cargo deny --all-features check   # Advisories, licences and sources of the crates (deny.toml)
 ```
+
+CI's audit job runs the last two. An advisory goes in the ignore list (`deny.toml`'s `ignore`,
+or `audit-deps`'s `--ignore`) only when no fixed version can be used yet, with the reason
+beside it in `deny.toml`, or here for bun:
+
+- `css-what` (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff): the site's
+  SVG optimiser pulls it in at build time (astro, svgo, css-select), and both css-select and
+  svgo still require css-what 7, while the fix is in 8.1. It reads only our own SVGs and does
+  not ship in the npm package. Drop the ignores once svgo moves to css-what 8.
 
 Before you finish, run `bun run fix`, then `bun run checks`. Run `bun install` once to set up
 the pre-commit hook.

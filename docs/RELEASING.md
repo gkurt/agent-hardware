@@ -41,11 +41,14 @@ npm package `agent-hardware` and as GitHub Release archives. Versions and change
    - `AgentHardware-v<version>-universal-apple-darwin.zip`, for Apple silicon and Intel
      (`build-app.sh --universal`). It is Developer ID signed, notarized and stapled.
 
-   Each archive gets a build provenance attestation. Then the job publishes the npm package
+   Each archive gets a build provenance attestation, and an SBOM: a CycloneDX list of the crates
+   it is built from, for its target (`cargo cyclonedx`), attested to the archive and published
+   beside it as `<archive>.cdx.json`. Then the job publishes the npm package
    `agent-hardware`. The package has all the archives unpacked under `vendor/`
    (`scripts/npm-assemble.sh`). Before it publishes, the job checks that the app's signature
    survives `npm pack`. Last, it publishes the GitHub Release. The release carries
-   `checksums.txt`, and that version's CHANGELOG.md section as its notes.
+   `checksums.txt`, with a provenance attestation of its own, and that version's CHANGELOG.md
+   section as its notes.
 
 Never edit the version by hand. The entries are the bump.
 
@@ -83,6 +86,11 @@ npm trust list agent-hardware
   can't change what runs. Dependabot (`.github/dependabot.yml`) opens a weekly PR that bumps
   the pins. `dtolnay/rust-toolchain` is pinned to its `stable` branch, which has no releases,
   so bump that one by hand. A new action gets pinned the same way.
+- **Dependencies are audited.** CI's audit job runs `cargo deny --all-features check`, which
+  reads `deny.toml`: RustSec advisories and yanked crates, licences, and crates.io as the only
+  source. It also runs `bun run audit-deps`, `bun audit` with the advisories it may ignore.
+  CONTRIBUTING.md says when an advisory may be ignored. Dependabot opens weekly PRs for the
+  Cargo and bun dependencies too.
 - **Workflows are read-only by default.** Each sets `permissions: contents: read` (or none)
   at the top, and a job that needs more, such as signing attestations or pushing a tag, asks
   for it.
@@ -122,6 +130,10 @@ To check a build without releasing, run `build-app.sh --notarize` locally. Or ru
 ## Verifying a download
 
 ```bash
-gh attestation verify AgentHardware-v0.2.0-macos.zip --repo gkurt/agent-hardware
+gh attestation verify AgentHardware-v0.4.0-universal-apple-darwin.zip --repo gkurt/agent-hardware
+gh attestation verify AgentHardware-v0.4.0-universal-apple-darwin.zip --repo gkurt/agent-hardware \
+  --predicate-type https://cyclonedx.org/bom   # its SBOM
+gh attestation verify checksums.txt --repo gkurt/agent-hardware
+sha256sum -c checksums.txt --ignore-missing
 spctl --assess --type execute -vv AgentHardware.app   # accepted, source=Notarized Developer ID
 ```

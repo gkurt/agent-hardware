@@ -28,6 +28,7 @@
     "lint": "oxlint && bun fmt --check",
     "fix": "oxlint --fix && bun fmt",
     "test": "bun test scripts",
+    "audit-deps": "bun audit --ignore=GHSA-4x64-245j-54h4 --ignore=GHSA-2xp8-p559-r942 --ignore=GHSA-9j36-46c5-8qff",
     "checks": "bun run lint && bun check && bun run test && bun run --cwd site typecheck && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p agent-hardware-core -p agent-hardware-usb",
     "site": "bun run --cwd site dev",
     "prepare": "git config core.hooksPath .githooks || true",

@@ -15,6 +15,8 @@ bun check          # Type check scripts/ (Bun's built-in checker)
 bun run --cwd site typecheck   # Type check the site (astro check)
 bun run --cwd site test:unkernel   # Every device enumerated by Linux in unkernel (Node 24+)
 bun run checks     # Everything above
+bun run audit-deps # Known vulnerabilities in the bun dependencies (CI's audit job)
+cargo deny --all-features check   # Crate advisories, licences, sources (deny.toml; CI's audit job)
 bun run site       # Serve the homepage at http://localhost:4321/agent-hardware/
 bun run tegami     # Write a changelog entry (.tegami/<slug>.md)
 ```

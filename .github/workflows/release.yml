@@ -2,8 +2,8 @@
 #
 # version.yml starts this: when a release PR merges, it pushes the `v*` tag and dispatches this
 # workflow against it (a tag pushed with GITHUB_TOKEN never fires `on: push`). The `push: tags`
-# trigger catches a tag a person pushes. Merging the release PR is the decision to release:
-# nothing here waits for a person.
+# trigger catches a tag a person pushes. Merging the release PR is the decision to release. The
+# builds run at once; publishing waits for a reviewer of the `release` environment.
 #
 # Assets, named by Rust target:
 #   agent-hardware-<tag>-x86_64-unknown-linux-musl.tar.gz, -aarch64-unknown-linux-musl.tar.gz
@@ -13,6 +13,8 @@
 #   AgentHardware-<tag>-universal-apple-darwin.zip    AgentHardware.app, for Apple silicon and
 #                                                     Intel: the CLI with the camera extension,
 #                                                     Developer ID signed, notarized
+#   <archive>.cdx.json                                each archive's SBOM (CycloneDX): the
+#                                                     crates it is built from
 #   checksums.txt                                     their SHA-256s
 #
 # The npm package `agent-hardware` (npm/) carries all of them unpacked, behind a launcher. It is
@@ -20,7 +22,8 @@
 #
 # This is the only place the app is signed and notarized. It needs the repository secrets
 # build-app.sh's Developer ID build does (MACOS_*), and fails without them: a release without
-# its macOS app is not one. Every asset gets a build provenance attestation
+# its macOS app is not one. Every archive gets a build provenance attestation, and an SBOM
+# attestation of its .cdx.json; checksums.txt gets a provenance attestation of its own
 # (`gh attestation verify <file> --repo gkurt/agent-hardware`).
 
 name: Release
@@ -105,13 +108,30 @@ jobs:
           mkdir -p dist/files
           cp target/${{ matrix.target }}/release/agent-hardware LICENSE README.md dist/files/
           tar -C dist/files -czf "dist/agent-hardware-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" .
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-cyclonedx
+      # The SBOM: every crate this build is made of, for its target, as CycloneDX. On Windows the
+      # camera DLLs' crates are the CLI's dependencies, so they are in it too.
+      - name: SBOM
+        run: |
+          set -euo pipefail
+          cargo cyclonedx --manifest-path crates/agent-hardware/Cargo.toml --target ${{ matrix.target }} \
+            --format json --spec-version 1.5 --no-build-deps --override-filename sbom
+          mv crates/agent-hardware/sbom.json "dist/agent-hardware-${GITHUB_REF_NAME}-${{ matrix.target }}.cdx.json"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.tar.gz
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: dist/*.tar.gz
+          sbom-path: dist/agent-hardware-${{ github.ref_name }}-${{ matrix.target }}.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.cdx.json
           if-no-files-found: error
 
   windows:
@@ -146,13 +166,31 @@ jobs:
           New-Item -ItemType Directory -Force dist/files | Out-Null
           Copy-Item "$out/agent-hardware.exe", "$out/agent_hardware_vcam.dll", "$out/agent_hardware_mfcam.dll", LICENSE, README.md dist/files/
           Compress-Archive -Path dist/files/* -DestinationPath "dist/agent-hardware-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-cyclonedx
+      # The SBOM: every crate this build is made of, for its target, as CycloneDX. On Windows the
+      # camera DLLs' crates are the CLI's dependencies, so they are in it too.
+      - name: SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo cyclonedx --manifest-path crates/agent-hardware/Cargo.toml --target ${{ matrix.target }} \
+            --format json --spec-version 1.5 --no-build-deps --override-filename sbom
+          mv crates/agent-hardware/sbom.json "dist/agent-hardware-${GITHUB_REF_NAME}-${{ matrix.target }}.cdx.json"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.zip
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: dist/*.zip
+          sbom-path: dist/agent-hardware-${{ github.ref_name }}-${{ matrix.target }}.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.cdx.json
           if-no-files-found: error
 
   macos:
@@ -223,13 +261,30 @@ jobs:
             --notarize agent-hardware-notary --out target/macos-dist
           mkdir -p dist
           mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-universal-apple-darwin.zip"
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-cyclonedx
+      # The SBOM: every crate this build is made of, for its target, as CycloneDX. On Windows the
+      # camera DLLs' crates are the CLI's dependencies, so they are in it too.
+      - name: SBOM
+        run: |
+          set -euo pipefail
+          cargo cyclonedx --manifest-path crates/agent-hardware/Cargo.toml --target aarch64-apple-darwin \
+            --format json --spec-version 1.5 --no-build-deps --override-filename sbom
+          mv crates/agent-hardware/sbom.json "dist/AgentHardware-${GITHUB_REF_NAME}-universal-apple-darwin.cdx.json"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.zip
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: dist/*.zip
+          sbom-path: dist/AgentHardware-${{ github.ref_name }}-universal-apple-darwin.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-universal-apple-darwin
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.cdx.json
           if-no-files-found: error
       - name: Remove the keychain
         if: always() && env.KEYCHAIN != ''
@@ -290,6 +345,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write # sign checksums.txt's attestation
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -299,6 +356,9 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd release && sha256sum -- * > checksums.txt && cat checksums.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/checksums.txt
 
       # Tegami wrote this version's section of CHANGELOG.md; a hand-pushed tag may have none,
       # and then GitHub generates notes from the commits.
