@@ -5,7 +5,7 @@ packages:
 
 ### Data the host drops is sent again
 
-A USB device could lose what it was sending when the host stopped reading at the same moment. The host dropped the data, but the device counted it as delivered. Losses this caused:
+A USB device could lose what it was sending when the host stopped reading at the same moment. The host dropped the data, but the device counted it as delivered. This could lose:
 
 - a press or a release from a keyboard, mouse, gamepad or headset just after it was plugged;
 - a smart card's insertion notice;

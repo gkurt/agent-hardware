@@ -12,6 +12,11 @@
     { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
     { "run": ["press", "$pad", "cross"] },
     { "expect": { "type": "gamepad", "id": { "$contains": "Vendor: 054c" } }, "timeout_ms": 1000, "tries": 10 },
+    { "page": { "do": "resend-gamepads" } },
+    {
+      "expect": { "type": "gamepad", "id": { "$contains": "Vendor: 054c" }, "pressed": [] },
+      "hint": "The tap's release must reach the page before the hold: the page samples the pad every 16 ms, and a release shorter than that between the tap and the hold leaves cross held as far as the page sees, so the hold changes nothing it reports."
+    },
     { "run": ["hold", "$pad", "cross"] },
     { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [0] }, "timeout_ms": 10000 },
     { "run": ["release", "$pad"] },
