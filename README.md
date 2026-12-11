@@ -99,7 +99,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 | Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹ |
 | Webcam | usb | usb, mf, dshow | cmio¹ |
 | Microphone, speaker | usb, pulse | usb, cable | hal |
-| Headset | usb | usb⁴ | none |
+| Headset | usb | usb⁴ | hal⁵ |
 | USB stick | usb | usb | diskimage |
 | Serial port, GPS receiver | usb, pty | usb, com0com | pty |
 | Security key, sensors, battery | usb | usb | iohid¹ |
@@ -112,6 +112,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
 ⁴ Not yet verified.
+⁵ Its sound only: macOS gets no call buttons or battery without the HID entitlement.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),

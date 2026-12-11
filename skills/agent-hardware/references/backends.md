@@ -21,10 +21,10 @@ administrator has to install.
   - `os.pnp`: the device tree, with each node's driver.
   - `os.com_ports`: a serial port's or GPS receiver's `COMx` name.
   - `os.disks`: a stick's `\\.\PhysicalDriveN` and its drive letters.
-- A headset is USB only, because it is one device: no other backend can give apps a speaker,
-  a microphone and call buttons that belong together. Linux and a Linux guest are verified. On
-  Windows, usbaudio and HidUsb should take it under usbccgp, but this is not yet verified.
-  macOS has no backend for it.
+- On Linux and Windows a headset is USB only, because it is one device: no other backend can
+  give apps a speaker, a microphone and call buttons that belong together. Linux and a Linux
+  guest are verified. On Windows, usbaudio and HidUsb should take it under usbccgp, but this
+  is not yet verified. On macOS `hal` makes its sound half.
 - On Linux and Windows, a MIDI device is USB only. Linux's snd-usb-audio and Windows'
   usbaudio.sys bind it. macOS uses `coremidi` instead.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on
@@ -222,6 +222,9 @@ Accessibility permission, and `status` says where to grant it.
 
 A microphone or speaker from agent-hardware's audio plug-in. `sudo agent-hardware setup`
 installs the plug-in. That restarts coreaudiod, so sound stops for a moment.
+
+A headset is a microphone and a speaker of the plug-in, of one name. It has no call buttons
+and no battery: `plug` warns, and `press` fails with `UNSUPPORTED`.
 
 - Apps list the device by the name it was plugged with.
 - `os.uid` is its CoreAudio UID. `host audio` and `--default` use it as the endpoint id.

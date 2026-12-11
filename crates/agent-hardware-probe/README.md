@@ -103,6 +103,8 @@ skip on them, so they run on any Linux machine that has the packages, WSL includ
 - scanner (network) passes. ImageCaptureCore finds the scanner Bonjour announces and scans
   the glass and the feeder. It converts pages into Generic RGB, so the scenario allows 60 a
   colour channel. The probe drives ImageCaptureCore from JavaScript for Automation.
+- headset (hal) passes. The microphone and speaker of the headset's name pass both ways. The
+  scenario presses no call button, which the macOS headset lacks.
 
 ## What it found (2026-12-08, Windows 11, Chrome 158)
 

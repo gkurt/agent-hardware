@@ -6,6 +6,11 @@
 //! queued a little ahead of the reader; a speaker's sound is drained from the plug-in and
 //! recorded while a recording runs. Both call the plug-in every [`TICK`], which is also what
 //! keeps the device alive there: a daemon that dies takes its devices with it within seconds.
+//!
+//! A headset is the sound half of one: a microphone and a speaker of the same name, which
+//! apps list among inputs and outputs as they list a USB headset's two sides. Its call
+//! buttons and battery are HID, which macOS makes only for an entitled process, so it has
+//! none; `plug` says so (the backend's caveat), and `get` too.
 
 use crate::coreaudio::{self, AudioObjectID, PLUGIN_VERSION};
 use agent_hardware_core::{
@@ -68,7 +73,11 @@ impl Backend for HalBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        &[DeviceKind::Microphone, DeviceKind::Speaker]
+        &[DeviceKind::Microphone, DeviceKind::Speaker, DeviceKind::Headset]
+    }
+
+    fn caveat(&self, kind: DeviceKind) -> Option<String> {
+        (kind == DeviceKind::Headset).then(|| HEADSET_HALF.to_string())
     }
 
     fn status(&self) -> BackendStatus {
@@ -83,9 +92,14 @@ impl Backend for HalBackend {
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
-        let input = match spec.kind {
-            DeviceKind::Microphone => true,
-            DeviceKind::Speaker => false,
+        match spec.kind {
+            DeviceKind::Microphone | DeviceKind::Speaker => Ok(Box::new(self.make(spec, spec.kind, "")?)),
+            DeviceKind::Headset => {
+                // The microphone first: if the speaker fails, the microphone drops with it.
+                let microphone = self.make(spec, DeviceKind::Microphone, ".mic")?;
+                let speaker = self.make(spec, DeviceKind::Speaker, ".spk")?;
+                Ok(Box::new(HalHeadset { microphone, speaker }))
+            }
             DeviceKind::Keyboard
             | DeviceKind::Mouse
             | DeviceKind::Gamepad
@@ -100,17 +114,22 @@ impl Backend for HalBackend {
             | DeviceKind::Battery
             | DeviceKind::Smartcard
             | DeviceKind::Display
-            | DeviceKind::Headset
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => {
-                return Err(Error::new(ErrorCode::Unsupported, format!("the audio plug-in cannot make a {}", spec.kind.name())))
-            }
-        };
+            | DeviceKind::Scanner => Err(Error::new(ErrorCode::Unsupported, format!("the audio plug-in cannot make a {}", spec.kind.name()))),
+        }
+    }
+}
+
+impl HalBackend {
+    /// A microphone or speaker (`kind`) of the plug-in, named as `spec` says; `suffix` tells
+    /// a headset's two apart in their UIDs.
+    fn make(&self, spec: &PlugSpec, kind: DeviceKind, suffix: &str) -> Result<HalDevice> {
+        let input = kind == DeviceKind::Microphone;
         let plugin = self.plugin().map_err(|(reason, fix)| Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix))?;
         // The UID names the daemon, so two sessions' devices never collide, and is what the
         // OS's default-device settings remember the device by.
-        let uid = format!("dev.agent-hardware.{}.{}", std::process::id(), spec.serial);
+        let uid = format!("dev.agent-hardware.{}.{}{suffix}", std::process::id(), spec.serial);
         let device = add(plugin, &uid, &spec.name, input)?;
         let shared = Arc::new(Mutex::new(Shared::default()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -127,7 +146,44 @@ impl Backend for HalBackend {
             .name(format!("hal-{}", spec.id))
             .spawn(move || pump.run())
             .map_err(|e| Error::internal(format!("starting the audio thread: {e}")))?;
-        Ok(Box::new(HalDevice { kind: spec.kind, uid, name: spec.name.clone(), shared, stop, object, thread: Mutex::new(Some(thread)) }))
+        Ok(HalDevice { kind, uid, name: spec.name.clone(), shared, stop, object, thread: Mutex::new(Some(thread)) })
+    }
+}
+
+/// What a `hal` headset lacks, which `plug` warns of and `get` repeats.
+const HEADSET_HALF: &str = "on macOS a headset is its sound only, a microphone and a speaker of its name: its call buttons and battery are HID, \
+     which macOS makes only for a process signed with the HID entitlement, so it has neither, and `press` on it fails";
+
+/// A headset's sound: a microphone and a speaker of one name.
+pub struct HalHeadset {
+    microphone: HalDevice,
+    speaker: HalDevice,
+}
+
+impl Device for HalHeadset {
+    fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
+        Err(Error::new(ErrorCode::Unsupported, HEADSET_HALF))
+    }
+
+    fn details(&self) -> Value {
+        json!({ "microphone": self.microphone.details(), "speaker": self.speaker.details(), "buttons": null, "note": HEADSET_HALF })
+    }
+
+    fn observed(&self) -> Value {
+        json!({ "microphone": self.microphone.observed(), "speaker": self.speaker.observed() })
+    }
+
+    fn audio(&self) -> Option<&dyn AudioSink> {
+        self.microphone.audio()
+    }
+
+    fn recorder(&self) -> Option<&dyn Recorder> {
+        self.speaker.recorder()
+    }
+
+    fn unplug(&self) -> Result<()> {
+        let microphone = self.microphone.unplug();
+        self.speaker.unplug().and(microphone)
     }
 }
 

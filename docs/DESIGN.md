@@ -211,7 +211,7 @@ timer.
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
 | microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) |
 | speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal |
-| headset | usb (UAC 1.0 speaker and microphone with HID call controls; `--battery` adds its own battery) | usb (not yet verified) | none |
+| headset | usb (UAC 1.0 speaker and microphone with HID call controls; `--battery` adds its own battery) | usb (not yet verified) | hal (its sound only: a microphone and a speaker of one name) |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) |
 | serial | usb (CDC-ACM), pty | usb, com0com | pty |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) |
@@ -1349,6 +1349,17 @@ user, except for one step of `setup`.
   - A coreaudiod restart empties the plug-in, and coreaudiod picks other defaults. The
     daemon checks once a second. It adds its devices again under the same UIDs, and makes
     each one the default it was. So `unplug` still puts back what the defaults were before.
+  - A headset is a microphone and a speaker of the plug-in, both with the headset's name.
+    Apps list them among inputs and outputs, as they list a USB headset's two sides. The
+    plug-in makes a device one way only, so the two are two CoreAudio devices; one device
+    with both streams would take a plug-in that serves both, and a `setup` to install it.
+  - Its call buttons and battery are HID. `iohid` could make them only for an entitled
+    build, and macOS has no way to tie a HID device to a CoreAudio device. So the `hal`
+    headset has neither. `plug` warns (the backend's caveat), `get` says so, and `press`
+    fails with `UNSUPPORTED`.
+  - Verified on macOS 27.2: `system_profiler SPAudioDataType` lists both halves, a 1-channel
+    input and a 2-channel output. The probe's headset scenario passes in Chrome: the page
+    hears the tone `feed` plays, and `record` hears the tone the page plays.
 - **`ifd`**: a smart card sits in a reader of agent-hardware's reader driver
   (`drivers/macos-smartcard`). The driver is an IFD handler, which is pcsc-lite's reader
   driver interface.

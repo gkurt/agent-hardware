@@ -153,7 +153,13 @@ result's `silent` and `duration_ms` say whether there was a sound and how long i
 
 A headset is one USB device with a speaker, a microphone and call buttons, as a wired USB
 headset is. Apps such as Teams, Zoom and Meet treat it as a headset, and pair its microphone
-with its earphones. It works over `usb` and `--vm` only.
+with its earphones. It works over `usb` and `--vm`, and on macOS over `hal`, as its sound only:
+
+- On macOS (`--via hal`), it is a microphone and a speaker of the audio plug-in, both with the
+  headset's name. Apps list it among inputs and outputs. It has no call buttons and no
+  battery, which are HID, and macOS makes HID devices only for an entitled process. `plug`
+  warns of it, `get` says it in `os.note`, and `press` fails with `UNSUPPORTED`.
+  `os.microphone` and `os.speaker` give each half's CoreAudio UID.
 
 - `feed hs1` and `record hs1` work as they do on a microphone and a speaker. `get hs1` shows
   both halves under `observed.microphone` and `observed.speaker`.

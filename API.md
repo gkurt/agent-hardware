@@ -293,7 +293,7 @@ differs from a real device's.
 | `cgevent` | keyboard, mouse | input posted into the event stream. Needs the Accessibility permission |
 | `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery | HID devices, as over USB. Needs a signed `AgentHardware.app` |
 | `cmio` | camera | a camera extension. Needs a signed `AgentHardware.app` |
-| `hal` | microphone, speaker | an Audio Server Plug-in that `setup` installs |
+| `hal` | microphone, speaker, headset | an Audio Server Plug-in that `setup` installs. A headset is its sound only, without call buttons or battery |
 | `ifd` | smartcard | a reader of a reader driver that `setup` installs |
 | `diskimage` | storage | a disk image attached as a removable disk |
 | `cgvirtual` | display | a CoreGraphics virtual display. Needs the Screen Recording permission |
@@ -359,7 +359,7 @@ ipp-usb and sane-airscan's `scanimage`.
 
 **macOS**: every device works except these:
 
-- the headset, which has no macOS backend,
+- the headset's call buttons and battery: its microphone and speaker work (`hal`),
 - the gamepad, touchscreen, pen, security key, sensors and battery,
 - keyboards and mice that are devices rather than posted input.
 

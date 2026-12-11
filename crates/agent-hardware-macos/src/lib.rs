@@ -7,8 +7,8 @@
 //! - [`cgvirtual`]: monitors as CoreGraphics virtual displays.
 //! - [`cgevent`]: keyboards and mice as input posted into the WindowServer's event stream
 //!   (apps get it; no device appears).
-//! - [`hal`]: microphones and speakers from agent-hardware's Audio Server Plug-in, which
-//!   `agent-hardware setup` installs into coreaudiod.
+//! - [`hal`]: microphones, speakers and headsets' sound from agent-hardware's Audio Server
+//!   Plug-in, which `agent-hardware setup` installs into coreaudiod.
 //! - [`ifd`]: smart cards in the readers of agent-hardware's reader driver, which `setup`
 //!   installs for macOS's reader service.
 //! - [`iohid`]: HID devices (keyboards and mice that are devices, gamepads, touchscreens,
