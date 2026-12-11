@@ -360,7 +360,8 @@ On Linux:
 
 ## Printer
 
-A printer is a USB printer (Printer Class 1.1) with three interfaces:
+A printer is a USB printer (Printer Class 1.1) with three interfaces. On macOS it is a network
+printer instead (see below):
 
 - A raw, bidirectional one. Linux's `usblp` makes `/dev/usb/lpN` of it, and Windows's
   `usbprint` a USB port. ipp-usb detaches usblp from a printer it takes, a real one too, so
@@ -377,6 +378,13 @@ The host prints to it like this:
   sends Apple Raster or PDF.
 - Bytes written to the raw interface are a job too. It ends when nothing more arrives for 2 s.
   Its title comes from PJL's `JOB NAME` or PostScript's `%%Title`.
+- On macOS (`--via network`), the same IPP Everywhere printer listens on a localhost port and
+  is announced with Bonjour on this Mac only, as AirPrint printers are. `plug` adds a CUPS
+  queue for it with `lpadmin`, so apps list it by its name. `os.queue` is the queue's name,
+  which `lp -d` takes. Adding a queue takes membership in the `_lpadmin` group, which every
+  admin has. Without it, `os.queue_added` is false and `os.queue_note` says why: apps list no
+  queue, but `lp -d <queue>` still prints, and CUPS makes a temporary queue for the job. Two
+  printers of one name are announced as `name` and `name (2)`. There is no raw interface.
 
 `jobs prn1` lists every job, oldest first. `jobs prn1 --out ./printed` saves them; `--job 3`
 picks one. Each job is saved as the host sent it, and raster pages are also saved as PNG.
@@ -400,7 +408,8 @@ and `name=off` clears one. `printer prn1 ready` clears them all.
 - `jobs`, the number of jobs, and `last_job`. `wait prn1 --until observed.jobs=1` waits for a
   job.
 - `port_status`, the USB port status the host reads: `paper_empty`, `selected` and `error`.
-- `ipp.requests`, the IPP requests the host sent, and `configured`.
+- `ipp.requests`, the IPP requests the host sent, and `configured`. On macOS, `connections`
+  instead of `configured` and `port_status`.
 - On Linux, `os.lp_nodes`. `sudo agent-hardware setup` gives the `agent-hardware` group access
   to them. Run it again after upgrading.
 
@@ -409,7 +418,8 @@ keeps their entries. A job's document can be up to 256 MiB. A larger one is refu
 and cut short on the raw interface.
 
 Windows keeps the print queue after the printer is unplugged, as it does for any USB printer.
-Remove it in Settings > Printers, or with `Remove-Printer`.
+Remove it in Settings > Printers, or with `Remove-Printer`. macOS's queue goes with `unplug`.
+If the daemon is killed, its queue stays, offline, until the next `plug printer` deletes it.
 
 ## Scanner
 

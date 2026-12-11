@@ -285,6 +285,21 @@ readers in /etc/reader.conf. The readers stay there, empty, while no card is plu
 - When the daemon exits, it takes its cards out.
 - A third card fails with `BACKEND_UNAVAILABLE`.
 
+### `network`
+
+The only backend for printers on macOS. The printer is the same IPP Everywhere printer as
+over USB, on a localhost port, announced with Bonjour (`_ipp._tcp`, AirPrint's `_universal`)
+on this Mac only. Nothing off the Mac can reach it.
+
+- `os.port` and `os.uri` say where it listens. `os.bonjour` is the name it is announced by,
+  and `os.queue` the CUPS queue `plug` added for it with `lpadmin`.
+- Adding the queue takes the `_lpadmin` group, which every admin has. Without it,
+  `os.queue_note` says so. The printer is still announced, and `lp -d <queue>` still prints.
+- `jobs`, `printer` and `observed` work as over USB, without the raw interface and the USB
+  port status. `observed.connections` counts the HTTP connections CUPS made.
+- When the daemon exits, the announcement and the port go at once. A killed daemon's queue
+  stays until the next `plug printer` deletes it.
+
 ### `coremidi`
 
 The only backend for MIDI devices. Each port is a CoreMIDI virtual source and destination,

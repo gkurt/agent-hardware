@@ -19,6 +19,8 @@
 //!   unavailable, saying so, until it is active.
 //! - [`coremidi`]: MIDI devices as CoreMIDI virtual sources and destinations, one of each per
 //!   port.
+//! - [`network`]: printers as network printers on a localhost port, announced with Bonjour
+//!   on this Mac only.
 #![cfg(target_os = "macos")]
 
 mod cf;
@@ -33,6 +35,7 @@ mod hal;
 mod host;
 mod ifd;
 mod iohid;
+mod network;
 mod pty;
 pub mod setup;
 mod sys;
@@ -55,6 +58,7 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(ifd::IfdBackend),
         Box::new(cmio::CmioBackend),
         Box::new(coremidi::CoreMidiBackend),
+        Box::new(network::NetworkBackend),
     ]
 }
 

@@ -98,6 +98,8 @@ skip on them, so they run on any Linux machine that has the packages, WSL includ
 
 - midi (coremidi) passes. Chrome lists the CoreMIDI virtual source and destination by the
   device's name, and notes and SysEx pass both ways.
+- printer (network) passes. CUPS lists the printer that Bonjour announces, and prints to the
+  queue `plug` added. Out of paper, the job waits and completes on `ready`.
 
 ## What it found (2026-12-08, Windows 11, Chrome 158)
 

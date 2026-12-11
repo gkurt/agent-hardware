@@ -432,8 +432,8 @@ impl UsbFunction {
             (UsbFunction::Sensors(s), State::Sensors(readings)) => s.set(readings),
             (UsbFunction::Battery(b), State::Battery(battery)) => b.set(battery),
             (UsbFunction::Smartcard(c), State::Smartcard { inserted }) => c.insert(*inserted),
-            (UsbFunction::Printer(p), State::Printer(state)) => p.set_state(*state),
-            (UsbFunction::Printer(p), State::Scanner(state)) => p.set_scanner_state(*state),
+            (UsbFunction::Printer(p), State::Printer(state)) => p.services().set_state(*state),
+            (UsbFunction::Printer(p), State::Scanner(state)) => p.services().set_scanner_state(*state),
             // A controller's battery is in its input report, with the rest of the pad.
             (UsbFunction::Pad(p), state) if state.battery().is_some() => p.push(state),
             // A device's own battery: the rest of its state goes by input events.
@@ -472,7 +472,7 @@ impl UsbFunction {
 
     pub fn printer(&self) -> Option<&dyn Printer> {
         match self {
-            UsbFunction::Printer(p) => p.service().map(|s| s as &dyn Printer),
+            UsbFunction::Printer(p) => p.services().service().map(|s| s as &dyn Printer),
             UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) => None,
         }
     }
@@ -480,7 +480,7 @@ impl UsbFunction {
     /// The scanner: a scanner's, or a multifunction printer's.
     pub fn scanner(&self) -> Option<&dyn Scanner> {
         match self {
-            UsbFunction::Printer(p) => p.scan_service().map(|s| s as &dyn Scanner),
+            UsbFunction::Printer(p) => p.services().scan_service().map(|s| s as &dyn Scanner),
             UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) => None,
         }
     }

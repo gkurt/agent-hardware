@@ -303,6 +303,9 @@ pub enum Via {
     /// macOS: a MIDI device as CoreMIDI virtual endpoints, a source and a destination per
     /// port, which every CoreMIDI app (and Web MIDI) lists as it lists an instrument's ports.
     CoreMidi,
+    /// macOS: a printer as a network printer on a localhost port, announced with Bonjour on
+    /// this Mac only, which macOS prints to driverless (IPP Everywhere, AirPrint).
+    Network,
 }
 
 impl Via {
@@ -328,6 +331,7 @@ impl Via {
             Via::IoHid => "iohid",
             Via::Cmio => "cmio",
             Via::CoreMidi => "coremidi",
+            Via::Network => "network",
         }
     }
 
@@ -355,8 +359,9 @@ impl Via {
             "iohid" | "iohiduserdevice" | "hid" => Ok(Some(Via::IoHid)),
             "cmio" | "camera-extension" | "coremediaio" => Ok(Some(Via::Cmio)),
             "coremidi" | "core-midi" => Ok(Some(Via::CoreMidi)),
+            "network" | "ipp" | "bonjour" | "airprint" => Ok(Some(Via::Network)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi, network or vm)"
             ))),
         }
     }

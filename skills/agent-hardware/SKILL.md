@@ -178,7 +178,7 @@ that works on the host.
 | Windows | `cable`, `com0com`, `idd` | microphone, speaker; serial, gps; display |
 | macOS | `cgevent`, `iohid` | keyboard, mouse; HID kinds (development builds only) |
 | macOS | `hal`, `cmio`, `ifd` | microphone, speaker; camera; smart card |
-| macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi` | serial, gps; storage; display; midi |
+| macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi`, `network` | serial, gps; storage; display; midi; printer |
 
 `install`, `setup`, `uninstall` and `teardown` change the host. Run them only when the user
 asks. Add `--print` to see what they would do without doing it.

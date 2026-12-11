@@ -85,7 +85,7 @@ pub use sensors::SensorHub;
 pub use battery::BatteryDevice;
 pub use ccid::CardReader;
 pub use escl::ScanService;
-pub use printer::{PrintService, UsbPrinter};
+pub use printer::{PrintService, PrinterServices, UsbPrinter};
 pub use class::{identity, UsbFunction};
 pub use midi::{MidiView, UsbMidi};
 pub use msc::{BlockStore, FileStore, MemStore, MscDevice, MscView};

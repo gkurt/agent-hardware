@@ -71,6 +71,17 @@ pub fn requirements() -> Vec<Requirement> {
             note: Some(format!("adds {} cameras, black until a camera is plugged", crate::cmio::SLOT_UIDS.len())),
         },
         Requirement {
+            name: "lpadmin",
+            purpose: "--via network: a print queue for each printer, which apps list",
+            needs: "membership in macOS's _lpadmin group, which every admin has".into(),
+            installed: Some(in_lpadmin_group()),
+            install: Install::Manual {
+                url: "https://openprinting.github.io/cups/doc/man-lpadmin.html",
+                steps: "an admin adds the user to the group: `sudo dseditgroup -o edit -a <user> -t user _lpadmin`",
+            },
+            note: Some("without it a printer is still announced with Bonjour, and `lp -d <queue>` prints to it, but apps list no queue for it".into()),
+        },
+        Requirement {
             name: "ffmpeg",
             purpose: "feeding files to microphones, recording displays",
             needs: "ffmpeg on PATH".into(),
@@ -80,6 +91,12 @@ pub fn requirements() -> Vec<Requirement> {
             note: None,
         },
     ]
+}
+
+/// Whether this user may add print queues: macOS's CUPS lets the members of `_lpadmin` run
+/// lpadmin without sudo.
+fn in_lpadmin_group() -> bool {
+    std::process::Command::new("id").arg("-Gn").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().any(|g| g == "_lpadmin"))
 }
 
 /// Where setup stamps which build of a driver it installed. The executable itself cannot

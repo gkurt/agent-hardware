@@ -219,7 +219,7 @@ timer.
 | sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid (entitled) |
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
-| printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | none (no way to add a USB device) |
+| printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | none (no way to add a USB device) |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
@@ -1443,6 +1443,39 @@ user, except for one step of `setup`.
   - Verified on macOS 27.2: the probe's MIDI scenario passes in Chrome 159, notes and SysEx
     both ways. A CoreMIDI client lists two ports each way with the names `get` reports, and
     messages pass both ways on each port.
+- **`network`**: a printer is the same IPP Everywhere printer as over USB, on a localhost
+  port. macOS prints driverless to the IPP printers Bonjour finds, so this is its printer.
+  - The HTTP that IPP-USB carries elsewhere is carried by TCP. `PrinterServices` in
+    `agent-hardware-usb` routes a request to the printer's IPP or the scanner's eSCL. The USB
+    printer and this server both hand their requests to it. The server listens on 127.0.0.1
+    only, on a port the OS picks.
+  - It is announced with `DNSServiceRegister` as `_ipp._tcp`, with the `_universal` (AirPrint)
+    and `_print` subtypes. The TXT record is AirPrint's (`rp`, `ty`, `pdl`, `URF`, `Color`,
+    `UUID`, ...), each as the printer says it over IPP. It is registered on this Mac only
+    (`kDNSServiceInterfaceIndexLocalOnly`), with `localhost` as its host. So `dns-sd -L`
+    resolves it to `localhost.:<port>`, and nothing off the Mac sees it.
+  - Found on macOS 27.2: registrations on this Mac only are not probed for conflicts. Two of
+    one name both stand, and CUPS lists one. So the backend first asks mDNSResponder for the
+    name's SRV record, and takes `name (2)` and so on if it is there, as Bonjour renames on a
+    network.
+  - Found on macOS 27.2: CUPS lists the announced printer (`lpstat -e`). It makes a temporary
+    queue for it when a job is sent (`lp -d agent_hardware_Printer`), and removes the queue
+    about a minute after it is idle. No admin is needed for that. But apps list only queues
+    that exist: AppKit's `NSPrinter.printerNames` was empty. So `plug` also adds a queue with
+    `lpadmin -m everywhere`, named as CUPS names the announced printer, and described by its
+    name, which is the name apps list. `unplug` deletes it.
+  - macOS's CUPS lets the `_lpadmin` group run lpadmin without sudo, and every admin is in
+    it. `requirements()` lists that. Without it, the printer is still announced, and `get`
+    says why there is no queue (`os.queue_note`).
+  - The queue's location names the daemon's pid. A killed daemon's queue stays, offline,
+    until the next `plug printer` deletes the queues of daemons that are gone, as `diskimage`
+    does with images. The announcement and the port go with the daemon at once.
+  - Verified on macOS 27.2: the probe's printer scenario passes. `lp` prints a text file,
+    which arrives as a one-page PDF. Out of paper, CUPS shows "Out of paper" and the job
+    waits, then completes on `ready`. An AppKit app's `NSPrintOperation`, the path TextEdit
+    and Preview print through, prints to the queue with no dialog. Two printers get two
+    names and two queues, and each job reaches its own printer. A killed daemon's
+    announcement is gone at once.
 - **Distributing `AgentHardware.app`**: a development profile grants both entitlements, but
   the app then runs only on the Macs the profile lists.
   - For any Mac, the build needs Developer ID profiles (the app's and the extension's), and
