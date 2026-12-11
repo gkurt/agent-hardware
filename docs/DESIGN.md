@@ -1408,10 +1408,15 @@ user, except for one step of `setup`.
   - Verified on macOS 27.2: the probe's DualSense scenario passes in Chrome over `iohid`.
     Chrome names the pad "DualSense Wireless Controller (STANDARD GAMEPAD)", without the ids
     Linux and Windows add, so the scenario matches the name. A GameController client read
-    each model's buttons, and the PlayStation pads' sticks. Two things are not settled: the
-    Switch Pro's sticks read 0 in GameController, though its buttons and ZR arrive, and a
-    command-line GameController client's light colour and haptics reached the pad once
-    (rumble), then not again. GameController may drive those only for the frontmost app.
+    each model's buttons, triggers and sticks.
+  - Found on macOS 27.2: GameController reads more of the Switch Pro's flash than Linux's
+    driver does, the stick parameters (0x6086, 0x6098) and the six-axis offsets (0x6080)
+    among it. Erased there, the parameters read as a dead zone over the whole stick, and
+    the sticks stayed at 0. The flash now holds a real Pro Controller's values, so the
+    sticks have its dead zone: half a push reads about 0.44.
+  - Not settled: a command-line GameController client's light colour and haptics reached the
+    pad once (rumble), then not again. GameController may drive those only for the frontmost
+    app.
   - macOS makes the device only for a process signed with
     `com.apple.developer.hid.virtual.device`. This is a restricted entitlement that Apple
     grants per app, in a provisioning profile. So the binary must be in an app bundle signed

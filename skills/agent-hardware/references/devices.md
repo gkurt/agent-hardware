@@ -95,8 +95,8 @@ the controller's own driver and games see what they expect:
   takes each for the real controller (`GCDualSenseGamepad`, `GCDualShockGamepad`, a Switch
   Pro Controller). It names buttons by place, so `b` on the Switch pad is its "A Button".
   macOS sets the lightbar and player LEDs when the pad connects, and `get` shows them. The
-  Switch pad's sticks read 0 in GameController, though its buttons and triggers arrive; the
-  cause is not known yet. The Xbox models are not HID, and `iohid` refuses them.
+  Switch pad's sticks have a real one's dead zone there: half a push reads about 0.44. The
+  Xbox models are not HID, and `iohid` refuses them.
 
 ## Touchscreen and pen
 

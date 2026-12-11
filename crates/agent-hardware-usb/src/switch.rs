@@ -60,6 +60,14 @@ const MAX_CHANGES: usize = 32;
 /// the factory data is (two 12-bit values in three bytes).
 const STICK_CENTER: u16 = 2048;
 const STICK_RANGE: f32 = 1500.0;
+/// A Pro Controller's factory stick parameters, the same for both sticks (0x6086 and 0x6098:
+/// twelve 12-bit values, among them each stick's dead zone and range ratio), and its six-axis
+/// horizontal offsets (0x6080), as dekuNukem's Nintendo Switch reverse-engineering notes
+/// (spi_flash_notes.md) give a real one's. Linux's hid-nintendo reads none of them, but
+/// macOS's GameController does: erased (0xFF) parameters read as a dead zone over the whole
+/// stick, and the sticks stayed at 0 (seen on macOS 27.2).
+const STICK_PARAMETERS: [u8; 18] = [0x0F, 0x30, 0x61, 0x96, 0x30, 0xF3, 0xD4, 0x14, 0x54, 0x41, 0x15, 0x54, 0xC7, 0x79, 0x9C, 0x33, 0x36, 0x63];
+const SENSOR_OFFSETS: [u8; 6] = [0x50, 0xFD, 0x00, 0x00, 0xC6, 0x0F];
 /// IMU scaling with the factory calibration the flash holds (offset 0, accelerometer scale
 /// 16384, gyroscope scale 13371): the driver's 4096 counts a g (`JC_IMU_ACCEL_RES_PER_G`)
 /// and 14.247 counts a degree a second (`JC_IMU_GYRO_RES_PER_DPS`).
@@ -148,8 +156,8 @@ impl SwitchPro {
         r
     }
 
-    /// What the flash holds at `addr`: calibration where the driver looks, erased (0xFF)
-    /// elsewhere, which also says no user calibration was saved.
+    /// What the flash holds at `addr`: the factory calibration and parameters where drivers
+    /// look, erased (0xFF) elsewhere, which also says no user calibration was saved.
     fn flash(&self, addr: u32, len: usize) -> Vec<u8> {
         let mut out = vec![0xFF; len];
         let pack = |a: u16, b: u16| [a as u8, ((a >> 8) as u8 & 0x0F) | ((b as u8 & 0x0F) << 4), (b >> 4) as u8];
@@ -161,7 +169,8 @@ impl SwitchPro {
         // Factory IMU calibration: accelerometer offset and scale, gyroscope offset and
         // scale, x y z each.
         let imu: Vec<u8> = [[0i16; 3], [16384; 3], [0; 3], [13371; 3]].iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
-        for (start, data) in [(0x603D, left), (0x6046, right), (0x6020, imu)] {
+        let factory = [(0x603D, left), (0x6046, right), (0x6020, imu), (0x6080, SENSOR_OFFSETS.to_vec()), (0x6086, STICK_PARAMETERS.to_vec()), (0x6098, STICK_PARAMETERS.to_vec())];
+        for (start, data) in factory {
             for (i, b) in data.iter().enumerate() {
                 let at = start + i as u32;
                 if (addr..addr + len as u32).contains(&at) {
@@ -511,6 +520,12 @@ mod tests {
         assert_eq!((field(0, 0), field(3, 0), field(4, 4), field(6, 0)), (1500, 2048, 2048, 1500));
         let imu = subcmd(&p, SUBCMD_SPI_FLASH_READ, &[0x20, 0x60, 0, 0, 24]);
         assert_eq!(i16::from_le_bytes([imu[20 + 6], imu[21 + 6]]), 16384, "accelerometer scale");
+        // The stick parameters and sensor offsets, read in one go as macOS reads them.
+        let params = subcmd(&p, SUBCMD_SPI_FLASH_READ, &[0x80, 0x60, 0, 0, 24]);
+        assert_eq!(&params[20..26], &SENSOR_OFFSETS);
+        assert_eq!(&params[26..44], &STICK_PARAMETERS);
+        let right = subcmd(&p, SUBCMD_SPI_FLASH_READ, &[0x98, 0x60, 0, 0, 18]);
+        assert_eq!(&right[20..38], &STICK_PARAMETERS);
         assert_eq!(subcmd(&p, 0x03, &[0x30])[13], 0x80);
         subcmd(&p, SUBCMD_SET_PLAYER_LIGHTS, &[0x01]);
         assert_eq!(p.observed()["player_leds"], json!(["on", "off", "off", "off"]));
