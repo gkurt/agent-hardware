@@ -63,8 +63,9 @@ pub trait Function: Send + Sync + 'static {
     fn poll_in(&self, ep: u32, max_len: usize) -> Option<Vec<u8>>;
 
     /// Take back what `poll_in` gave for a transfer the host then discarded: it unlinked the
-    /// transfer before our answer reached it. Send it first again. A device whose IN data
-    /// carries events (a press and its release) implements this, so none is lost.
+    /// transfer before our answer reached it. Send it first again, as hardware does with data
+    /// the host never acknowledged. Every device whose IN data the host must see whole
+    /// implements it; a camera need not, since the next frame replaces a spoiled one.
     fn unpoll_in(&self, _ep: u32, _data: Vec<u8>) {}
 
     /// Whether `ep` is one of this device's IN endpoints.

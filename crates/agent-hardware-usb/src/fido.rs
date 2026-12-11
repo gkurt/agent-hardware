@@ -399,6 +399,12 @@ impl Function for FidoKey {
         Some(packet)
     }
 
+    fn unpoll_in(&self, ep: u32, packet: Vec<u8>) {
+        if ep == IN_EP as u32 {
+            self.lock().out.push_front(packet);
+        }
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == IN_EP as u32
     }
@@ -427,6 +433,16 @@ impl Function for FidoKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A packet the host discarded is sent again before the next one.
+    #[test]
+    fn a_discarded_packet_is_sent_again() {
+        let key = FidoKey::new(identity(), PresenceMode::Auto, None);
+        write(&key, BROADCAST, INIT, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let packet = key.poll_in(IN_EP as u32, 64).unwrap();
+        key.unpoll_in(IN_EP as u32, packet.clone());
+        assert_eq!(key.poll_in(IN_EP as u32, 64).unwrap(), packet);
+    }
 
     fn identity() -> Identity {
         Identity {

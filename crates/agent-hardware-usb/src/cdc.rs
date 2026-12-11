@@ -342,6 +342,16 @@ impl Function for CdcAcm {
         Some(p.outbox.drain(..n).collect())
     }
 
+    fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
+        let mut p = self.lock();
+        if ep == NOTIFY_EP as u32 {
+            p.notices.push_front(data);
+        } else if ep == DATA_IN_EP as u32 {
+            p.delivered -= data.len() as u64;
+            data.into_iter().rev().for_each(|b| p.outbox.push_front(b));
+        }
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == DATA_IN_EP as u32 || ep == NOTIFY_EP as u32
     }
@@ -363,6 +373,17 @@ impl Function for CdcAcm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Bytes the host discarded are sent again, first, and counted once.
+    #[test]
+    fn discarded_bytes_are_sent_again() {
+        let dev = CdcAcm::new(identity());
+        dev.send(b"hello");
+        let first = dev.poll_in(DATA_IN_EP as u32, 3).unwrap();
+        dev.unpoll_in(DATA_IN_EP as u32, first);
+        assert_eq!(dev.poll_in(DATA_IN_EP as u32, 64).unwrap(), b"hello");
+        assert_eq!(dev.lock().delivered, 5);
+    }
     use crate::server::{serve, testing::*};
     use crate::usbip::cmd_submit;
     use tokio::io::AsyncWriteExt;

@@ -342,6 +342,25 @@ impl Function for UsbMidi {
         Some(out)
     }
 
+    // The packets go back in front as one message. A message partly sent first keeps only
+    // its unsent rest, so `started` (an offset into the first message) can be 0 again.
+    fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
+        if ep != IN_EP as u32 {
+            return;
+        }
+        let back: Vec<[u8; 4]> = data.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+        let mut p = self.lock();
+        if p.started > 0 {
+            let started = std::mem::take(&mut p.started);
+            if let Some(first) = p.outbox.front_mut() {
+                first.drain(..started);
+            }
+        }
+        p.queued += back.len();
+        p.delivered -= back.len() as u64;
+        p.outbox.push_front(back);
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == IN_EP as u32
     }
@@ -381,6 +400,28 @@ impl Function for UsbMidi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Packets the host discarded go out again first, even when the transfer split a
+    // message, and are counted once.
+    #[test]
+    fn discarded_packets_are_sent_again() {
+        let dev = UsbMidi::new(identity(), 1).unwrap();
+        let notes: Vec<MidiMessage> = (60..63).map(|note| MidiMessage::NoteOn { channel: 0, note, velocity: 100 }).collect();
+        dev.send(1, &[MidiMessage::SysEx { data: vec![0xF0, 1, 2, 3, 4, 5, 6, 0xF7], truncated: false }]).unwrap();
+        dev.send(1, &notes).unwrap();
+        let all = {
+            let other = UsbMidi::new(identity(), 1).unwrap();
+            other.send(1, &[MidiMessage::SysEx { data: vec![0xF0, 1, 2, 3, 4, 5, 6, 0xF7], truncated: false }]).unwrap();
+            other.send(1, &notes).unwrap();
+            other.poll_in(IN_EP as u32, 512).unwrap()
+        };
+        // Two packets of the SysEx's three: the message is split.
+        let first = dev.poll_in(IN_EP as u32, 8).unwrap();
+        dev.unpoll_in(IN_EP as u32, first);
+        assert_eq!(dev.poll_in(IN_EP as u32, 512).unwrap(), all);
+        let p = dev.lock();
+        assert_eq!((p.delivered as usize, p.queued), (all.len() / 4, 0));
+    }
     use crate::server::{serve, testing::*};
     use crate::usbip::cmd_submit;
     use tokio::io::AsyncWriteExt;

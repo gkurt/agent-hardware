@@ -1034,6 +1034,12 @@ impl Function for UsbPrinter {
         Some(out.drain(..n).collect())
     }
 
+    fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
+        let Some(i) = Self::ipp_slot(ep) else { return };
+        let mut s = self.lock();
+        data.into_iter().rev().for_each(|b| s.responses[i].push_front(b));
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         (ep == u32::from(RAW_EP) && self.service.is_some()) || Self::ipp_slot(ep).is_some()
     }
@@ -1088,6 +1094,17 @@ impl Function for UsbPrinter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Response bytes the host discarded are sent again, first.
+    #[test]
+    fn discarded_response_bytes_are_sent_again() {
+        let p = UsbPrinter::new(identity(), false);
+        let ep = u32::from(IPP_EPS[0]);
+        p.lock().responses[0].extend(b"HTTP/1.1 200 OK\r\n");
+        let first = p.poll_in(ep, 4).unwrap();
+        p.unpoll_in(ep, first);
+        assert_eq!(p.poll_in(ep, 512).unwrap(), b"HTTP/1.1 200 OK\r\n");
+    }
     use crate::ipp::{HttpConnection, HttpEvent};
 
     fn identity() -> Identity {

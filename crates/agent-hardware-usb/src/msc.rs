@@ -521,6 +521,26 @@ impl Function for MscDevice {
         }
     }
 
+    // A piece of the data goes back by rewinding what was sent; the CSW, by making it the
+    // status to send again. The host takes nothing else from this endpoint in between.
+    fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
+        if ep != IN_EP as u32 {
+            return;
+        }
+        let mut s = self.lock();
+        let is_csw = data.len() == 13 && data[..4] == CSW_SIGNATURE.to_le_bytes();
+        match &mut s.phase {
+            Phase::DataIn { sent, started, .. } if *sent >= data.len() => {
+                *sent -= data.len();
+                if *sent == 0 {
+                    *started = false;
+                }
+            }
+            Phase::Idle if is_csw => s.phase = Phase::Status(data),
+            _ => {}
+        }
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == IN_EP as u32
     }
@@ -580,6 +600,29 @@ impl Function for MscDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Data and the CSW the host discarded are sent again: the data from where it was, the
+    // CSW as the status still to send.
+    #[test]
+    fn discarded_data_and_status_are_sent_again() {
+        let dev = MscDevice::new(identity(), Box::new(MemStore::new(2048)), false);
+        let mut cbw = Vec::with_capacity(CBW_LEN);
+        cbw.extend_from_slice(&CBW_SIGNATURE.to_le_bytes());
+        cbw.extend_from_slice(&1u32.to_le_bytes());
+        cbw.extend_from_slice(&36u32.to_le_bytes());
+        cbw.extend_from_slice(&[0x80, 0, 6, 0x12, 0, 0, 0, 36, 0]);
+        cbw.resize(CBW_LEN, 0);
+        assert!(dev.bulk_out(OUT_EP as u32, &cbw));
+        let inquiry = dev.poll_in(IN_EP as u32, 512).unwrap();
+        assert_eq!(inquiry.len(), 36);
+        dev.unpoll_in(IN_EP as u32, inquiry.clone());
+        assert_eq!(dev.poll_in(IN_EP as u32, 512).unwrap(), inquiry);
+        let csw = dev.poll_in(IN_EP as u32, 512).unwrap();
+        assert_eq!(csw[..4], CSW_SIGNATURE.to_le_bytes());
+        dev.unpoll_in(IN_EP as u32, csw.clone());
+        assert_eq!(dev.poll_in(IN_EP as u32, 512).unwrap(), csw);
+        assert!(dev.poll_in(IN_EP as u32, 512).is_none());
+    }
     use crate::server::serve;
     use crate::server::testing::*;
     use crate::usbip::cmd_submit;

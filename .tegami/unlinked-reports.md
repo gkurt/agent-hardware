@@ -3,6 +3,15 @@ packages:
   agent-hardware: patch
 ---
 
-### Input from a just-plugged device is no longer lost
+### Data the host drops is sent again
 
-A USB keyboard, mouse, gamepad, headset or other HID device could lose a press or a release sent while the host was still opening it. The host had dropped the report, but the device counted it as delivered. On Linux this happened when the host stopped polling the device just as the report went out, which can happen while programs open and close it after a plug. The device now sends such a report again, so the host sees every press and its release in order.
+A USB device could lose what it was sending when the host stopped reading at the same moment. The host dropped the data, but the device counted it as delivered. Losses this caused:
+
+- a press or a release from a keyboard, mouse, gamepad or headset just after it was plugged;
+- a smart card's insertion notice;
+- part of a printer's or scanner's IPP response;
+- bytes on a serial port, or notes on a MIDI port, as an app closed it;
+- a security key's response packet;
+- a USB stick's data or status.
+
+On Linux, the host stops reading when the last program that has a device open closes it, and it may cancel a read that times out. A device now sends such data again, first, as hardware does with data the host never acknowledged. A camera is the exception: the next frame replaces one that was spoiled.

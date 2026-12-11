@@ -300,6 +300,17 @@ impl Function for CardReader {
         r.responses.pop_front()
     }
 
+    // A piece of a response goes back as its own entry: the next transfer sends it, then
+    // the rest, the same bytes in the same order.
+    fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
+        let mut r = self.lock();
+        if ep == NOTIFY_EP as u32 {
+            r.notices.push_front(data);
+        } else if ep == BULK_IN_EP as u32 {
+            r.responses.push_front(data);
+        }
+    }
+
     fn has_in(&self, ep: u32) -> bool {
         ep == BULK_IN_EP as u32 || ep == NOTIFY_EP as u32
     }
@@ -345,6 +356,24 @@ impl Function for CardReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A response piece the host discarded (it unlinked the transfer after our answer) is
+    // sent again, and the response still arrives whole.
+    #[test]
+    fn a_discarded_response_piece_is_sent_again() {
+        let whole = {
+            let r = reader();
+            r.bulk_out(2, &message(ICC_POWER_ON, 1, &[]));
+            r.poll_in(1, 512).unwrap()
+        };
+        let r = reader();
+        r.bulk_out(2, &message(ICC_POWER_ON, 1, &[]));
+        let piece = r.poll_in(1, 4).unwrap();
+        r.unpoll_in(1, piece);
+        let mut again = r.poll_in(1, 4).unwrap();
+        again.extend(r.poll_in(1, 512).unwrap());
+        assert_eq!(again, whole);
+    }
 
     fn reader() -> Arc<CardReader> {
         let identity = Identity {
