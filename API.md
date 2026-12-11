@@ -407,7 +407,7 @@ Each column is a group of features, by the kernel support it needs:
 | E2B [^e2b] | Firecracker, Linux 6.1 without modules | yes | yes | yes | no | no | no | emulated |
 | Modal, gVisor runtime [^gvisor] | gVisor | yes | yes | no | no | no | no | emulated |
 | Modal, VM runtime [^modalvm] | microVM, Linux 7.3 without module support | yes | yes | yes | no | no | no | emulated |
-| Claude Code on the web [^ccweb] | gVisor (reported) | yes | likely | no | no | no | no | emulated |
+| Claude Code on the web [^ccweb] | Firecracker, Linux 6.18 without module support | yes | yes | no | no | no | no | emulated |
 | Codex cloud, Replit, CodeSandbox, Google Cloud Shell [^container] | unprivileged container | yes | likely | no | no | no | no | emulated |
 | Fly.io Machines [^fly] | microVM, Linux 6.12 without USB, uinput or sound | yes | yes | no | no | no | no | emulated |
 | Vercel Sandbox [^vercel] | Firecracker, Linux 6.18 with module loading off | yes | yes | no | no | no | no | emulated |
@@ -416,7 +416,7 @@ Each column is a group of features, by the kernel support it needs:
 
 "yes" in the GitHub Actions row is tested: this repository's CI runs every
 [probe](crates/agent-hardware-probe/README.md) scenario there. "yes" and "no" in the E2B row
-come from E2B's published kernel config. The Modal, Vercel, Fly.io and Cloudflare rows were run:
+come from E2B's published kernel config. The Modal, Vercel, Fly.io, Cloudflare and Claude Code on the web rows were run:
 their kernels were read in a sandbox, and agent-hardware 0.3.0 plugged a serial port, and
 passed a tone through a microphone and a speaker. In Modal's VM runtime, a keyboard and a
 mouse were plugged over uinput too, and the keys typed reached evdev. The other rows come from the providers' docs and
@@ -457,8 +457,12 @@ Checked in December 2026. Providers change their kernels, so treat a row as a st
     `CONFIG_SOUND` or `CONFIG_DRM`. It has `CONFIG_KVM`, but the CPU shows no `vmx` or `svm`,
     and there is no `/dev/kvm`. Modal offers nested virtualization to some Enterprise
     customers. It runs as root, so uinput needs no `setup`, and `pulse` runs as another user.
-[^ccweb]: Anthropic documents an isolated VM where scripts run as root. A user's report from
-    October 2025 found a gVisor container inside it.
+[^ccweb]: Kernel `6.18.44-fc-v1523`, in a Firecracker microVM on KVM, booted with
+    `nomodule` and built without `CONFIG_MODULES`. Its config has no `CONFIG_INPUT_UINPUT`,
+    `CONFIG_USB`, `CONFIG_SOUND` or `CONFIG_DRM`, and the vCPU shows no `vmx` or `svm`.
+    `systemd-detect-virt` says `docker`, which is wrong. Sessions run as root, and PulseAudio
+    isn't installed: installing it needs the environment to allow package registries. A
+    user's report from October 2025 found a gVisor container instead, so this has changed.
 [^container]: A container shares its host's kernel, and without privileges it can't load a
     module or create a device node. Codex cloud runs as root, but unprivileged. Replit gives no
     root. CodeSandbox runs a rootless container inside a Firecracker VM. Cloud Shell's
