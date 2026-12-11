@@ -185,6 +185,8 @@ pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() 
     // The session's name repeats between invocations, so a probe killed mid-run left its daemon
     // and devices under it: stop that first, so the run starts with nothing plugged.
     let _ = cli.envelope(&["stop".to_string()]);
+    #[cfg(target_os = "linux")]
+    RECORDED.lock().unwrap_or_else(|e| e.into_inner()).clear();
     // A failure says what the devices and the OS had at that moment, before the session
     // unplugs them: what a CI log needs when the run cannot be watched.
     let result = steps(run, cli, shared, restart, verbose).map_err(|e| format!("{e}{}", state_at_failure(cli, run.scenario.uses_page().then_some(shared))));
@@ -214,6 +216,16 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
             #[cfg(target_os = "linux")]
             if d["kind"] == "gamepad" {
                 out.push_str(&pad_liveness(cli, d, page_of));
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let recorded = RECORDED.lock().unwrap_or_else(|e| e.into_inner());
+        if !recorded.is_empty() {
+            out.push_str("\n      the kernel gave since the pad was plugged:");
+            for line in recorded.iter().take(80) {
+                out.push_str(&format!("\n        {line}"));
             }
         }
     }
@@ -305,6 +317,65 @@ fn pad_liveness(cli: &Cli, device: &Value, page_of: Option<&Shared>) -> String {
         format!("; page now: {}", now.unwrap_or_else(|e| json!(e)))
     });
     format!("\n      after `release {id}`: {delivered}; {}{}", got.join("; "), page_now.unwrap_or_default())
+}
+
+/// What the kernel gave a reader of each plugged pad's hidraw and first event nodes since
+/// the plug, for a failed run's report: every input report the HID core took, before the
+/// driver parses it, and every key event the driver made of them. A report that reached
+/// hidraw with no key event after it is one the driver dropped; a press the device sent that
+/// is not here never reached the HID core. hid-playstation holds its pad open from probe, so
+/// these readers do not change how the kernel polls it.
+#[cfg(target_os = "linux")]
+static RECORDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(target_os = "linux")]
+fn record_pad(plugged: &Value) {
+    use std::io::Read;
+    let start = Instant::now();
+    let note = move |line: String| {
+        RECORDED.lock().unwrap_or_else(|e| e.into_inner()).push(format!("+{} ms {line}", start.elapsed().as_millis()));
+    };
+    let hidraw = plugged["os"]["hidraw_nodes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(|n| (n.to_string(), true));
+    let event = plugged["os"]["event_nodes"][0].as_str().map(|n| (n.to_string(), false));
+    for (node, is_hidraw) in hidraw.chain(event) {
+        std::thread::spawn(move || {
+            // udev grants access a moment after the node appears.
+            let mut file = None;
+            for _ in 0..40 {
+                match std::fs::File::open(&node) {
+                    Ok(f) => {
+                        file = Some(f);
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(50)),
+                }
+            }
+            let Some(mut file) = file else { return note(format!("{node}: could not open it")) };
+            note(format!("{node}: reading"));
+            let mut buf = [0u8; 4096];
+            // Reads end when the device goes (ENODEV).
+            while let Ok(n) = file.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if is_hidraw {
+                    let hex: Vec<String> = buf[..n.min(12)].iter().map(|b| format!("{b:02x}")).collect();
+                    note(format!("{node}: report of {n} bytes {}", hex.join(" ")));
+                    continue;
+                }
+                // struct input_event (linux/input.h) on 64-bit: two 8-byte time fields, then
+                // u16 type, u16 code, s32 value. Key events only: type 1.
+                for e in buf[..n].chunks_exact(24) {
+                    let kind = u16::from_le_bytes([e[16], e[17]]);
+                    if kind == 1 {
+                        let code = u16::from_le_bytes([e[18], e[19]]);
+                        let value = i32::from_le_bytes([e[20], e[21], e[22], e[23]]);
+                        note(format!("{node}: key {code} {}", if value == 0 { "up" } else { "down" }));
+                    }
+                }
+            }
+        });
+    }
 }
 
 /// Whether another program holds an event node's input device grabbed (EVIOCGRAB): while
@@ -527,6 +598,10 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             // unplugged that the browser still lists.
             words.extend(args.iter().map(|a| a.replace("{run}", &cli.session)));
             let data = cli.ok(&words).map_err(fail)?;
+            #[cfg(target_os = "linux")]
+            if kind == "gamepad" {
+                record_pad(&data);
+            }
             devices.insert(alias.clone().unwrap_or_else(|| kind.clone()), data);
         } else if let Some(command) = command {
             mark = shared.last_event();
