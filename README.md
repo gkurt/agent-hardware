@@ -119,6 +119,11 @@ which checks what a browser page or a native app sees. QEMU guests are verified 
 with Linux guests. Every backend, and what it can't do, is in
 [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#backends).
 
+Cloud sandboxes such as E2B, Modal or Vercel run a kernel you can't change, so some devices
+work there and others don't.
+[API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#cloud-sandboxes) has a
+matrix of what works in which.
+
 ## For AI agents
 
 The binary carries the guide that matches its version:

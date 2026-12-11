@@ -13,6 +13,7 @@ also read it with `agent-hardware skills get`. Its details are in
 - [Backends](#backends)
 - [Virtual machines](#virtual-machines)
 - [Platform status](#platform-status)
+- [Cloud sandboxes](#cloud-sandboxes)
 - [Install](#install)
 - [Setup](#setup)
 - [Removing it](#removing-it)
@@ -366,6 +367,93 @@ and agent-hardware has no way to add one to a Mac.
 
 Cameras need an `AgentHardware.app` signed with a provisioning profile. The notarized app
 that releases ship has one.
+
+## Cloud sandboxes
+
+Cloud sandboxes for agents run your code on a kernel you can't change. Some are microVMs
+whose kernel is built without module support, and others are containers or gVisor, where no
+device module can be loaded at all. So what works depends on what the provider built in.
+
+Each column is a group of features, by the kernel support it needs:
+
+- **pty**: `serial` and `gps` as a pseudo-terminal. It needs nothing from the kernel.
+- **pulse**: `microphone` and `speaker` in PipeWire or PulseAudio. It needs no sound card,
+  so it works on a kernel without sound support.
+- **uinput**: `keyboard`, `mouse`, `gamepad`, `touchscreen` and `pen` as kernel input
+  devices. It needs `uinput` and root once, for `setup`.
+- **USB**: every kind as an emulated USB device. It needs `vhci-hcd`, and the class driver
+  of each kind (`usbhid`, `uvcvideo`, `usb-storage`, `cdc_acm`, `usblp`, ...). The table's
+  next two columns are the class drivers that are most often missing.
+- **USB audio**: `microphone`, `speaker`, `headset` and `midi` over USB. They need
+  `snd-usb-audio`, and MIDI's sequencer needs `snd-seq`.
+- **Display**: `display`, which needs `gud`.
+- **QEMU guest**: `vm start`, then `plug --vm`. Every kind works in the guest, because the
+  guest runs its own kernel. Without `/dev/kvm` it is emulated, and it runs many times slower.
+
+| Sandbox | Isolation | pty | pulse | uinput | USB | USB audio | Display | QEMU guest |
+|---|---|---|---|---|---|---|---|---|
+| GitHub Actions, `ubuntu-24.04` (x64) [^gha] | full VM, Ubuntu `linux-azure` 7.0 | yes | yes | yes | yes | no | yes | fast (KVM) |
+| E2B [^e2b] | Firecracker, Linux 6.1 without modules | yes | yes | yes | no | no | no | emulated |
+| Modal, gVisor runtime [^gvisor] | gVisor | yes | likely | no | no | no | no | emulated |
+| Claude Code on the web [^ccweb] | gVisor (reported) | yes | likely | no | no | no | no | emulated |
+| Codex cloud, Replit, CodeSandbox, Google Cloud Shell [^container] | unprivileged container | yes | likely | no | no | no | no | emulated |
+| Fly.io Machines [^fly] | microVM, Linux 6.12 without module loading | yes | likely | unknown | unknown | unknown | unknown | emulated |
+| Vercel Sandbox [^vercel] | Firecracker | yes | likely | unknown | unknown | unknown | unknown | emulated |
+| Cloudflare Sandbox [^cloudflare] | microVM without module loading | yes | likely | unknown | unknown | unknown | unknown | unknown |
+| Full VM with a stock Ubuntu cloud kernel [^cloudvm] | full VM, `linux-azure` or `linux-aws` | yes | yes | yes | yes | no | yes | where nested KVM is on |
+
+"yes" in the GitHub Actions row is tested: this repository's CI runs every
+[probe](crates/agent-hardware-probe/README.md) scenario there. "yes" and "no" in the E2B row
+come from E2B's published kernel config. The other rows come from the providers' docs and
+from reports by their users, as the notes say. "likely" means the feature needs only user
+space, but nobody has run it there yet.
+
+These sandboxes are unknown: Modal's VM runtime, Daytona, GitHub Codespaces, Ona (Gitpod),
+Morph Cloud, Runloop, Northflank and Blaxel. Most are VMs with root, so a run of
+`agent-hardware status` in one would settle its row.
+
+To check a sandbox yourself, run `agent-hardware status`. It lists the backends that work, and
+for those that don't, it says which module is missing. On a kernel that can't load modules,
+its `fix` points to a QEMU guest. To see every option at once where the kernel exposes its
+config:
+
+```sh
+zcat /proc/config.gz | grep -E 'CONFIG_(MODULES|INPUT_UINPUT|USBIP_VHCI_HCD|USB_HID|SND_USB_AUDIO|DRM_GUD|KVM)='
+ls -l /dev/kvm /dev/uinput
+```
+
+Checked in December 2026. Providers change their kernels, so treat a row as a starting point.
+
+[^gha]: Kernel `7.0.0-1020-azure`. The `probe-linux` CI job lists the modules it finds and
+    runs every scenario. Ubuntu's `linux-azure` kernel is built without sound
+    (`CONFIG_SOUND` is off), so USB audio can't work there. `pulse` still does. GitHub
+    documents `/dev/kvm` on its x64 Linux runners. On the arm64 runners it is unreliable.
+[^e2b]: E2B publishes its Firecracker kernel configs in
+    [e2b-dev/fc-kernels](https://github.com/e2b-dev/fc-kernels). The 6.1 configs have
+    `CONFIG_INPUT_UINPUT=y`, and no `CONFIG_MODULES`, `CONFIG_USB`, `CONFIG_SOUND`,
+    `CONFIG_DRM` or `CONFIG_VIRTUALIZATION`. Its default user has passwordless sudo, so
+    `sudo agent-hardware setup` can give it `/dev/uinput`.
+[^gvisor]: gVisor implements its own kernel in user space. It has no device modules, and it
+    can't use KVM ([gVisor compatibility](https://gvisor.dev/docs/user_guide/compatibility/)).
+    Modal's VM runtime is a microVM with its own kernel, which Modal doesn't document. Modal
+    offers nested virtualization there to some Enterprise customers.
+[^ccweb]: Anthropic documents an isolated VM where scripts run as root. A user's report from
+    October 2025 found a gVisor container inside it.
+[^container]: A container shares its host's kernel, and without privileges it can't load a
+    module or create a device node. Codex cloud runs as root, but unprivileged. Replit gives no
+    root. CodeSandbox runs a rootless container inside a Firecracker VM. Cloud Shell's
+    container is unprivileged.
+[^fly]: Fly provides the kernel, and a user can't load modules into it. Fly's staff say nested
+    virtualization isn't supported. `/proc/config.gz` is readable in a Machine, so the unknown
+    cells can be checked there. Sprites add a container between your code and the kernel.
+[^vercel]: Vercel's kernel config is unpublished. Vercel says it reduced the kernel's attack
+    surface and disabled nested virtualization. Sandboxes have sudo.
+[^cloudflare]: Cloudflare's docs say a sandbox can't load kernel modules or reach host
+    hardware. Each container runs in a microVM with its own kernel.
+[^cloudvm]: For example an EC2, Azure or GCE VM. Ubuntu's 7.0 cloud kernels ship every module
+    above in `linux-modules`, except sound. Older ones keep some in `linux-modules-extra`,
+    which `agent-hardware install` offers. EC2 has nested virtualization on some Intel instance
+    types, and on bare metal.
 
 ## Install
 

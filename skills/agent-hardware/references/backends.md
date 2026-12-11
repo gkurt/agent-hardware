@@ -324,6 +324,8 @@ and as administrator on Windows.
   modules (a Firecracker microVM's, for example) has only its built-in drivers. Without
   `uinput` and `vhci-hcd` there, setup refuses with `BACKEND_UNAVAILABLE`, and the `fix`
   points to a QEMU guest (`vm start`, then `plug --vm`).
+  In a cloud sandbox, `pty` and `pulse` work almost everywhere, and `uinput` and `usb` often
+  don't. API.md's "Cloud sandboxes" section has a matrix by provider.
 - macOS: it installs the audio plug-in and the reader driver. From an `AgentHardware.app`, it
   also activates the camera extension.
 - Windows: its `steps` are to wire a com0com pair for `signal`, register the `mf` camera,
