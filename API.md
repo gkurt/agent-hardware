@@ -299,7 +299,7 @@ differs from a real device's.
 | `cgvirtual` | display | a CoreGraphics virtual display. Needs the Screen Recording permission |
 | `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
 | `coremidi` | midi | a CoreMIDI virtual source and destination for each port |
-| `network` | printer | an IPP Everywhere printer on a localhost port, announced with Bonjour. Adding its print queue takes the `_lpadmin` group |
+| `network` | printer, scanner | an IPP Everywhere printer or eSCL scanner on a localhost port, announced with Bonjour. Adding a printer's queue takes the `_lpadmin` group |
 
 [references/backends.md](skills/agent-hardware/references/backends.md) says what each
 backend reports in `get`, and its limits.
@@ -365,11 +365,9 @@ ipp-usb and sane-airscan's `scanimage`.
 
 Those need the HID entitlement, and Apple grants it to development builds only.
 
-The scanner has no macOS backend. It is a USB device, and agent-hardware has no way to add one
-to a Mac.
-
-The printer is a network printer on a localhost port (`network`), which macOS prints to
-driverless. `plug` adds a print queue for it, which takes the `_lpadmin` group that every
+The printer and the scanner are network ones on a localhost port (`network`), which macOS
+prints to and scans from driverless. Image Capture and Preview scan from the scanner. For the
+printer, `plug` adds a print queue for it, which takes the `_lpadmin` group that every
 admin has. Without it, the printer is announced with Bonjour, and `lp` prints to it, but apps
 list no queue.
 

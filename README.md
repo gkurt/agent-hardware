@@ -99,21 +99,19 @@ agent-hardware timeline                    # what the OS did to each device, and
 | Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹ |
 | Webcam | usb | usb, mf, dshow | cmio¹ |
 | Microphone, speaker | usb, pulse | usb, cable | hal |
-| Headset | usb | usb⁵ | none |
+| Headset | usb | usb⁴ | none |
 | USB stick | usb | usb | diskimage |
 | Serial port, GPS receiver | usb, pty | usb, com0com | pty |
 | Security key, sensors, battery | usb | usb | iohid¹ |
 | Smart card reader | usb | usb | ifd |
-| Printer | usb | usb | network |
-| Scanner | usb | usb | ⁴ |
+| Printer, scanner | usb | usb | network |
 | MIDI | usb | usb | coremidi |
 | Monitor | usb³ | idd | cgvirtual |
 
 ¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
-⁴ Not yet: macOS has no way here to add a USB device, which scanners are.
-⁵ Not yet verified.
+⁴ Not yet verified.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),

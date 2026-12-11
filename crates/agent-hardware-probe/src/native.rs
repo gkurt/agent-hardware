@@ -1227,9 +1227,11 @@ mod printing {
 // ---- scanners ----
 
 /// A scanner as an app finds it and scans from it: through WIA on Windows (where Windows'
-/// eSCL-over-USB driver made a WIA scanner of it) and through SANE on Linux (where ipp-usb
-/// shares it and sane-airscan finds it). The page comes back uncompressed, as BMP from WIA and
-/// PNM from scanimage, so the probe reads its pixels without an image library.
+/// eSCL-over-USB driver made a WIA scanner of it), through SANE on Linux (where ipp-usb
+/// shares it and sane-airscan finds it), and through ImageCaptureCore on macOS (which finds
+/// the scanner Bonjour announces). The page comes back uncompressed, as BMP from WIA and from
+/// macOS's `sips`, and PNM from scanimage, so the probe reads its pixels without an image
+/// library.
 mod scanning {
     use serde_json::{json, Value};
     use std::process::Command;
@@ -1261,33 +1263,38 @@ mod scanning {
         Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
     }
 
-    /// A 24-bit BMP (BITMAPINFOHEADER): BGR rows padded to four bytes, bottom row first unless
-    /// the height is negative.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// A 24- or 32-bit BMP (BITMAPINFOHEADER or later): BGR or BGRA rows padded to four bytes,
+    /// bottom row first unless the height is negative. WIA writes 24 bits, `sips` 32.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     fn bmp(data: &[u8]) -> Result<Page, String> {
-        let bad = || "WIA's page is not a 24-bit BMP".to_string();
+        let bad = || "the page is not a 24- or 32-bit BMP".to_string();
         if !data.starts_with(b"BM") {
             return Err(bad());
         }
         let offset = u32_le(data, 10).ok_or_else(bad)? as usize;
         let width = u32_le(data, 18).ok_or_else(bad)? as i32;
         let height = u32_le(data, 22).ok_or_else(bad)? as i32;
-        if u16_le(data, 28) != Some(24) || width <= 0 || height == 0 {
+        let bytes = match u16_le(data, 28) {
+            Some(24) => 3,
+            Some(32) => 4,
+            _ => return Err(bad()),
+        };
+        if width <= 0 || height == 0 {
             return Err(bad());
         }
         let (width, rows) = (width as usize, height.unsigned_abs() as usize);
-        let stride = (width * 3).div_ceil(4) * 4;
+        let stride = (width * bytes).div_ceil(4) * 4;
         let mut rgb = Vec::with_capacity(width * rows * 3);
         for y in 0..rows {
             let row = if height > 0 { rows - 1 - y } else { y };
-            let line = data.get(offset + row * stride..offset + row * stride + width * 3).ok_or_else(bad)?;
-            rgb.extend(line.chunks_exact(3).flat_map(|p| [p[2], p[1], p[0]]));
+            let line = data.get(offset + row * stride..offset + row * stride + width * bytes).ok_or_else(bad)?;
+            rgb.extend(line.chunks_exact(bytes).flat_map(|p| [p[2], p[1], p[0]]));
         }
         Ok(Page { width, height: rows, rgb })
     }
 
     /// A binary PPM (P6, 8 bits), which `scanimage --format=pnm` writes in colour.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     fn ppm(data: &[u8]) -> Result<Page, String> {
         let bad = || "scanimage's page is not an 8-bit PPM".to_string();
         let mut fields = Vec::new();
@@ -1350,9 +1357,37 @@ mod scanning {
         bmp(&data)
     }
 
+    /// Scan one page through ImageCaptureCore, as Image Capture does: the scanner whose name
+    /// has `name` in it, from the glass or the feeder, saved as PNG, which `sips` turns into
+    /// BMP. JavaScript for Automation runs the scan (`scan.js`), as it can implement
+    /// ImageCaptureCore's delegates with nothing macOS lacks. A feeder scan takes every page
+    /// in the feeder; the first is read.
+    #[cfg(target_os = "macos")]
+    fn page(name: &str, source: &str, dpi: u32) -> Result<Page, String> {
+        let dir = std::env::temp_dir().join(format!("agent-hardware-probe-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let script = dir.join("scan.js");
+        let scanned = std::fs::write(&script, include_str!("scan.js"))
+            .map_err(|e| format!("write {}: {e}", script.display()))
+            .and_then(|()| run(Command::new("osascript").args(["-l", "JavaScript"]).arg(&script).args([name, source, &dpi.to_string()]).arg(&dir)))
+            .and_then(|out| {
+                let reply: Value = serde_json::from_slice(&out).map_err(|e| format!("scan.js said {:?}: {e}", String::from_utf8_lossy(&out)))?;
+                if let Some(error) = reply["error"].as_str() {
+                    return Err(error.to_string());
+                }
+                let first = reply["files"][0].as_str().ok_or("the scanner wrote no page")?.to_string();
+                let bmp_path = dir.join("page.bmp");
+                run(Command::new("sips").args(["-s", "format", "bmp", &first, "--out"]).arg(&bmp_path))?;
+                std::fs::read(&bmp_path).map_err(|e| format!("read {}: {e}", bmp_path.display()))
+            });
+        let _ = std::fs::remove_dir_all(&dir);
+        bmp(&scanned?)
+    }
+
     /// Scan one page with scanimage, as simple-scan does through SANE: the sane-airscan device
     /// whose name has `name` in it, from the glass (Flatbed) or the feeder (ADF).
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn page(name: &str, source: &str, dpi: u32) -> Result<Page, String> {
         let hint = " (ipp-usb, SANE and sane-airscan scan from the scanner: `agent-hardware setup --print` lists them)";
         let listed = run(Command::new("scanimage").args(["-L"])).map_err(|e| format!("{e}{hint}"))?;

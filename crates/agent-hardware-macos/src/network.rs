@@ -1,13 +1,17 @@
-//! Printers as network printers on this Mac: the printer that IPP-USB carries elsewhere
-//! ([`PrinterServices`]), served over HTTP on a localhost port and announced with Bonjour, as
-//! a driverless printer on the network announces itself. macOS has no USB/IP client, but it
-//! prints driverless (AirPrint, IPP Everywhere) to the printers Bonjour finds.
+//! Printers and scanners as network ones on this Mac: the printer and scanner that IPP-USB
+//! carries elsewhere ([`PrinterServices`]), served over HTTP on a localhost port and announced
+//! with Bonjour, as a driverless printer or scanner on the network announces itself. macOS has
+//! no USB/IP client, but it prints driverless (AirPrint, IPP Everywhere) to the printers
+//! Bonjour finds, and ImageCaptureCore (Image Capture, Preview) scans from the eSCL scanners
+//! it finds (AirScan).
 //!
 //! - The server listens on 127.0.0.1 only, on a port the OS picks. Nothing off this Mac can
 //!   reach it.
 //! - Bonjour announces it on this Mac only (`kDNSServiceInterfaceIndexLocalOnly`), as
-//!   `_ipp._tcp` with AirPrint's `_universal` subtype, with `localhost` as its host, so a
-//!   client that resolves it connects to the loopback port the server is on.
+//!   `_ipp._tcp` with AirPrint's `_universal` subtype (a printer) and as `_uscan._tcp` (a
+//!   scanner, or a printer plugged with `--scanner`, under the printer's name), with
+//!   `localhost` as its host, so a client that resolves it connects to the loopback port the
+//!   server is on.
 //! - The registration and the socket are the daemon's. When it ends, mDNSResponder withdraws
 //!   the announcement and the port closes (principle 7).
 //! - CUPS lists a printer Bonjour announces (`lpstat -e`), and makes a temporary queue for it
@@ -312,7 +316,7 @@ impl Backend for NetworkBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        &[DeviceKind::Printer]
+        &[DeviceKind::Printer, DeviceKind::Scanner]
     }
 
     fn status(&self) -> BackendStatus {
@@ -322,11 +326,9 @@ impl Backend for NetworkBackend {
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         // The product, as the USB device's iProduct: the services add "agent-hardware".
         let product = spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name);
-        if spec.scanner {
-            return Err(Error::new(ErrorCode::Unsupported, "a network printer does not scan on macOS yet: plug printer without --scanner"));
-        }
         let services = match spec.kind {
-            DeviceKind::Printer => PrinterServices::printer(product, &spec.serial, false),
+            DeviceKind::Printer => PrinterServices::printer(product, &spec.serial, spec.scanner),
+            DeviceKind::Scanner => PrinterServices::scanner(product, &spec.serial),
             other => return Err(Error::new(ErrorCode::Unsupported, format!("a network printer cannot be a {}", other.name()))),
         };
         let server = Server::start(Arc::new(services), &spec.id)?;
@@ -357,13 +359,38 @@ impl Backend for NetworkBackend {
             let name = free_name(&spec.name, "_ipp._tcp");
             registrations.push(Registration::new(&name, "_ipp._tcp,_universal,_print", port, &txt)?);
         }
+        if let Some(scanner) = server.services.scan_service() {
+            // eSCL's TXT keys (Mopria eSCL Technical Specification 2.x, "DNS-SD"), as the
+            // scanner's capabilities say them.
+            let txt = vec![
+                ("txtvers", "1".to_string()),
+                ("vers", "2.63".to_string()),
+                ("rs", "eSCL".to_string()),
+                ("ty", scanner.make_and_model()),
+                ("adminurl", format!("http://localhost:{port}/")),
+                ("representation", String::new()),
+                ("note", String::new()),
+                ("pdl", "application/pdf,image/jpeg,image/png".to_string()),
+                ("cs", "color,grayscale,binary".to_string()),
+                ("is", "platen,adf".to_string()),
+                ("duplex", "F".to_string()),
+                ("UUID", scanner.uuid().trim_start_matches("urn:uuid:").to_string()),
+            ];
+            // A multifunction printer's scanner has the printer's name, as on a network.
+            let name = registrations.first().map_or_else(|| free_name(&spec.name, "_uscan._tcp"), |r: &Registration| r.name.clone());
+            registrations.push(Registration::new(&name, "_uscan._tcp", port, &txt)?);
+        }
+        let announced = registrations.first().map_or_else(|| spec.name.clone(), |r| r.name.clone());
         // The queue takes the name CUPS would give the announced printer, so `lp -d` names
         // one printer either way, and apps list it by the announced name.
-        let announced = registrations.first().map_or_else(|| spec.name.clone(), |r| r.name.clone());
-        recover_queues();
-        let (queue, queue_note) = match Queue::add(&queue_name(&announced), &announced, port) {
-            Ok(queue) => (Some(queue), None),
-            Err(why) => (None, Some(why)),
+        let (queue, queue_note) = if server.services.service().is_some() {
+            recover_queues();
+            match Queue::add(&queue_name(&announced), &announced, port) {
+                Ok(queue) => (Some(queue), None),
+                Err(why) => (None, Some(why)),
+            }
+        } else {
+            (None, None)
         };
         Ok(Box::new(NetworkDevice { server, registrations, name: spec.name.clone(), announced, queue: Mutex::new(queue), queue_note }))
     }
@@ -464,17 +491,20 @@ impl Device for NetworkDevice {
     }
 
     fn details(&self) -> Value {
-        json!({
-            "name": self.name,
-            "port": self.server.port,
-            "uri": format!("ipp://localhost:{}/ipp/print", self.server.port),
-            "bonjour": self.registrations.first().map(|r| r.name.clone()),
-            // What `lp -d` takes, and the name apps list it by. Without a queue of its own,
-            // CUPS makes one under this name when the first job is sent.
-            "queue": queue_name(&self.announced),
-            "queue_added": self.queue.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
-            "queue_note": self.queue_note,
-        })
+        let port = self.server.port;
+        let mut d = json!({ "name": self.name, "port": port, "bonjour": self.announced });
+        if self.server.services.service().is_some() {
+            d["uri"] = json!(format!("ipp://localhost:{port}/ipp/print"));
+            // What `lp -d` takes; apps list the queue by the announced name. Without a queue
+            // of its own, CUPS makes one under this name when the first job is sent.
+            d["queue"] = json!(queue_name(&self.announced));
+            d["queue_added"] = json!(self.queue.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+            d["queue_note"] = json!(self.queue_note);
+        }
+        if self.server.services.scan_service().is_some() {
+            d["escl"] = json!(format!("http://localhost:{port}/eSCL"));
+        }
+        d
     }
 
     fn observed(&self) -> Value {

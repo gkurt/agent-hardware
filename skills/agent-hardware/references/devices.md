@@ -423,7 +423,8 @@ If the daemon is killed, its queue stays, offline, until the next `plug printer`
 
 ## Scanner
 
-A scanner is an eSCL scanner (Mopria's driverless scan protocol, version 2.63) over USB. It is
+A scanner is an eSCL scanner (Mopria's driverless scan protocol, version 2.63) over USB, or on
+macOS over a localhost port (see below). It is
 a Printer Class device with two IPP-over-USB interfaces and no raw one, so it gets no
 `/dev/usb/lpN`. `plug printer --scanner` makes a multifunction printer instead: the same
 printer, whose IPP interfaces also answer eSCL.
@@ -441,6 +442,12 @@ The host scans from it like this:
   scan from it. Install them with `sudo apt install ipp-usb sane-utils sane-airscan`.
   sane-airscan finds the scanner through Avahi. Without Avahi, as in WSL, list it in
   `/etc/sane.d/airscan.conf` as `"agent-hardware Scanner" = http://localhost:60000/eSCL`.
+- On macOS (`--via network`), the same eSCL scanner listens on a localhost port and is
+  announced with Bonjour (`_uscan._tcp`) on this Mac only. Image Capture, Preview and other
+  ImageCaptureCore apps list it by its name and scan from the glass and the feeder. A
+  multifunction printer's scanner has the printer's name. `os.escl` is its eSCL address.
+  ImageCaptureCore converts a page into Generic RGB, so colours shift a little (sRGB red
+  arrives as 254 37 0).
 
 `load scan1 <source>...` puts paper in. A source is a PNG, JPEG or PDF file (every page of a
 PDF), `test-page` or `blank`.

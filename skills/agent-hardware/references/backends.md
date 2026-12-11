@@ -287,16 +287,18 @@ readers in /etc/reader.conf. The readers stay there, empty, while no card is plu
 
 ### `network`
 
-The only backend for printers on macOS. The printer is the same IPP Everywhere printer as
-over USB, on a localhost port, announced with Bonjour (`_ipp._tcp`, AirPrint's `_universal`)
-on this Mac only. Nothing off the Mac can reach it.
+The only backend for printers and scanners on macOS. They are the same IPP Everywhere printer
+and eSCL scanner as over USB, on a localhost port, announced with Bonjour on this Mac only:
+`_ipp._tcp` with AirPrint's `_universal` for a printer, `_uscan._tcp` for a scanner. Nothing
+off the Mac can reach them. Image Capture and Preview scan from the scanner.
 
 - `os.port` and `os.uri` say where it listens. `os.bonjour` is the name it is announced by,
   and `os.queue` the CUPS queue `plug` added for it with `lpadmin`.
 - Adding the queue takes the `_lpadmin` group, which every admin has. Without it,
   `os.queue_note` says so. The printer is still announced, and `lp -d <queue>` still prints.
-- `jobs`, `printer` and `observed` work as over USB, without the raw interface and the USB
-  port status. `observed.connections` counts the HTTP connections CUPS made.
+- `jobs`, `printer`, `load`, `scans`, `scanner` and `observed` work as over USB, without
+  the raw interface and the USB port status. `observed.connections` counts the HTTP
+  connections. A scanner's `os.escl` is its eSCL address.
 - When the daemon exits, the announcement and the port go at once. A killed daemon's queue
   stays until the next `plug printer` deletes it.
 

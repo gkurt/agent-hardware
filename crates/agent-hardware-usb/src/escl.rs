@@ -283,6 +283,11 @@ impl ScanService {
         format!("agent-hardware {}", self.product)
     }
 
+    /// Its UUID URN, which its capabilities and a Bonjour announcement give.
+    pub fn uuid(&self) -> &str {
+        &self.uuid
+    }
+
     pub fn state(&self) -> ScannerState {
         self.lock().state
     }

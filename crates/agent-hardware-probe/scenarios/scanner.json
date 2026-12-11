@@ -1,6 +1,6 @@
 {
   "name": "scanner",
-  "about": "An app scans the built-in test page: through WIA, from the scanner Windows' eSCL-over-USB driver made of it, or with scanimage through ipp-usb and sane-airscan. The colour bars come back where the test page has them. Then it scans the first of two pages stacked in the feeder, and `scans` lists both scans. A jam shows as the feeder's state.",
+  "about": "An app scans the built-in test page: through WIA, from the scanner Windows' eSCL-over-USB driver made of it, with scanimage through ipp-usb and sane-airscan, or through ImageCaptureCore, which finds the scanner Bonjour announces on macOS. The colour bars come back where the test page has them, each channel within 60 of the bar's: ImageCaptureCore converts the page into Generic RGB (sRGB red comes back as 254 37 0). Then it scans the first of two pages stacked in the feeder, and `scans` lists both scans. A jam shows as the feeder's state.",
   "kind": "scanner",
   "skip": {
     "no-scan": "ipp-usb, SANE's scanimage and sane-airscan scan from a USB scanner on Linux, and this machine lacks one of them: `agent-hardware install sane-airscan` installs them."
@@ -17,11 +17,11 @@
       },
       "check": {
         "width": { "$gt": 800 },
-        "red": [255, 0, 0],
-        "green": [0, 255, 0],
-        "blue": [0, 0, 255],
-        "black": [0, 0, 0],
-        "margin": [255, 255, 255]
+        "red": [{ "$near": [255, 60] }, { "$near": [0, 60] }, { "$near": [0, 60] }],
+        "green": [{ "$near": [0, 60] }, { "$near": [255, 60] }, { "$near": [0, 60] }],
+        "blue": [{ "$near": [0, 60] }, { "$near": [0, 60] }, { "$near": [255, 60] }],
+        "black": [{ "$near": [0, 60] }, { "$near": [0, 60] }, { "$near": [0, 60] }],
+        "margin": [{ "$near": [255, 60] }, { "$near": [255, 60] }, { "$near": [255, 60] }]
       },
       "tries": 100,
       "hint": "the app could not find the scanner, or got another picture than the test page"
@@ -33,7 +33,7 @@
     { "run": ["load", "$scn", "test-page", "blank", "--adf"], "check": { "observed": { "adf": "loaded", "feeder": { "pages": 2 } } } },
     {
       "native": { "do": "scan", "name": "$scn.name", "source": "feeder", "dpi": 100, "at": { "red": [1.05, 1.9] } },
-      "check": { "red": [255, 0, 0] }
+      "check": { "red": [{ "$near": [255, 60] }, { "$near": [0, 60] }, { "$near": [0, 60] }] }
     },
     { "run": ["scans", "$scn"], "check": { "scans": { "$contains": { "source": "feeder" } } } },
     { "run": ["scanner", "$scn", "jam"], "check": { "observed": { "adf": "jammed", "message": { "$contains": "jammed" } } } },

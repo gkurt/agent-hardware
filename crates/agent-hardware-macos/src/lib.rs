@@ -19,8 +19,8 @@
 //!   unavailable, saying so, until it is active.
 //! - [`coremidi`]: MIDI devices as CoreMIDI virtual sources and destinations, one of each per
 //!   port.
-//! - [`network`]: printers as network printers on a localhost port, announced with Bonjour
-//!   on this Mac only.
+//! - [`network`]: printers and scanners as network ones on a localhost port, announced with
+//!   Bonjour on this Mac only.
 #![cfg(target_os = "macos")]
 
 mod cf;

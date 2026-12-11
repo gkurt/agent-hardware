@@ -220,7 +220,7 @@ timer.
 | battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
-| scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | none (no way to add a USB device) |
+| scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | network (the same eSCL scanner on a localhost port, announced with Bonjour; ImageCaptureCore) |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
@@ -1443,8 +1443,10 @@ user, except for one step of `setup`.
   - Verified on macOS 27.2: the probe's MIDI scenario passes in Chrome 159, notes and SysEx
     both ways. A CoreMIDI client lists two ports each way with the names `get` reports, and
     messages pass both ways on each port.
-- **`network`**: a printer is the same IPP Everywhere printer as over USB, on a localhost
-  port. macOS prints driverless to the IPP printers Bonjour finds, so this is its printer.
+- **`network`**: a printer or scanner is the same IPP Everywhere printer or eSCL scanner as
+  over USB, on a localhost port. macOS prints driverless to the IPP printers Bonjour finds,
+  and ImageCaptureCore scans from the eSCL scanners it finds (AirScan). So these are its
+  printer and scanner.
   - The HTTP that IPP-USB carries elsewhere is carried by TCP. `PrinterServices` in
     `agent-hardware-usb` routes a request to the printer's IPP or the scanner's eSCL. The USB
     printer and this server both hand their requests to it. The server listens on 127.0.0.1
@@ -1470,6 +1472,21 @@ user, except for one step of `setup`.
   - The queue's location names the daemon's pid. A killed daemon's queue stays, offline,
     until the next `plug printer` deletes the queues of daemons that are gone, as `diskimage`
     does with images. The announcement and the port go with the daemon at once.
+  - A scanner is announced as `_uscan._tcp`, with eSCL's TXT record (`rs=eSCL`, `vers`,
+    `pdl`, `cs`, `is`, `duplex`, `UUID`). A multifunction printer's scanner is announced
+    under the printer's name, on the same port, as a network multifunction printer is.
+  - Found on macOS 27.2, before the backend was built: ImageCaptureCore's device browser
+    lists a scanner announced on this Mac only, with `localhost` as its host, as a TCP/IP
+    scanner. So Image Capture and Preview see it.
+  - Found on macOS 27.2: ImageCaptureCore asks for JPEG, and converts the page from the
+    scanner's sRGB into Generic RGB before it saves it. sRGB red arrives as 254 37 0. The
+    probe's scanner scenario allows 60 a channel for it. Its macOS scan runs ImageCaptureCore
+    from JavaScript for Automation (`osascript -l JavaScript`), which can implement the
+    delegates with nothing macOS lacks, and reads the page through `sips`.
+  - Verified on macOS 27.2: the probe's scanner scenario passes: the test page from the
+    glass, a page from the feeder, and a jam. A Swift ImageCaptureCore client scanned the
+    glass, then two pages from the feeder in one scan. A `printer --scanner` prints and scans
+    under one name.
   - Verified on macOS 27.2: the probe's printer scenario passes. `lp` prints a text file,
     which arrives as a one-page PDF. Out of paper, CUPS shows "Out of paper" and the job
     waits, then completes on `ready`. An AppKit app's `NSPrintOperation`, the path TextEdit

@@ -303,8 +303,9 @@ pub enum Via {
     /// macOS: a MIDI device as CoreMIDI virtual endpoints, a source and a destination per
     /// port, which every CoreMIDI app (and Web MIDI) lists as it lists an instrument's ports.
     CoreMidi,
-    /// macOS: a printer as a network printer on a localhost port, announced with Bonjour on
-    /// this Mac only, which macOS prints to driverless (IPP Everywhere, AirPrint).
+    /// macOS: a printer or scanner as a network one on a localhost port, announced with
+    /// Bonjour on this Mac only, which macOS prints to and scans from driverless (IPP
+    /// Everywhere and AirPrint; eSCL, which ImageCaptureCore calls AirScan).
     Network,
 }
 
