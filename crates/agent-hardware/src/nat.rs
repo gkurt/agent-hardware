@@ -43,12 +43,13 @@ pub struct WayOut {
 }
 
 /// The interface: Linux pins by its name, Windows and macOS by its index for each IP version.
+/// An IP version with no index has no way out there: its sockets are not left unpinned, since
+/// the adapter's own default route would take them back into it.
 #[derive(Debug, Clone)]
 pub struct Pin {
     pub name: String,
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub index4: Option<u32>,
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub index6: Option<u32>,
 }
 
@@ -406,6 +407,11 @@ impl Uplink for Nat {
         }
     }
 
+    fn ipv6(&self) -> bool {
+        // Linux pins by name, and a device with no IPv6 route fails each connection by itself.
+        self.way.pin.as_ref().is_none_or(|p| cfg!(target_os = "linux") || p.index6.is_some())
+    }
+
     fn observed(&self) -> Value {
         let f = lock(&self.flows);
         json!({
@@ -437,7 +443,7 @@ fn pin(socket: &impl std::os::fd::AsRawFd, way: &WayOut, _v6: bool) -> std::io::
 fn pin(socket: &impl std::os::fd::AsRawFd, way: &WayOut, v6: bool) -> std::io::Result<()> {
     let Some(pin) = &way.pin else { return Ok(()) };
     let (level, option, index) = if v6 { (libc::IPPROTO_IPV6, libc::IPV6_BOUND_IF, pin.index6) } else { (libc::IPPROTO_IP, libc::IP_BOUND_IF, pin.index4) };
-    let Some(index) = index else { return Ok(()) };
+    let index = index.ok_or_else(no_way_out)?;
     // IP_BOUND_IF and IPV6_BOUND_IF take the interface's index (netinet/in.h).
     // SAFETY: a u32, for its size.
     let r = unsafe { libc::setsockopt(socket.as_raw_fd(), level, option, (&index as *const u32).cast(), 4) };
@@ -457,7 +463,7 @@ fn pin(socket: &impl std::os::windows::io::AsRawSocket, way: &WayOut, v6: bool) 
     let (level, option, value) = match (v6, pin.index4, pin.index6) {
         (false, Some(i), _) => (IPPROTO_IP.0, IP_UNICAST_IF, i.to_be()),
         (true, _, Some(i)) => (IPPROTO_IPV6.0, IPV6_UNICAST_IF, i),
-        _ => return Ok(()),
+        (false, None, _) | (true, _, None) => return Err(no_way_out()),
     };
     // SAFETY: a socket this process owns, and a u32 for its size.
     let r = unsafe { setsockopt(SOCKET(socket.as_raw_socket() as usize), level, option, Some(&value.to_ne_bytes())) };
@@ -466,6 +472,13 @@ fn pin(socket: &impl std::os::windows::io::AsRawSocket, way: &WayOut, v6: bool) 
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+/// The pinned interface has no route for this IP version (Linux finds this itself: a socket
+/// bound to a device with no such route fails to connect with ENETUNREACH).
+#[cfg(any(target_os = "macos", windows))]
+fn no_way_out() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::NetworkUnreachable, "the interface the NAT is pinned to has no route for this IP version")
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

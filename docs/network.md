@@ -578,15 +578,31 @@ scenarios to mention before running gains it.
    arrives intact under 40 ms of latency and 2% loss, and `reset-after=50000` gives curl
    exactly 50,000 bytes and a reset. The probe's scenario has Chrome read a route over CORS.
    Its `network-portal` scenario walks the portal through on Windows: the redirect, the API,
-   the page's Accept, then NCSI's expected answer. Windows asks DHCP for option 114. Whether
-   Windows then shows its sign-in window needs `--route default`, so it is checked in a guest,
-   not on the host.
+   the page's Accept, then NCSI's expected answer. Windows asks DHCP for option 114.
+   Under `--route default` on Windows 11, with `--internet nat` and the computer's own
+   Ethernet still up, NCSI probes `connecttest.txt` through the adapter, is redirected, logs
+   "Hotspot detected" (NCSI event 4038), rates the adapter LocalNetwork, and opens the default
+   browser at `http://www.msftconnecttest.com/redirect`: its sign-in window. Chrome did not
+   reach the portal from there, for two reasons that a computer with no other network would
+   not have. Its "always use secure connections" setting stopped at a warning first, and past
+   it, it resolved the name through the Ethernet's DNS and landed on msn.com, where the real
+   redirect sends a computer that has the internet. `portal open` then makes NCSI rate the
+   adapter Internet. Whether Windows uses option 114's API is not seen: a lookup of
+   `portal.<id>.test` may come from the redirect as well.
    `--internet nat` is verified in an Ubuntu 24.04 guest whose own QEMU network is taken
    down, so the adapter is its only way out. resolved resolves through it, curl fetches over
    HTTP and HTTPS, `apt-get update` fetches 6.9 MB at 3.7 MB/s, and a 30 MB download over
    HTTPS runs at 15 MB/s. `drop`, `refuse`, `reset-after` and `latency` apply to the internet
    as to fake hosts. The pinned sockets connect over TCP and UDP on Windows 11 (`Ethernet`, by
    index) and in WSL (`eth0`, by name, unprivileged).
+   `--route default --internet nat` on Windows 11 itself: Windows keeps both default routes at
+   the same metric and sends traffic both ways, so DNS lookups, `curl` and Claude's own API
+   calls went through the NAT, which stayed pinned to `Ethernet` with nothing looped. That
+   check found a bug: the Ethernet had no IPv6 route, and IPv6 sockets were left unpinned, so
+   they went back into the adapter until the far side refused them as too many. Now a socket
+   for an IP version the pinned interface lacks fails as unreachable, and the far side offers
+   no IPv6 default router when its way out has no IPv6 (Windows waits out a TCP connection
+   that ICMPv6 calls unreachable, so a default route there would only make apps wait).
 4. The macOS `tunnel`.
 5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA. Built: `--metered`,
    which NetworkManager reads and Windows ignores. DNS beyond A and AAAA needs no resolver
@@ -599,5 +615,9 @@ Each one is settled by trying it, as the earlier devices were:
 
 - Does macOS read DHCP option 43 `ANDROID_METERED` on wired networks (`NWPath.isExpensive`)?
   Windows 11 does not: it rates the network Unrestricted.
+- Does Windows use the RFC 8910 API that option 114 gives? It asks for the option.
+- Does Windows' sign-in window reach the portal on a computer whose only network is the
+  adapter? On one that also has its Ethernet, Chrome resolves through the Ethernet and does
+  not (see phase 3).
 - Does a packet tunnel coexist with a VPN the user already has running?
 

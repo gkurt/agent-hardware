@@ -280,7 +280,9 @@ with `--route default`, the NAT's sockets are pinned to the interface that held 
 route before the plug, so they do not go into the adapter: SO_BINDTODEVICE on Linux,
 IP_UNICAST_IF on Windows, IP_BOUND_IF on macOS. `observed.uplink` shows the interface it is
 pinned to, the DNS servers, the open TCP connections and UDP flows, and `looped`, those that
-went into the adapter all the same and were closed. In a guest, nothing needs pinning.
+went into the adapter all the same and were closed. In a guest, nothing needs pinning. When
+the interface it is pinned to has no IPv6, an IPv6 flow is unreachable, and the network
+offers no IPv6 default router, as a router with IPv4-only internet does not.
 
 The subnet is the first /24 of 198.18.0.0/15 (RFC 2544's test range) that the host does not
 route already. `--subnet` picks one, a /16 to a /24. `--ip v4|v6|dual` (default dual),
@@ -303,6 +305,12 @@ Once it is open, each check gets the answer its OS expects, even with no interne
 network, and flows follow the rules. Under `--route link` the host has no name for it, so its
 URL is the gateway's address. `observed.portal` has its `state`, `accepted_by_host` and
 `url`, and its requests are in `observed.http` with the route `portal`.
+
+Under `--route default` on Windows 11, NCSI finds the portal ("Hotspot detected") and opens
+the default browser at `http://www.msftconnecttest.com/redirect`. Whether that page reaches
+the portal depends on the browser: Chrome's "always use secure connections" stops at a
+warning, and on a computer with another network up, Chrome may resolve the name through
+that network and never see the portal.
 
 `host` adds a name the network's DNS answers, under its domain too. Without addresses it
 gets the next free one from `.10`, and one on the IPv6 prefix. `dns` overrides what a name

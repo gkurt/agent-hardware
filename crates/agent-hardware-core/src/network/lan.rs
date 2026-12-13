@@ -1202,9 +1202,12 @@ impl Lan {
 
     /// The router advertisement (RFC 4861 §4.2): the /64 for SLAAC, and per `--route` a
     /// default router (lifetime) and the DNS server and domain (RFC 8106).
+    /// Under NAT with no IPv6 way out, it is no default router: the host's IPv6 flows would
+    /// only fail, and Windows waits out a TCP connection that ICMPv6 says is unreachable.
     fn router_advertisement(&self) -> Vec<u8> {
         let route = self.state.route;
-        let lifetime = if route == RouteMode::Default { ROUTER_LIFETIME } else { 0 };
+        let ipv6_out = self.state.internet != Internet::Nat || self.uplink.as_ref().is_none_or(|u| u.ipv6());
+        let lifetime = if route == RouteMode::Default && ipv6_out { ROUTER_LIFETIME } else { 0 };
         let mut rest = vec![64, 0];
         rest.extend_from_slice(&lifetime.to_be_bytes());
         rest.extend_from_slice(&[0; 8]);
@@ -1661,6 +1664,7 @@ mod tests {
     /// answers 192.0.2.1 for every name.
     #[derive(Default)]
     struct Echo {
+        no_ipv6: bool,
         status: BTreeMap<u64, UplinkStatus>,
         inbox: BTreeMap<u64, VecDeque<Vec<u8>>>,
         shut: BTreeSet<u64>,
@@ -1668,6 +1672,9 @@ mod tests {
     }
 
     impl Uplink for Echo {
+        fn ipv6(&self) -> bool {
+            !self.no_ipv6
+        }
         fn connect(&mut self, id: u64, to: SocketAddr) {
             let status = if to.ip() == IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9)) { UplinkStatus::Connected } else { UplinkStatus::Refused };
             self.status.insert(id, status);
@@ -1851,6 +1858,12 @@ mod tests {
         let default = rs(&mut lan(RouteMode::Default));
         assert_eq!(u16::from_be_bytes([default[6], default[7]]), ROUTER_LIFETIME);
         assert!(default.len() > link.len(), "RDNSS and DNSSL");
+        let nat = NetworkSpec { internet: Internet::Nat, ..spec(RouteMode::Default) };
+        let mut v4_only = Lan::new(&nat, "AH00000000-net1");
+        v4_only.set_uplink(Box::new(Echo { no_ipv6: true, ..Echo::default() }));
+        let v4_only = rs(&mut v4_only);
+        assert_eq!(&v4_only[6..8], &[0, 0], "no IPv6 way out: not a default router for IPv6");
+        assert!(v4_only.windows(2).any(|w| w == [25, 3]), "still the DNS server");
     }
 
     #[test]

@@ -610,7 +610,9 @@ not.
 redirected to `http://portal.<id>.test/`, other flows are refused, and the OSes'
 connectivity-check names resolve to the gateway. The page's Accept button opens it, as does
 `network <id> portal open`. Once open, each check gets its OS's expected answer, even with
-no internet behind it.
+no internet behind it. On Windows under `--route default`, NCSI detects it and opens the
+browser at `msftconnecttest.com/redirect`, but Chrome may stop at its HTTPS warning, or
+resolve through another network the computer has, and miss the portal.
 
 `network net1 ...` changes it while plugged:
 

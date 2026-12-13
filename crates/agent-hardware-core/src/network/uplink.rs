@@ -54,6 +54,9 @@ pub trait Uplink: Send {
     fn answer(&mut self, id: u64) -> Option<Option<Vec<u8>>>;
     /// Forget flow `id`, and close its socket.
     fn close(&mut self, id: u64);
+    /// Whether it reaches IPv6 addresses. When it does not, the network offers no default
+    /// router for IPv6, as a router whose own internet is IPv4 only does not.
+    fn ipv6(&self) -> bool;
     /// What `get` shows of it: the interface it is pinned to, the DNS servers, and flows that
     /// looped back into the adapter.
     fn observed(&self) -> Value;
