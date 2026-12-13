@@ -308,7 +308,10 @@ pub enum Command {
     /// Wait until the host writes something matching a pattern; consume up to its end. On a
     /// MIDI device, until it plays a message whose text matches ("note-on C4", "cc 7 ",
     /// "sysex f0 7e"): ignoring case, or a regular expression with --regex; consume through
-    /// that message. Fails with TIMEOUT, consuming nothing, if it doesn't come in time.
+    /// that message. On a network adapter, until the host does something on the network whose
+    /// line matches, in the same way: "dns A api.net1.test -> 198.18.0.10", "flow tcp
+    /// 198.18.0.10:443 (api) refused", "http GET http://api/x -> 200". Fails with TIMEOUT,
+    /// consuming nothing, if it doesn't come in time.
     Expect {
         device: String,
         /// Text (with the same escapes as send) or, with --regex, a regular expression.
@@ -504,7 +507,9 @@ pub enum Command {
 
     /// Set what a network adapter's network does. Its hosts: `host <name> [ip...]` adds a
     /// name the network's DNS answers, with addresses on its subnet when none are given.
-    /// Its DNS: `dns <name> <ip...|nxdomain|servfail|timeout>` overrides an answer. Its flows:
+    /// Its DNS: `dns <name> <ip...|nxdomain|servfail|timeout>` overrides an answer, and `dns
+    /// <name> cname <name> | txt <text>... | mx <pref> <name>... | srv <prio> <weight> <port>
+    /// <name>...` gives it records of that kind, replacing only that kind's. Its flows:
     /// `flow <name|ip|cidr|any>[:port] <allow|refuse|drop|reset-after=<bytes>>`, the newest
     /// that matches wins. Its web: `http http://<host>[:port]/<path> [--status <n>] [--body
     /// <text> | --body-file <file>] [--type <mime>] [--header <name>:<value>] [--delay <ms>]`

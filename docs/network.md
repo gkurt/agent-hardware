@@ -370,15 +370,25 @@ plug network [--via usb|tap|tunnel|vm] [--route link|domain|default] [--allow-de
 network <id> down | up | latency=<ms> | jitter=<ms> | loss=<pct> | rate=<bits/s> | ready
 network <id> host <name> [<ip>...]          # a fake host; no ip: the next free one
 network <id> dns <name> <address...|nxdomain|servfail|timeout>
+network <id> dns <name> cname <name> | txt <text>... | mx <pref> <name>... | srv <prio> <weight> <port> <name>...
 network <id> flow <host|cidr>[:<port>] allow|refuse|drop|reset-after=<bytes>
 network <id> http <http://host[:port]/path> [--status <n>] [--body <text> | --body-file <file>] [--type <mime>] [--header k:v] [--delay <ms>]
 network <id> portal open|closed
 network <id> clear [hosts|dns|flows|http]   # remove rules; nothing given: all of them
 record <id> [--stop [--out <file>.pcapng]]
+expect <id> <pattern> [--regex] [--timeout-ms <n>]
 ```
 
-An `expect <id> --dns|--flow` that waits for a query or a flow, and a `--type` for `dns`
-rules, are not built: `get` lists the queries and flows, and a rule answers A and AAAA.
+A `dns` rule gives a name addresses, or records of one other kind, and replaces only that
+kind's earlier records; a CNAME stands alone (RFC 1034 §3.6.2). A query gets the records of
+its type, or the name's CNAME, followed by its target's records when the target is a name
+of this network's.
+
+`expect` waits for an event: each DNS answer, new flow and HTTP request is one line, such as
+`dns A api.net1.test -> 198.18.0.10`, `flow tcp 198.18.0.10:443 (api) refused` or `http GET
+http://api/x -> 200`. It matches as for MIDI, ignoring case or with `--regex`, and consumes
+through the match. The far side keeps the last 1024 events not consumed. Unlike
+`observed`'s logs, a repeat is an event of its own.
 
 The `network` verb takes words in the way `printer`, `scanner` and `battery` do. Its first
 word says which part it sets. Conditions can be combined in one command:
@@ -460,9 +470,10 @@ Windows uses the existing usbip-win2 path. Windows then does three things:
 3. It remembers it under `NetworkList\Profiles`.
 
 `get` reports the adapter as IP Helper lists it, found by MAC address (`os.adapter`): its
-alias, interface index, addresses, gateways, DNS servers and suffix, and link speed. The
-profile's name and category (`Get-NetConnectionProfile`: "Unidentified network", Public) are
-not reported yet; `INetworkListManager` would give them.
+alias, interface index, addresses, gateways, DNS servers and suffix, and link speed. It
+reports the network too (`os.network`), from `INetworkListManager`, whose COM interface
+needs no elevation while the registry keys behind it do: its name, id and category, when
+Windows first saw it, and `remembered`, whether that was before this plug.
 
 ### macOS `tunnel`
 
@@ -561,8 +572,12 @@ scenarios to mention before running gains it.
 - **Remembered networks.** Windows keeps a profile per network, and NetworkManager may keep
   a connection per adapter. A stable gateway MAC and subnet keep this to one entry per
   subnet, not one per plug. Removing them at unplug would be a host setting in the sense of
-  [Host settings](DESIGN.md#host-settings). It is left out of the first version, and `get`
-  does not name what the OS remembered yet.
+  [Host settings](DESIGN.md#host-settings). It is left out of the first version. On
+  Windows, `get` names the network Windows took the adapter's to be (`os.network`), and
+  whether Windows knew it from an earlier plug. Windows identifies a network by its default
+  gateway's MAC, so under `--route link` and `domain`, where DHCP gives no router, every
+  plug is the one shared "Unidentified network" and nothing new is remembered.
+  NetworkManager's connections are not reported.
 - **Firewall prompts.** A Windows app that listens may raise a firewall prompt for the new
   public network. That is the app's behaviour on a real network too, so it is reported, not
   suppressed.

@@ -3,7 +3,7 @@
 //! open.
 
 use crate::gesture::{self, FRAME};
-use crate::{capture, disk, feed, host, midi, paths, serial, timeline, vm};
+use crate::{capture, disk, feed, host, midi, net, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
@@ -628,6 +628,10 @@ impl Hub {
                 if let Some(port) = slot.device.midi() {
                     let _reading = slot.reading.lock().await;
                     return midi::expect(port, &pattern, regex, timeout_ms).await;
+                }
+                if let Some(port) = slot.device.network() {
+                    let _reading = slot.reading.lock().await;
+                    return net::expect(port, &pattern, regex, timeout_ms).await;
                 }
                 let port = serial_port(&slot)?;
                 let _seq = slot.sequence.lock().await;

@@ -190,7 +190,8 @@ pub enum Request {
         max: Option<usize>,
     },
     /// Wait until what the host wrote contains `pattern` (text with C escapes, or a regex),
-    /// and consume up to the end of the match.
+    /// and consume up to the end of the match. On a MIDI device or a network adapter, until a
+    /// message's or event's line matches, consuming through it.
     Expect {
         device: String,
         pattern: String,

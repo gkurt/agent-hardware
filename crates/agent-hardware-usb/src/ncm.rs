@@ -12,7 +12,7 @@
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{Capture, Lan, Mac, NetworkPort, NetworkSpec, State, Uplink};
+use agent_hardware_core::{Capture, Lan, Mac, NetEvent, NetworkPort, NetworkSpec, State, Uplink};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -258,6 +258,9 @@ struct Link {
     ntb_in_max: u32,
     sequence: u16,
     backlog: VecDeque<Vec<u8>>,
+    /// NTBs the host cancelled after they were sent (`unpoll_in`), by sequence number, with
+    /// their frame counts: their frames are at the backlog's front, earliest NTB first.
+    returned: Vec<(u16, usize)>,
     notices: VecDeque<Vec<u8>>,
     /// What the host was last told: the cable, and the speed.
     told_up: Option<bool>,
@@ -292,6 +295,7 @@ impl UsbNcm {
                 ntb_in_max: NTB_MAX,
                 sequence: 0,
                 backlog: VecDeque::new(),
+                returned: Vec::new(),
                 notices: VecDeque::new(),
                 told_up: None,
                 told_speed: None,
@@ -414,6 +418,14 @@ impl NetworkPort for UsbNcm {
     fn set_uplink(&self, uplink: Box<dyn Uplink>) {
         self.lan().set_uplink(uplink);
     }
+
+    fn events(&self) -> Vec<NetEvent> {
+        self.lan().events()
+    }
+
+    fn consume_events(&self, seq: u64) {
+        self.lan().consume_events(seq);
+    }
 }
 
 impl Function for UsbNcm {
@@ -429,6 +441,7 @@ impl Function for UsbNcm {
                 l.configured = setup.value == 1;
                 l.alt = 0;
                 l.backlog.clear();
+                l.returned.clear();
                 l.told_up = None;
                 l.told_speed = None;
                 ControlReply::Ack
@@ -441,6 +454,7 @@ impl Function for UsbNcm {
                     let mut l = self.link();
                     l.alt = setup.value as u8;
                     l.backlog.clear();
+                    l.returned.clear();
                     l.told_up = None;
                     l.told_speed = None;
                     // A new setting starts the NTB sequence again, as a reset does, and alternate
@@ -503,6 +517,8 @@ impl Function for UsbNcm {
             return None;
         }
         let frames: Vec<Vec<u8>> = l.backlog.drain(..n).collect();
+        // What came back goes out again in this NTB or the next, ahead of anything newer.
+        l.returned.clear();
         let sequence = l.sequence;
         l.sequence = l.sequence.wrapping_add(1);
         Some(build_ntb(sequence, &frames))
@@ -514,8 +530,15 @@ impl Function for UsbNcm {
             l.notices.push_front(data);
         } else if ep == DATA_IN_EP as u32 {
             l.sequence = l.sequence.wrapping_sub(1);
-            for frame in parse_ntb(&data).into_iter().rev() {
-                l.backlog.push_front(frame);
+            // The host may cancel several NTBs, in any order; their frames go back in the
+            // order they were first sent, by the NTB's sequence number (NCM 1.0 §3.2.1),
+            // compared with wrapping.
+            let sequence = data.get(6..8).map_or(0, |s| u16::from_le_bytes([s[0], s[1]]));
+            let frames = parse_ntb(&data);
+            let at: usize = l.returned.iter().filter(|(s, _)| sequence.wrapping_sub(*s) as i16 > 0).map(|(_, n)| n).sum();
+            l.returned.push((sequence, frames.len()));
+            for (i, frame) in frames.into_iter().enumerate() {
+                l.backlog.insert(at + i, frame);
             }
         }
     }
@@ -702,5 +725,13 @@ mod tests {
         assert_eq!(&replies[0][0..6], &host);
         ncm.unpoll_in(DATA_IN_EP as u32, ntb.clone());
         assert_eq!(ncm.poll_in(DATA_IN_EP as u32, NTB_MAX as usize).unwrap(), ntb);
+
+        // Two NTBs cancelled, the later one first: their frames still go back in order.
+        let first = build_ntb(5, &[vec![1; 60]]);
+        let second = build_ntb(6, &[vec![2; 60], vec![3; 60]]);
+        ncm.unpoll_in(DATA_IN_EP as u32, second);
+        ncm.unpoll_in(DATA_IN_EP as u32, first);
+        let again = parse_ntb(&ncm.poll_in(DATA_IN_EP as u32, NTB_MAX as usize).unwrap());
+        assert_eq!(again.iter().map(|f| f[0]).collect::<Vec<_>>(), [1, 2, 3]);
     }
 }

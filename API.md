@@ -240,7 +240,8 @@ agent-hardware plug network                     # -> net1, on a network of its o
 agent-hardware plug network --vm vm1            # in a guest, where it is the default route
 agent-hardware network net1 host api            # api and api.net1.test resolve, to .10
 agent-hardware network net1 dns cdn.example.com nxdomain   # or servfail, timeout, addresses
-`agent-hardware network net1 portal open         # under --portal; or closed
+agent-hardware network net1 dns mail.example.com mx 10 mx1.example.com   # or cname, txt, srv
+agent-hardware network net1 portal open         # under --portal; or closed
 agent-hardware network net1 http http://api/v1/* --body-file ./users.json --header Access-Control-Allow-Origin:*
 agent-hardware network net1 http http://api/slow --status 503 --delay 2000
 agent-hardware network net1 flow api:443 drop   # allow | refuse | drop | reset-after=<bytes>; * or any, a name, an IP, a CIDR
@@ -249,6 +250,7 @@ agent-hardware network net1 down                # the cable pulled; up plugs it 
 agent-hardware network net1 ready               # clears every condition
 agent-hardware record net1                      # capture the cable, both ways
 agent-hardware record net1 --stop --out /tmp/net1.pcapng
+agent-hardware expect net1 "flow tcp 198.18.0.10:443"   # wait until the app connects there
 ```
 
 It is a USB Ethernet adapter (USB CDC NCM 1.0). The network at the other end of its cable
@@ -317,7 +319,18 @@ that network and never see the portal.
 
 `host` adds a name the network's DNS answers, under its domain too. Without addresses it
 gets the next free one from `.10`, and one on the IPv6 prefix. `dns` overrides what a name
-answers. `timeout` sends no answer.
+answers. `timeout` sends no answer. `dns <name> cname <name>`, `txt <text>...` (each word a
+record), `mx <preference> <name>...` and `srv <priority> <weight> <port> <name>...` give the
+name records of that kind, replacing only that kind's earlier ones; addresses are a kind
+too. A CNAME stands alone, and comes with its target's records when the target is the
+network's own.
+
+`expect net1 <pattern>` waits until the host does something on the network whose line
+matches: `dns A api.net1.test -> 198.18.0.10`, `flow tcp 198.18.0.10:443 (api) refused`,
+`http GET http://api/x -> 200`. It ignores case, or takes a regular expression with
+`--regex`, and consumes through the match, as for MIDI. Each query, flow and request is one
+event, a repeat too, and the far side keeps the last 1024 not consumed.
+`observed.events` counts them.
 
 `http <url>` makes a fake host answer plain HTTP at that URL: `http://<host>[:port]/<path>`,
 where the host is a fake host's name or one of its addresses. A path ending in `*` matches
@@ -358,6 +371,11 @@ frame counts both ways. On Linux,
 `os.interfaces` is the interface's name (`enx` and the MAC, or `usb0` without udev's naming).
 On Windows, `os.adapter` is the adapter as Windows lists it: its alias (`Ethernet 2`),
 interface index, addresses, gateways and DNS servers. Windows' `UsbNcm` driver binds it.
+`os.network` is the network Windows took it to be: its `name`, `id`, `category` (`public`,
+`private`, `domain`), `first_seen_unix`, and `remembered`, whether Windows knew it from an
+earlier plug. Windows knows a network by its default gateway's MAC, which follows the
+subnet; under `--route link` and `domain` DHCP gives no router, so the network is the
+shared "Unidentified network".
 `record` captures every frame in both directions as pcapng, which Wireshark reads. A
 capture keeps its last 64 MiB.
 

@@ -482,6 +482,10 @@ pub trait NetworkPort: Send + Sync {
     fn stop_recording(&self) -> Option<Capture>;
     /// Give the far side its way out to the internet, for `--internet nat`.
     fn set_uplink(&self, uplink: Box<dyn crate::Uplink>);
+    /// The events `expect` has not consumed, oldest first.
+    fn events(&self) -> Vec<crate::NetEvent>;
+    /// Consume the events up to and including `seq`.
+    fn consume_events(&self, seq: u64);
 }
 
 /// A device the OS plays audio to: a speaker. It records what it plays between `start` and
