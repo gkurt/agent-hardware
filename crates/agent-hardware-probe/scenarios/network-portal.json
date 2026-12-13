@@ -3,7 +3,7 @@
   "about": "A captive portal in front of the network (plug network --portal). While it is closed, an OS's connectivity check is redirected to the portal's page, other connections are refused, and its API (RFC 8908) says the network is captive. Pressing the page's Accept opens it, and the check then gets the answer Windows expects. The requests go to the portal by name with the check's Host header, since --route domain gives the host no default route: whether the OS itself then shows its sign-in window needs one, which would take this computer's own traffic, so it is not checked here.",
   "kind": "network",
   "skip": {
-    "macos:dext": "macOS keeps the dext network's DNS server but makes no resolver of it, as the network has no router (docs/network.md), so a name under --route domain does not resolve there, and the portal is reached by name. The tunnel runs it on macOS.",
+    "macos:dext": "macOS keeps the dext network's DNS server but makes no resolver of it, as the network has no router (docs/DESIGN.md, `dext`), so a name under --route domain does not resolve there, and the portal is reached by name. The tunnel runs it on macOS.",
     "wsl": "WSL leaves the adapter's interface down, and bringing it up needs root, for which sudo asks a password there. Check it in a guest instead, as CONTRIBUTING.md says."
   },
   "steps": [

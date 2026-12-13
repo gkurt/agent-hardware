@@ -755,8 +755,18 @@ The MIDI device is verified end to end like this:
 
 A network adapter is a USB Ethernet adapter, CDC-NCM (USB CDC 1.2, NCM 1.0): a
 communication interface with the Ethernet and NCM functional descriptors, and a data
-interface whose alternate setting 1 carries frames in NTB16 blocks. [network.md](network.md)
-is its full design, and says which phases are built.
+interface whose alternate setting 1 carries frames in NTB16 blocks. NCM is the class that
+Linux (`cdc_ncm`), Windows 10 2004 and later (`UsbNcm.sys`) and macOS all bind in-box.
+Windows has no ECM driver, and RNDIS is deprecated. Four things are left out:
+
+- Wi-Fi: USB has no Wi-Fi class, and every chip needs a vendor driver.
+- Bridging to the real LAN: the way out is the daemon's own sockets, so the host's firewall,
+  VPN and proxy still apply.
+- Intercepting HTTPS: that needs a CA in the host's trust store, which is a security setting.
+- Cellular modems.
+
+There is no Linux TAP backend either. NetworkManager makes no automatic connection for a TAP
+device, so it would never run DHCP there.
 
 What makes it useful is the other end of the cable. That is `Lan`, in core: one object that
 takes the host's frames and returns frames for the host, with no threads, files or clock of
@@ -774,7 +784,27 @@ with its own due time. A seeded xorshift picks the frames `loss=` drops, so a ru
 The adapter must not take over the computer it is plugged into. So on the host it offers
 only addresses unless asked (`--route link`), and a default route is DISRUPTIVE without
 `--allow-default-route`. In a guest the default route is the point, and it is the default.
-The subnet is picked from 198.18.0.0/15, clear of the host's routes.
+The subnet is picked from 198.18.0.0/15, clear of the host's routes. Nothing sets the
+adapter's route metric: DHCP has no option for it, and changing it would be a host setting.
+So under `--route default` on the host, the adapter's default route competes with the
+computer's own, and Windows 11 gives both the same metric and sends traffic both ways.
+
+Both MAC addresses are locally administered and start `02:41:48` ("AH"). The host's comes
+from the device's serial. The gateway's follows the subnet, because Windows and
+NetworkManager know a network by its gateway's MAC address, so one subnet is one remembered
+network, not one per plug. Under `--route link` and `domain` there is no router, and Windows
+files every plug under its one "Unidentified network". Removing remembered networks at unplug
+would be a host setting, so it is not done.
+
+The NAT's `Uplink` holds a TCP SYN until its own socket has connected, so the host sees the
+far end's real answer: a connection, a reset, unreachable, or a timeout after 20 s. Flow
+control is a pull both ways, through a 256 KiB buffer. A UDP flow ends after 60 s of
+silence, as a home router's NAT does.
+
+Without `--internet nat`, the network reaches only the host it is plugged into, and it never
+answers HTTPS as another site, so it offers no more than a café's captive portal. With `nat`
+it reaches what the computer reaches, but never its loopback, nor a link-local, multicast or
+broadcast address of its links.
 
 `record` captures the cable as pcapng, with each frame's direction, in `Lan` itself, so
 every backend records the same way.
@@ -796,7 +826,9 @@ overrides resolve, and `curl` is refused, dropped or told unreachable as the rul
 Latency, rate and loss show in echo times, and `down` takes the carrier away. In WSL,
 `cdc_ncm` binds the adapter, but WSL leaves the interface down. On Windows 11, `UsbNcm` binds
 it, and the probe's network scenario passes: the lease, getaddrinfo, TCP refused, dropped and
-slowed, fetch in Chrome, and the cable pulled and put back.
+slowed, fetch in Chrome, and the cable pulled and put back. On macOS 27.2 it passes on `dext`
+and on `tunnel`, as does network-portal on `tunnel`. `--internet nat` is verified in a guest
+whose own network is down: `apt-get update`, and HTTPS downloads at 15 MB/s.
 
 Windows sends every DNS query to every adapter's server. So outside its own domain, and
 unless it is the host's whole DNS, the far side answers a name it was not given with
@@ -1681,8 +1713,10 @@ user, except for one step of `setup`.
     network extension, and `status` says so.
   - `status` lists `tunnel` as available once `systemextensionsctl list` shows the
     extension activated and enabled.
-  - Verified on a Mac from a development-signed build, as "macOS" under Verification in
-    [network.md](network.md) lists. The daemon's end is also tested without macOS: a
+  - Verified on a Mac from a development-signed build: the addresses, ping and fake hosts
+    over IPv4 and IPv6, a supplemental resolver for `<id>.test` under `--route domain`, `down`
+    and `up`, the tunnel going within half a second of the daemon, and the probe's network
+    scenarios. Not tried: `--route default`, and a Developer ID build. The daemon's end is also tested without macOS: a
     loopback connection with the token gets the far side's answers as bare packets, and one
     without it is refused.
 
@@ -1706,8 +1740,17 @@ user, except for one step of `setup`.
     opens only for an app claiming `system-extension.install` (`IOServiceDEXTEntitlements`).
   - The daemon finds the interface by the driver's `IOMACAddress` and `IOInterfaceName` in
     the I/O Registry: macOS hides link-layer addresses from `getifaddrs`.
-  - Verified on a Mac from a development-signed build, as "macOS `dext`" under Verification
-    in [network.md](network.md) lists, with its limits.
+  - macOS requires three things it does not state. A driver's `CFBundleVersion` must be a
+    kext version, so `build-app.sh` stamps it `YYMM.D.HdN`. A driver in use cannot be
+    stopped, so a new build takes over at the next restart, and `status` says so until then.
+    And a network with no router gets no resolver from its DNS server, not even a scoped
+    one, so names do not resolve under `--route domain`.
+  - macOS adds a network service for each new interface, as it does for a USB adapter, and
+    keeps it after unplug.
+  - Verified on a Mac from a development-signed build: the lease and the router
+    advertisement, ping and fake hosts over IPv4 and IPv6, `down` and `up`, the medium
+    following `rate=`, two adapters at once, `record`, the interface going with unplug, stop
+    and SIGKILL, and the probe's network scenario.
 
 ## Layout
 
@@ -1738,6 +1781,13 @@ a tool per subcommand and a property per argument. It turns each call back into 
 command's words. So the CLI and the MCP tools cannot drift apart.
 
 ## Open questions
+
+- **The network adapter.** Each of these is settled by trying it:
+  - whether macOS reads `--metered`'s DHCP option 43 (`NWPath.isExpensive`);
+  - whether Windows uses the portal API that option 114 gives (it asks for it);
+  - whether Windows' sign-in window reaches the portal when the adapter is the only network;
+  - the tunnel beside another VPN that is connected, and the tunnel under `--route default
+    --internet nat`.
 
 - **USB ids.** Defaults use 0x1209 (pid.codes), with test product ids 0x0001-0x000F. A
   release needs product ids allocated by pid.codes. [release-ids.md](release-ids.md) has

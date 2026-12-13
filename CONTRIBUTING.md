@@ -98,6 +98,9 @@ you set. The minimal image's kernel has no `cdc_ncm`: it is in `linux-modules-ex
 the persisted copy described below for the gamepads. To check `--internet nat`, plug with it
 and take the guest's own QEMU network down (`ip link set enp0s2 down`), so the adapter is its
 only way out; then `apt-get update` and `curl https://…` go through the daemon's sockets.
+On Windows, check `Get-NetAdapter` (the link speed, and `down` and `up`), `Get-NetIPAddress`
+(the lease) and `Get-NetConnectionProfile` (the network's category, and NCSI under
+`--portal`).
 
 The gamepad models need their own drivers: xpad, `hid-playstation` and `hid-nintendo`. WSL's
 kernel has none of them, and neither has the Ubuntu minimal image, whose kernel keeps them in
@@ -141,10 +144,9 @@ every `cargo build`, as the camera extension is, so a change to it is checked wi
 signing.
 
 To verify `tunnel`, run the app's `sudo ... setup`, allow the extension in System Settings,
-and plug a network adapter from the app's CLI. Check it through macOS, as
-[docs/network.md](docs/network.md#verification) lists under "macOS": `scutil --nc list`,
-`ifconfig utunN`, `dscacheutil -q host`, `curl`, and the tunnel going with `down` and with
-the daemon.
+and plug a network adapter from the app's CLI. Check it through macOS: `scutil --nc list`,
+`ifconfig utunN`, `scutil --dns` and `dscacheutil -q host` under `--route domain`, `curl`
+against the rules, and the tunnel going with `down` and with the daemon.
 
 `dext` is agent-hardware's Ethernet driver ([drivers/macos-ethernet](drivers/macos-ethernet)),
 a DriverKit extension. Its `build.sh` builds it with Xcode's DriverKit SDK (iig, then clang
@@ -155,8 +157,9 @@ Networking and DriverKit Allow Any UserClient, make a development profile for it
 with `--ethernet-profile`. Then run the app's `sudo ... setup` and allow the driver in System
 Settings > General > Login Items & Extensions > Driver Extensions. A new build of the driver
 replaces a running one only at the next restart, and `status` says so until then. Check it
-through macOS as docs/network.md lists under "macOS `dext`": `ifconfig enN`, the lease,
-`ping`, `curl`, `down` and `up`, and the interface going with the daemon. Plug it under
+through macOS: `ifconfig enN` (the lease, the medium, `status: active`), `ipconfig getpacket
+enN`, `ping` to the gateway on both IP versions, `curl` against the rules, `down` and `up`,
+and the interface going with the daemon. Plug it under
 `timeout`, with a watchdog that stops the daemon if the Mac loses the internet.
 
 Releases build the notarized app in CI, with `--universal`. That puts the CLI for Apple
@@ -228,7 +231,7 @@ on every OS.
 
 The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends the
 desktop. The printer and scanner scenarios leave a print queue on Windows. The network
-scenario adds a network adapter. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
+scenario adds a network adapter. On macOS, run it with `--cli` pointing at the app's CLI. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
 
 ## Adding a device kind
 
