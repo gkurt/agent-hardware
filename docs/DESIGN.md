@@ -762,9 +762,11 @@ What makes it useful is the other end of the cable. That is `Lan`, in core: one 
 takes the host's frames and returns frames for the host, with no threads, files or clock of
 its own. The transport calls `poll(now)`, so it builds for wasm and behaves the same under
 every backend. It plays a gateway: DHCPv4, ARP, ICMP and ICMPv6 echo, the router
-advertisement with RDNSS and DNSSL, neighbour discovery, and DNS. Its packets are written by
-hand (`network/wire.rs`), because nothing needs a TCP connection yet: a flow is answered
-with a reset, an ICMP error or nothing. The agent's part is `NetworkState`, which the
+advertisement with RDNSS and DNSSL, neighbour discovery, and DNS. Its own packets are written
+by hand (`network/wire.rs`). TCP is ended by smoltcp, on the IP medium behind that, for the
+HTTP responder, the captive portal and the NAT; `Lan` decides each connection by the rules
+before smoltcp sees it. The NAT's sockets are the daemon's, behind a trait (`Uplink`) whose
+calls all return at once, so core still has no sockets or threads. The agent's part is `NetworkState`, which the
 `network` verb changes like the printer's conditions: fake hosts, DNS overrides, flow rules,
 and the link's conditions. Every frame passes the conditions in each direction on a queue
 with its own due time. A seeded xorshift picks the frames `loss=` drops, so a run repeats.

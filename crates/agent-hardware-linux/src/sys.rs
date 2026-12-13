@@ -105,6 +105,37 @@ fn parse_routes(table: &str) -> Vec<agent_hardware_core::Subnet> {
         .collect()
 }
 
+/// The interface the default route goes through, IPv4's, or IPv6's if there is none: where
+/// `--internet nat` pins its sockets, so they do not route into the adapter.
+pub fn default_interface() -> Option<String> {
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    parse_default_interface(&read("/proc/net/route"), &read("/proc/net/ipv6_route"))
+}
+
+/// The lowest-metric default in the IPv4 table (destination and mask zero), or else the IPv6
+/// table's ::/0 that is not the kernel's own unreachable one on `lo`. The IPv6 table's columns
+/// are destination, prefix length, source, its length, next hop, metric, use, refcount, flags
+/// and interface.
+fn parse_default_interface(v4: &str, v6: &str) -> Option<String> {
+    let from_v4 = v4
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            let default = *cols.get(1)? == "00000000" && *cols.get(7)? == "00000000";
+            default.then(|| Some((cols.get(6)?.parse::<u32>().ok()?, cols[0].to_string())))?
+        })
+        .min()
+        .map(|(_, name)| name);
+    from_v4.or_else(|| {
+        v6.lines().find_map(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            let default = *cols.first()? == "00000000000000000000000000000000" && *cols.get(1)? == "00";
+            (default && *cols.get(9)? != "lo").then(|| cols[9].to_string())
+        })
+    })
+}
+
 fn upower_policy(conf: &str) -> agent_hardware_core::CriticalPolicy {
     let value = |key: &str| {
         conf.lines().map(str::trim).filter(|l| !l.starts_with('#')).find_map(|l| {
@@ -135,6 +166,17 @@ mod route_tests {
                      eth0\t000018AC\t00000000\t0001\t0\t0\t0\t00F0FFFF\t0\t0\t0\n";
         let routes: Vec<String> = super::parse_routes(table).iter().map(|r| r.to_string()).collect();
         assert_eq!(routes, ["0.0.0.0/0", "172.24.0.0/20"]);
+    }
+
+    #[test]
+    fn finds_the_default_interface() {
+        let v4 = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+                  wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
+                  eth0\t00000000\t011018AC\t0003\t0\t0\t100\t00000000\t0\t0\t0\n";
+        assert_eq!(super::parse_default_interface(v4, "").as_deref(), Some("eth0"));
+        let v6 = "00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 ffffffff 00000001 00000000 00200200       lo\n\
+                  00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003     eth1\n";
+        assert_eq!(super::parse_default_interface("Iface\n", v6).as_deref(), Some("eth1"));
     }
 }
 

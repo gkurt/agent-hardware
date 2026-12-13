@@ -572,7 +572,7 @@ MIDI 2.0 (Universal MIDI Packets) is not offered.
 
 A network adapter is a USB Ethernet adapter (CDC NCM). Its cable leads to a network the
 daemon keeps, with a gateway at `.1` that answers DHCP, ARP, ping, IPv6 router and neighbour
-discovery, and DNS. Nothing goes past it: it has no internet behind it.
+discovery, and DNS. Nothing goes past it, unless it is plugged with `--internet nat`.
 
 - On Linux, `cdc_ncm` binds it. `os.interfaces` is its name: `enx` and the MAC, or `usb0`
   where udev does not name it (WSL). NetworkManager or systemd-networkd runs DHCP on it if
@@ -590,8 +590,15 @@ What the host takes from it is fixed at plug by `--route`:
   every name the computer looks up. The ones nobody gave, outside `<id>.test`, are answered
   REFUSED, so Windows takes the real network's answer.
 - `default` (the default in a guest): the default route too. On the host it is DISRUPTIVE
-  unless the user asks for it with `--allow-default-route`, since the computer would lose
-  the internet.
+  unless the user asks for it with `--allow-default-route`, since the computer's traffic
+  would go to the adapter.
+
+`--internet nat` puts the internet behind the network: what the rules let through to other
+addresses goes out through the daemon's sockets, and DNS for other names to this computer's
+DNS servers. Rules and conditions still apply. A ping to anywhere is answered by the far side.
+On the host with `--route default`, the sockets are pinned to the interface that had the
+default route, so the computer keeps the internet through the adapter. `observed.uplink`
+shows the pin, the DNS servers, and `looped` (flows that went into the adapter anyway).
 
 The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases start at
 `.100`. Fake hosts start at `.10`, and get an address on the network's IPv6 prefix too.
@@ -611,7 +618,7 @@ no internet behind it.
   there. The host is a fake host's name or address. A path ending in `*` matches by prefix.
   Anything else on that host and port gets 404. No HTTPS: a fake host has no certificate.
   For a page's `fetch` to read the answer, add `--header Access-Control-Allow-Origin:*`.
-- `flow <any|name|ip|cidr>[:port] <allow|refuse|drop|reset-after=<bytes>>`: the newest
+- `flow <*|any|name|ip|cidr>[:port] <allow|refuse|drop|reset-after=<bytes>>`: the newest
   matching rule wins. Drop answers nothing. Refuse answers with a TCP reset or ICMP port
   unreachable. Allow reaches an HTTP route, and is refused where none listens.
   `reset-after` lets the host take that many bytes, then resets the connection a quarter
@@ -635,7 +642,9 @@ no internet behind it.
   `rule` or `none`). An answer is the addresses, `nxdomain`, `servfail`, `timeout`, or
   `refused` for a name outside the network that it does not own.
 - `observed.flows.last` and `recent`: connections with their outcome (`connected`,
-  `answered`, `refused`, `dropped`, `unreachable`, `reset`) and the rule that decided it.
+  `answered`, `refused`, `dropped`, `unreachable`, `reset`, and under NAT `relayed` and
+  `timeout`) and the rule that decided it. `observed.dns` entries say where the answer came
+  from: `rule`, `host`, `portal`, `internet` or `none`.
 - `observed.http.last` and `recent`: requests with the URL asked for, the status, and the
   route that answered (`portal` for the portal, none for a 404). `observed.connections`: TCP
   connections open now.

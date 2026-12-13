@@ -243,7 +243,7 @@ agent-hardware network net1 dns cdn.example.com nxdomain   # or servfail, timeou
 `agent-hardware network net1 portal open         # under --portal; or closed
 agent-hardware network net1 http http://api/v1/* --body-file ./users.json --header Access-Control-Allow-Origin:*
 agent-hardware network net1 http http://api/slow --status 503 --delay 2000
-agent-hardware network net1 flow api:443 drop   # allow | refuse | drop | reset-after=<bytes>; any, a name, an IP, a CIDR
+agent-hardware network net1 flow api:443 drop   # allow | refuse | drop | reset-after=<bytes>; * or any, a name, an IP, a CIDR
 agent-hardware network net1 latency=300 jitter=50 loss=2 rate=1mbit
 agent-hardware network net1 down                # the cable pulled; up plugs it back
 agent-hardware network net1 ready               # clears every condition
@@ -254,7 +254,8 @@ agent-hardware record net1 --stop --out /tmp/net1.pcapng
 It is a USB Ethernet adapter (USB CDC NCM 1.0). The network at the other end of its cable
 is the daemon's. A gateway at `.1` answers DHCP (leases from `.100`), ARP, ping, IPv6 router
 and neighbour discovery on a ULA /64, and DNS. Fake hosts answer plain HTTP from the routes
-the agent sets. Nothing goes past it: there is no internet behind it yet.
+the agent sets. By default nothing goes past it. `--internet nat` puts the internet behind
+it, through the daemon's own sockets.
 
 `--route` says what the host takes from the network:
 
@@ -266,7 +267,20 @@ the agent sets. Nothing goes past it: there is no internet behind it yet.
   Windows takes the real network's answer.
 - `default`: the default route too. It is the default in a VM. On this computer it is
   DISRUPTIVE without `--allow-default-route`, because the computer's own traffic would go to
-  a network with no internet.
+  the adapter, to a network with no internet unless it has `--internet nat`.
+
+`--internet nat` relays what the rules let through to addresses that are not the network's
+own: TCP and UDP out through the daemon's own sockets, as slirp and passt do. The far side
+ends the host's TCP itself, so the link's conditions and the rules (`drop`, `refuse`,
+`reset-after`) apply to the internet too, and a connection the far end refuses is reset.
+DNS for names the network does not answer goes to the DNS servers this computer used before
+the plug, as it came, so every record type works. A ping to anywhere is answered by the far
+side itself, since unprivileged ICMP sockets are not to be had everywhere. On this computer
+with `--route default`, the NAT's sockets are pinned to the interface that held the default
+route before the plug, so they do not go into the adapter: SO_BINDTODEVICE on Linux,
+IP_UNICAST_IF on Windows, IP_BOUND_IF on macOS. `observed.uplink` shows the interface it is
+pinned to, the DNS servers, the open TCP connections and UDP flows, and `looped`, those that
+went into the adapter all the same and were closed. In a guest, nothing needs pinning.
 
 The subnet is the first /24 of 198.18.0.0/15 (RFC 2544's test range) that the host does not
 route already. `--subnet` picks one, a /16 to a /24. `--ip v4|v6|dual` (default dual),
@@ -309,7 +323,9 @@ there: an HTTP route's port, or else it is refused as a closed port is. `reset-a
 lets a connection work until the host has acknowledged that many bytes, then resets it, a
 quarter second later so the app has read them: a download that breaks partway. With no
 rule, a port an HTTP route listens on connects, the gateway's and fake hosts' other ports
-refuse, and an address off the network gets ICMP unreachable. An address on the subnet
+refuse, and an address off the network gets ICMP unreachable, or goes out under
+`--internet nat`. There, a connection's outcome is the far end's: `connected`, `refused`,
+`unreachable` or `timeout`, and a UDP datagram's is `relayed`. An address on the subnet
 that no host has gets no ARP answer, as on a real network. A DNS name nobody gave is NXDOMAIN
 under `<id>.test`, and under `--route default`, where the network is all the DNS there is.
 Elsewhere it is REFUSED.

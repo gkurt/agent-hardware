@@ -7,7 +7,7 @@ use crate::{capture, disk, feed, host, midi, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
-    PrinterState, Result, ScannerState, Sensor, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
+    PrinterState, Result, ScannerState, Sensor, Internet, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -1473,6 +1473,9 @@ impl Hub {
             network,
         };
 
+        // Where the NAT goes out, noted while this computer's default route is still its own.
+        // Its sockets are pinned there only when the adapter is to take that route here.
+        let way_out = (spec.network.internet == Internet::Nat).then(|| crate::nat::WayOut::of_host(target_vm.is_none() && spec.network.route == RouteMode::Default));
         // Backends block while the OS enumerates the device.
         let plugged = {
             let spec = spec.clone();
@@ -1486,6 +1489,9 @@ impl Hub {
             .await
             .map_err(|e| Error::internal(format!("plug task failed: {e}")))??
         };
+        if let (Some(way), Some(port)) = (way_out, plugged.network()) {
+            port.set_uplink(Box::new(crate::nat::Nat::new(tokio::runtime::Handle::current(), way, spec.network.subnet, spec.network.prefix6)));
+        }
         let slot = Arc::new(Slot {
             id: id.clone(),
             kind,
@@ -2118,6 +2124,7 @@ fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool) -> Resu
         seed: args.seed,
         domain: format!("{}.test", id.to_ascii_lowercase()),
         portal: args.portal,
+        internet: args.internet.as_deref().map(Internet::parse).transpose()?.unwrap_or(Internet::Off),
     })
 }
 

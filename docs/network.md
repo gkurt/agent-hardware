@@ -1,9 +1,9 @@
 # Design spec: the network adapter
 
-Status: phases 1 and 2 are built, and phase 3 in part (see [Phases](#phases)): the Linux
-and Windows `usb` backends and `vm`, the far side with smoltcp ending TCP for the HTTP
-responder, the `network` verb, `record`, and the probe's scenario. The rest is still a
-proposal.
+Status: phases 1 to 3 are built (see [Phases](#phases)): the Linux and Windows `usb`
+backends and `vm`, the far side with smoltcp ending TCP, the HTTP responder, the captive
+portal, `--internet nat` with pinned sockets, the `network` verb, `record`, and the probe's
+scenarios. The rest is still a proposal.
 API.md, DESIGN.md and the agent guide describe what is built. When every phase is built,
 the rest of this text moves into them, and this file goes.
 
@@ -199,9 +199,12 @@ The far side answers DNS on UDP and TCP port 53, from these sources in order:
    SERVFAIL, or no answer at all (a timeout).
 2. **The fake hosts.** Each `network <id> host` name has an A record, an AAAA record, or
    both.
-3. **With `--internet nat`, the host's resolver.** The far side asks through the daemon. It
-   uses `getaddrinfo`, so it can answer A and AAAA only. Other record types get SERVFAIL. A
-   resolver library such as hickory could answer them all, but that is left open.
+3. **With `--internet nat`, the host's DNS servers.** The daemon notes the servers this
+   computer used before the plug, and sends them the query as it came, through a pinned
+   socket. So every record type works, and the daemon's own lookups never ask the far side
+   back, as `getaddrinfo` would when the adapter is the host's DNS too. On Linux the servers
+   come from systemd-resolved's own list, not its stub at 127.0.0.53. A query no server
+   answers in five seconds gets SERVFAIL.
 4. **Otherwise, NXDOMAIN.**
 
 Every query is logged with its name, its type, the answer given and where the answer came
@@ -307,9 +310,13 @@ With `--route default` and `--internet nat` on the host, the NAT's own sockets m
 route back into the adapter. So the daemon notes which interface held the default route
 before the plug, and binds every NAT socket to it:
 
-- `SO_BINDTODEVICE` on Linux;
-- `IP_UNICAST_IF` on Windows;
-- `IP_BOUND_IF` on macOS.
+- `SO_BINDTODEVICE` on Linux, which needs no privilege since Linux 5.7 (the IPv4 route
+  table's lowest-metric default, or else IPv6's);
+- `IP_UNICAST_IF` and `IPV6_UNICAST_IF` on Windows (the interfaces `GetBestInterfaceEx`
+  picks for an internet address);
+- `IP_BOUND_IF` and `IPV6_BOUND_IF` on macOS (the interface `route get default` names).
+
+In a guest nothing is pinned: the daemon's computer keeps its own route.
 
 If the host's default is a VPN, the NAT goes through the VPN, as the user's traffic did.
 
@@ -321,13 +328,25 @@ set by changing the host's settings.
 - `none` (the default) means the far side is a closed world. Only fake hosts, rules and the
   portal answer.
 - `nat` relays allowed flows out through the daemon's own TCP and UDP sockets, as slirp and
-  passt do. ICMP echo to outside addresses is answered by the far side itself, and `get`
-  says so, because unprivileged ICMP sockets are not available everywhere. Conditions and
-  rules still apply.
+  passt do. ICMP echo to outside addresses is answered by the far side itself, because
+  unprivileged ICMP sockets are not available everywhere. Conditions and rules still apply.
 
-The NAT lives in the daemon crate, not in core or `agent-hardware-usb`. It needs tokio's
-`net`, which AGENTS.md keeps out of the USB crate, and sockets, which wasm does not have.
-`Lan` asks for an outbound flow through a trait that the daemon implements.
+The NAT lives in the daemon crate (`nat.rs`), not in core or `agent-hardware-usb`. It needs
+tokio's `net`, which AGENTS.md keeps out of the USB crate, and sockets, which wasm does not
+have. `Lan` asks for an outbound flow through a trait, `Uplink`, whose calls all return at
+once:
+
+- A TCP connection's SYN is held until the uplink has connected, and only then goes to
+  smoltcp, so the host sees the far end's own answer: a connection, a reset (refused), ICMP
+  unreachable, or nothing (a timeout, after 20 seconds).
+- Flow control is a pull. The uplink takes only what its 256 KiB buffer has room for, so
+  smoltcp's window closes on the host when the far end is slow. It gives only what the
+  host's window has room for, so its socket stops reading when the host is slow.
+- A UDP flow is a connected socket per host address, port and far end, which ends after 60
+  seconds with nothing either way, as a home router's NAT does. A datagram back that would
+  need fragmenting is lost.
+- A socket whose own address is on the adapter's network went into the adapter in spite of
+  the pin. It is closed, as unreachable, and counted in `observed.uplink.looped`.
 
 ## Commands
 
@@ -516,7 +535,8 @@ scenarios to mention before running gains it.
 
 - **Cutting off the agent.** This is covered by the `--route` default, DISRUPTIVE, and the
   NAT's pinned sockets. A mistake in the pinning would show as the NAT looping into itself.
-  So the NAT refuses any flow whose source is its own subnet, and logs it.
+  So the NAT closes any socket whose own address is on the adapter's network, and counts
+  it.
 - **Remembered networks.** Windows keeps a profile per network, and NetworkManager may keep
   a connection per adapter. A stable gateway MAC and subnet keep this to one entry per
   subnet, not one per plug. Removing them at unplug would be a host setting in the sense of
@@ -552,6 +572,12 @@ scenarios to mention before running gains it.
    the page's Accept, then NCSI's expected answer. Windows asks DHCP for option 114. Whether
    Windows then shows its sign-in window needs `--route default`, so it is checked in a guest,
    not on the host.
+   `--internet nat` is verified in an Ubuntu 24.04 guest whose own QEMU network is taken
+   down, so the adapter is its only way out. resolved resolves through it, curl fetches over
+   HTTP and HTTPS, `apt-get update` fetches 6.9 MB at 3.7 MB/s, and a 30 MB download over
+   HTTPS runs at 15 MB/s. `drop`, `refuse`, `reset-after` and `latency` apply to the internet
+   as to fake hosts. The pinned sockets connect over TCP and UDP on Windows 11 (`Ethernet`, by
+   index) and in WSL (`eth0`, by name, unprivileged).
 4. The macOS `tunnel`.
 5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA.
 

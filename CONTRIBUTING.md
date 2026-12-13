@@ -92,7 +92,10 @@ WSL's `cdc_ncm` binds the network adapter and makes `usb0`, but leaves it down, 
 it up takes root. Verify it in a guest instead. There `vm exec` runs as root, so give
 systemd-networkd a `.network` file that matches the adapter's MAC with `DHCP=yes`, run
 `networkctl reload`, and check `ip addr`, `resolvectl status` and `curl` against the rules
-you set.
+you set. The minimal image's kernel has no `cdc_ncm`: it is in `linux-modules-extra`, so use
+the persisted copy described below for the gamepads. To check `--internet nat`, plug with it
+and take the guest's own QEMU network down (`ip link set enp0s2 down`), so the adapter is its
+only way out; then `apt-get update` and `curl https://…` go through the daemon's sockets.
 
 The gamepad models need their own drivers: xpad, `hid-playstation` and `hid-nintendo`. WSL's
 kernel has none of them, and neither has the Ubuntu minimal image, whose kernel keeps them in

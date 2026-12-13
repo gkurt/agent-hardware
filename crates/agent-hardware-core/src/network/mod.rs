@@ -15,10 +15,12 @@ mod pcap;
 mod portal;
 mod responder;
 mod tcp;
+mod uplink;
 mod wire;
 
 pub use lan::Lan;
 pub use pcap::Capture;
+pub use uplink::{Uplink, UplinkRead, UplinkStatus};
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize, Serializer};
@@ -38,6 +40,15 @@ named_enum!(
     Link => "link",
     Domain => "domain",
     Default => "default",
+});
+
+named_enum!(
+    /// What lies past the far side. `none`: nothing, so only its fake hosts, rules and portal
+    /// answer. `nat`: the internet, through the daemon's own sockets, for the flows the rules
+    /// allow.
+    Internet, "internet" {
+    Off => "none",
+    Nat => "nat",
 });
 
 named_enum!(
@@ -294,6 +305,9 @@ pub struct NetworkArgs {
     /// Put a captive portal, closed, in front of the network.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub portal: bool,
+    /// `none` or `nat`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub internet: Option<String>,
 }
 
 impl NetworkArgs {
@@ -319,6 +333,7 @@ pub struct NetworkSpec {
     pub domain: String,
     /// A captive portal, closed at first.
     pub portal: bool,
+    pub internet: Internet,
 }
 
 impl Default for NetworkSpec {
@@ -332,6 +347,7 @@ impl Default for NetworkSpec {
             seed: None,
             domain: "net.test".into(),
             portal: false,
+            internet: Internet::Off,
         }
     }
 }
@@ -480,6 +496,7 @@ pub struct NetworkState {
     pub subnet: Subnet,
     pub prefix6: Ipv6Addr,
     pub domain: String,
+    pub internet: Internet,
     /// Fake hosts: names the far side answers, at addresses it owns.
     pub hosts: BTreeMap<String, Vec<IpAddr>>,
     /// DNS answers the agent set, which win over the fake hosts'.
@@ -511,6 +528,7 @@ impl NetworkState {
             subnet: spec.subnet,
             prefix6: spec.prefix6,
             domain: spec.domain.clone(),
+            internet: spec.internet,
             hosts: BTreeMap::new(),
             dns: BTreeMap::new(),
             flows: Vec::new(),
@@ -609,7 +627,7 @@ impl NetworkState {
 
     fn add_flow(&mut self, words: &[String]) -> Result<()> {
         let [target, action] = words else {
-            return Err(Error::invalid("network <id> flow <name|address|cidr|*>[:port] allow|refuse|drop|reset-after=<bytes>"));
+            return Err(Error::invalid("network <id> flow <name|address|cidr|*|any>[:port] allow|refuse|drop|reset-after=<bytes>"));
         };
         let (target, port) = flow_target(target)?;
         let (action, bytes) = match action.split_once('=') {
@@ -861,7 +879,8 @@ fn flow_target(word: &str) -> Result<(FlowTarget, Option<u16>)> {
         (word.to_string(), None)
     };
     let port = port.map(|p| p.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| bad_port(p))).transpose()?;
-    if target == "*" {
+    // `any` too, as the docs say it, so it is not taken for a host of that name.
+    if target == "*" || target.eq_ignore_ascii_case("any") {
         return Ok((FlowTarget::Any, port));
     }
     let (address, prefix) = match target.split_once('/') {
@@ -944,6 +963,7 @@ mod tests {
         assert_eq!(flow_target("[fd00::]/8:53").unwrap(), (FlowTarget::Net("fd00::".parse().unwrap(), 8), Some(53)));
         assert_eq!(flow_target("fd00::1").unwrap(), (FlowTarget::Net("fd00::1".parse().unwrap(), 128), None));
         assert_eq!(flow_target("*:80").unwrap(), (FlowTarget::Any, Some(80)));
+        assert_eq!(flow_target("any:443").unwrap(), (FlowTarget::Any, Some(443)));
         assert!(flow_target("x:0").is_err());
         // The newest rule for a target and port replaces the old one.
         let s = state().with(&words("flow x:443 drop")).unwrap().with(&words("flow x:443 refuse")).unwrap();

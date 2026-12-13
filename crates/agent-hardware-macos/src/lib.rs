@@ -43,7 +43,7 @@ pub mod sysext;
 
 use agent_hardware_core::{Backend, HostSettings};
 
-pub use sys::{keyboard_layout, platform, process_started, with_main_run_loop};
+pub use sys::{default_interface, keyboard_layout, platform, process_started, with_main_run_loop};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends() -> Vec<Box<dyn Backend>> {

@@ -481,6 +481,8 @@ pub trait NetworkPort: Send + Sync {
     fn start_recording(&self);
     /// End the recording; `None` if none was running.
     fn stop_recording(&self) -> Option<Capture>;
+    /// Give the far side its way out to the internet, for `--internet nat`.
+    fn set_uplink(&self, uplink: Box<dyn crate::Uplink>);
 }
 
 pub trait Recorder: Send + Sync {

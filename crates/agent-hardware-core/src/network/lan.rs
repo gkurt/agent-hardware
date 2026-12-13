@@ -9,10 +9,10 @@ use super::portal;
 use super::responder::{self, Context, Responder, Served};
 use super::tcp::{Key, Tcp, MAX_CONNECTIONS};
 use super::wire::{self, Ip, Packet};
-use super::{dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, FlowRule, Mac, NetworkSpec, NetworkState, PortalState, RouteMode, FIRST_LEASE, LAST_LEASE};
+use super::{dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, FlowRule, Internet, Mac, NetworkSpec, NetworkState, PortalState, RouteMode, Uplink, UplinkRead, UplinkStatus, FIRST_LEASE, LAST_LEASE};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// How long a DHCP lease lasts. An hour: a host renews at half of it, so a lease seen in
 /// `get` is never far out of date.
@@ -131,6 +131,10 @@ enum Outcome {
     Unreachable,
     /// A connection `reset-after` broke.
     Reset,
+    /// A UDP datagram sent out through the NAT.
+    Relayed,
+    /// A connection out through the NAT that nothing answered.
+    TimedOut,
 }
 
 impl Outcome {
@@ -142,19 +146,79 @@ impl Outcome {
             Outcome::Dropped => "dropped",
             Outcome::Unreachable => "unreachable",
             Outcome::Reset => "reset",
+            Outcome::Relayed => "relayed",
+            Outcome::TimedOut => "timeout",
         }
     }
 }
 
-/// A TCP connection the far side took: its responder, and how much the host has been sent,
+/// A TCP connection the far side took: what answers it, and how much the host has been sent,
 /// for `reset-after`.
 struct Conn {
-    responder: Responder,
+    app: App,
     reset_after: Option<u64>,
     to_host: u64,
     /// When the host had acknowledged all `reset-after` let through.
     acked_at: Option<u64>,
+    /// The host's FIN has been passed on to the uplink.
+    shut: bool,
+    /// The far end's FIN has been passed on to the host.
+    ended: bool,
 }
+
+impl Conn {
+    fn new(app: App, reset_after: Option<u64>) -> Conn {
+        Conn { app, reset_after, to_host: 0, acked_at: None, shut: false, ended: false }
+    }
+}
+
+/// What answers a connection: the far side's own HTTP responder, or the internet through the
+/// uplink, as its flow.
+enum App {
+    Responder(Box<Responder>),
+    Uplink(u64),
+}
+
+/// A TCP connection out through the uplink, waiting for it to connect. The host's SYN goes to
+/// smoltcp only once it has, so the host sees the far end's own answer: a connection, a reset
+/// or nothing. What refusing it sends is made now, from the SYN.
+struct Connecting {
+    id: u64,
+    syn: Vec<u8>,
+    mac: [u8; 6],
+    rule: Option<FlowRule>,
+    ethertype: u16,
+    reset: Option<Vec<u8>>,
+    unreachable: Vec<u8>,
+}
+
+/// A UDP flow's host address and port, and its far end's.
+type UdpKey = ((IpAddr, u16), (IpAddr, u16));
+
+/// A UDP flow out through the uplink.
+struct UdpFlow {
+    id: u64,
+    mac: [u8; 6],
+    last: u64,
+}
+
+/// How long a UDP flow lasts with nothing either way, as a home router's NAT keeps one.
+const UDP_IDLE: u64 = 60_000_000;
+
+/// A query the uplink is asking this computer's DNS servers.
+struct Resolving {
+    mac: [u8; 6],
+    host: Ip,
+    port: u16,
+    ours: Ip,
+    query: dns::Query,
+    started: u64,
+}
+
+/// How long a relayed query waits for the uplink's answer before it gets SERVFAIL.
+const RESOLVE_WAIT: u64 = 5_000_000;
+/// Queries relayed at once.
+const MAX_RESOLVING: usize = 256;
 
 /// How long `reset-after` waits after the host acknowledged its bytes. An OS throws away what
 /// an app has not read yet when a reset comes (Windows does), so without the wait an app sees
@@ -206,6 +270,15 @@ pub struct Lan {
     http_log: VecDeque<HttpEntry>,
     /// The host pressed the portal page's Accept since the agent last set the portal.
     portal_accepted: bool,
+    /// The way out, under `--internet nat`; the daemon gives it after the plug.
+    uplink: Option<Box<dyn Uplink>>,
+    /// The next uplink flow's number.
+    next_flow: u64,
+    connecting: BTreeMap<Key, Connecting>,
+    udp: BTreeMap<UdpKey, UdpFlow>,
+    resolving: BTreeMap<u64, Resolving>,
+    /// When the frame being answered arrived.
+    clock: u64,
 }
 
 impl Lan {
@@ -222,6 +295,12 @@ impl Lan {
             host_mac: None,
             http_log: VecDeque::new(),
             portal_accepted: false,
+            uplink: None,
+            next_flow: 1,
+            connecting: BTreeMap::new(),
+            udp: BTreeMap::new(),
+            resolving: BTreeMap::new(),
+            clock: 0,
             gateway_mac,
             gateway_ll,
             gateway6,
@@ -255,6 +334,21 @@ impl Lan {
             self.portal_accepted = false;
         }
         self.state = state.clone();
+    }
+
+    /// Give the far side its way out to the internet, for `--internet nat`.
+    pub fn set_uplink(&mut self, uplink: Box<dyn Uplink>) {
+        self.uplink = Some(uplink);
+    }
+
+    /// Whether flows to addresses that are not ours go out through the uplink.
+    fn nat(&self) -> bool {
+        self.state.internet == Internet::Nat && self.uplink.is_some()
+    }
+
+    fn flow_id(&mut self) -> u64 {
+        self.next_flow += 1;
+        self.next_flow
     }
 
     /// Whether the network has a portal, and it is open: by the agent, or by the host's Accept.
@@ -314,6 +408,7 @@ impl Lan {
     pub fn poll(&mut self, now: u64) -> Vec<Vec<u8>> {
         while self.inbound.first().is_some_and(|q| q.due <= now) {
             let q = self.inbound.remove(0);
+            self.clock = q.due;
             for reply in self.process(&q.frame) {
                 if let Some(due) = self.schedule(1, q.due, reply.len()) {
                     self.enqueue(true, due, reply);
@@ -375,7 +470,9 @@ impl Lan {
                 "last": self.http_log.back().map(HttpEntry::line),
                 "recent": self.http_log.iter().map(HttpEntry::json).collect::<Vec<_>>(),
             },
-            "connections": self.conns.len(),
+            "connections": self.conns.len() + self.connecting.len(),
+            "internet": self.state.internet.name(),
+            "uplink": self.uplink.as_ref().map(|u| u.observed()),
             "portal": self.portal_open().map(|open| json!({
                 "state": if open { "open" } else { "closed" },
                 "accepted_by_host": self.portal_accepted,
@@ -526,10 +623,16 @@ impl Lan {
                     };
                 }
                 if u.dst_port == dns::PORT && self.is_gateway(dst) {
-                    return match dns::parse(u.data) {
-                        Some(q) => self.dns(&q).map(|answer| reply(wire::ip_packet(p.dst, p.src, wire::PROTO_UDP, &wire::udp(dns::PORT, u.src_port, &answer)))).unwrap_or_default(),
-                        None => Vec::new(),
-                    };
+                    let Some(q) = dns::parse(u.data) else { return Vec::new() };
+                    if self.relays(&q) && self.resolving.len() < MAX_RESOLVING {
+                        let id = self.flow_id();
+                        if let Some(uplink) = self.uplink.as_mut() {
+                            uplink.resolve(id, u.data);
+                        }
+                        self.resolving.insert(id, Resolving { mac: src_mac, host: p.src, port: u.src_port, ours: p.dst, query: q, started: self.clock });
+                        return Vec::new();
+                    }
+                    return self.dns(&q).map(|answer| reply(wire::ip_packet(p.dst, p.src, wire::PROTO_UDP, &wire::udp(dns::PORT, u.src_port, &answer)))).unwrap_or_default();
                 }
                 if to_group {
                     return Vec::new();
@@ -542,6 +645,10 @@ impl Lan {
                 if self.tcp.knows(&key) {
                     self.host_mac = Some(src_mac);
                     self.tcp.input(p.raw);
+                    return Vec::new();
+                }
+                if self.connecting.contains_key(&key) {
+                    // The host sent its SYN again while the far end is still being reached.
                     return Vec::new();
                 }
                 let new = t.flags & (wire::TCP_SYN | wire::TCP_ACK) == wire::TCP_SYN;
@@ -590,6 +697,10 @@ impl Lan {
     fn flow(&mut self, p: &Packet<'_>, proto: &'static str, port: Option<u16>, src_mac: [u8; 6], refusal: Option<Vec<u8>>, key: Option<Key>) -> Vec<([u8; 6], u16, Vec<u8>)> {
         let dst: IpAddr = p.dst.into();
         let rule = self.rule(dst, port).cloned();
+        let lets_through = matches!(rule.as_ref().map(|r| r.action), None | Some(FlowAction::Allow | FlowAction::ResetAfter));
+        if lets_through && self.nat() && !self.owns(dst) && !self.portal_closed() {
+            return self.go_out(p, proto, port, src_mac, refusal, key, rule);
+        }
         // A portal takes plain HTTP to its own address, and while closed to any address.
         let portal_takes = key.is_some() && port == Some(80) && self.state.portal.is_some() && (self.portal_closed() || self.is_gateway(dst));
         let listens = portal_takes || (key.is_some() && port.is_some_and(|port| responder::routes_at(&self.state, dst, port).next().is_some()));
@@ -610,14 +721,14 @@ impl Lan {
         if let (Outcome::Connected, Some(key)) = (&outcome, key) {
             self.host_mac = Some(src_mac);
             let reset_after = rule.filter(|r| r.action == FlowAction::ResetAfter).and_then(|r| r.bytes);
-            self.conns.insert(key, Conn { responder: Responder::new(), reset_after, to_host: 0, acked_at: None });
+            self.conns.insert(key, Conn::new(App::Responder(Box::new(Responder::new())), reset_after));
             self.tcp.accept(key, p.raw);
             return Vec::new();
         }
         let v6 = matches!(p.src, Ip::V6(_));
         let ethertype = if v6 { wire::ETHERTYPE_IPV6 } else { wire::ETHERTYPE_IPV4 };
         let packet = match outcome {
-            Outcome::Dropped | Outcome::Answered | Outcome::Connected | Outcome::Reset => return Vec::new(),
+            Outcome::Dropped | Outcome::Answered | Outcome::Connected | Outcome::Reset | Outcome::Relayed | Outcome::TimedOut => return Vec::new(),
             Outcome::Refused => match refusal {
                 Some(rst) => wire::ip_packet(p.dst, p.src, wire::PROTO_TCP, &rst),
                 // Port unreachable: ICMP 3/3, ICMPv6 1/4.
@@ -666,6 +777,7 @@ impl Lan {
     /// Run the connections at `now`: smoltcp takes what came in, the responders answer, and
     /// the segments for the host go through the link's conditions.
     fn pump(&mut self, now: u64) {
+        self.uplink_poll(now);
         if self.conns.is_empty() {
             return;
         }
@@ -673,7 +785,9 @@ impl Lan {
         self.serve(now);
         packets.extend(self.tcp.poll(now));
         for key in self.tcp.sweep() {
-            self.conns.remove(&key);
+            if let (Some(Conn { app: App::Uplink(id), .. }), Some(uplink)) = (self.conns.remove(&key), self.uplink.as_mut()) {
+                uplink.close(id);
+            }
         }
         let Some(mac) = self.host_mac else { return };
         for packet in packets {
@@ -690,7 +804,7 @@ impl Lan {
     }
 
     /// Each connection reads what the host sent, sends what is due, and closes or resets as
-    /// its responder and rule say.
+    /// its responder, its far end and its rule say.
     fn serve(&mut self, now: u64) {
         let mut served: Vec<Served> = Vec::new();
         let mut resets = Vec::new();
@@ -698,17 +812,40 @@ impl Lan {
         let gateways = [IpAddr::V4(self.state.subnet.gateway()), IpAddr::V6(self.gateway6), IpAddr::V6(self.gateway_ll)];
         for key in self.tcp.keys() {
             let (Some(conn), Some(socket)) = (self.conns.get_mut(&key), self.tcp.socket(&key)) else { continue };
-            let mut data = Vec::new();
-            let mut buf = [0u8; 4096];
-            while socket.can_recv() {
-                match socket.recv_slice(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => data.extend_from_slice(&buf[..n]),
+            let host_done = socket.state() == smoltcp::socket::tcp::State::CloseWait;
+            match &mut conn.app {
+                App::Responder(responder) => {
+                    let mut data = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while socket.can_recv() {
+                        match socket.recv_slice(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => data.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    if !data.is_empty() {
+                        let ctx = Context { state: &self.state, portal: portal.clone(), to_gateway: gateways.contains(&key.far.0) };
+                        served.extend(responder.take(&ctx, key.far.0, key.far.1, &data, now));
+                    }
                 }
-            }
-            if !data.is_empty() {
-                let ctx = Context { state: &self.state, portal: portal.clone(), to_gateway: gateways.contains(&key.far.0) };
-                served.extend(conn.responder.take(&ctx, key.far.0, key.far.1, &data, now));
+                App::Uplink(id) => {
+                    let Some(uplink) = self.uplink.as_mut() else { continue };
+                    // The host's bytes go out as fast as the uplink takes them. The rest wait
+                    // in smoltcp, whose window then closes on the host.
+                    while socket.can_recv() {
+                        let took = socket.recv(|buf| {
+                            let n = uplink.write(*id, buf);
+                            (n, n)
+                        });
+                        if took.unwrap_or(0) == 0 {
+                            break;
+                        }
+                    }
+                    if host_done && !socket.can_recv() && !conn.shut {
+                        uplink.shutdown(*id);
+                        conn.shut = true;
+                    }
+                }
             }
             let established = matches!(socket.state(), smoltcp::socket::tcp::State::Established | smoltcp::socket::tcp::State::CloseWait);
             if let Some(max) = conn.reset_after {
@@ -723,19 +860,43 @@ impl Lan {
                     continue;
                 }
             }
-            if socket.can_send() {
-                let room = socket.send_capacity() - socket.send_queue();
-                let limit = conn.reset_after.map_or(usize::MAX, |max| max.saturating_sub(conn.to_host) as usize);
-                let bytes = conn.responder.due(now, room.min(limit));
-                let sent = socket.send_slice(&bytes).unwrap_or(0);
-                conn.responder.unsend(&bytes[sent..]);
-                conn.to_host += sent as u64;
-            }
-            // Close when the responder is done, or the host is (it sent its FIN) and nothing
-            // more is coming.
-            let host_done = socket.state() == smoltcp::socket::tcp::State::CloseWait;
-            if conn.responder.finished() || (host_done && !conn.responder.pending()) {
-                socket.close();
+            let room = socket.send_capacity() - socket.send_queue();
+            let limit = conn.reset_after.map_or(usize::MAX, |max| max.saturating_sub(conn.to_host) as usize);
+            let room = if socket.can_send() { room.min(limit) } else { 0 };
+            match &mut conn.app {
+                App::Responder(responder) => {
+                    if room > 0 {
+                        let bytes = responder.due(now, room);
+                        let sent = socket.send_slice(&bytes).unwrap_or(0);
+                        responder.unsend(&bytes[sent..]);
+                        conn.to_host += sent as u64;
+                    }
+                    // Close when the responder is done, or the host is (it sent its FIN) and
+                    // nothing more is coming.
+                    if responder.finished() || (host_done && !responder.pending()) {
+                        socket.close();
+                    }
+                }
+                App::Uplink(id) => {
+                    let Some(uplink) = self.uplink.as_mut() else { continue };
+                    if room == 0 || conn.ended {
+                        continue;
+                    }
+                    match uplink.read(*id, room) {
+                        UplinkRead::Data(bytes) => {
+                            let sent = socket.send_slice(&bytes).unwrap_or(0);
+                            conn.to_host += sent as u64;
+                        }
+                        UplinkRead::Nothing => {}
+                        // The far end's FIN follows what it sent; smoltcp sends it after the
+                        // data still queued.
+                        UplinkRead::End => {
+                            socket.close();
+                            conn.ended = true;
+                        }
+                        UplinkRead::Reset => socket.abort(),
+                    }
+                }
             }
         }
         for key in resets {
@@ -744,6 +905,148 @@ impl Lan {
         for s in served {
             self.portal_accepted |= s.accepted;
             self.log_http(s);
+        }
+    }
+
+    /// A flow to an address that is not ours, which the rules let through, going out through
+    /// the uplink. A TCP connection waits for the uplink to connect; a UDP datagram goes at
+    /// once, on its flow's socket.
+    #[allow(clippy::too_many_arguments)]
+    fn go_out(&mut self, p: &Packet<'_>, proto: &'static str, port: Option<u16>, src_mac: [u8; 6], refusal: Option<Vec<u8>>, key: Option<Key>, rule: Option<FlowRule>) -> Vec<([u8; 6], u16, Vec<u8>)> {
+        let dst: IpAddr = p.dst.into();
+        let v6 = matches!(p.src, Ip::V6(_));
+        let ethertype = if v6 { wire::ETHERTYPE_IPV6 } else { wire::ETHERTYPE_IPV4 };
+        let action = rule.as_ref().map(|r| r.action);
+        if let Some(key) = key {
+            let reset = refusal.map(|rst| wire::ip_packet(p.dst, p.src, wire::PROTO_TCP, &rst));
+            // Too many connections at once: refused, as a server's full backlog is.
+            if self.tcp.len() + self.connecting.len() >= MAX_CONNECTIONS {
+                self.log_flow(proto, dst, port, action, &Outcome::Refused);
+                return reset.map(|r| vec![(src_mac, ethertype, r)]).unwrap_or_default();
+            }
+            let id = self.flow_id();
+            if let Some(uplink) = self.uplink.as_mut() {
+                uplink.connect(id, SocketAddr::new(dst, key.far.1));
+            }
+            let unreachable = self.icmp_error(p, if v6 { (1, 0) } else { (3, 1) });
+            self.connecting.insert(key, Connecting { id, syn: p.raw.to_vec(), mac: src_mac, rule, ethertype, reset, unreachable });
+            return Vec::new();
+        }
+        let Some(u) = wire::parse_udp(p.payload) else { return Vec::new() };
+        let flow = ((IpAddr::from(p.src), u.src_port), (dst, u.dst_port));
+        if !self.udp.contains_key(&flow) {
+            let id = self.flow_id();
+            self.udp.insert(flow, UdpFlow { id, mac: src_mac, last: self.clock });
+        }
+        let f = self.udp.get_mut(&flow).expect("inserted");
+        f.last = self.clock;
+        f.mac = src_mac;
+        if let Some(uplink) = self.uplink.as_mut() {
+            uplink.send_to(f.id, SocketAddr::new(dst, u.dst_port), u.data);
+        }
+        self.log_flow(proto, dst, port, action, &Outcome::Relayed);
+        Vec::new()
+    }
+
+    /// What the uplink did since the last poll: connections that connected or failed, UDP
+    /// datagrams back, and DNS answers. Idle UDP flows end.
+    fn uplink_poll(&mut self, now: u64) {
+        let Some(uplink) = self.uplink.as_mut() else { return };
+        let mut replies: Vec<([u8; 6], u16, Vec<u8>)> = Vec::new();
+        let mut flows: Vec<(IpAddr, u16, Option<FlowAction>, Outcome)> = Vec::new();
+        let waiting: Vec<Key> = self.connecting.keys().copied().collect();
+        for key in waiting {
+            let status = uplink.status(self.connecting[&key].id);
+            if status == UplinkStatus::Connecting {
+                continue;
+            }
+            let c = self.connecting.remove(&key).expect("waiting");
+            let action = c.rule.as_ref().map(|r| r.action);
+            let outcome = match status {
+                UplinkStatus::Connected => {
+                    let reset_after = c.rule.filter(|r| r.action == FlowAction::ResetAfter).and_then(|r| r.bytes);
+                    self.conns.insert(key, Conn::new(App::Uplink(c.id), reset_after));
+                    self.host_mac = Some(c.mac);
+                    self.tcp.accept(key, &c.syn);
+                    Outcome::Connected
+                }
+                UplinkStatus::Refused => {
+                    uplink.close(c.id);
+                    replies.extend(c.reset.map(|r| (c.mac, c.ethertype, r)));
+                    Outcome::Refused
+                }
+                UplinkStatus::Unreachable => {
+                    uplink.close(c.id);
+                    replies.push((c.mac, c.ethertype, c.unreachable));
+                    Outcome::Unreachable
+                }
+                UplinkStatus::TimedOut | UplinkStatus::Connecting => {
+                    uplink.close(c.id);
+                    Outcome::TimedOut
+                }
+            };
+            flows.push((key.far.0, key.far.1, action, outcome));
+        }
+        let mut idle = Vec::new();
+        for (&((host, host_port), (far, far_port)), f) in self.udp.iter_mut() {
+            while let Some(data) = uplink.recv(f.id) {
+                f.last = now;
+                let (src, dst, ethertype, header) = match (far, host) {
+                    (IpAddr::V4(a), IpAddr::V4(b)) => (Ip::V4(a), Ip::V4(b), wire::ETHERTYPE_IPV4, 28),
+                    (IpAddr::V6(a), IpAddr::V6(b)) => (Ip::V6(a), Ip::V6(b), wire::ETHERTYPE_IPV6, 48),
+                    _ => continue,
+                };
+                // A datagram that would need fragmenting is lost, as the far side does not
+                // fragment.
+                if data.len() + header > MTU as usize {
+                    continue;
+                }
+                replies.push((f.mac, ethertype, wire::ip_packet(src, dst, wire::PROTO_UDP, &wire::udp(far_port, host_port, &data))));
+            }
+            if now.saturating_sub(f.last) > UDP_IDLE {
+                idle.push(((host, host_port), (far, far_port)));
+            }
+        }
+        for flow in idle {
+            if let Some(f) = self.udp.remove(&flow) {
+                uplink.close(f.id);
+            }
+        }
+        let mut answered = Vec::new();
+        for (&id, r) in &self.resolving {
+            let answer = match uplink.answer(id) {
+                Some(answer) => answer,
+                None if now.saturating_sub(r.started) > RESOLVE_WAIT => None,
+                None => continue,
+            };
+            uplink.close(id);
+            answered.push((id, answer));
+        }
+        for (id, answer) in answered {
+            let r = self.resolving.remove(&id).expect("resolving");
+            let (bytes, logged) = match answer.as_deref().and_then(|a| dns::read_answer(a).map(|read| (a, read))) {
+                Some((a, (rcode, addresses))) => (a.to_vec(), (rcode, addresses)),
+                None => (dns::answer(&r.query, dns::SERVFAIL, &[]), (dns::SERVFAIL, Vec::new())),
+            };
+            let ethertype = if matches!(r.host, Ip::V6(_)) { wire::ETHERTYPE_IPV6 } else { wire::ETHERTYPE_IPV4 };
+            replies.push((r.mac, ethertype, wire::ip_packet(r.ours, r.host, wire::PROTO_UDP, &wire::udp(dns::PORT, r.port, &bytes))));
+            let answer = match logged {
+                (dns::NOERROR, addresses) => json!(addresses.iter().map(IpAddr::to_string).collect::<Vec<_>>()),
+                (dns::NXDOMAIN, _) => json!("nxdomain"),
+                (dns::SERVFAIL, _) => json!("servfail"),
+                (dns::REFUSED, _) => json!("refused"),
+                (rcode, _) => json!(format!("rcode {rcode}")),
+            };
+            self.log_dns(DnsEntry { name: r.query.name.clone(), qtype: dns::type_name(r.query.qtype), answer, from: "internet", count: 1 });
+        }
+        for (to, port, action, outcome) in flows {
+            self.log_flow("tcp", to, Some(port), action, &outcome);
+        }
+        for (mac, ethertype, packet) in replies {
+            let frame = wire::frame(mac, self.gateway_mac, ethertype, &packet);
+            if let Some(due) = self.schedule(1, now, frame.len()) {
+                self.enqueue(true, due, frame);
+            }
         }
     }
 
@@ -767,7 +1070,10 @@ impl Lan {
             return Vec::new();
         }
         let dst: IpAddr = p.dst.into();
-        match (self.rule_for(dst, None), self.owns(dst)) {
+        // Under NAT the far side answers a ping to anywhere itself: unprivileged ICMP sockets
+        // are not to be had everywhere.
+        let answers = self.owns(dst) || self.nat();
+        match (self.rule_for(dst, None), answers) {
             (None | Some(FlowAction::Allow), true) => {
                 self.log_flow("icmp", dst, None, None, &Outcome::Answered);
                 vec![(src_mac, wire::ETHERTYPE_IPV4, wire::ip_packet(p.dst, p.src, wire::PROTO_ICMP, &wire::icmpv4(0, 0, &p.payload[4..])))]
@@ -819,7 +1125,7 @@ impl Lan {
                 vec![(src_mac, wire::ETHERTYPE_IPV6, wire::ip_packet(Ip::V6(target), Ip::V6(src), wire::PROTO_ICMPV6, &wire::icmpv6(136, 0, &rest)))]
             }
             // Echo request.
-            128 if !to_group => match (self.rule_for(dst, None), self.owns(dst)) {
+            128 if !to_group => match (self.rule_for(dst, None), self.owns(dst) || self.nat()) {
                 (None | Some(FlowAction::Allow), true) => {
                     self.log_flow("icmp", dst, None, None, &Outcome::Answered);
                     vec![(src_mac, wire::ETHERTYPE_IPV6, wire::ip_packet(p.dst, p.src, wire::PROTO_ICMPV6, &wire::icmpv6(129, 0, &m[4..])))]
@@ -1036,11 +1342,26 @@ impl Lan {
     /// where the network is the host's whole DNS (`--route default`). Otherwise it is REFUSED:
     /// Windows asks every adapter's server for every name, and an authoritative "no such name"
     /// from this one is not the truth about the internet's names.
-    fn dns(&mut self, q: &dns::Query) -> Option<Vec<u8>> {
+    /// Whether a name is under the network's own domain, and the names it may stand for: as
+    /// asked, and without the domain.
+    fn names_for<'a>(&self, name: &'a str) -> (bool, Vec<&'a str>) {
         let domain_suffix = format!(".{}", self.state.domain);
-        let ours = q.name.eq_ignore_ascii_case(&self.state.domain) || q.name.to_ascii_lowercase().ends_with(&domain_suffix);
+        let ours = name.eq_ignore_ascii_case(&self.state.domain) || name.to_ascii_lowercase().ends_with(&domain_suffix);
+        (ours, [Some(name), name.strip_suffix(domain_suffix.as_str())].into_iter().flatten().collect())
+    }
+
+    /// Whether a query goes out to this computer's DNS servers: under NAT, a name outside the
+    /// network's domain that no rule, fake host or portal answers.
+    fn relays(&self, q: &dns::Query) -> bool {
+        let (ours, candidates) = self.names_for(&q.name);
+        let answered = candidates.iter().any(|n| self.state.dns.contains_key(*n) || self.state.hosts.contains_key(*n));
+        let portal = self.state.portal.is_some() && portal::dns(&q.name, &self.state.domain, &[]).is_some();
+        self.nat() && !ours && !answered && !portal
+    }
+
+    fn dns(&mut self, q: &dns::Query) -> Option<Vec<u8>> {
+        let (ours, candidates) = self.names_for(&q.name);
         let missing = if ours || self.state.route == RouteMode::Default { (dns::NXDOMAIN, "nxdomain") } else { (dns::REFUSED, "refused") };
-        let candidates: Vec<&str> = [Some(q.name.as_str()), q.name.strip_suffix(&domain_suffix)].into_iter().flatten().collect();
         let rule = candidates.iter().find_map(|n| self.state.dns.get(*n));
         // A portal answers its own name and the OSes' connectivity checks, which a rule can
         // still override.
@@ -1071,18 +1392,22 @@ impl Lan {
         } else {
             answer
         };
-        let entry = DnsEntry { name: q.name.clone(), qtype: dns::type_name(q.qtype), answer, from, count: 1 };
+        self.log_dns(DnsEntry { name: q.name.clone(), qtype: dns::type_name(q.qtype), answer, from, count: 1 });
+        reply
+    }
+
+    /// Log a query; the same query with the same answer counts on its entry.
+    fn log_dns(&mut self, entry: DnsEntry) {
         if let Some(i) = self.dns_log.iter().position(|e| e.name == entry.name && e.qtype == entry.qtype && e.answer == entry.answer) {
             let mut e = self.dns_log.remove(i).expect("index in range");
             e.count += 1;
             self.dns_log.push_back(e);
-        } else {
-            if self.dns_log.len() == LOG_LEN {
-                self.dns_log.pop_front();
-            }
-            self.dns_log.push_back(entry);
+            return;
         }
-        reply
+        if self.dns_log.len() == LOG_LEN {
+            self.dns_log.pop_front();
+        }
+        self.dns_log.push_back(entry);
     }
 }
 
@@ -1103,6 +1428,7 @@ mod tests {
             seed: Some(7),
             domain: "net1.test".into(),
             portal: false,
+            internet: Internet::Off,
         }
     }
 
@@ -1314,6 +1640,112 @@ mod tests {
         let mut other = Client::new(api, 81);
         other.send(&mut lan, 400_000, wire::TCP_SYN, &[]);
         assert_ne!(other.flags_seen & wire::TCP_RST, 0);
+    }
+
+    /// An uplink whose far end is scripted: 203.0.113.9 accepts and answers what it is sent
+    /// with "echo:" and the bytes, any other address refuses; datagrams come back as sent; DNS
+    /// answers 192.0.2.1 for every name.
+    #[derive(Default)]
+    struct Echo {
+        status: BTreeMap<u64, UplinkStatus>,
+        inbox: BTreeMap<u64, VecDeque<Vec<u8>>>,
+        shut: BTreeSet<u64>,
+        answers: BTreeMap<u64, Vec<u8>>,
+    }
+
+    impl Uplink for Echo {
+        fn connect(&mut self, id: u64, to: SocketAddr) {
+            let status = if to.ip() == IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9)) { UplinkStatus::Connected } else { UplinkStatus::Refused };
+            self.status.insert(id, status);
+        }
+        fn status(&mut self, id: u64) -> UplinkStatus {
+            self.status[&id]
+        }
+        fn write(&mut self, id: u64, data: &[u8]) -> usize {
+            let mut echo = b"echo:".to_vec();
+            echo.extend_from_slice(data);
+            self.inbox.entry(id).or_default().push_back(echo);
+            data.len()
+        }
+        fn read(&mut self, id: u64, max: usize) -> UplinkRead {
+            let Some(next) = self.inbox.get_mut(&id).and_then(VecDeque::pop_front) else {
+                return if self.shut.contains(&id) { UplinkRead::End } else { UplinkRead::Nothing };
+            };
+            assert!(next.len() <= max);
+            UplinkRead::Data(next)
+        }
+        fn shutdown(&mut self, id: u64) {
+            self.shut.insert(id);
+        }
+        fn send_to(&mut self, id: u64, _to: SocketAddr, data: &[u8]) {
+            self.inbox.entry(id).or_default().push_back(data.to_vec());
+        }
+        fn recv(&mut self, id: u64) -> Option<Vec<u8>> {
+            self.inbox.get_mut(&id)?.pop_front()
+        }
+        fn resolve(&mut self, id: u64, query: &[u8]) {
+            self.answers.insert(id, dns::answer(&dns::parse(query).unwrap(), dns::NOERROR, &["192.0.2.1".parse().unwrap()]));
+        }
+        fn answer(&mut self, id: u64) -> Option<Option<Vec<u8>>> {
+            self.answers.remove(&id).map(Some)
+        }
+        fn close(&mut self, id: u64) {
+            self.inbox.remove(&id);
+        }
+        fn observed(&self) -> Value {
+            json!({ "pinned_to": "test" })
+        }
+    }
+
+    #[test]
+    fn nat_takes_flows_out_through_the_uplink() {
+        let nat = NetworkSpec { internet: Internet::Nat, ..spec(RouteMode::Default) };
+        let mut lan = Lan::new(&nat, "AH00000000-net1");
+        lan.set(&NetworkState::new(&nat));
+        lan.set_uplink(Box::new(Echo::default()));
+        let far = Ipv4Addr::new(203, 0, 113, 9);
+        // TCP: the SYN waits for the uplink to connect, then the bytes go both ways, and the
+        // host's FIN brings the far end's.
+        let mut c = Client::open(&mut lan, far, 443);
+        c.send(&mut lan, 0, wire::TCP_ACK | 0x08, b"hello");
+        assert_eq!(c.received, b"echo:hello");
+        c.send(&mut lan, 1_000, wire::TCP_ACK | wire::TCP_FIN, &[]);
+        c.read(&mut lan, 2_000);
+        assert_ne!(c.flags_seen & wire::TCP_FIN, 0, "the far end closed too");
+        // A refused connection gets the far end's reset.
+        let mut refused = Client::new(Ipv4Addr::new(203, 0, 113, 10), 443);
+        refused.send(&mut lan, 3_000, wire::TCP_SYN, &[]);
+        assert_ne!(refused.flags_seen & wire::TCP_RST, 0);
+        let flows = &lan.observed()["flows"]["recent"];
+        assert_eq!(flows[0]["outcome"], "connected");
+        assert_eq!(flows[1]["outcome"], "refused");
+        // UDP goes out on its flow's socket, and what comes back reaches the host.
+        let datagram = ipv4_frame(gateway_mac(), host_ip(), far, wire::PROTO_UDP, &wire::udp(5000, 7, b"ping"));
+        let back = exchange(&mut lan, &datagram);
+        assert_eq!(udp_of(&back[0]), (host_ip(), b"ping".to_vec()));
+        assert_eq!(lan.observed()["flows"]["last"], "udp 203.0.113.9:7 relayed");
+        // A name outside the network goes to this computer's DNS servers; its own do not.
+        let ask = |lan: &mut Lan, name: &str| {
+            let q = ipv4_frame(gateway_mac(), host_ip(), Ipv4Addr::new(198, 18, 0, 1), wire::PROTO_UDP, &wire::udp(5353, 53, &query(name, dns::TYPE_A)));
+            udp_of(&exchange(lan, &q)[0]).1
+        };
+        let a = ask(&mut lan, "example.com");
+        assert_eq!(&a[a.len() - 4..], &[192, 0, 2, 1]);
+        ask(&mut lan, "example.com");
+        assert_eq!(ask(&mut lan, "nowhere.net1.test")[3] & 0x0F, dns::NXDOMAIN);
+        let dns_log = &lan.observed()["dns"]["recent"];
+        assert_eq!(dns_log[0], json!({ "name": "example.com", "type": "A", "answer": ["192.0.2.1"], "from": "internet", "count": 2 }));
+        // A ping to anywhere is answered by the far side.
+        let ping = ipv4_frame(gateway_mac(), host_ip(), Ipv4Addr::new(8, 8, 8, 8), wire::PROTO_ICMP, &wire::icmpv4(8, 0, &[0, 1, 0, 1]));
+        let pong = exchange(&mut lan, &ping);
+        assert_eq!(wire::parse_ipv4(&pong[0][14..]).unwrap().payload[0], 0, "echo reply");
+        assert_eq!(lan.observed()["uplink"]["pinned_to"], "test");
+        // The rules still decide: a dropped connection never reaches the uplink.
+        lan.set(&with(NetworkState::new(&nat), &["flow any:443 drop"]));
+        let mut dropped = Client::new(far, 443);
+        dropped.send(&mut lan, 4_000, wire::TCP_SYN, &[]);
+        assert_eq!(dropped.flags_seen, 0, "no answer");
+        assert_eq!(lan.observed()["flows"]["recent"][4]["rule"], "drop");
     }
 
     #[test]

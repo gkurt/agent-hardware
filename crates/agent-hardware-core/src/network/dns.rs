@@ -129,6 +129,49 @@ pub fn answer(query: &Query, rcode: u8, addresses: &[IpAddr]) -> Vec<u8> {
     d
 }
 
+/// What a relayed answer says, for the query log: its rcode and the addresses of its A and
+/// AAAA records. None for a message that is not an answer.
+pub fn read_answer(data: &[u8]) -> Option<(u8, Vec<IpAddr>)> {
+    if data.len() < 12 || data[2] & 0x80 == 0 {
+        return None;
+    }
+    let rcode = data[3] & 0x0F;
+    let questions = u16::from_be_bytes([data[4], data[5]]);
+    let answers = u16::from_be_bytes([data[6], data[7]]);
+    // A name: labels ending in the root's, or in a pointer (RFC 1035 §4.1.4).
+    let skip_name = |mut at: usize| -> Option<usize> {
+        loop {
+            let len = *data.get(at)? as usize;
+            if len & 0xC0 == 0xC0 {
+                return Some(at + 2);
+            }
+            at += 1 + len;
+            if len == 0 {
+                return Some(at);
+            }
+        }
+    };
+    let mut at = 12;
+    for _ in 0..questions {
+        at = skip_name(at)? + 4;
+    }
+    let mut addresses = Vec::new();
+    for _ in 0..answers {
+        at = skip_name(at)?;
+        let fixed = data.get(at..at + 10)?;
+        let kind = u16::from_be_bytes([fixed[0], fixed[1]]);
+        let len = u16::from_be_bytes([fixed[8], fixed[9]]) as usize;
+        let rdata = data.get(at + 10..at + 10 + len)?;
+        match (kind, rdata.len()) {
+            (TYPE_A, 4) => addresses.push(IpAddr::from(<[u8; 4]>::try_from(rdata).expect("four bytes"))),
+            (TYPE_AAAA, 16) => addresses.push(IpAddr::from(<[u8; 16]>::try_from(rdata).expect("sixteen bytes"))),
+            _ => {}
+        }
+        at += 10 + len;
+    }
+    Some((rcode, addresses))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -139,6 +182,15 @@ pub(crate) mod tests {
         d.extend_from_slice(&qtype.to_be_bytes());
         d.extend_from_slice(&1u16.to_be_bytes());
         d
+    }
+
+    #[test]
+    fn reads_a_relayed_answer() {
+        let q = parse(&query("example.com", TYPE_A)).unwrap();
+        let a = answer(&q, NOERROR, &["93.184.215.14".parse().unwrap(), "2606:2800::1".parse().unwrap()]);
+        assert_eq!(read_answer(&a), Some((NOERROR, vec!["93.184.215.14".parse().unwrap()])));
+        assert_eq!(read_answer(&answer(&q, NXDOMAIN, &[])), Some((NXDOMAIN, vec![])));
+        assert_eq!(read_answer(&query("example.com", TYPE_A)), None, "a query");
     }
 
     #[test]

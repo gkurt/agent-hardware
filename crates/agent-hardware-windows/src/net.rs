@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GetAdaptersAddresses, GetIpForwardTable2, GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
+    FreeMibTable, GetAdaptersAddresses, GetBestInterfaceEx, GetIpForwardTable2, GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6};
@@ -30,6 +30,62 @@ unsafe fn ip(sa: *const SOCKADDR) -> Option<IpAddr> {
 
 /// The adapter with this MAC address, as `Get-NetAdapter` and `Get-NetIPAddress` show it.
 pub fn adapter(mac: Mac) -> Option<Value> {
+    // SAFETY: `describe` gets an entry of the list while its buffer is alive.
+    find_adapter(|a| a.PhysicalAddressLength == 6 && a.PhysicalAddress[..6] == mac.0, |a| unsafe { describe(a) })
+}
+
+/// Where Windows sends traffic for the internet: the interface for IPv4 and for IPv6, by
+/// index, the first one's alias, and its DNS servers.
+pub struct WayOut {
+    pub alias: String,
+    pub index4: Option<u32>,
+    pub index6: Option<u32>,
+    pub dns_servers: Vec<IpAddr>,
+}
+
+/// Where Windows sends traffic for the internet, before an adapter takes the default route.
+/// `--internet nat` pins its sockets there (IP_UNICAST_IF), and asks its DNS servers.
+pub fn way_out() -> Option<WayOut> {
+    // Any address on the internet will do: GetBestInterfaceEx only consults the route table.
+    let best = |to: IpAddr| -> Option<u32> {
+        let mut index = 0u32;
+        let status = match to {
+            IpAddr::V4(a) => {
+                let mut sa = SOCKADDR_IN { sin_family: AF_INET, ..Default::default() };
+                sa.sin_addr.S_un.S_addr = u32::from(a).to_be();
+                // SAFETY: a SOCKADDR_IN that outlives the call.
+                unsafe { GetBestInterfaceEx(&sa as *const _ as *const SOCKADDR, &mut index) }
+            }
+            IpAddr::V6(a) => {
+                let mut sa = SOCKADDR_IN6 { sin6_family: AF_INET6, ..Default::default() };
+                sa.sin6_addr.u.Byte = a.octets();
+                // SAFETY: a SOCKADDR_IN6 that outlives the call.
+                unsafe { GetBestInterfaceEx(&sa as *const _ as *const SOCKADDR, &mut index) }
+            }
+        };
+        (status == NO_ERROR.0).then_some(index)
+    };
+    let v4 = best(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)));
+    let v6 = best(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)));
+    let index = v4.or(v6)?;
+    let (alias, dns_servers) = find_adapter(
+        |a| unsafe { a.Anonymous1.Anonymous.IfIndex } == index || a.Ipv6IfIndex == index,
+        // SAFETY: an entry of the list while its buffer is alive.
+        |a| unsafe {
+            let mut dns = Vec::new();
+            let mut d = a.FirstDnsServerAddress;
+            while let Some(entry) = d.as_ref() {
+                dns.extend(ip(entry.Address.lpSockaddr));
+                d = entry.Next;
+            }
+            (a.FriendlyName.to_string().unwrap_or_default(), dns)
+        },
+    )?;
+    Some(WayOut { alias, index4: v4, index6: v6, dns_servers })
+}
+
+/// What `read` makes of the first adapter `pick` chooses, from GetAdaptersAddresses' list.
+fn find_adapter<T>(pick: impl Fn(&IP_ADAPTER_ADDRESSES_LH) -> bool, read: impl Fn(&IP_ADAPTER_ADDRESSES_LH) -> T) -> Option<T> {
     let mut size: u32 = 16 * 1024;
     // The list can grow between the call that sizes it and the one that fills it.
     for _ in 0..4 {
@@ -46,8 +102,8 @@ pub fn adapter(mac: Mac) -> Option<Value> {
         let mut at = head as *const IP_ADAPTER_ADDRESSES_LH;
         // SAFETY: a linked list inside `buf`, which lives until the loop ends.
         while let Some(a) = unsafe { at.as_ref() } {
-            if a.PhysicalAddressLength == 6 && a.PhysicalAddress[..6] == mac.0 {
-                return Some(unsafe { describe(a) });
+            if pick(a) {
+                return Some(read(a));
             }
             at = a.Next;
         }

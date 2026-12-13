@@ -12,7 +12,7 @@
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{Capture, Lan, Mac, NetworkPort, NetworkSpec, State};
+use agent_hardware_core::{Capture, Lan, Mac, NetworkPort, NetworkSpec, State, Uplink};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -394,6 +394,10 @@ impl NetworkPort for UsbNcm {
     fn stop_recording(&self) -> Option<Capture> {
         let now = self.now();
         self.lan().stop_recording(now)
+    }
+
+    fn set_uplink(&self, uplink: Box<dyn Uplink>) {
+        self.lan().set_uplink(uplink);
     }
 }
 

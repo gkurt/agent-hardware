@@ -24,6 +24,8 @@ mod paths;
 #[cfg(any(unix, windows))]
 mod midi;
 #[cfg(any(unix, windows))]
+mod nat;
+#[cfg(any(unix, windows))]
 mod serial;
 #[cfg(any(unix, windows))]
 mod timeline;

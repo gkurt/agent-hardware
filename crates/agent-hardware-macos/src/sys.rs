@@ -23,6 +23,16 @@ fn sysctl(name: &str) -> Option<String> {
 }
 
 /// What `status` reports under `platform`.
+/// The interface the default route goes through, IPv4's or else IPv6's, as `route get`
+/// reports it: where `--internet nat` pins its sockets.
+pub fn default_interface() -> Option<String> {
+    ["-inet", "-inet6"].iter().find_map(|family| {
+        let out = Command::new("/sbin/route").args(["-n", "get", family, "default"]).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines().find_map(|l| l.trim().strip_prefix("interface:").map(|n| n.trim().to_string()))
+    })
+}
+
 pub fn platform() -> Value {
     let sip = Command::new("/usr/bin/csrutil").arg("status").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).contains("enabled"));
     json!({
