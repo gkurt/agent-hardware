@@ -1,0 +1,530 @@
+# Design spec: the network adapter
+
+Status: proposal. Nothing here is built yet. When it is built, this text moves into
+[DESIGN.md](DESIGN.md), API.md, CONTRIBUTING.md and the agent guide, and this file goes.
+
+Facts about the OSes that have not been checked yet are marked **unverified**. Each one is
+also listed under [Open questions](#open-questions), with what would settle it.
+
+## What it is for
+
+A network adapter is a device kind, `network`. The OS sees a new wired Ethernet adapter. The
+other end of its cable is a small network that the daemon runs and the agent controls. It is
+not the host's real network.
+
+An agent can test what no other tool lets it test from outside the app:
+
+- **Losing the network.** It can pull the cable and put it back. Apps see a real link-down,
+  not a mocked `navigator.onLine`.
+- **A bad network.** It can add latency, jitter, loss and a bandwidth cap, on this adapter
+  only. The host's real adapters are not touched.
+- **A network that lies.** It decides what DNS answers, which connections are refused or
+  dropped, and what plain HTTP returns. This covers captive portals, DNS failures and
+  servers that hang.
+- **What the app sent.** It can record the link as a pcapng file, and `get` lists the DNS
+  queries, connections and DHCP requests the host made.
+- **How the OS treats a network.** It can mark the network as metered, or make it IPv6-only.
+
+The most useful setup is a VM guest (`plug network --vm <name>`). There, the adapter can be
+the guest's only network, and nothing on the host changes. On the host itself, the defaults
+keep the adapter out of the way of the host's real traffic. See
+[Routing and the host's own traffic](#routing-and-the-hosts-own-traffic).
+
+## Scope
+
+In scope:
+
+- An Ethernet adapter as a USB device of a standard class, on Linux and Windows.
+- The same adapter in a QEMU guest.
+- A layer-3 tunnel on macOS, which has no USB/IP client.
+- The far side, in core: DHCP, IPv6 router advertisements, ARP and neighbour discovery,
+  ICMP echo, DNS, a plain-HTTP responder, link conditions and pcapng recording.
+- An optional way out to the internet through the daemon's own sockets (`--internet nat`).
+
+Out of scope:
+
+- **Wi-Fi.** USB has no Wi-Fi class, and every Wi-Fi chip needs a vendor driver. Linux's
+  `mac80211_hwsim` could be a Linux-only backend later.
+- **Bridging to the host's real LAN.** Our frames never reach a real network. The way out
+  is through the daemon's sockets, so the host's firewall, VPN and proxy policy still apply,
+  and nothing on the LAN ever sees our MAC address.
+- **Intercepting HTTPS.** That would need a CA in the host's trust store. It is a change to
+  the host's security settings, so it stays out. TLS connections can still be refused,
+  dropped, slowed or passed through. Only their content is out of reach.
+- **Cellular modems** (MBIM). They are a later device kind that could reuse the far side.
+
+## The USB device
+
+The adapter is CDC-NCM: the Network Control Model of the USB communications class (USB CDC
+1.2, and NCM 1.0). It is chosen because:
+
+- Linux binds `cdc_ncm`.
+- Windows 10 2004 and later, and Windows 11, ship an in-box NCM host driver, `UsbNcm.sys`
+  (**unverified** over usbip-win2).
+- macOS binds NCM too, which matters for a macOS guest someday.
+
+The alternatives were weighed and passed over:
+
+- **CDC-ECM** is simpler, but Windows has no in-box ECM driver.
+- **RNDIS** has an in-box Windows driver, but Microsoft has deprecated it, and Linux
+  distributions are dropping it.
+
+### Descriptors
+
+The layout follows NCM 1.0, section 5, and the CDC-ACM device in `cdc.rs`:
+
+- An interface association (IAD) ties the two interfaces together.
+- Interface 0 is the communication interface: class 0x02, subclass 0x0D (NCM), protocol 0.
+  - It has a header, a union, an Ethernet networking functional descriptor and an NCM
+    functional descriptor.
+  - It has one interrupt IN endpoint, for notifications.
+- Interface 1 is the data interface: class 0x0A, protocol 0x01 (NTB).
+  - Alternate setting 0 has no endpoints. NCM requires this, and the host selects
+    alternate setting 1 to start the link.
+  - Alternate setting 1 has a bulk IN and a bulk OUT endpoint.
+- The device is high speed, with 512-byte bulk packets (USB 2.0, section 5.8.3).
+- The Ethernet networking functional descriptor names the MAC address in a string
+  descriptor (`iMACAddress`).
+
+### MAC addresses
+
+Both MAC addresses are locally administered unicast addresses (IEEE 802, bit 1 of the first
+octet set). They start `02:41:48`, which is "AH" after the 0x02 octet, so they read as ours
+(principle 10). The rest comes from the device's `AH` serial. A user can override them for an
+app that filters on vendor prefixes, as `--vendor-id` does for USB ids. The two addresses
+are:
+
+- the host's adapter address, which is in the descriptor;
+- the far side's gateway address.
+
+The gateway's address stays the same for the same subnet. Windows and NetworkManager
+recognise a network by its gateway's MAC address. So a stable gateway gives one remembered
+network, not a new one each plug. See [Risks](#risks).
+
+### Data path
+
+Frames travel in NCM Transfer Blocks: NTB16, NCM 1.0, section 3.
+
+- On the OUT side, the device parses each NTB's header and datagram pointer tables, and
+  hands each Ethernet frame to the far side.
+- On the IN side, the device packs the far side's frames into NTBs no larger than the
+  host's `SET_NTB_INPUT_SIZE`, and offers them through `poll_in`.
+- A frame the host never received comes back through `unpoll_in`, as the serial port's bytes
+  do.
+
+### Class requests
+
+The device answers these requests (NCM 1.0, table 6-2):
+
+- `GET_NTB_PARAMETERS`, `GET_NTB_FORMAT`, `SET_NTB_FORMAT` (NTB16 only), `GET_NTB_INPUT_SIZE`
+  and `SET_NTB_INPUT_SIZE`;
+- `SET_ETHERNET_PACKET_FILTER`. The device records it in `observed`. It tells whether the
+  host asked for promiscuous or all-multicast mode.
+
+### Notifications
+
+The interrupt endpoint carries these notifications (CDC 1.2, section 6.3):
+
+- `NETWORK_CONNECTION` is the cable: connected or disconnected.
+- `CONNECTION_SPEED_CHANGE` is the link speed that the host's adapter shows. It follows the
+  `rate` condition, or a nominal 1 Gbit/s.
+
+The link comes up only after the host selects alternate setting 1, as a real adapter's
+does.
+
+## The far side, in core
+
+Everything behind the cable is one transport-independent object in core, called `Lan` here.
+It takes the host's frames and returns the frames for the host. It does nothing on its own:
+whatever transport carries its frames calls `poll(now)` to drive it. So:
+
+- `get` reports the same thing on every backend (principle 8).
+- It builds for `wasm32-unknown-unknown`, as AGENTS.md requires. It has no threads and no
+  files, and reads the time through `web-time`.
+- unkernel could someday attach it to a paravirtual network device. Until then, the network
+  kind is only enumerated there, like the gamepad.
+
+`Lan` is built on smoltcp. smoltcp is pure Rust, has no C, does not need std and builds for
+wasm. It terminates TCP for the HTTP responder and for the NAT. The protocols that are small
+and that the agent controls are core's own code, as the printer's IPP is: DHCPv4, DNS, the
+router advertisement and the rules.
+
+### Addresses
+
+- **IPv4.** By default the subnet is a /24 from 198.18.0.0/15. RFC 2544 sets that range
+  aside for testing, so it rarely clashes with a real network. Before a plug, the daemon
+  reads the host's routes, and it takes the first /24 that no route covers.
+  `--subnet <cidr>` chooses the subnet. If that subnet clashes with a route, the plug fails
+  with INVALID_ARGS, and `details` names the route.
+- **The far side's addresses.** The gateway is `.1`, and the DNS server is the gateway. The
+  fake hosts the agent names get addresses from `.10` upwards. The host's lease comes from
+  `.100` to `.199`.
+- **IPv6.** A ULA /64 (RFC 4193) comes from the serial. The router advertisement gives it
+  for SLAAC, with RDNSS (RFC 8106) naming the gateway.
+- **`--ip`.** `--ip v4`, `--ip v6` or `--ip dual` (the default) chooses what the far side
+  offers. With `v6`, it answers no DHCPv4 at all, and the network is IPv6-only. It offers no
+  NAT64.
+
+### DHCPv4
+
+DHCPv4 follows RFC 2131 and 2132. The far side records everything the host's request says,
+and `get` shows it:
+
+- the host name (option 12);
+- the vendor class (option 60), which tells Windows (`MSFT 5.0`) apart from dhcpcd or
+  NetworkManager;
+- the parameter request list (option 55);
+- the client identifier (option 61).
+
+What the far side offers depends on the routing mode, below. With `--metered`, it adds
+option 43 with the text `ANDROID_METERED`. NetworkManager reads this as a metered
+connection. Whether Windows and macOS read it is **unverified**.
+
+### DNS
+
+The far side answers DNS on UDP and TCP port 53, from these sources in order:
+
+1. **The agent's rules** (`network <id> dns`). A rule can give an answer, NXDOMAIN,
+   SERVFAIL, or no answer at all (a timeout).
+2. **The fake hosts.** Each `network <id> host` name has an A record, an AAAA record, or
+   both.
+3. **With `--internet nat`, the host's resolver.** The far side asks through the daemon. It
+   uses `getaddrinfo`, so it can answer A and AAAA only. Other record types get SERVFAIL. A
+   resolver library such as hickory could answer them all, but that is left open.
+4. **Otherwise, NXDOMAIN.**
+
+Every query is logged with its name, its type, the answer given and where the answer came
+from.
+
+### Flow rules
+
+Every new TCP connection and UDP flow from the host is matched against the agent's flow
+rules, by destination name or address and by port. A flow's name is the DNS name that the
+far side answered for that address. A rule's action is one of:
+
+| action | what the host sees |
+|---|---|
+| `allow` | The connection goes on: to a fake host's responder, or out through the NAT. |
+| `refuse` | TCP RST, or ICMP port unreachable for UDP. The app fails at once. |
+| `drop` | Nothing comes back. The app waits until it times out. |
+| `reset-after <bytes>` | The connection works, then breaks partway through. |
+
+With no matching rule, a flow is allowed if it has somewhere to go. Otherwise it is refused.
+
+### The HTTP responder
+
+A fake host answers plain HTTP on port 80 from the agent's routes. A route sets a status, a
+body (from a file or as text), headers and a delay. Port 443 on a fake host is refused,
+because there is no certificate it could honestly present.
+
+The HTTP parsing reuses the printer's HTTP code in `ipp.rs`, if that code fits. Otherwise
+the code they share moves out of `ipp.rs`.
+
+### Captive portals
+
+`--portal` puts a captive portal in front of the network:
+
+- **While the portal is closed:**
+  - The OS's connectivity probes get the portal's redirect: `msftconnecttest.com` on
+    Windows, `captive.apple.com` on macOS, and NetworkManager's configured check URL.
+  - Every other plain-HTTP request also gets the redirect.
+  - Every other flow is refused.
+  - The far side also offers the portal's URL in DHCP option 114 and the IPv6 RA option
+    (RFC 8910).
+- **After `network <id> portal open`:** the probes get their expected answers, and flows
+  follow the rules and `--internet` again.
+
+The probe names are answered whatever `--internet` says, so that the OS's check works even
+on an isolated network.
+
+### Link conditions
+
+Conditions apply on the far side, in both directions, before frames are queued for the
+host:
+
+- `latency=<ms>` and `jitter=<ms>`;
+- `loss=<percent>`;
+- `rate=<bits/s>`, such as `rate=1mbit`. It also sets the link speed that the adapter
+  reports;
+- `down`, which is the cable pulled. Frames already queued are dropped, as they are on a real
+  cable;
+- `ready`, which clears them all, as on the printer and scanner.
+
+Delay and loss are computed per frame. Loss uses a random source seeded from the serial, so
+a run can be repeated: `--seed` makes the losses the same every run.
+
+### Recording
+
+`record <id>` starts a pcapng capture of every frame across the cable, in both directions.
+`record <id> --stop --out <file>.pcapng` saves it. This is the `record` verb that speakers
+and displays already use. The capture is bounded, as other buffers in the daemon are. Past
+its limit, it keeps the newest frames, and the stop reports how many it dropped.
+
+## Routing and the host's own traffic
+
+This is the part that can hurt the user. A new adapter that offers a default gateway or a
+DNS server can take over the host's traffic. That includes the agent's own connection to its
+model's API. If the far side is isolated, the agent then cuts itself off.
+
+So the routing mode is explicit, and its default does the least:
+
+| `--route` | DHCP offers | what the host does |
+|---|---|---|
+| `link` (default) | an address, with no router, no DNS server and no domain | It reaches the subnet only, so the fake hosts by address. Its traffic and its DNS stay where they were. |
+| `domain` | the above, plus the DNS server, with the domain `<id>.test` (options 6 and 119) | Names under `<id>.test` resolve on this adapter, where the OS supports per-domain DNS (systemd-resolved does). Everything else is unchanged. Windows' behaviour here is **unverified**. |
+| `default` | a router, the DNS server, and the domain | The adapter becomes the host's way to the network, in full. |
+
+On the host, `--route default` is refused with DISRUPTIVE, the same code as a battery at the
+critical level. It goes ahead only with `--allow-default-route`. In a VM guest, it is
+allowed, and it is the default, because the guest is what is being tested.
+
+With `--route default` and `--internet nat` on the host, the NAT's own sockets must not
+route back into the adapter. So the daemon notes which interface held the default route
+before the plug, and binds every NAT socket to it:
+
+- `SO_BINDTODEVICE` on Linux;
+- `IP_UNICAST_IF` on Windows;
+- `IP_BOUND_IF` on macOS.
+
+If the host's default is a VPN, the NAT goes through the VPN, as the user's traffic did.
+
+The adapter's route metric is set high where the OS lets the DHCP lease say so. It is not
+set by changing the host's settings.
+
+### `--internet`
+
+- `none` (the default) means the far side is a closed world. Only fake hosts, rules and the
+  portal answer.
+- `nat` relays allowed flows out through the daemon's own TCP and UDP sockets, as slirp and
+  passt do. ICMP echo to outside addresses is answered by the far side itself, and `get`
+  says so, because unprivileged ICMP sockets are not available everywhere. Conditions and
+  rules still apply.
+
+The NAT lives in the daemon crate, not in core or `agent-hardware-usb`. It needs tokio's
+`net`, which AGENTS.md keeps out of the USB crate, and sockets, which wasm does not have.
+`Lan` asks for an outbound flow through a trait that the daemon implements.
+
+## Commands
+
+```
+plug network [--via usb|tap|tunnel|vm] [--route link|domain|default] [--allow-default-route]
+             [--internet none|nat] [--subnet <cidr>] [--ip v4|v6|dual] [--portal]
+             [--metered] [--mac <addr>] [--seed <n>]
+network <id> down | up | latency=<ms> | jitter=<ms> | loss=<pct> | rate=<bits/s> | ready
+network <id> host <name> [<ip>...]          # a fake host; no ip: the next free one
+network <id> dns <name> <answer|nxdomain|servfail|timeout> [--type a|aaaa|...]
+network <id> flow <host|cidr>[:<port>] allow|refuse|drop|reset-after=<bytes>
+network <id> http <http://host/path> [--status <n>] [--body <file|text>] [--header k:v] [--delay <ms>]
+network <id> portal open|closed
+network <id> clear [hosts|dns|flows|http]   # remove rules; nothing given: all of them
+record <id> [--stop [--out <file>.pcapng]]
+expect <id> --dns <pattern> | --flow <pattern> [--timeout-ms <n>]
+```
+
+The `network` verb takes words in the way `printer`, `scanner` and `battery` do. Its first
+word says which part it sets. Conditions can be combined in one command:
+`network net1 latency=300 loss=2`.
+
+`expect` waits for the host to look up a name or open a connection. For example, it can
+check that an app tried the backup server after the first was refused. It reuses serial's
+`expect` semantics: it consumes up to the match, and fails with TIMEOUT having consumed
+nothing.
+
+Device ids are `net1`, `net2` and so on. The default name is "agent-hardware Ethernet".
+
+### What `get` reports
+
+- `state`: the link, the conditions, the routing and internet modes, the subnet, and the
+  rules.
+- `details`: the OS's name for the interface, found by MAC address:
+  - `enx…` or `usb0` on Linux;
+  - the adapter's alias and `InterfaceIndex` on Windows;
+  - `utunN` on macOS.
+- `observed`, which `timeline` then follows over time:
+  - the link as the host has it: alternate setting, packet filter, NTB input size;
+  - the DHCP lease and what the request said;
+  - the IPv6 addresses the host used;
+  - the multicast groups it joined (IGMP and MLD);
+  - the last DNS queries and flows, each with the rule that decided it;
+  - the portal probes the far side saw;
+  - frame and byte counters both ways.
+
+No new error code is needed:
+
+- A flag that a backend cannot honour is UNSUPPORTED, with the reason. Examples are
+  `--metered` or IPv6 on a backend without them, or link conditions below layer 3 on the
+  tunnel.
+- A default route on the host without `--allow-default-route` is DISRUPTIVE.
+- A clashing `--subnet` is INVALID_ARGS.
+
+## Backends
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| tier 2 | `usb`: CDC-NCM over vhci-hcd, bound by `cdc_ncm` | `usb`: CDC-NCM over usbip-win2, bound by `UsbNcm` (**unverified**) | none: no USB/IP client |
+| tier 1 | `tap`: a TAP interface (`/dev/net/tun`, `IFF_TAP`), later | none in the first version. Wintun (layer 3) and TAP-Windows6 (layer 2) are drivers the user would install, as com0com is. | `tunnel`: a NetworkExtension packet tunnel, in `AgentHardware.app` |
+| tier 3 | `vm` | `vm` | `vm`, wherever QEMU runs |
+
+### Linux `usb`
+
+Linux uses the existing USB backend with the new function. NetworkManager or
+systemd-networkd sees the new interface and runs DHCP on it. That is exactly what a real USB
+adapter gets.
+
+`requirements()` gains `cdc_ncm`. It is built into most distribution kernels. Whether WSL's
+kernel has it is **unverified**. If it does not, WSL verification goes through `--vm`, as
+`hid-multitouch` does.
+
+### Linux `tap`
+
+`tap` is for hosts without vhci-hcd. Opening a TAP device needs `CAP_NET_ADMIN`, unless the
+device is created ahead of time and owned by the user. So `setup` would create a small pool
+of owned, persistent TAP devices (`ah-tap0` to `ah-tap3`), and `plug` would take a free one.
+Whether NetworkManager manages a TAP device it did not create is **unverified**. If it does
+not, `tap` has to configure the address itself, which goes against the "OS does it"
+fidelity. So `tap` comes later.
+
+### Windows `usb`
+
+Windows uses the existing usbip-win2 path. Windows then does three things:
+
+1. It asks for the network's location, public or private. A new unidentified network is
+   public by default.
+2. It probes it with NCSI.
+3. It remembers it under `NetworkList\Profiles`.
+
+`get` reports the profile name and category Windows gave the network, read through
+`INetworkListManager`.
+
+### macOS `tunnel`
+
+A `NEPacketTunnelProvider` system extension ships in `AgentHardware.app` beside the camera
+extension. Its entitlement is available to Developer ID builds, so this backend works in
+the notarized release, unlike `iohid`. `setup` activates it the way `sysext.rs` activates
+the camera extension, and the user approves it once in System Settings.
+
+The daemon starts the tunnel through `NETunnelProviderManager`, and the extension passes
+packets to and from the daemon. The tunnel is layer 3, so `Lan` runs in IP mode:
+
+- The far side adds and strips an Ethernet header internally.
+- DHCP, ARP and the router advertisement are skipped. The tunnel's settings give the
+  addresses instead.
+- `--route` maps onto the tunnel's settings: `includedRoutes` for the subnet, DNS
+  `matchDomains` for `domain`, and the default route for `default`.
+
+These are its honest limits, which `status` and `get` report:
+
+- macOS shows a VPN, not an Ethernet adapter. Captive-portal detection does not run on it.
+- `--metered` is UNSUPPORTED.
+- `down` is the tunnel disconnecting, which apps see as the VPN going away, not a cable.
+- It probably competes with a VPN the user has running (**unverified**).
+
+A DriverKit Ethernet driver (`IOUserNetworkEthernet`, matched on `IOUserResources`) would
+give a real `en` interface. It needs the DriverKit networking entitlement from Apple, so it
+is a later backend, `dext`, if Apple grants it.
+
+## Shape in code
+
+| crate | what it gets |
+|---|---|
+| `agent-hardware-core` | `DeviceKind::Network`; `State::Network`; the conditions, rules and modes as enums with exhaustive matches; `network::Lan`, the far side (smoltcp, DHCP, DNS, RA, rules, portal, conditions, pcapng writer); the `Uplink` trait for the NAT; a `Network` device trait for the commands, as `Printer` and `Scanner` have. |
+| `agent-hardware-usb` | `ncm.rs`: descriptors, NTB16 in both directions, class requests, notifications. It owns a `Lan`, and calls `poll` from `tick`. |
+| `agent-hardware` (daemon) | the `network` verb and the extended `record` and `expect`; the NAT (`Uplink` over tokio sockets, pinned to an interface); choosing a subnet from the host's routes. |
+| OS crates | the backends above; reading routes and the interface's OS name; `requirements()` entries. |
+
+smoltcp is a new dependency. It needs a `cargo deny` check, and it must build for
+`wasm32-unknown-unknown` with the features chosen.
+
+## Verification
+
+### On each OS
+
+Each check is made through the OS, not just through the envelope, as AGENTS.md asks:
+
+- **Linux:**
+  - `ip -j addr` shows the lease;
+  - `resolvectl query x.net1.test` resolves through the adapter under `--route domain`;
+  - `curl` reaches a fake host;
+  - `nmcli -g GENERAL.STATE` follows `down` and `up`;
+  - `nmcli networking connectivity check` reports `portal` under `--portal`, and `full`
+    after `portal open`.
+- **Windows:**
+  - `Get-NetAdapter` shows the adapter and its link speed, and `Get-NetIPAddress` shows the
+    lease;
+  - `Get-NetConnectionProfile` shows the network's category and connectivity;
+  - NCSI reports the portal.
+- **macOS:**
+  - `scutil --nc list` shows the tunnel;
+  - `ifconfig utunN` shows its address;
+  - `dscacheutil -q host` resolves a name under the tunnel's match domain.
+- **VM guest** (Ubuntu 24.04): the adapter is the guest's only network, with
+  `--route default --internet nat`. `apt update` works through it. `loss=100` makes it
+  fail, and `ready` makes it work again.
+
+### In the probe
+
+`agent-hardware-probe` gets a `network` scenario:
+
+- The browser page follows `navigator.onLine` and the `online` and `offline` events across
+  `down` and `up`. This runs in a VM, or with `--allow-default-route` on a CI runner, since
+  only a default route changes what the browser thinks.
+- The browser page fetches a fake host and a refused host, and reports the status and the
+  error.
+- A native step checks the lease and the interface on each OS.
+
+The scenario changes the host's networking. So it is tagged, and AGENTS.md's list of
+scenarios to mention before running gains it.
+
+### OS-independent tests
+
+`cargo test -p agent-hardware-core -p agent-hardware-usb` covers:
+
+- the far side with recorded frames: a DHCP exchange from dhcpcd's and from Windows'
+  requests, DNS, the rules and the portal;
+- NTB16 packing against frames captured from `cdc_ncm`;
+- the descriptors, checked by `test:unkernel` for byte-for-byte enumeration.
+
+## Risks
+
+- **Cutting off the agent.** This is covered by the `--route` default, DISRUPTIVE, and the
+  NAT's pinned sockets. A mistake in the pinning would show as the NAT looping into itself.
+  So the NAT refuses any flow whose source is its own subnet, and logs it.
+- **Remembered networks.** Windows keeps a profile per network, and NetworkManager may keep
+  a connection per adapter. A stable gateway MAC and subnet keep this to one entry per
+  subnet, not one per plug. Removing them at unplug would be a host setting in the sense of
+  [Host settings](DESIGN.md#host-settings). It is left out of the first version, and `get`
+  names what the OS remembered.
+- **Firewall prompts.** A Windows app that listens may raise a firewall prompt for the new
+  public network. That is the app's behaviour on a real network too, so it is reported, not
+  suppressed.
+- **Misuse.** A NIC that answers DNS and HTTP is a small network in a box. It reaches only
+  the host it is plugged into, it is never bridged, and it never answers HTTPS as another
+  site. So it gives no more than a captive portal on a café network does.
+
+## Phases
+
+1. Core `Lan` (DHCP, ARP, ICMP, DNS, fake hosts, flow rules, conditions, pcapng), `ncm.rs`,
+   Linux `usb` and `vm`, the `network` verb, `record`, and `get`. Verified in WSL if it has
+   `cdc_ncm`, and otherwise in a guest.
+2. Windows `usb`, and the probe scenario.
+3. The HTTP responder, the captive portal, `--internet nat`, `--route default`, and the
+   socket pinning.
+4. The macOS `tunnel`.
+5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA.
+
+## Open questions
+
+Each one is settled by trying it, as the earlier devices were:
+
+- Does `UsbNcm` bind our device over usbip-win2, and does it take NTB16 at high speed? Plug
+  it and check Device Manager and `Get-NetAdapter`.
+- Does WSL's kernel have `cdc_ncm`? Check `/proc/config.gz` or `modinfo cdc_ncm`.
+- Does Windows read DHCP option 43 `ANDROID_METERED`, and does macOS read it on wired
+  networks? Plug with `--metered` and read `Get-NetConnectionProfile` and
+  `NWPath.isExpensive`.
+- How does Windows use a link's DNS when the link has no gateway (`--route domain`)? It may
+  query every adapter's server. Check with `Resolve-DnsName` and the far side's query log.
+- Does a packet tunnel coexist with a VPN the user already has running?
+- Does NetworkManager manage a TAP device it did not create?
+- Is DNS beyond A and AAAA through the host's resolver worth a resolver crate? That depends
+  on whether apps under test need SRV, TXT or HTTPS records.
