@@ -10,10 +10,10 @@
     { "run": ["record", "$net"] },
     {
       "native": { "do": "net-adapter", "os": "$net.os", "configure": true },
-      "check": { "up": true, "lease": { "$contains": "198.1" } },
+      "check": { "up": true, "lease": { "$contains": "198.1" }, "ipv6": { "$contains": { "$contains": "fd" } } },
       "as": "nic",
       "tries": 100,
-      "hint": "the OS takes a lease on a new wired interface: Windows and NetworkManager on their own, systemd-networkd once given a .network file"
+      "hint": "the OS takes a lease on a new wired interface (Windows and NetworkManager on their own, systemd-networkd once given a .network file) and an address in the network's ULA prefix. The steps wait for both: an address that changes later makes Chrome fail a request in flight"
     },
     { "run": ["network", "$net", "host", "api"], "as": "h" },
     {

@@ -1537,13 +1537,16 @@ mod net {
     }
 
     /// The interface with the adapter's MAC address: its name, whether it is up, and its
-    /// addresses. `lease` is its first IPv4 address, or empty.
+    /// addresses. `lease` is its first IPv4 address, or empty. An address still being checked
+    /// for duplicates (tentative, RFC 4862 §5.4) is left out: until it is settled, the OS
+    /// may change the interface again, and Chrome on Linux fails a request in flight when an
+    /// address changes (ERR_NETWORK_CHANGED).
     #[cfg(windows)]
     pub fn adapter(os: &Value, _configure: bool) -> Result<(Value, Option<Configured>), String> {
         let mac = mac(os)?.replace(':', "-");
         let script = format!(
             "$a = Get-NetAdapter | Where-Object {{ $_.MacAddress -eq '{mac}' }} | Select-Object -First 1; if (-not $a) {{ exit 0 }}; \
-             $ip = {{ param($f) @(Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily $f -ErrorAction SilentlyContinue | ForEach-Object {{ $_.IPAddress }}) }}; \
+             $ip = {{ param($f) @(Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily $f -AddressState Preferred -ErrorAction SilentlyContinue | ForEach-Object {{ $_.IPAddress }}) }}; \
              [pscustomobject]@{{ name = $a.Name; up = ($a.Status -eq 'Up'); ipv4 = @(& $ip IPv4); ipv6 = @(& $ip IPv6) }} | ConvertTo-Json -Compress"
         );
         let out = run(Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]))?;
@@ -1596,7 +1599,8 @@ mod net {
         let parsed: Value = serde_json::from_str(&out).map_err(|e| format!("ip -j addr: {e}"))?;
         let link = &parsed[0];
         let of = |family: &str| -> Vec<Value> {
-            link["addr_info"].as_array().into_iter().flatten().filter(|a| a["family"] == family).map(|a| a["local"].clone()).collect()
+            let settled = |a: &&Value| a["family"] == family && a["tentative"] != true;
+            link["addr_info"].as_array().into_iter().flatten().filter(settled).map(|a| a["local"].clone()).collect()
         };
         let up = link["operstate"] == "UP";
         Ok(json!({ "name": name, "up": up, "ipv4": of("inet"), "ipv6": of("inet6") }))
