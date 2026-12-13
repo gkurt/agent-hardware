@@ -25,8 +25,8 @@ administrator has to install.
   give apps a speaker, a microphone and call buttons that belong together. On Windows,
   usbaudio and HidUsb take it under usbccgp, and Windows names its endpoints "Headset
   Earphone" and "Headset Microphone". On macOS `hal` makes its sound half.
-- A network adapter is USB on Linux and Windows, and only in a guest on macOS so far.
-  Linux's `cdc_ncm` and Windows' `UsbNcm` bind it.
+- A network adapter is USB on Linux and Windows. Linux's `cdc_ncm` and Windows' `UsbNcm`
+  bind it. On macOS it is `tunnel`, below.
 - On Linux and Windows, a MIDI device is USB only. Linux's snd-usb-audio and Windows'
   usbaudio.sys bind it. macOS uses `coremidi` instead.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on
@@ -307,6 +307,30 @@ off the Mac can reach them. Image Capture and Preview scan from the scanner.
 - When the daemon exits, the announcement and the port go at once. A killed daemon's queue
   stays until the next `plug printer` deletes it.
 
+### `tunnel`
+
+The only backend for network adapters on macOS, and not yet verified on a Mac. The adapter is
+a packet tunnel of agent-hardware's network extension: a VPN, "agent-hardware network", on a
+`utunN` interface. The network behind it is the same as over USB.
+
+It works only once the extension is active, as for `cmio`:
+
+1. An `AgentHardware.app` built with `--tunnel-profile`, signed with profiles that grant
+   System Extensions and Network Extensions.
+2. Its `sudo ... setup` run, which activates the extension.
+3. The extension allowed in System Settings, and on the first plug, the VPN configuration.
+
+`status` says which is missing.
+
+- `os.interface` is the `utunN`, and `os.settings` the addresses, routes and DNS the tunnel
+  gives the host (`.100` and `::100`; there is no DHCP).
+- `observed.tunnel.status` is the VPN's state, and `extension_connected` whether the
+  extension is connected to the daemon. `observed.lease` is null.
+- `down` disconnects the VPN, and `up` connects it again. Apps see a VPN go away, not a cable.
+- One tunnel runs at a time on the Mac, from any session. A second plug is
+  `BACKEND_UNAVAILABLE`.
+- When the daemon exits, even when killed, the tunnel goes.
+
 ### `coremidi`
 
 The only backend for MIDI devices. Each port is a CoreMIDI virtual source and destination,
@@ -362,7 +386,7 @@ and as administrator on Windows.
   In a cloud sandbox, `pty` and `pulse` work almost everywhere, and `uinput` and `usb` often
   don't. API.md's "Cloud sandboxes" section has a matrix by provider.
 - macOS: it installs the audio plug-in and the reader driver. From an `AgentHardware.app`, it
-  also activates the camera extension.
+  also activates the camera extension, and the network extension where the app has one.
 - Windows: its `steps` are to wire a com0com pair for `signal`, register the `mf` camera,
   install the `idd` display driver, and install the `agent-hardware-broker` service.
 

@@ -71,8 +71,8 @@ fn main() {
         if args.len() == 3 && args[1] == agent_hardware_macos::cmio::HELPER_ARG {
             std::process::exit(agent_hardware_macos::cmio::helper_main(&args[2]));
         }
-        if args.len() == 3 && args[1] == agent_hardware_macos::sysext::HELPER_ARG {
-            std::process::exit(agent_hardware_macos::sysext::helper_main(&args[2]));
+        if args.len() == 4 && args[1] == agent_hardware_macos::sysext::HELPER_ARG {
+            std::process::exit(agent_hardware_macos::sysext::helper_main(&args[2], &args[3]));
         }
     }
     let cli = match Cli::try_parse_from(cli::points_last(std::env::args_os().collect())) {

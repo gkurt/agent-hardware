@@ -315,6 +315,10 @@ pub enum Via {
     /// Bonjour on this Mac only, which macOS prints to and scans from driverless (IPP
     /// Everywhere and AirPrint; eSCL, which ImageCaptureCore calls AirScan).
     Network,
+    /// macOS: a network adapter as a packet tunnel (a VPN, `utunN`) of agent-hardware's
+    /// NetworkExtension system extension, activated from an app signed with a provisioning
+    /// profile that grants it. Layer 3: the host sends IP packets, with no Ethernet.
+    Tunnel,
 }
 
 impl Via {
@@ -341,6 +345,7 @@ impl Via {
             Via::Cmio => "cmio",
             Via::CoreMidi => "coremidi",
             Via::Network => "network",
+            Via::Tunnel => "tunnel",
         }
     }
 
@@ -369,8 +374,9 @@ impl Via {
             "cmio" | "camera-extension" | "coremediaio" => Ok(Some(Via::Cmio)),
             "coremidi" | "core-midi" => Ok(Some(Via::CoreMidi)),
             "network" | "ipp" | "bonjour" | "airprint" => Ok(Some(Via::Network)),
+            "tunnel" | "utun" | "packet-tunnel" => Ok(Some(Via::Tunnel)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi, network or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi, network, tunnel or vm)"
             ))),
         }
     }

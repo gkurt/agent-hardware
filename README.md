@@ -106,14 +106,14 @@ agent-hardware timeline                    # what the OS did to each device, and
 | Smart card reader | usb | usb | ifd |
 | Printer, scanner | usb | usb | network |
 | MIDI | usb | usb | coremidi |
-| Network adapter | usb | usb | vm⁵ |
+| Network adapter | usb | usb | tunnel⁵, vm |
 | Monitor | usb³ | idd | cgvirtual |
 
 ¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
 ⁴ Its sound only: macOS gets no call buttons or battery without the HID entitlement.
-⁵ Only in a QEMU guest so far.
+⁵ A packet tunnel (a VPN), with an `AgentHardware.app` signed with Network Extensions. Built, not yet verified on a Mac, so a QEMU guest is the checked way.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),

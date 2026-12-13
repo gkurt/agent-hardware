@@ -71,6 +71,17 @@ pub fn requirements() -> Vec<Requirement> {
             note: Some(format!("adds {} cameras, black until a camera is plugged", crate::cmio::SLOT_UIDS.len())),
         },
         Requirement {
+            name: "network-extension",
+            purpose: "--via tunnel: network adapters",
+            needs: "agent-hardware's network extension, active: AgentHardware.app (packaging/macos/build-app.sh), signed with provisioning profiles granting System Extensions and Network Extensions (the app's, and the extension's own), its setup run (which copies it to /Applications)".into(),
+            installed: Some(crate::tunnel::available()),
+            install: Install::Manual {
+                url: "https://developer.apple.com/account/resources/profiles/list",
+                steps: "give the app's id the System Extension and Network Extensions capabilities, and register its id + \".tunnel\" with Network Extensions; make a provisioning profile for each; build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ... --tunnel-profile ...`, run its `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup` (which copies it to /Applications), and allow the extension in System Settings > General > Login Items & Extensions > Network Extensions",
+            },
+            note: Some("the first `plug network` asks once to add agent-hardware's VPN configuration, \"agent-hardware network\"".into()),
+        },
+        Requirement {
             name: "lpadmin",
             purpose: "--via network: a print queue for each printer, which apps list",
             needs: "membership in macOS's _lpadmin group, which every admin has".into(),

@@ -82,12 +82,14 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
 - A workspace `cargo build` puts the camera DLLs beside `agent-hardware.exe`. Building with
   `-p agent-hardware` alone leaves them in `deps\`. The backends look there too.
 - `cargo clippy --workspace` must be clean on Linux (WSL) and on Windows.
-- Some macOS backends need entitlements: `iohid` and `cmio`. They run only from
+- Some macOS backends need entitlements: `iohid`, `cmio` and `tunnel`. They run only from
   `AgentHardware.app`, which `packaging/macos/build-app.sh` builds. It builds it one of two
   ways:
-  - With a development profile for the host. This gives both entitlements.
+  - With a development profile for the host. This gives `iohid` and `cmio`.
   - With Developer ID profiles and `--notarize`, for any Mac. This gives cameras only,
     because HID is development-only.
+  - `tunnel` also needs Network Extensions in the app's profile, and the network extension's
+    own profile (`--tunnel-profile`), either way. It is not yet verified on a Mac.
 - Releases build the notarized app in CI, as a universal build (`--universal`).
 - Releases ship static musl Linux builds, Windows x64 and arm64 builds, and the universal
   macOS app. Keep the code free of C dependencies, so that musl needs no C toolchain.

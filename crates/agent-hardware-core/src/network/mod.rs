@@ -322,6 +322,46 @@ impl NetworkArgs {
     }
 }
 
+/// What a layer-3 link (a tunnel) gives the host in place of DHCP and the router
+/// advertisement: its addresses, the routes it takes, and the DNS server for its names. The
+/// far side's addresses are the same as on Ethernet; the host's are the first lease's
+/// (`.100`) and `::100` in the /64.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TunnelSettings {
+    pub mtu: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipv4: Option<TunnelV4>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<TunnelV6>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dns: Option<TunnelDns>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TunnelV4 {
+    pub address: Ipv4Addr,
+    pub mask: Ipv4Addr,
+    /// The routes through the tunnel, as (destination, mask); 0.0.0.0/0 is the default route.
+    pub routes: Vec<(Ipv4Addr, Ipv4Addr)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TunnelV6 {
+    pub address: Ipv6Addr,
+    pub prefix: u8,
+    /// The routes through the tunnel, as (destination, prefix length); ::/0 is the default.
+    pub routes: Vec<(Ipv6Addr, u8)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TunnelDns {
+    pub servers: Vec<IpAddr>,
+    /// The names whose lookups go to these servers. Empty: every name, as the computer's
+    /// whole DNS.
+    pub match_domains: Vec<String>,
+    pub search_domains: Vec<String>,
+}
+
 /// What a network adapter is plugged with. Fixed for the device's life; the agent changes
 /// [`NetworkState`] afterwards.
 #[derive(Debug, Clone, PartialEq)]

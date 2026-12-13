@@ -135,7 +135,7 @@ midi                             # USB MIDI 1.0 (Linux, Windows); CoreMIDI ports
   release midi1                  # note-off for every held note
   expect midi1 "note-on A4"      # what the app sent; read midi1 --wait-ms 500
 
-network                          # a USB Ethernet adapter on a network you control; Linux, Windows, --vm
+network                          # a USB Ethernet adapter on a network you control; Linux, Windows, --vm; macOS: a tunnel
   plug network                   # --route link|domain|default, --internet nat, --portal, --metered, --subnet, --ip v4|v6|dual
   network net1 host api          # api and api.net1.test resolve; or host api 198.18.0.20
   network net1 dns x.example nxdomain   # servfail, timeout, or addresses
@@ -187,6 +187,7 @@ that works on the host.
 | macOS | `cgevent`, `iohid` | keyboard, mouse; HID kinds (development builds only) |
 | macOS | `hal`, `cmio`, `ifd` | microphone, speaker; camera; smart card |
 | macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi`, `network` | serial, gps; storage; display; midi; printer, scanner |
+| macOS | `tunnel` | network (a packet tunnel, a VPN; signed app with Network Extensions) |
 
 `install`, `setup`, `uninstall` and `teardown` change the host. Run them only when the user
 asks. Add `--print` to see what they would do without doing it.

@@ -14,7 +14,7 @@ crates/
 ├── agent-hardware-usb/      # USB descriptors and class implementations (OS-independent)
 ├── agent-hardware-linux/    # usb (vhci-hcd), uinput, pty, pulse
 ├── agent-hardware-windows/  # usb (usbip-win2), sendinput, pointer, dshow, mf, cable, com0com, idd
-├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty, coremidi, network
+├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty, coremidi, network, tunnel
 ├── agent-hardware-vcam/     # the DirectShow camera's COM server (DLL)
 ├── agent-hardware-mfcam/    # the Media Foundation camera's source (DLL)
 ├── agent-hardware-wasm/     # the devices in a web page, for the site's unkernel page (wasm32)
@@ -23,6 +23,7 @@ drivers/idd/                 # the Windows Indirect Display driver (C++, UMDF)
 drivers/macos-audio/         # the macOS Audio Server Plug-in (C)
 drivers/macos-smartcard/     # the macOS smart card reader driver (an IFD handler)
 drivers/macos-camera/        # the macOS camera extension (CoreMediaIO)
+drivers/macos-network/       # the macOS network extension (a NetworkExtension packet tunnel)
 packaging/macos/             # AgentHardware.app, signing and notarization
 npm/                         # the npm package, with every platform's build
 skills/agent-hardware/       # the agent guide and its references/, in the binary (`skills get [topic]`)
@@ -123,13 +124,26 @@ Studio's C++ tools and the WDK.
 
 ### macOS
 
-The `iohid` and `cmio` backends need entitlements. So they run only from `AgentHardware.app`,
-which [packaging/macos/build-app.sh](packaging/macos/build-app.sh) builds. It can build the app
-in two ways:
+The `iohid`, `cmio` and `tunnel` backends need entitlements. So they run only from
+`AgentHardware.app`, which [packaging/macos/build-app.sh](packaging/macos/build-app.sh) builds.
+It can build the app in two ways:
 
-- With a development profile for your Mac. This gives both entitlements.
+- With a development profile for your Mac. This gives `iohid` and `cmio`.
 - With Developer ID profiles and `--notarize`, for any Mac. This gives cameras only, because
   Apple grants HID Virtual Device for development only.
+
+`tunnel` needs Network Extensions as well, either way. Give the app's id the Network
+Extensions capability, register its id + `.tunnel` with Network Extensions too, and make a
+profile for each. Then pass the extension's with `--tunnel-profile`. Without it, the app is
+built without the network extension, and the script says so. The extension is compiled on
+every `cargo build`, as the camera extension is, so a change to it is checked without
+signing.
+
+To verify `tunnel`, run the app's `sudo ... setup`, allow the extension in System Settings,
+and plug a network adapter from the app's CLI. Check it through macOS, as
+[docs/network.md](docs/network.md#verification) lists under "macOS": `scutil --nc list`,
+`ifconfig utunN`, `dscacheutil -q host`, `curl`, and the tunnel going with `down` and with
+the daemon.
 
 Releases build the notarized app in CI, with `--universal`. That puts the CLI for Apple
 silicon and Intel in one binary. It needs

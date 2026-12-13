@@ -21,6 +21,9 @@
 //!   port.
 //! - [`network`]: printers and scanners as network ones on a localhost port, announced with
 //!   Bonjour on this Mac only.
+//! - [`tunnel`]: network adapters as packet tunnels of agent-hardware's network extension, a
+//!   NetworkExtension system extension, which macOS runs only for an app signed with
+//!   provisioning profiles that grant it; unavailable, saying so, until it is active.
 #![cfg(target_os = "macos")]
 
 mod cf;
@@ -40,10 +43,11 @@ mod pty;
 pub mod setup;
 mod sys;
 pub mod sysext;
+mod tunnel;
 
 use agent_hardware_core::{Backend, HostSettings};
 
-pub use sys::{default_interface, keyboard_layout, platform, process_started, with_main_run_loop};
+pub use sys::{default_interface, ipv4_routes, keyboard_layout, platform, process_started, with_main_run_loop};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends() -> Vec<Box<dyn Backend>> {
@@ -59,6 +63,7 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(cmio::CmioBackend),
         Box::new(coremidi::CoreMidiBackend),
         Box::new(network::NetworkBackend),
+        Box::new(tunnel::TunnelBackend),
     ]
 }
 

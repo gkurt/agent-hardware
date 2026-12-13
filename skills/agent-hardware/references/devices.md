@@ -581,7 +581,13 @@ discovery, and DNS. Nothing goes past it, unless it is plugged with `--internet 
 - On Windows, `UsbNcm` binds it. `os.adapter` is the adapter as Windows lists it: its
   `alias` (`Ethernet 2`), `interface_index`, `addresses`, `gateways`, `dns_servers` and
   `status`. Windows files the network as an unidentified, public one.
-- Not on macOS yet. Plug it into a guest there.
+- On macOS it is a packet tunnel instead (`--via tunnel`): a VPN, "agent-hardware network",
+  on a `utunN` interface, which `details.interface` names. It needs `AgentHardware.app` built
+  with Network Extensions, and is not yet verified on a Mac, so a guest is the checked way.
+  There is no DHCP: the tunnel's settings (`details.settings`) give the host `.100` and
+  `::100`. macOS runs no captive-portal check on it. `down` disconnects the VPN. `--metered`
+  and `--mac` are UNSUPPORTED. One tunnel runs at a time on the Mac, and the first plug asks
+  the user once to add the VPN configuration.
 
 What the host takes from it is fixed at plug by `--route`:
 

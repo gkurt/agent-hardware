@@ -4,9 +4,10 @@
 //! macOS SDK (no Xcode Command Line Tools) the build goes on with empty files, and `setup`
 //! and the `hal` and `ifd` backends say what is missing.
 //!
-//! The camera extension (drivers/macos-camera) is compiled too, though the binary does not
-//! carry it: packaging/macos/build-app.sh builds it into the app bundle, signed, as a system
-//! extension must be. Compiling it here checks it on every build.
+//! The camera extension (drivers/macos-camera) and the network extension (drivers/macos-network)
+//! are compiled too, though the binary carries neither: packaging/macos/build-app.sh builds them
+//! into the app bundle, signed, as a system extension must be. Compiling them here checks them
+//! on every build.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -25,6 +26,14 @@ fn main() {
         &["-fobjc-arc", "-Wno-unused-parameter", "-framework", "Foundation", "-framework", "CoreMediaIO", "-framework", "CoreMedia", "-framework", "CoreVideo"],
         "the camera extension",
         "cmio",
+    );
+    build(
+        "macos-network",
+        "AgentHardwareTunnel.m",
+        "11.0",
+        &["-fobjc-arc", "-Wno-unused-parameter", "-framework", "Foundation", "-framework", "NetworkExtension"],
+        "the network extension",
+        "tunnel",
     );
 }
 

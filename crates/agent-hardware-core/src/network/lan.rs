@@ -9,7 +9,10 @@ use super::portal;
 use super::responder::{self, Context, Responder, Served};
 use super::tcp::{Key, Tcp, MAX_CONNECTIONS};
 use super::wire::{self, Ip, Packet};
-use super::{dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, FlowRule, Internet, Mac, NetworkSpec, NetworkState, PortalState, RouteMode, Uplink, UplinkRead, UplinkStatus, FIRST_LEASE, LAST_LEASE};
+use super::{
+    dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, FlowRule, Internet, Mac, NetworkSpec, NetworkState, PortalState, RouteMode, TunnelDns, TunnelSettings, TunnelV4, TunnelV6, Uplink, UplinkRead,
+    UplinkStatus, FIRST_LEASE, LAST_LEASE,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -30,6 +33,12 @@ const PREFIX_VALID: u32 = 86_400;
 const PREFIX_PREFERRED: u32 = 14_400;
 const DNS_LIFETIME: u32 = 600;
 pub(super) const MTU: u32 = 1500;
+/// The MAC address a layer-3 link's host is given: a tunnel carries no Ethernet header, so
+/// the far side puts one on each packet, from this address to the gateway's. Locally
+/// administered, and "AH" after 0x02, as the adapters' are.
+const TUNNEL_HOST_MAC: [u8; 6] = [0x02, 0x41, 0x48, 0x00, 0x00, 0x01];
+/// The host's IPv6 address on a tunnel, in the network's /64: there is no SLAAC to pick one.
+const TUNNEL_HOST6: u128 = 0x100;
 
 struct Queued {
     due: u64,
@@ -465,6 +474,68 @@ impl Lan {
             out.push(q.frame);
         }
         out
+    }
+
+    /// A packet the host sent over a layer-3 link (a tunnel), at `now`: IPv4 or IPv6, with no
+    /// Ethernet header. The far side puts one on it, from the host's MAC address on such a link
+    /// to the gateway's, and takes it as [`Lan::from_host`] takes a frame; a recording shows
+    /// that header. Anything that is not an IP packet goes.
+    pub fn from_host_packet(&mut self, now: u64, packet: &[u8]) {
+        let ethertype = match packet.first().map(|b| b >> 4) {
+            Some(4) => wire::ETHERTYPE_IPV4,
+            Some(6) => wire::ETHERTYPE_IPV6,
+            _ => return,
+        };
+        self.from_host(now, &wire::frame(self.gateway_mac, TUNNEL_HOST_MAC, ethertype, packet));
+    }
+
+    /// The packets that reach a layer-3 link's host by `now`: [`Lan::poll`]'s IP frames
+    /// without their Ethernet header. The host on such a link sends no ARP or neighbour
+    /// solicitation, so the far side has nothing else for it.
+    pub fn poll_packets(&mut self, now: u64) -> Vec<Vec<u8>> {
+        let frames = self.poll(now);
+        frames
+            .iter()
+            .filter_map(|f| wire::parse_frame(f))
+            .filter(|f| matches!(f.ethertype, wire::ETHERTYPE_IPV4 | wire::ETHERTYPE_IPV6))
+            .map(|f| f.payload.to_vec())
+            .collect()
+    }
+
+    /// What a layer-3 link gives the host in place of DHCP and the router advertisement, per
+    /// `--route`: the subnet and /64 only (`link`); those, and the DNS server for the
+    /// network's domain (`domain`); or the default routes, and the DNS server for every name
+    /// (`default`). As in the router advertisement, there is no IPv6 default route under NAT
+    /// when the way out has no IPv6.
+    pub fn tunnel_settings(&self) -> TunnelSettings {
+        let route = self.state.route;
+        let subnet = self.state.subnet;
+        let ipv4 = self.state.ip.v4().then(|| TunnelV4 {
+            address: subnet.at(FIRST_LEASE),
+            mask: subnet.mask(),
+            routes: match route {
+                RouteMode::Default => vec![(Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED)],
+                RouteMode::Link | RouteMode::Domain => vec![(subnet.base, subnet.mask())],
+            },
+        });
+        let ipv6_out = self.state.internet != Internet::Nat || self.uplink.as_ref().is_none_or(|u| u.ipv6());
+        let ipv6 = self.state.ip.v6().then(|| TunnelV6 {
+            address: Ipv6Addr::from(u128::from(self.state.prefix6) + TUNNEL_HOST6),
+            prefix: 64,
+            routes: match route {
+                RouteMode::Default if ipv6_out => vec![(Ipv6Addr::UNSPECIFIED, 0)],
+                RouteMode::Default | RouteMode::Link | RouteMode::Domain => vec![(self.state.prefix6, 64)],
+            },
+        });
+        let dns = match route {
+            RouteMode::Link => None,
+            RouteMode::Domain | RouteMode::Default => Some(TunnelDns {
+                servers: self.gateways(),
+                match_domains: if route == RouteMode::Domain { vec![self.state.domain.clone()] } else { Vec::new() },
+                search_domains: vec![self.state.domain.clone()],
+            }),
+        };
+        TunnelSettings { mtu: MTU, ipv4, ipv6, dns }
     }
 
     /// Start recording the cable; `wall` is the time of day at `now`, in microseconds since
@@ -2176,5 +2247,57 @@ mod tests {
         let capture = lan.stop_recording(10).unwrap();
         assert_eq!(capture.frames, 2);
         assert!(lan.stop_recording(10).is_none());
+    }
+
+    // A tunnel carries bare IP packets: the far side answers them as it answers frames, and
+    // gives back packets with no Ethernet header.
+    #[test]
+    fn a_tunnel_carries_bare_packets() {
+        let mut lan = lan(RouteMode::Domain);
+        let words = |t: &str| t.split_whitespace().map(String::from).collect::<Vec<_>>();
+        lan.set(&NetworkState::new(&spec(RouteMode::Domain)).with(&words("host api")).unwrap());
+        let echo = wire::ip_packet(Ip::V4(host_ip()), Ip::V4(Ipv4Addr::new(198, 18, 0, 1)), wire::PROTO_ICMP, &wire::icmpv4(8, 0, &[0, 1, 0, 1]));
+        lan.from_host_packet(0, &echo);
+        let replies = lan.poll_packets(0);
+        assert_eq!(replies.len(), 1);
+        let p = wire::parse_ipv4(&replies[0]).expect("an IPv4 packet, with no header before it");
+        assert_eq!(p.dst, Ip::V4(host_ip()));
+        assert_eq!(&p.payload[..2], &[0, 0], "an echo reply");
+
+        let host6 = lan.tunnel_settings().ipv6.unwrap().address;
+        let ask = wire::ip_packet(Ip::V6(host6), Ip::V6("fd12:3456:789a::1".parse().unwrap()), wire::PROTO_UDP, &wire::udp(5353, 53, &query("api.net1.test", dns::TYPE_A)));
+        lan.from_host_packet(0, &ask);
+        let replies = lan.poll_packets(0);
+        let p = wire::parse_ipv6(&replies[0]).unwrap();
+        let answer = wire::parse_udp(p.payload).unwrap().data.to_vec();
+        assert_eq!(&answer[answer.len() - 4..], &[198, 18, 0, 10]);
+
+        lan.from_host_packet(0, &[0x12, 0x34]);
+        assert!(lan.poll_packets(0).is_empty(), "not an IP packet: nothing to answer");
+        assert_eq!(lan.observed()["traffic"]["frames_from_host"], 2);
+    }
+
+    #[test]
+    fn tunnel_settings_follow_the_route() {
+        let link = lan(RouteMode::Link).tunnel_settings();
+        let v4 = link.ipv4.unwrap();
+        assert_eq!((v4.address, v4.mask), (host_ip(), Ipv4Addr::new(255, 255, 255, 0)));
+        assert_eq!(v4.routes, [(Ipv4Addr::new(198, 18, 0, 0), Ipv4Addr::new(255, 255, 255, 0))]);
+        let v6 = link.ipv6.unwrap();
+        assert_eq!((v6.address, v6.prefix), ("fd12:3456:789a::100".parse().unwrap(), 64));
+        assert_eq!(v6.routes, [("fd12:3456:789a::".parse().unwrap(), 64)]);
+        assert_eq!(link.dns, None, "link: the host's DNS stays where it was");
+
+        let domain = lan(RouteMode::Domain).tunnel_settings().dns.unwrap();
+        assert_eq!(domain.servers, [IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)), IpAddr::V6("fd12:3456:789a::1".parse().unwrap())]);
+        assert_eq!(domain.match_domains, ["net1.test"]);
+
+        let default = lan(RouteMode::Default).tunnel_settings();
+        assert_eq!(default.ipv4.unwrap().routes, [(Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED)]);
+        assert_eq!(default.ipv6.unwrap().routes, [(Ipv6Addr::UNSPECIFIED, 0)]);
+        assert!(default.dns.unwrap().match_domains.is_empty(), "every name");
+
+        let v6_only = Lan::new(&NetworkSpec { ip: IpMode::V6, ..spec(RouteMode::Link) }, "AH00000000-net1").tunnel_settings();
+        assert!(v6_only.ipv4.is_none() && v6_only.ipv6.is_some());
     }
 }

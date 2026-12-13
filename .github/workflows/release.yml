@@ -204,6 +204,7 @@ jobs:
     env:
       PROFILE_APP: ${{ secrets.MACOS_PROFILE_APP }}
       PROFILE_CAMERA: ${{ secrets.MACOS_PROFILE_CAMERA }}
+      PROFILE_TUNNEL: ${{ secrets.MACOS_PROFILE_TUNNEL }}
       P12: ${{ secrets.MACOS_DEVID_P12 }}
       P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
       NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
@@ -211,7 +212,8 @@ jobs:
       NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
     steps:
       # MACOS_DEVID_P12_PASSWORD is optional: a .p12 exported with no password has none (and
-      # GitHub keeps no empty secret).
+      # GitHub keeps no empty secret). So is MACOS_PROFILE_TUNNEL: without it the app has no
+      # network extension, and `status` says why `tunnel` is unavailable.
       - name: Secrets
         run: |
           missing=
@@ -250,15 +252,22 @@ jobs:
           rm "$RUNNER_TEMP/notary.p8"
           printf %s "$PROFILE_APP" | base64 -D > "$RUNNER_TEMP/app.provisionprofile"
           printf %s "$PROFILE_CAMERA" | base64 -D > "$RUNNER_TEMP/camera.provisionprofile"
+          if [ -n "$PROFILE_TUNNEL" ]; then
+            printf %s "$PROFILE_TUNNEL" | base64 -D > "$RUNNER_TEMP/tunnel.provisionprofile"
+          fi
           echo "KEYCHAIN=$kc" >> "$GITHUB_ENV"
       - name: Build, sign, notarize
         run: |
           set -euo pipefail
           identity=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*) \([0-9A-F]\{40\}\) "Developer ID Application.*/\1/p' | head -1)
           test -n "$identity" || { echo "::error::no Developer ID Application identity in the .p12"; exit 1; }
+          tunnel=()
+          if [ -f "$RUNNER_TEMP/tunnel.provisionprofile" ]; then
+            tunnel=(--tunnel-profile "$RUNNER_TEMP/tunnel.provisionprofile")
+          fi
           packaging/macos/build-app.sh --universal --identity "$identity" \
             --profile "$RUNNER_TEMP/app.provisionprofile" --extension-profile "$RUNNER_TEMP/camera.provisionprofile" \
-            --notarize agent-hardware-notary --out target/macos-dist
+            ${tunnel[@]+"${tunnel[@]}"} --notarize agent-hardware-notary --out target/macos-dist
           mkdir -p dist
           mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-universal-apple-darwin.zip"
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19

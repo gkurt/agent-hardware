@@ -251,7 +251,8 @@ agent-hardware record net1                      # capture the cable, both ways
 agent-hardware record net1 --stop --out /tmp/net1.pcapng
 ```
 
-It is a USB Ethernet adapter (USB CDC NCM 1.0). The network at the other end of its cable
+It is a USB Ethernet adapter (USB CDC NCM 1.0). On macOS, which has no USB/IP client, it is
+a packet tunnel instead (`--via tunnel`, below). The network at the other end of its cable
 is the daemon's. A gateway at `.1` answers DHCP (leases from `.100`), ARP, ping, IPv6 router
 and neighbour discovery on a ULA /64, and DNS. Fake hosts answer plain HTTP from the routes
 the agent sets. By default nothing goes past it. `--internet nat` puts the internet behind
@@ -429,6 +430,7 @@ differs from a real device's.
 | `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
 | `coremidi` | midi | a CoreMIDI virtual source and destination for each port |
 | `network` | printer, scanner | an IPP Everywhere printer or eSCL scanner on a localhost port, announced with Bonjour. Adding a printer's queue takes the `_lpadmin` group |
+| `tunnel` | network | a packet tunnel (a VPN, `utunN`) of agent-hardware's network extension. Needs a signed `AgentHardware.app` with Network Extensions. Not yet verified |
 
 [references/backends.md](skills/agent-hardware/references/backends.md) says what each
 backend reports in `get`, and its limits.
@@ -495,8 +497,23 @@ ipp-usb and sane-airscan's `scanimage`.
   security key, sensors and battery,
 - keyboards and mice that are devices rather than posted input.
 
-Those need the HID entitlement, and Apple grants it to development builds only. The network
-adapter has no macOS backend yet: plug it into a guest (`--vm`).
+Those need the HID entitlement, and Apple grants it to development builds only.
+
+The network adapter is a packet tunnel (`tunnel`) of agent-hardware's network extension, which
+needs an `AgentHardware.app` built with Network Extensions (`build-app.sh --tunnel-profile`).
+It is built but not yet verified on a Mac, so a guest (`--vm`) is the checked way for now.
+macOS shows it as a VPN, "agent-hardware network", not as Ethernet:
+
+- There is no DHCP or router advertisement. The tunnel's settings give the host `.100` and
+  `::100`, and map `--route` onto routes and DNS: `domain` sends only `<id>.test` names to
+  the network's DNS server, and `default` sends every name and the default routes.
+- macOS runs no captive-portal check on a VPN.
+- `down` disconnects the VPN, and `up` connects it again.
+- `--metered` and `--mac` are UNSUPPORTED.
+- One tunnel runs at a time on the Mac. The first plug asks once to add the VPN
+  configuration.
+- When the daemon goes, the tunnel goes with it.
+- A recording shows an Ethernet header on each packet, which the far side adds.
 
 The printer and the scanner are network ones on a localhost port (`network`), which macOS
 prints to and scans from driverless. Image Capture and Preview scan from the scanner. For the
@@ -776,7 +793,7 @@ Rerun `setup` after upgrading, so that the service runs the new build.
 `sudo agent-hardware setup` does the following:
 
 - It copies `AgentHardware.app` to /Applications.
-- It activates the app's camera extension.
+- It activates the app's camera extension, and its network extension where the app has one.
 - It installs the audio plug-in and the smart card reader driver.
 
 Installing the audio plug-in restarts coreaudiod. That interrupts sound for a moment.

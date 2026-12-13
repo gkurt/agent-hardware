@@ -223,7 +223,7 @@ timer.
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | network (the same eSCL scanner on a localhost port, announced with Bonjour; ImageCaptureCore) |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
-| network | usb (CDC-NCM; cdc_ncm) | usb (UsbNcm.sys) | vm only, for now |
+| network | usb (CDC-NCM; cdc_ncm) | usb (UsbNcm.sys) | tunnel (agent-hardware's network extension, a packet tunnel; activated from a signed app only; not yet verified on a Mac) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -778,6 +778,16 @@ The subnet is picked from 198.18.0.0/15, clear of the host's routes.
 
 `record` captures the cable as pcapng, with each frame's direction, in `Lan` itself, so
 every backend records the same way.
+
+macOS has no USB/IP client, so there the adapter is a packet tunnel (`tunnel`, below), which
+carries IP packets, not frames. `Lan` has an IP mode for it: `from_host_packet` puts an
+Ethernet header on each packet, from a MAC address it gives the host, and `poll_packets`
+takes the header off what it returns. So the far side is the same code on every backend,
+and a recording shows that header. A tunnel has no DHCP, ARP or router advertisement. Its
+settings (`Lan::tunnel_settings`) give the host its address (the first lease's, `.100`, and
+`::100`), and map `--route` onto routes and DNS: the subnet and /64 for `link`, those and the
+DNS server for `<id>.test` names for `domain`, and the default routes and the DNS server for
+every name for `default`.
 
 It is verified end to end in an Ubuntu 24.04 guest. systemd-networkd takes the lease and the
 IPv6 prefix, and resolved takes the DNS server and the `<id>.test` domain. Fake hosts and
@@ -1641,6 +1651,39 @@ user, except for one step of `setup`.
     must start with one of its app groups' names. Otherwise activation fails with
     OSSystemExtensionErrorDomain 9. And `CMIOStreamCopyBufferQueue` answers noErr with no
     queue unless it is given a callback.
+- **`tunnel`**: a network adapter is a packet tunnel of agent-hardware's network extension
+  (`drivers/macos-network`), an `NEPacketTunnelProvider` system extension. A packet tunnel is
+  how a process gets an interface (`utunN`) whose packets it sees, and whose addresses, routes
+  and DNS it sets. macOS shows it as a VPN, "agent-hardware network".
+  - The extension holds no network of its own. The far side is the daemon's `Lan`, in IP
+    mode (above). The daemon starts the tunnel through `NETunnelProviderManager`, with one
+    option: its loopback port, a token, and the tunnel's settings, as JSON.
+  - The extension connects to that port, sends `AHT1` and the token, and sets the tunnel's
+    settings. Then packets cross the connection both ways, each as its length (u16,
+    big-endian) and its bytes. Loopback is not routed into the tunnel. The token keeps any
+    other local process from feeding the network.
+  - When the connection ends, the extension cancels the tunnel. So the interface goes with
+    the daemon, however the daemon went (principle 7). Started with no daemon (from System
+    Settings), it refuses.
+  - `down` stops the tunnel, which apps see as the VPN going away, and `up` starts it again.
+    The configuration is one per app, so one tunnel runs at a time on the Mac. The first plug
+    saves it, and macOS asks the user once to allow that.
+  - `--metered` and `--mac` are UNSUPPORTED: a tunnel's settings have no metered flag, and it
+    carries no Ethernet. macOS runs no captive-portal check on a VPN, so `--portal` only
+    redirects plain HTTP.
+  - Activation is the camera extension's: `setup` asks for both (`__sysext activate camera`,
+    `__sysext activate tunnel`). The extension claims Network Extensions
+    (`com.apple.developer.networking.networkextension`, `packet-tunnel-provider-systemextension`
+    with Developer ID), which is a restricted entitlement. So it needs a provisioning profile
+    of its own, for the app's id + `.tunnel`. The app needs Network Extensions too, to start
+    the tunnel. `build-app.sh --tunnel-profile` builds it in; without one, the app has no
+    network extension, and `status` says so.
+  - `status` lists `tunnel` as available once `systemextensionsctl list` shows the
+    extension activated and enabled.
+  - Not yet verified on a Mac: no build has been signed with Network Extensions yet. The
+    daemon's end is tested without macOS: a loopback connection with the token gets the far
+    side's answers as bare packets, and one without it is refused. What would verify it is
+    under "macOS tunnel" in [network.md](network.md).
 
 ## Layout
 

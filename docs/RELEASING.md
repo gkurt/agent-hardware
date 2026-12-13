@@ -110,6 +110,7 @@ needs these repository secrets. A release fails without them.
 | --- | --- |
 | `MACOS_PROFILE_APP` | the app's Developer ID provisioning profile, base64 |
 | `MACOS_PROFILE_CAMERA` | the camera extension's Developer ID provisioning profile, base64 |
+| `MACOS_PROFILE_TUNNEL` | the network extension's Developer ID provisioning profile, base64, for the app's id + `.tunnel` with Network Extensions. It is optional: without it, the app has no network extension, and `status` says why `tunnel` is unavailable. The app's profile must grant Network Extensions too. |
 | `MACOS_DEVID_P12` | the Developer ID Application certificate with its private key (.p12), base64 |
 | `MACOS_DEVID_P12_PASSWORD` | the .p12's password. It is optional, for a .p12 exported without one. |
 | `MACOS_NOTARY_KEY` | an App Store Connect API key (.p8), as is |
@@ -124,7 +125,7 @@ the HID devices, and `status` says so. For a development build with both, run
 `packaging/macos/build-app.sh` with a development profile, on the Macs that profile lists.
 
 The profiles expire. The app's Developer ID profile expires in February 2027, with the
-certificate. Renew them in the developer portal, and update the two secrets.
+certificate. Renew them in the developer portal, and update their secrets.
 
 To check a build without releasing, run `build-app.sh --notarize` locally. Or run
 `release.yml` by hand on a tag.

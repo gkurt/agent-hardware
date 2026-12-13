@@ -1,18 +1,24 @@
 #!/bin/sh
 # Build AgentHardware.app: the agent-hardware CLI in an app bundle, with the camera extension
-# (drivers/macos-camera) in Contents/Library/SystemExtensions, signed.
+# (drivers/macos-camera) and the network extension (drivers/macos-network) in
+# Contents/Library/SystemExtensions, signed.
 #
-#   packaging/macos/build-app.sh --identity "Developer ID Application: …" --profile app.provisionprofile
+#   packaging/macos/build-app.sh --identity "Developer ID Application: …" --profile app.provisionprofile \
+#     [--tunnel-profile tunnel.provisionprofile]
 #   packaging/macos/build-app.sh            # ad hoc, without restricted entitlements
 #
-# macOS grants two things agent-hardware needs only to an app signed with a provisioning
-# profile that lists them, and finds the profile in the bundle (Contents/embedded.provisionprofile):
+# macOS grants what agent-hardware needs only to an app signed with a provisioning profile that
+# lists it, and finds the profile in the bundle (Contents/embedded.provisionprofile):
 #
-#   com.apple.developer.system-extension.install   activating the camera extension (`--via cmio`)
-#   com.apple.developer.hid.virtual.device         virtual HID devices (`--via iohid`)
+#   com.apple.developer.system-extension.install     activating the extensions (`--via cmio`, `--via tunnel`)
+#   com.apple.developer.hid.virtual.device           virtual HID devices (`--via iohid`)
+#   com.apple.developer.networking.networkextension  starting the packet tunnel (`--via tunnel`)
 #
 # The app is signed with each the profile grants (one is enough); the bundle id and team come
-# from the profile, and the extension's id is the app's + ".camera". Run the app's
+# from the profile, and the extensions' ids are the app's + ".camera" and + ".tunnel". The
+# network extension claims Network Extensions itself, so it needs a profile of its own, for
+# its id (--tunnel-profile); without one, or without Network Extensions in the app's profile,
+# the app is built without it, and `status` says why `tunnel` is unavailable. Run the app's
 # `sudo .../AgentHardware.app/Contents/MacOS/agent-hardware setup`: it copies the app to
 # /Applications (macOS activates system extensions only from there) and activates from that copy.
 #
@@ -20,8 +26,9 @@
 # that claims a restricted entitlement no profile grants. Such an app shows the layout, and
 # `status` says why iohid and cmio are unavailable.
 #
-# Options: --identity NAME, --profile FILE, --extension-profile FILE (the extension's own
-# profile, where the team requires one), --out DIR (default target/macos), --no-build
+# Options: --identity NAME, --profile FILE, --extension-profile FILE (the camera extension's own
+# profile, where the team requires one), --tunnel-profile FILE (the network extension's own
+# profile, which it always needs), --out DIR (default target/macos), --no-build
 # (package the existing target/release/agent-hardware), --notarize KEYCHAIN_PROFILE,
 # --universal (the CLI for Apple silicon and Intel Macs, from target/<triple>/release, both
 # triples' rustup targets installed; the drivers build.rs and this script compile are already
@@ -41,6 +48,7 @@ root=$(cd "$here/../.." && pwd)
 identity=-
 profile=
 ext_profile=
+tunnel_profile=
 notary=
 out="$root/target/macos"
 build=1
@@ -50,6 +58,7 @@ while [ $# -gt 0 ]; do
     --identity) identity=$2; shift 2 ;;
     --profile) profile=$2; shift 2 ;;
     --extension-profile) ext_profile=$2; shift 2 ;;
+    --tunnel-profile) tunnel_profile=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --no-build) build=; shift ;;
     --notarize) notary=$2; shift 2 ;;
@@ -80,9 +89,24 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# The packet tunnel value of com.apple.developer.networking.networkextension that the profile
+# plist $1 grants, the system extension's first; nothing when it grants neither.
+tunnel_grant() {
+  list=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.networking.networkextension' "$1" 2>/dev/null || true)
+  for v in packet-tunnel-provider-systemextension packet-tunnel-provider; do
+    if printf '%s\n' "$list" | grep -qx "[[:space:]]*$v"; then
+      echo "$v"
+      return
+    fi
+  done
+}
 bundle_id=dev.agent-hardware.cli
 team=
 grants=
+# What the app's profile grants of Network Extensions, for a packet tunnel in a system
+# extension: packet-tunnel-provider-systemextension (Developer ID) or packet-tunnel-provider
+# (development).
+ne=
 if [ -n "$profile" ]; then
   # The profile's plist: the app id it is for ("TEAMID.bundle.id") and what it grants.
   security cms -D -i "$profile" > "$work/profile.plist"
@@ -100,6 +124,7 @@ if [ -n "$profile" ]; then
     echo "$profile grants neither com.apple.developer.system-extension.install nor com.apple.developer.hid.virtual.device" >&2
     exit 1
   fi
+  ne=$(tunnel_grant "$work/profile.plist")
 fi
 ext_id="$bundle_id.camera"
 # CoreMediaIO validates a camera extension's Mach service name as one of its app groups' names
@@ -138,6 +163,30 @@ xcrun --sdk macosx clang -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -arch
 sed -e "s/__EXTENSION_ID__/$ext_id/" -e "s/__MACH_SERVICE__/$mach_service/" -e "s/__VERSION__/$stamp/" -e "s/__SHORT_VERSION__/$version/" \
   "$camera/Info.plist" > "$ext/Contents/Info.plist"
 
+# The network extension, likewise; signed, only with what its own profile grants. Its Mach
+# service name, as a camera extension's, starts with its app group.
+tunnel_id="$bundle_id.tunnel"
+tunnel_ext=
+if [ -z "$profile" ] || { [ -n "$ne" ] && [ -n "$tunnel_profile" ]; }; then
+  tunnel_ext="$app/Contents/Library/SystemExtensions/$tunnel_id.systemextension"
+elif [ -z "$ne" ]; then
+  echo "note: $profile grants no packet tunnel (com.apple.developer.networking.networkextension): the app is built without the network extension" >&2
+else
+  echo "note: no --tunnel-profile: the app is built without the network extension, which needs a profile of its own for $tunnel_id" >&2
+fi
+if [ -n "$tunnel_ext" ]; then
+  network="$root/drivers/macos-network"
+  mkdir -p "$tunnel_ext/Contents/MacOS"
+  xcrun --sdk macosx clang -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -O2 \
+    -Wall -Wextra -Werror -Wno-unused-parameter -fvisibility=hidden -fobjc-arc \
+    -framework Foundation -framework NetworkExtension \
+    "$network/AgentHardwareTunnel.m" -o "$tunnel_ext/Contents/MacOS/AgentHardwareTunnel"
+  tunnel_service=$tunnel_id
+  [ -z "$group" ] || tunnel_service="$group.tunnel"
+  sed -e "s/__EXTENSION_ID__/$tunnel_id/" -e "s/__MACH_SERVICE__/$tunnel_service/" -e "s/__VERSION__/$stamp/" -e "s/__SHORT_VERSION__/$version/" \
+    "$network/Info.plist" > "$tunnel_ext/Contents/Info.plist"
+fi
+
 if [ -n "$profile" ]; then
   # Inside out: the extension is sealed before the app that contains it.
   cp "$camera/AgentHardwareCamera.entitlements" "$work/ext-entitlements.plist"
@@ -155,6 +204,23 @@ if [ -n "$profile" ]; then
     /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $team" "$ext_entitlements"
   fi
   codesign --force --options runtime --timestamp --entitlements "$ext_entitlements" --sign "$identity" "$ext"
+  if [ -n "$tunnel_ext" ]; then
+    security cms -D -i "$tunnel_profile" > "$work/tunnel-profile.plist"
+    tunnel_app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$work/tunnel-profile.plist" 2>/dev/null ||
+      /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$work/tunnel-profile.plist")
+    [ "$tunnel_app_id" = "$team.$tunnel_id" ] || { echo "the tunnel profile is for $tunnel_app_id, not $team.$tunnel_id" >&2; exit 1; }
+    tunnel_ne=$(tunnel_grant "$work/tunnel-profile.plist")
+    [ -n "$tunnel_ne" ] || { echo "$tunnel_profile grants no packet tunnel (com.apple.developer.networking.networkextension)" >&2; exit 1; }
+    cp "$tunnel_profile" "$tunnel_ext/Contents/embedded.provisionprofile"
+    cp "$network/AgentHardwareTunnel.entitlements" "$work/tunnel-entitlements.plist"
+    tunnel_entitlements="$work/tunnel-entitlements.plist"
+    /usr/libexec/PlistBuddy \
+      -c "Add :com.apple.security.application-groups array" -c "Add :com.apple.security.application-groups:0 string $group" \
+      -c "Add :com.apple.developer.networking.networkextension array" -c "Add :com.apple.developer.networking.networkextension:0 string $tunnel_ne" \
+      -c "Add :com.apple.application-identifier string $tunnel_app_id" -c "Add :com.apple.developer.team-identifier string $team" \
+      "$tunnel_entitlements"
+    codesign --force --options runtime --timestamp --entitlements "$tunnel_entitlements" --sign "$identity" "$tunnel_ext"
+  fi
   cp "$profile" "$app/Contents/embedded.provisionprofile"
   {
     echo '<?xml version="1.0" encoding="UTF-8"?>'
@@ -165,11 +231,18 @@ if [ -n "$profile" ]; then
     for e in $grants; do
       echo "  <key>$e</key><true/>"
     done
+    # NETunnelProviderManager needs it in the app that starts the tunnel too.
+    if [ -n "$tunnel_ext" ]; then
+      echo "  <key>com.apple.developer.networking.networkextension</key><array><string>$ne</string></array>"
+    fi
     echo '</dict></plist>'
   } > "$work/entitlements.plist"
   codesign --force --options runtime --timestamp --entitlements "$work/entitlements.plist" --sign "$identity" "$app"
 else
   codesign --force --entitlements "$camera/AgentHardwareCamera.entitlements" --sign - "$ext"
+  if [ -n "$tunnel_ext" ]; then
+    codesign --force --entitlements "$network/AgentHardwareTunnel.entitlements" --sign - "$tunnel_ext"
+  fi
   codesign --force --sign - "$app"
 fi
 codesign --verify --strict --deep "$app"

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The network extension's Info.plist. packaging/macos/build-app.sh fills in:
+    __EXTENSION_ID__  the app's bundle id + ".tunnel": a system extension's id must start with
+                      its app's, and its bundle is named after it
+                      (Contents/Library/SystemExtensions/<id>.systemextension).
+    __MACH_SERVICE__  "<team id>.<app id>.tunnel": a network extension's Mach service name must
+                      start with the name of one of its app groups, here "<team id>.<app id>".
+    __VERSION__       the workspace version, with the build's time, so each build is newer:
+                      sysextd keeps an activated extension of the same version.
+  NEProviderClasses names the class that provides each kind; this one is a packet tunnel only.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>__EXTENSION_ID__</string>
+  <key>CFBundleName</key>
+  <string>agent-hardware Network</string>
+  <key>CFBundleDisplayName</key>
+  <string>agent-hardware Network</string>
+  <key>CFBundleExecutable</key>
+  <string>AgentHardwareTunnel</string>
+  <key>CFBundlePackageType</key>
+  <string>SYSX</string>
+  <key>CFBundleVersion</key>
+  <string>__VERSION__</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__SHORT_VERSION__</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSSystemExtensionUsageDescription</key>
+  <string>agent-hardware makes network adapters whose network an agent controls: its addresses, DNS answers, connections and link.</string>
+  <key>NetworkExtension</key>
+  <dict>
+    <key>NEMachServiceName</key>
+    <string>__MACH_SERVICE__</string>
+    <key>NEProviderClasses</key>
+    <dict>
+      <key>com.apple.networkextension.packet-tunnel</key>
+      <string>AHTunnelProvider</string>
+    </dict>
+  </dict>
+</dict>
+</plist>

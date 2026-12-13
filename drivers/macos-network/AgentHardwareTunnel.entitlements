@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The network extension runs in the App Sandbox, as network system extensions must, and makes
+  one connection: to the daemon, on a loopback port (network.client). packaging/macos/build-app.sh
+  adds what the provisioning profiles grant: com.apple.developer.networking.networkextension
+  (packet-tunnel-provider-systemextension with Developer ID, packet-tunnel-provider with a
+  development profile) and the app group "<team id>.<app id>" its Mach service name starts
+  with. Ad hoc, without them, macOS never runs it.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <key>com.apple.security.network.client</key>
+  <true/>
+</dict>
+</plist>

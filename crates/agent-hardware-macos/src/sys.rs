@@ -22,6 +22,40 @@ fn sysctl(name: &str) -> Option<String> {
     }
 }
 
+/// The IPv4 subnets this Mac routes, as `netstat -rn -f inet` lists them: what a network
+/// adapter's subnet must stay clear of.
+pub fn ipv4_routes() -> Vec<agent_hardware_core::Subnet> {
+    let out = Command::new("/usr/sbin/netstat").args(["-rn", "-f", "inet"]).output();
+    out.map(|o| parse_routes(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+}
+
+/// netstat's Destination column: `default`, an address, or a network with its trailing zero
+/// octets left off (`192.168.1` is 192.168.1.0/24, `127` is 127.0.0.0/8) and its prefix
+/// length when that is not what the octets given imply (`224.0.0/4`).
+fn parse_routes(table: &str) -> Vec<agent_hardware_core::Subnet> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let destination = line.split_whitespace().next()?;
+            if destination == "default" {
+                return Some(agent_hardware_core::Subnet::new(std::net::Ipv4Addr::UNSPECIFIED, 0));
+            }
+            let (address, prefix) = match destination.split_once('/') {
+                Some((a, p)) => (a, Some(p.parse::<u8>().ok().filter(|p| *p <= 32)?)),
+                None => (destination, None),
+            };
+            let octets: Vec<u8> = address.split('.').map(|o| o.parse().ok()).collect::<Option<_>>()?;
+            if octets.is_empty() || octets.len() > 4 {
+                return None;
+            }
+            let mut full = [0u8; 4];
+            full[..octets.len()].copy_from_slice(&octets);
+            let prefix = prefix.unwrap_or(8 * octets.len() as u8);
+            Some(agent_hardware_core::Subnet::new(std::net::Ipv4Addr::from(full), prefix))
+        })
+        .collect()
+}
+
 /// What `status` reports under `platform`.
 /// The interface the default route goes through, IPv4's or else IPv6's, as `route get`
 /// reports it: where `--internet nat` pins its sockets.
@@ -168,6 +202,20 @@ pub fn on_main<T, F: FnOnce() -> T>(work: F) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routes_are_read_as_netstat_abbreviates_them() {
+        let table = "Routing tables\n\nInternet:\nDestination        Gateway            Flags               Netif Expire\n\
+            default            192.168.1.1        UGScg                 en0\n\
+            127                127.0.0.1          UCS                   lo0\n\
+            169.254            link#14            UCS                   en0      !\n\
+            192.168.1          link#14            UCS                   en0      !\n\
+            192.168.1.20/32    link#14            UCS                   en0      !\n\
+            224.0.0/4          link#14            UmCS                  en0      !\n";
+        let routes: Vec<String> = parse_routes(table).iter().map(|s| s.to_string()).collect();
+        assert_eq!(routes, ["0.0.0.0/0", "127.0.0.0/8", "169.254.0.0/16", "192.168.1.0/24", "192.168.1.20/32", "224.0.0.0/4"]);
+        assert!(!ipv4_routes().is_empty(), "this Mac routes something: loopback at least");
+    }
 
     #[test]
     fn platform_and_start_time() {

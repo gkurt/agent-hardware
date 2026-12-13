@@ -1,4 +1,5 @@
-//! Activating and deactivating the camera extension (SystemExtensions.framework).
+//! Activating and deactivating the system extensions the app carries (SystemExtensions.framework):
+//! the camera extension (`--via cmio`) and the network extension (`--via tunnel`).
 //!
 //! macOS activates a system extension only at the request of the app that carries it
 //! (`Contents/Library/SystemExtensions/<id>.systemextension`), signed with a provisioning
@@ -24,7 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
-/// The helper's first argument; its second is `activate` or `deactivate`.
+/// The helper's first argument; its second is `activate` or `deactivate`, its third which
+/// extension ([`Extension::name`]).
 pub const HELPER_ARG: &str = "__sysext";
 /// How long the helper waits for macOS's answer (approval is not waited for).
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -50,20 +52,53 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// The camera extension this executable's app bundle carries, by its bundle id: `None` when
-/// the executable is not in an app bundle with one (a plain `cargo build`).
-pub fn embedded() -> Option<String> {
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    embedded_in(&exe)
+/// A system extension the app can carry. Its bundle id is the app's and a suffix
+/// (packaging/macos/build-app.sh).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extension {
+    /// The camera extension (drivers/macos-camera), `--via cmio`.
+    Camera,
+    /// The network extension (drivers/macos-network), a packet tunnel, `--via tunnel`.
+    Tunnel,
 }
 
-fn embedded_in(exe: &Path) -> Option<String> {
+impl Extension {
+    pub const ALL: [Extension; 2] = [Extension::Camera, Extension::Tunnel];
+
+    /// Its name, as the helper takes it, and its bundle id's last part.
+    pub fn name(self) -> &'static str {
+        match self {
+            Extension::Camera => "camera",
+            Extension::Tunnel => "tunnel",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Extension> {
+        Extension::ALL.into_iter().find(|e| e.name() == name)
+    }
+}
+
+/// The extension `which` that this executable's app bundle carries, by its bundle id: `None`
+/// when the executable is not in an app bundle with one (a plain `cargo build`, or an app
+/// built without it).
+pub fn embedded(which: Extension) -> Option<String> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    embedded_in(&exe, which)
+}
+
+fn embedded_in(exe: &Path, which: Extension) -> Option<String> {
     // <App>.app/Contents/MacOS/agent-hardware -> <App>.app/Contents/Library/SystemExtensions.
     let contents = exe.parent()?.parent()?;
     let dir = contents.join("Library/SystemExtensions");
-    let ext = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "systemextension"))?;
+    let suffix = format!(".{}", which.name());
     // A system extension's bundle is named after its bundle id.
-    ext.file_stem().map(|s| s.to_string_lossy().into_owned())
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "systemextension"))
+        .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .find(|id| id.ends_with(&suffix))
 }
 
 /// The app bundle this executable is in, for messages.
@@ -135,9 +170,9 @@ pub fn install_app(from: &Path, applications: &Path) -> Result<Installed, String
 
 /// The app bundle in `applications` that carries the extension `id`, as setup installed it:
 /// what teardown deactivates from and removes. Another app of the same name is not ours.
-pub fn installed_app(applications: &Path, name: &str, id: &str) -> Option<Installed> {
+pub fn installed_app(applications: &Path, name: &str, which: Extension, id: &str) -> Option<Installed> {
     let app = applications.join(name);
-    let ours = embedded_in(&app.join("Contents/MacOS/agent-hardware")).is_some_and(|e| e == id);
+    let ours = embedded_in(&app.join("Contents/MacOS/agent-hardware"), which).is_some_and(|e| e == id);
     ours.then_some(Installed { app, copied: false })
 }
 
@@ -198,7 +233,7 @@ impl Delegate {
 }
 
 /// An NSError's localized description, with its domain and code.
-fn describe(error: &AnyObject) -> String {
+pub(crate) fn describe(error: &AnyObject) -> String {
     // SAFETY: NSError's methods; the strings are autoreleased and copied out at once.
     unsafe {
         let text: *mut AnyObject = msg_send![error, localizedDescription];
@@ -254,10 +289,12 @@ fn request(identifier: &str, removing: bool) -> Outcome {
     }
 }
 
-/// The helper's main: `activate` or `deactivate` the embedded extension, printing the outcome.
-pub fn helper_main(action: &str) -> i32 {
-    let outcome = match (action, embedded()) {
-        (_, None) => Outcome::Failed("this agent-hardware is not in an app bundle that carries the camera extension".into()),
+/// The helper's main: `activate` or `deactivate` the embedded extension `which`, printing the
+/// outcome.
+pub fn helper_main(action: &str, which: &str) -> i32 {
+    let Some(which) = Extension::parse(which) else { return 2 };
+    let outcome = match (action, embedded(which)) {
+        (_, None) => Outcome::Failed(format!("this agent-hardware is not in an app bundle that carries the {} extension", which.name())),
         ("activate", Some(id)) => request(&id, false),
         ("deactivate", Some(id)) => request(&id, true),
         _ => return 2,
@@ -271,8 +308,8 @@ pub fn helper_main(action: &str) -> i32 {
 
 /// Run the helper in the app executable `exe` as `user` (the one who ran sudo), and read its
 /// outcome.
-pub fn run_as(exe: &Path, user: &str, action: &str) -> Outcome {
-    let out = std::process::Command::new("/usr/bin/sudo").args(["-u", user, "--"]).arg(exe).args([HELPER_ARG, action]).output();
+pub fn run_as(exe: &Path, user: &str, action: &str, which: Extension) -> Outcome {
+    let out = std::process::Command::new("/usr/bin/sudo").args(["-u", user, "--"]).arg(exe).args([HELPER_ARG, action, which.name()]).output();
     match out {
         Ok(o) => serde_json::from_slice(String::from_utf8_lossy(&o.stdout).trim().as_bytes())
             .unwrap_or_else(|_| Outcome::Failed(format!("the activation helper said nothing ({})", String::from_utf8_lossy(&o.stderr).trim()))),
@@ -289,9 +326,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ah-sysext-{}", std::process::id()));
         let app = dir.join("AgentHardware.app/Contents");
         std::fs::create_dir_all(app.join("MacOS")).unwrap();
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware")), None);
+        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera), None);
         std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.camera.systemextension")).unwrap();
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware")).as_deref(), Some("dev.example.cli.camera"));
+        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera).as_deref(), Some("dev.example.cli.camera"));
+        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Tunnel), None, "an app built without the network extension");
+        std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.tunnel.systemextension")).unwrap();
+        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Tunnel).as_deref(), Some("dev.example.cli.tunnel"));
+        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera).as_deref(), Some("dev.example.cli.camera"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -319,8 +360,8 @@ mod tests {
         // Run from the copy, it is not copied onto itself.
         let again = install_app(&installed.app.canonicalize().unwrap(), &applications).unwrap();
         assert!(!again.copied);
-        assert!(installed_app(&applications, "AgentHardware.app", "dev.example.cli.camera").is_some());
-        assert!(installed_app(&applications, "AgentHardware.app", "dev.other.camera").is_none());
+        assert!(installed_app(&applications, "AgentHardware.app", Extension::Camera, "dev.example.cli.camera").is_some());
+        assert!(installed_app(&applications, "AgentHardware.app", Extension::Camera, "dev.other.camera").is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

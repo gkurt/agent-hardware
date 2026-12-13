@@ -1,10 +1,11 @@
 # Design spec: the network adapter
 
-Status: phases 1 to 3 are built, and phase 5 but for `tap` (see [Phases](#phases)): the
+Status: phases 1 to 4 are built, and phase 5 but for `tap` (see [Phases](#phases)): the
 Linux and Windows `usb` backends and `vm`, the far side with smoltcp ending TCP, the HTTP
 responder, the captive portal, `--internet nat` with pinned sockets, `--metered`, the
-`network` verb, `record`, and the probe's scenarios. The macOS `tunnel` and Linux `tap` are
-still proposals.
+`network` verb, `record`, the probe's scenarios, and the macOS `tunnel`. The `tunnel` is not
+yet verified on a Mac, as no build has been signed with Network Extensions yet. Linux `tap`
+is still a proposal.
 API.md, DESIGN.md and the agent guide describe what is built. When every phase is built,
 the rest of this text moves into them, and this file goes.
 
@@ -398,7 +399,7 @@ Device ids are `net1`, `net2` and so on. The default name is "agent-hardware Eth
 - `details`: the OS's name for the interface, found by MAC address:
   - `enx…` or `usb0` on Linux;
   - the adapter's alias and `InterfaceIndex` on Windows;
-  - `utunN` on macOS.
+  - `utunN` on macOS, found by the tunnel's address, with the tunnel's settings.
 - `observed`, which `timeline` then follows over time:
   - the link as the host has it: alternate setting, packet filter, NTB input size;
   - the DHCP lease and what the request said;
@@ -421,7 +422,7 @@ No new error code is needed:
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | tier 2 | `usb`: CDC-NCM over vhci-hcd, bound by `cdc_ncm` | `usb`: CDC-NCM over usbip-win2, bound by `UsbNcm` | none: no USB/IP client |
-| tier 1 | `tap`: a TAP interface (`/dev/net/tun`, `IFF_TAP`), later | none in the first version. Wintun (layer 3) and TAP-Windows6 (layer 2) are drivers the user would install, as com0com is. | `tunnel`: a NetworkExtension packet tunnel, in `AgentHardware.app` |
+| tier 1 | `tap`: a TAP interface (`/dev/net/tun`, `IFF_TAP`), later | none in the first version. Wintun (layer 3) and TAP-Windows6 (layer 2) are drivers the user would install, as com0com is. | `tunnel`: a NetworkExtension packet tunnel, in `AgentHardware.app` (built) |
 | tier 3 | `vm` | `vm` | `vm`, wherever QEMU runs |
 
 ### Linux `usb`
@@ -466,25 +467,45 @@ not reported yet; `INetworkListManager` would give them.
 
 ### macOS `tunnel`
 
-A `NEPacketTunnelProvider` system extension ships in `AgentHardware.app` beside the camera
-extension. Its entitlement is available to Developer ID builds, so this backend works in
-the notarized release, unlike `iohid`. `setup` activates it the way `sysext.rs` activates
-the camera extension, and the user approves it once in System Settings.
+Built, and not yet verified on a Mac (see [Verification](#verification)).
 
-The daemon starts the tunnel through `NETunnelProviderManager`, and the extension passes
-packets to and from the daemon. The tunnel is layer 3, so `Lan` runs in IP mode:
+An `NEPacketTunnelProvider` system extension (`drivers/macos-network`) ships in
+`AgentHardware.app` beside the camera extension. `setup` activates it the way it activates the
+camera extension (`sysext.rs`), and the user approves it once in System Settings. Its
+entitlement, `com.apple.developer.networking.networkextension` with
+`packet-tunnel-provider-systemextension`, is available to Developer ID builds, unlike
+`iohid`'s. But it is restricted, so the extension needs a provisioning profile of its own, for
+the app's id + `.tunnel`, and the app needs the entitlement too, to start the tunnel.
+`build-app.sh --tunnel-profile` builds it in.
 
-- The far side adds and strips an Ethernet header internally.
-- DHCP, ARP and the router advertisement are skipped. The tunnel's settings give the
-  addresses instead.
-- `--route` maps onto the tunnel's settings: `includedRoutes` for the subnet, DNS
-  `matchDomains` for `domain`, and the default route for `default`.
+The daemon starts the tunnel through `NETunnelProviderManager`, with one option, `config`:
+JSON with a loopback port the daemon listens on, a token, and the tunnel's settings. The
+first plug saves the configuration ("agent-hardware network"), and macOS asks the user once
+to allow it. The extension connects to the port and sends `AHT1` and the token. Then packets
+cross the connection both ways, each as its length (u16, big-endian) and its bytes. When the
+connection ends, the extension cancels the tunnel, so the interface goes with the daemon.
 
-These are its honest limits, which `status` and `get` report:
+The tunnel is layer 3, so `Lan` runs in IP mode:
+
+- The far side adds and strips an Ethernet header internally (`from_host_packet`,
+  `poll_packets`). The host's MAC address on it is `02:41:48:00:00:01`. A recording shows
+  those headers.
+- DHCP, ARP and the router advertisement are skipped. The tunnel's settings
+  (`Lan::tunnel_settings`) give the addresses instead: the first lease's, `.100`, and
+  `::100` in the /64.
+- `--route` maps onto the tunnel's settings: `includedRoutes` for the subnet and /64 under
+  `link`; those and the DNS server with `matchDomains` of `<id>.test` under `domain`; and the
+  default routes and the DNS server for every name under `default`. As in the router
+  advertisement, there is no IPv6 default route under NAT when the way out has no IPv6.
+
+These are its honest limits. `plug` gives them as its warning:
 
 - macOS shows a VPN, not an Ethernet adapter. Captive-portal detection does not run on it.
-- `--metered` is UNSUPPORTED.
-- `down` is the tunnel disconnecting, which apps see as the VPN going away, not a cable.
+- `--metered` and `--mac` are UNSUPPORTED.
+- `down` stops the tunnel, which apps see as the VPN going away, not a cable. `up` starts it
+  again.
+- The configuration is one per app, so one tunnel runs at a time on the Mac, whichever
+  session plugged it. A second plug is BACKEND_UNAVAILABLE, and says so.
 - It probably competes with a VPN the user has running (**unverified**).
 
 A DriverKit Ethernet driver (`IOUserNetworkEthernet`, matched on `IOUserResources`) would
@@ -521,10 +542,14 @@ Each check is made through the OS, not just through the envelope, as AGENTS.md a
     lease;
   - `Get-NetConnectionProfile` shows the network's category and connectivity;
   - NCSI reports the portal.
-- **macOS:**
-  - `scutil --nc list` shows the tunnel;
+- **macOS** (not yet done: it needs a build signed with Network Extensions):
+  - `status` lists `tunnel` as available after `setup`;
+  - `scutil --nc list` shows the tunnel connected, and `get` names its `utunN`;
   - `ifconfig utunN` shows its address;
-  - `dscacheutil -q host` resolves a name under the tunnel's match domain.
+  - `dscacheutil -q host` resolves a name under the tunnel's match domain (`--route domain`);
+  - `curl` reaches a fake host's route, and is refused and dropped as the rules say;
+  - `down` takes the tunnel away and `up` brings it back;
+  - stopping the daemon (or killing it) takes the tunnel away.
 - **VM guest** (Ubuntu 24.04): the adapter is the guest's only network, with
   `--route default --internet nat`. `apt update` works through it. `loss=100` makes it
   fail, and `ready` makes it work again.
@@ -618,7 +643,12 @@ scenarios to mention before running gains it.
    for an IP version the pinned interface lacks fails as unreachable, and the far side offers
    no IPv6 default router when its way out has no IPv6 (Windows waits out a TCP connection
    that ICMPv6 calls unreachable, so a default route there would only make apps wait).
-4. The macOS `tunnel`.
+4. Built, not yet verified on a Mac. The macOS `tunnel`: the network extension, `Lan`'s IP
+   mode and the tunnel's settings, the `tunnel` backend, `setup` activating it, and
+   `build-app.sh --tunnel-profile`. The daemon's end is tested without macOS: a loopback
+   connection with the token gets the far side's answers as bare packets, and one without it
+   is refused. The extension is compiled on every build. Running it needs provisioning
+   profiles with Network Extensions, which no build has had yet.
 5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA. Built: `--metered`,
    which NetworkManager reads and Windows ignores. DNS beyond A and AAAA needs no resolver
    crate: the NAT relays a query as it came, so MX, TXT and SRV records resolve in the
@@ -635,4 +665,7 @@ Each one is settled by trying it, as the earlier devices were:
   adapter? On one that also has its Ethernet, Chrome resolves through the Ethernet and does
   not (see phase 3).
 - Does a packet tunnel coexist with a VPN the user already has running?
+- Does the macOS tunnel come up as built? Everything under "macOS" in
+  [Verification](#verification) is still to be seen, from the first build signed with
+  Network Extensions.
 
