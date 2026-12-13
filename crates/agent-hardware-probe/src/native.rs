@@ -1503,9 +1503,11 @@ mod scanning {
 mod net {
     use serde_json::{json, Value};
     use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+    #[cfg(not(target_os = "macos"))]
     use std::process::Command;
     use std::time::{Duration, Instant};
 
+    #[cfg(not(target_os = "macos"))]
     fn run(cmd: &mut Command) -> Result<String, String> {
         let what = format!("{cmd:?}");
         let out = cmd.output().map_err(|e| format!("{what}: {e}"))?;
@@ -1515,6 +1517,7 @@ mod net {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn mac(os: &Value) -> Result<String, String> {
         os["mac"].as_str().map(str::to_ascii_lowercase).ok_or_else(|| format!("the device has no MAC address: {os}"))
     }
@@ -1529,7 +1532,7 @@ mod net {
     impl Drop for Configured {
         fn drop(&mut self) {
             let _ = Command::new("sudo").args(["-n", "rm", "-f"]).arg(&self.file).output();
-            let _ = Command::new("networkctl").arg("reload").output();
+            let _ = Command::new("sudo").args(["-n", "networkctl", "reload"]).output();
         }
     }
 
@@ -1582,7 +1585,8 @@ mod net {
             ));
         }
         let configured = Configured { file };
-        run(Command::new("networkctl").arg("reload"))?;
+        // Reloading takes root too: without it, polkit asks for a password.
+        run(Command::new("sudo").args(["-n", "networkctl", "reload"]))?;
         Ok((json!({ "name": name, "up": false, "ipv4": [], "ipv6": [], "lease": "", "configured_by": "systemd-networkd" }), Some(configured)))
     }
 
@@ -1603,6 +1607,7 @@ mod net {
         Err("macOS has no backend for a network adapter".into())
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn with_lease(mut found: Value) -> Value {
         // PowerShell's ConvertTo-Json writes a one-element list as the element alone.
         for key in ["ipv4", "ipv6"] {
