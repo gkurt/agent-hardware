@@ -428,9 +428,6 @@ through its agent.
 `tap` is for hosts without vhci-hcd. Opening a TAP device needs `CAP_NET_ADMIN`, unless the
 device is created ahead of time and owned by the user. So `setup` would create a small pool
 of owned, persistent TAP devices (`ah-tap0` to `ah-tap3`), and `plug` would take a free one.
-Whether NetworkManager manages a TAP device it did not create is **unverified**. If it does
-not, `tap` has to configure the address itself, which goes against the "OS does it"
-fidelity. So `tap` comes later.
 
 Tried in an Ubuntu 24.04 guest: the user that owns a persistent TAP device attaches to it
 without privilege, and its carrier comes up. NetworkManager leaves it unmanaged, as every
