@@ -22,11 +22,11 @@
 # of its own, for its id (--tunnel-profile); without one, or without Network Extensions in the
 # app's profile, the app is built without it, and `status` says why `tunnel` is unavailable.
 # The Ethernet driver likewise needs its own (--ethernet-profile), granting DriverKit,
-# DriverKit Family Networking and DriverKit Allow Third Party UserClients, which Apple grants
-# to development profiles, and DriverKit Allow Any UserClient (development only too: without it
-# the kernel lets an app open the driver only with com.apple.developer.driverkit.userclient-access
-# naming it, which Apple grants on request); the app's must grant System Extensions. It needs
-# Xcode's DriverKit SDK to build (drivers/macos-ethernet/build.sh). Run the app's
+# DriverKit Family Networking and DriverKit Allow Any UserClient, which Apple grants to
+# development profiles only (without the last, the kernel lets an app open the driver only
+# with com.apple.developer.driverkit.userclient-access naming it, which Apple grants on
+# request); the app's must grant System Extensions. It needs Xcode's DriverKit SDK to build
+# (drivers/macos-ethernet/build.sh). Run the app's
 # `sudo .../AgentHardware.app/Contents/MacOS/agent-hardware setup`: it copies the app to
 # /Applications (macOS activates system extensions only from there) and activates from that copy.
 #

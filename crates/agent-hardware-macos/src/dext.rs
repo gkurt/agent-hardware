@@ -84,7 +84,7 @@ const NOT_BUILT: &str = "this agent-hardware is not in an AgentHardware.app that
      which macOS runs only for an app signed with provisioning profiles that grant DriverKit networking";
 const FIX_BUILD: &str = "build AgentHardware.app with packaging/macos/build-app.sh: --identity, --profile (the app's, granting System \
      Extensions) and --ethernet-profile (the driver's, for the app's id + \".ethernet\", granting \
-     DriverKit, DriverKit Family Networking and DriverKit Allow Third Party UserClients); then run its \
+     DriverKit, DriverKit Family Networking and DriverKit Allow Any UserClient); then run its \
      `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup`";
 const NOT_ACTIVE: &str = "agent-hardware's Ethernet driver is not active: macOS activates it from `setup`, and the user allows it once";
 const FIX_ACTIVATE: &str = "run `sudo /Applications/AgentHardware.app/Contents/MacOS/agent-hardware setup`, and allow the driver in System \
