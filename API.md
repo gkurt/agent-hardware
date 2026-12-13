@@ -274,7 +274,10 @@ own: TCP and UDP out through the daemon's own sockets, as slirp and passt do. Th
 ends the host's TCP itself, so the link's conditions and the rules (`drop`, `refuse`,
 `reset-after`) apply to the internet too, and a connection the far end refuses is reset.
 DNS for names the network does not answer goes to the DNS servers this computer used before
-the plug, as it came, so every record type works. A ping to anywhere is answered by the far
+the plug, as it came, so every record type works; an answer too large for a datagram comes
+truncated, and the host asks again over TCP, which the gateway answers too. Flows to this
+computer's loopback, link-local, multicast or broadcast addresses do not go out. A ping to
+anywhere else is answered by the far
 side itself, since unprivileged ICMP sockets are not to be had everywhere. On this computer
 with `--route default`, the NAT's sockets are pinned to the interface that held the default
 route before the plug, so they do not go into the adapter: SO_BINDTODEVICE on Linux,

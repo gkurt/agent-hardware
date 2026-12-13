@@ -97,6 +97,15 @@ pub enum Ip {
     V6(Ipv6Addr),
 }
 
+impl From<std::net::IpAddr> for Ip {
+    fn from(ip: std::net::IpAddr) -> Ip {
+        match ip {
+            std::net::IpAddr::V4(a) => Ip::V4(a),
+            std::net::IpAddr::V6(a) => Ip::V6(a),
+        }
+    }
+}
+
 impl From<Ip> for std::net::IpAddr {
     fn from(ip: Ip) -> Self {
         match ip {

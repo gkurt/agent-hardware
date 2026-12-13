@@ -177,7 +177,39 @@ impl Conn {
 enum App {
     Responder(Box<Responder>),
     Uplink(u64),
+    /// DNS over TCP to the gateway (RFC 7766), which a host uses for an answer that did not fit
+    /// a datagram.
+    Dns(DnsTcp),
 }
+
+/// Whether the NAT may take a flow to `dst` out. Not to this computer's own loopback, nor to
+/// a link-local, multicast, broadcast or unspecified address: those mean the daemon's own
+/// links, which a guest or app on the network must not reach through it (slirp's `restrict`
+/// keeps them out too). The daemon computer's LAN is reachable, as through a home router.
+fn goes_out(dst: IpAddr) -> bool {
+    match dst {
+        IpAddr::V4(a) => !(a.is_loopback() || a.is_unspecified() || a.is_link_local() || a.is_multicast() || a.is_broadcast()),
+        IpAddr::V6(a) => {
+            let link_local = a.segments()[0] & 0xFFC0 == 0xFE80;
+            let mapped = a.to_ipv4_mapped().is_some_and(|v4| !goes_out(IpAddr::V4(v4)));
+            !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || link_local || mapped)
+        }
+    }
+}
+
+/// A DNS-over-TCP connection: each message has a two-byte length before it (RFC 1035 §4.2.2).
+#[derive(Default)]
+struct DnsTcp {
+    /// What the host sent, not yet a whole message.
+    inbox: Vec<u8>,
+    /// Answers for the host, framed.
+    out: VecDeque<u8>,
+    /// Queries relayed through the uplink, not answered yet.
+    waiting: usize,
+}
+
+/// Most bytes of DNS messages a TCP connection holds, either way: a message is at most 64 KiB.
+const DNS_TCP_BUFFER: usize = 2 * (u16::MAX as usize + 2);
 
 /// A TCP connection out through the uplink, waiting for it to connect. The host's SYN goes to
 /// smoltcp only once it has, so the host sees the far end's own answer: a connection, a reset
@@ -204,6 +236,9 @@ struct UdpFlow {
 
 /// How long a UDP flow lasts with nothing either way, as a home router's NAT keeps one.
 const UDP_IDLE: u64 = 60_000_000;
+/// UDP flows held at once through the uplink, each a socket of the daemon's. Past it the flow
+/// idle longest gives way, as a home router's full NAT table does.
+const MAX_UDP_FLOWS: usize = 256;
 
 /// A query the uplink is asking this computer's DNS servers.
 struct Resolving {
@@ -213,6 +248,8 @@ struct Resolving {
     ours: Ip,
     query: dns::Query,
     started: u64,
+    /// Asked over TCP, on this connection, rather than in a datagram.
+    tcp: Option<Key>,
 }
 
 /// How long a relayed query waits for the uplink's answer before it gets SERVFAIL.
@@ -502,6 +539,13 @@ impl Lan {
             self.traffic.lost += 1;
             return None;
         }
+        // A frame the full queue will drop takes no time on the link: counting it would push
+        // the link's free time on past every frame after a burst, pings and DHCP included.
+        let queue = if direction == 1 { &self.outbound } else { &self.inbound };
+        if queue.len() >= MAX_QUEUE {
+            self.traffic.overflowed += 1;
+            return None;
+        }
         let mut at = now;
         if let Some(rate) = c.rate {
             let start = self.free[direction].max(now);
@@ -624,12 +668,18 @@ impl Lan {
                 }
                 if u.dst_port == dns::PORT && self.is_gateway(dst) {
                     let Some(q) = dns::parse(u.data) else { return Vec::new() };
-                    if self.relays(&q) && self.resolving.len() < MAX_RESOLVING {
+                    if self.relays(&q) {
+                        // Too many lookups out at once, or the uplink not attached yet (the host
+                        // asks while it enumerates): no answer, which the host retries, not a
+                        // "no such name" it would cache for a name that may well exist.
+                        if self.resolving.len() >= MAX_RESOLVING || self.uplink.is_none() {
+                            return Vec::new();
+                        }
                         let id = self.flow_id();
                         if let Some(uplink) = self.uplink.as_mut() {
-                            uplink.resolve(id, u.data);
+                            uplink.resolve(id, u.data, false);
                         }
-                        self.resolving.insert(id, Resolving { mac: src_mac, host: p.src, port: u.src_port, ours: p.dst, query: q, started: self.clock });
+                        self.resolving.insert(id, Resolving { mac: src_mac, host: p.src, port: u.src_port, ours: p.dst, query: q, started: self.clock, tcp: None });
                         return Vec::new();
                     }
                     return self.dns(&q).map(|answer| reply(wire::ip_packet(p.dst, p.src, wire::PROTO_UDP, &wire::udp(dns::PORT, u.src_port, &answer)))).unwrap_or_default();
@@ -698,12 +748,18 @@ impl Lan {
         let dst: IpAddr = p.dst.into();
         let rule = self.rule(dst, port).cloned();
         let lets_through = matches!(rule.as_ref().map(|r| r.action), None | Some(FlowAction::Allow | FlowAction::ResetAfter));
-        if lets_through && self.nat() && !self.owns(dst) && !self.portal_closed() {
+        if lets_through && self.state.internet == Internet::Nat && !self.owns(dst) && !self.portal_closed() && goes_out(dst) {
+            // Until the uplink is attached, just after the plug, a flow out goes unanswered, and
+            // the host sends it again, rather than learning there is no route.
+            if self.uplink.is_none() {
+                return Vec::new();
+            }
             return self.go_out(p, proto, port, src_mac, refusal, key, rule);
         }
         // A portal takes plain HTTP to its own address, and while closed to any address.
         let portal_takes = key.is_some() && port == Some(80) && self.state.portal.is_some() && (self.portal_closed() || self.is_gateway(dst));
-        let listens = portal_takes || (key.is_some() && port.is_some_and(|port| responder::routes_at(&self.state, dst, port).next().is_some()));
+        let dns_takes = key.is_some() && port == Some(dns::PORT) && self.is_gateway(dst);
+        let listens = portal_takes || dns_takes || (key.is_some() && port.is_some_and(|port| responder::routes_at(&self.state, dst, port).next().is_some()));
         // Too many connections at once: refused, as a server's full backlog is.
         let room = self.tcp.len() < MAX_CONNECTIONS;
         // With no rule, a port something listens on takes the connection, another port of a
@@ -712,7 +768,7 @@ impl Lan {
         let outcome = match (rule.as_ref().map(|r| r.action), self.owns(dst)) {
             (Some(FlowAction::Drop), _) => Outcome::Dropped,
             (Some(FlowAction::Refuse), _) => Outcome::Refused,
-            _ if self.portal_closed() && !portal_takes => Outcome::Refused,
+            _ if self.portal_closed() && !portal_takes && !dns_takes => Outcome::Refused,
             (Some(FlowAction::Allow | FlowAction::ResetAfter) | None, _) if listens && room => Outcome::Connected,
             (Some(FlowAction::Allow | FlowAction::ResetAfter), _) | (None, true) => Outcome::Refused,
             (None, false) => Outcome::Unreachable,
@@ -721,7 +777,8 @@ impl Lan {
         if let (Outcome::Connected, Some(key)) = (&outcome, key) {
             self.host_mac = Some(src_mac);
             let reset_after = rule.filter(|r| r.action == FlowAction::ResetAfter).and_then(|r| r.bytes);
-            self.conns.insert(key, Conn::new(App::Responder(Box::new(Responder::new())), reset_after));
+            let app = if dns_takes && !portal_takes { App::Dns(DnsTcp::default()) } else { App::Responder(Box::new(Responder::new())) };
+            self.conns.insert(key, Conn::new(app, reset_after));
             self.tcp.accept(key, p.raw);
             return Vec::new();
         }
@@ -807,17 +864,24 @@ impl Lan {
     /// its responder, its far end and its rule say.
     fn serve(&mut self, now: u64) {
         let mut served: Vec<Served> = Vec::new();
+        let mut queries: Vec<(Key, Vec<u8>)> = Vec::new();
         let mut resets = Vec::new();
         let portal = self.portal_open().map(|open| (open, self.portal_url()));
         let gateways = [IpAddr::V4(self.state.subnet.gateway()), IpAddr::V6(self.gateway6), IpAddr::V6(self.gateway_ll)];
         for key in self.tcp.keys() {
             let (Some(conn), Some(socket)) = (self.conns.get_mut(&key), self.tcp.socket(&key)) else { continue };
-            let host_done = socket.state() == smoltcp::socket::tcp::State::CloseWait;
+            // The host has sent its FIN: before the far side's own (CLOSE-WAIT, LAST-ACK) or after
+            // it (CLOSING, TIME-WAIT, when the far end closed first).
+            use smoltcp::socket::tcp::State;
+            let host_done = matches!(socket.state(), State::CloseWait | State::LastAck | State::Closing | State::TimeWait);
             match &mut conn.app {
                 App::Responder(responder) => {
                     let mut data = Vec::new();
                     let mut buf = [0u8; 4096];
-                    while socket.can_recv() {
+                    // One answer at a time: while one is still going out, the host's next
+                    // requests wait in smoltcp, whose window then closes on the host, so
+                    // pipelined requests to a host that reads nothing queue nothing here.
+                    while socket.can_recv() && !responder.pending() {
                         match socket.recv_slice(&mut buf) {
                             Ok(0) | Err(_) => break,
                             Ok(n) => data.extend_from_slice(&buf[..n]),
@@ -844,6 +908,28 @@ impl Lan {
                     if host_done && !socket.can_recv() && !conn.shut {
                         uplink.shutdown(*id);
                         conn.shut = true;
+                    }
+                }
+                App::Dns(d) => {
+                    // Read while the answers wait to go out are few; then smoltcp's window
+                    // closes on the host.
+                    while socket.can_recv() && d.inbox.len() < DNS_TCP_BUFFER && d.out.len() < DNS_TCP_BUFFER {
+                        let room = DNS_TCP_BUFFER - d.inbox.len();
+                        let took = socket.recv(|buf| {
+                            let n = buf.len().min(room);
+                            d.inbox.extend_from_slice(&buf[..n]);
+                            (n, n)
+                        });
+                        if took.unwrap_or(0) == 0 {
+                            break;
+                        }
+                    }
+                    while let Some(len) = d.inbox.get(..2).map(|l| u16::from_be_bytes([l[0], l[1]]) as usize) {
+                        if d.inbox.len() < 2 + len {
+                            break;
+                        }
+                        queries.push((key, d.inbox[2..2 + len].to_vec()));
+                        d.inbox.drain(..2 + len);
                     }
                 }
             }
@@ -877,6 +963,20 @@ impl Lan {
                         socket.close();
                     }
                 }
+                App::Dns(d) => {
+                    let n = room.min(d.out.len());
+                    if n > 0 {
+                        let bytes: Vec<u8> = d.out.drain(..n).collect();
+                        let sent = socket.send_slice(&bytes).unwrap_or(0);
+                        for b in bytes[sent..].iter().rev() {
+                            d.out.push_front(*b);
+                        }
+                        conn.to_host += sent as u64;
+                    }
+                    if host_done && d.out.is_empty() && d.waiting == 0 {
+                        socket.close();
+                    }
+                }
                 App::Uplink(id) => {
                     let Some(uplink) = self.uplink.as_mut() else { continue };
                     if room == 0 || conn.ended {
@@ -902,10 +1002,47 @@ impl Lan {
         for key in resets {
             self.log_flow("tcp", key.far.0, Some(key.far.1), Some(FlowAction::ResetAfter), &Outcome::Reset);
         }
+        for (key, message) in queries {
+            self.dns_over_tcp(key, &message);
+        }
         for s in served {
             self.portal_accepted |= s.accepted;
             self.log_http(s);
         }
+    }
+
+    /// A query that came over TCP: answered here, or relayed as one over UDP is, its answer
+    /// going back on the connection.
+    fn dns_over_tcp(&mut self, key: Key, message: &[u8]) {
+        let Some(q) = dns::parse(message) else { return };
+        if self.relays(&q) {
+            if self.resolving.len() >= MAX_RESOLVING || self.uplink.is_none() {
+                return;
+            }
+            let id = self.flow_id();
+            if let Some(uplink) = self.uplink.as_mut() {
+                uplink.resolve(id, message, true);
+            }
+            let (mac, ours, host) = (self.host_mac.unwrap_or_default(), Ip::from(key.far.0), Ip::from(key.host.0));
+            self.resolving.insert(id, Resolving { mac, host, port: key.host.1, ours, query: q, started: self.clock, tcp: Some(key) });
+            if let Some(Conn { app: App::Dns(d), .. }) = self.conns.get_mut(&key) {
+                d.waiting += 1;
+            }
+            return;
+        }
+        if let Some(answer) = self.dns(&q) {
+            self.answer_over_tcp(key, &answer, false);
+        }
+    }
+
+    /// Put an answer on its DNS-over-TCP connection, framed, if that is still open.
+    fn answer_over_tcp(&mut self, key: Key, answer: &[u8], relayed: bool) {
+        let Some(Conn { app: App::Dns(d), .. }) = self.conns.get_mut(&key) else { return };
+        if relayed {
+            d.waiting = d.waiting.saturating_sub(1);
+        }
+        d.out.extend((answer.len() as u16).to_be_bytes());
+        d.out.extend(answer);
     }
 
     /// A flow to an address that is not ours, which the rules let through, going out through
@@ -935,6 +1072,13 @@ impl Lan {
         let Some(u) = wire::parse_udp(p.payload) else { return Vec::new() };
         let flow = ((IpAddr::from(p.src), u.src_port), (dst, u.dst_port));
         if !self.udp.contains_key(&flow) {
+            if self.udp.len() >= MAX_UDP_FLOWS {
+                let oldest = self.udp.iter().min_by_key(|(_, f)| f.last).map(|(k, f)| (*k, f.id));
+                if let (Some((k, id)), Some(uplink)) = (oldest, self.uplink.as_mut()) {
+                    uplink.close(id);
+                    self.udp.remove(&k);
+                }
+            }
             let id = self.flow_id();
             self.udp.insert(flow, UdpFlow { id, mac: src_mac, last: self.clock });
         }
@@ -1012,6 +1156,7 @@ impl Lan {
                 uplink.close(f.id);
             }
         }
+        let mut tcp_answers = Vec::new();
         let mut answered = Vec::new();
         for (&id, r) in &self.resolving {
             let answer = match uplink.answer(id) {
@@ -1028,8 +1173,16 @@ impl Lan {
                 Some((a, (rcode, addresses))) => (a.to_vec(), (rcode, addresses)),
                 None => (dns::answer(&r.query, dns::SERVFAIL, &[]), (dns::SERVFAIL, Vec::new())),
             };
-            let ethertype = if matches!(r.host, Ip::V6(_)) { wire::ETHERTYPE_IPV6 } else { wire::ETHERTYPE_IPV4 };
-            replies.push((r.mac, ethertype, wire::ip_packet(r.ours, r.host, wire::PROTO_UDP, &wire::udp(dns::PORT, r.port, &bytes))));
+            let (ethertype, header) = if matches!(r.host, Ip::V6(_)) { (wire::ETHERTYPE_IPV6, 48) } else { (wire::ETHERTYPE_IPV4, 28) };
+            match r.tcp {
+                Some(key) => tcp_answers.push((key, bytes)),
+                // An answer that would need fragmenting is cut down, and the host asks again
+                // over TCP.
+                None => {
+                    let bytes = if bytes.len() + header > MTU as usize { dns::truncated(&r.query, &bytes) } else { bytes };
+                    replies.push((r.mac, ethertype, wire::ip_packet(r.ours, r.host, wire::PROTO_UDP, &wire::udp(dns::PORT, r.port, &bytes))));
+                }
+            }
             let answer = match logged {
                 (dns::NOERROR, addresses) => json!(addresses.iter().map(IpAddr::to_string).collect::<Vec<_>>()),
                 (dns::NXDOMAIN, _) => json!("nxdomain"),
@@ -1041,6 +1194,9 @@ impl Lan {
         }
         for (to, port, action, outcome) in flows {
             self.log_flow("tcp", to, Some(port), action, &outcome);
+        }
+        for (key, bytes) in tcp_answers {
+            self.answer_over_tcp(key, &bytes, true);
         }
         for (mac, ethertype, packet) in replies {
             let frame = wire::frame(mac, self.gateway_mac, ethertype, &packet);
@@ -1069,27 +1225,38 @@ impl Lan {
         if p.payload.len() < 8 || p.payload[0] != 8 || to_group {
             return Vec::new();
         }
-        let dst: IpAddr = p.dst.into();
-        // Under NAT the far side answers a ping to anywhere itself: unprivileged ICMP sockets
-        // are not to be had everywhere.
-        let answers = self.owns(dst) || self.nat();
-        match (self.rule_for(dst, None), answers) {
-            (None | Some(FlowAction::Allow), true) => {
-                self.log_flow("icmp", dst, None, None, &Outcome::Answered);
-                vec![(src_mac, wire::ETHERTYPE_IPV4, wire::ip_packet(p.dst, p.src, wire::PROTO_ICMP, &wire::icmpv4(0, 0, &p.payload[4..])))]
-            }
-            (Some(FlowAction::Drop), _) => {
-                self.log_flow("icmp", dst, None, Some(FlowAction::Drop), &Outcome::Dropped);
-                Vec::new()
-            }
-            (rule, _) => {
-                let outcome = if rule.is_some() { Outcome::Refused } else { Outcome::Unreachable };
-                self.log_flow("icmp", dst, None, rule, &outcome);
-                // Refused: communication administratively prohibited (3/13).
-                let code = if rule.is_some() { (3, 13) } else { (3, 0) };
-                vec![(src_mac, wire::ETHERTYPE_IPV4, self.icmp_error(p, code))]
-            }
+        let reply = || wire::ip_packet(p.dst, p.src, wire::PROTO_ICMP, &wire::icmpv4(0, 0, &p.payload[4..]));
+        // Refused: communication administratively prohibited (3/13); no route: 3/0.
+        match self.echo(p.dst.into()) {
+            Outcome::Answered => vec![(src_mac, wire::ETHERTYPE_IPV4, reply())],
+            Outcome::Refused => vec![(src_mac, wire::ETHERTYPE_IPV4, self.icmp_error(p, (3, 13)))],
+            Outcome::Unreachable => vec![(src_mac, wire::ETHERTYPE_IPV4, self.icmp_error(p, (3, 0)))],
+            Outcome::Dropped | Outcome::Connected | Outcome::Reset | Outcome::Relayed | Outcome::TimedOut => Vec::new(),
         }
+    }
+
+    /// What a ping to `dst` gets, logged: an answer from one of ours, or under NAT from anywhere
+    /// (unprivileged ICMP sockets are not to be had everywhere, so the far side answers itself);
+    /// otherwise no route. A rule's `drop` and `refuse` apply, `allow` and `reset-after` let it
+    /// be, and a closed portal refuses it unless it is to the gateway.
+    fn echo(&mut self, dst: IpAddr) -> Outcome {
+        let action = self.rule_for(dst, None);
+        let answers = self.owns(dst) || (self.nat() && goes_out(dst));
+        let outcome = match action {
+            Some(FlowAction::Drop) => Outcome::Dropped,
+            Some(FlowAction::Refuse) => Outcome::Refused,
+            Some(FlowAction::Allow | FlowAction::ResetAfter) | None => {
+                if self.portal_closed() && !self.is_gateway(dst) {
+                    Outcome::Refused
+                } else if answers {
+                    Outcome::Answered
+                } else {
+                    Outcome::Unreachable
+                }
+            }
+        };
+        self.log_flow("icmp", dst, None, action, &outcome);
+        outcome
     }
 
     fn icmpv6(&mut self, p: &Packet<'_>, src_mac: [u8; 6], to_group: bool) -> Vec<([u8; 6], u16, Vec<u8>)> {
@@ -1125,21 +1292,12 @@ impl Lan {
                 vec![(src_mac, wire::ETHERTYPE_IPV6, wire::ip_packet(Ip::V6(target), Ip::V6(src), wire::PROTO_ICMPV6, &wire::icmpv6(136, 0, &rest)))]
             }
             // Echo request.
-            128 if !to_group => match (self.rule_for(dst, None), self.owns(dst) || self.nat()) {
-                (None | Some(FlowAction::Allow), true) => {
-                    self.log_flow("icmp", dst, None, None, &Outcome::Answered);
-                    vec![(src_mac, wire::ETHERTYPE_IPV6, wire::ip_packet(p.dst, p.src, wire::PROTO_ICMPV6, &wire::icmpv6(129, 0, &m[4..])))]
-                }
-                (Some(FlowAction::Drop), _) => {
-                    self.log_flow("icmp", dst, None, Some(FlowAction::Drop), &Outcome::Dropped);
-                    Vec::new()
-                }
-                (rule, _) => {
-                    let outcome = if rule.is_some() { Outcome::Refused } else { Outcome::Unreachable };
-                    self.log_flow("icmp", dst, None, rule, &outcome);
-                    // Refused: administratively prohibited (1/1); no route (1/0).
-                    vec![(src_mac, wire::ETHERTYPE_IPV6, self.icmp_error(p, if rule.is_some() { (1, 1) } else { (1, 0) }))]
-                }
+            // Refused: administratively prohibited (1/1); no route (1/0).
+            128 if !to_group => match self.echo(dst) {
+                Outcome::Answered => vec![(src_mac, wire::ETHERTYPE_IPV6, wire::ip_packet(p.dst, p.src, wire::PROTO_ICMPV6, &wire::icmpv6(129, 0, &m[4..])))],
+                Outcome::Refused => vec![(src_mac, wire::ETHERTYPE_IPV6, self.icmp_error(p, (1, 1)))],
+                Outcome::Unreachable => vec![(src_mac, wire::ETHERTYPE_IPV6, self.icmp_error(p, (1, 0)))],
+                Outcome::Dropped | Outcome::Connected | Outcome::Reset | Outcome::Relayed | Outcome::TimedOut => Vec::new(),
             },
             // MLDv1 report and done (RFC 2710 §3), MLDv2 report (RFC 3810 §5.2).
             131 | 132 if m.len() >= 24 => {
@@ -1246,7 +1404,12 @@ impl Lan {
     fn dhcp(&mut self, m: &dhcp::Message) -> Vec<([u8; 6], u16, Vec<u8>)> {
         let server = self.state.subnet.gateway();
         let mac = m.chaddr;
+        // Every address taken: no offer, and a request is refused, as a full pool does.
         let lease_ip = self.lease_for(mac);
+        if lease_ip.is_none() && m.kind == dhcp::DISCOVER {
+            return Vec::new();
+        }
+        let lease_ip = lease_ip.unwrap_or(Ipv4Addr::UNSPECIFIED);
         let (kind, yiaddr) = match m.kind {
             dhcp::DISCOVER => (dhcp::OFFER, lease_ip),
             dhcp::REQUEST => {
@@ -1256,14 +1419,15 @@ impl Lan {
                     return Vec::new();
                 }
                 let wanted = m.requested.or((!m.ciaddr.is_unspecified()).then_some(m.ciaddr));
-                if wanted == Some(lease_ip) {
+                if wanted == Some(lease_ip) && !lease_ip.is_unspecified() {
                     (dhcp::ACK, lease_ip)
                 } else {
                     (dhcp::NAK, Ipv4Addr::UNSPECIFIED)
                 }
             }
             dhcp::DECLINE => {
-                if let Some(ip) = m.requested {
+                // Only an address of the pool: the set stays as small as the pool.
+                if let Some(ip) = m.requested.filter(|ip| self.in_pool(*ip)) {
                     self.declined.insert(ip);
                 }
                 self.leases.remove(&mac);
@@ -1278,12 +1442,15 @@ impl Lan {
             dhcp::INFORM => (dhcp::ACK, Ipv4Addr::UNSPECIFIED),
             _ => return Vec::new(),
         };
-        if m.kind != dhcp::INFORM {
+        if m.kind != dhcp::INFORM && !lease_ip.is_unspecified() {
             let state = match kind {
                 dhcp::OFFER => "offered",
                 dhcp::ACK => "bound",
                 _ => "refused",
             };
+            // An unbound holder of the same address gives it up, so the leases stay one per
+            // address, and no more than the pool.
+            self.leases.retain(|k, l| *k == mac || l.ip != lease_ip);
             self.leases.insert(
                 mac,
                 Lease {
@@ -1326,17 +1493,22 @@ impl Lan {
         vec![(dst_mac, wire::ETHERTYPE_IPV4, wire::ip_packet(Ip::V4(server), Ip::V4(dst_ip), wire::PROTO_UDP, &udp))]
     }
 
-    /// The address a client gets: the one it has, or the next free one.
-    fn lease_for(&self, mac: [u8; 6]) -> Ipv4Addr {
+    /// The address a client gets: the one it has, or the next free one. An address held by a
+    /// client that has not bound it (offered, released, refused) is free again once the pool
+    /// has no other. None when every address is bound or declined: two clients never share one.
+    fn lease_for(&self, mac: [u8; 6]) -> Option<Ipv4Addr> {
         if let Some(l) = self.leases.get(&mac) {
-            return l.ip;
+            return Some(l.ip);
         }
-        let taken: BTreeSet<Ipv4Addr> = self.leases.values().map(|l| l.ip).collect();
-        (FIRST_LEASE..=LAST_LEASE)
-            .map(|n| self.state.subnet.at(n))
-            .find(|ip| !taken.contains(ip) && !self.declined.contains(ip))
-            // Every lease address taken or declined: start again at the first.
-            .unwrap_or_else(|| self.state.subnet.at(FIRST_LEASE))
+        let pool = || (FIRST_LEASE..=LAST_LEASE).map(|n| self.state.subnet.at(n)).filter(|ip| !self.declined.contains(ip));
+        let held = |bound_only: bool| -> BTreeSet<Ipv4Addr> { self.leases.values().filter(|l| !bound_only || l.state == "bound").map(|l| l.ip).collect() };
+        let all = held(false);
+        let bound = held(true);
+        pool().find(|ip| !all.contains(ip)).or_else(|| pool().find(|ip| !bound.contains(ip)))
+    }
+
+    fn in_pool(&self, ip: Ipv4Addr) -> bool {
+        (FIRST_LEASE..=LAST_LEASE).any(|n| self.state.subnet.at(n) == ip)
     }
 
     /// Resolve a query: the agent's DNS rules first, then the fake hosts, by the name or by
@@ -1360,7 +1532,7 @@ impl Lan {
         let (ours, candidates) = self.names_for(&q.name);
         let answered = candidates.iter().any(|n| self.state.dns.contains_key(*n) || self.state.hosts.contains_key(*n));
         let portal = self.state.portal.is_some() && portal::dns(&q.name, &self.state.domain, &[]).is_some();
-        self.nat() && !ours && !answered && !portal
+        self.state.internet == Internet::Nat && !ours && !answered && !portal
     }
 
     fn dns(&mut self, q: &dns::Query) -> Option<Vec<u8>> {
@@ -1503,6 +1675,27 @@ mod tests {
     }
 
     #[test]
+    fn a_full_pool_offers_nothing_twice() {
+        let mut lan = lan(RouteMode::Link);
+        let discover_from = |n: u8| {
+            let d = discover([2, 0, 0, 0, 1, n]);
+            ipv4_frame(wire::BROADCAST_MAC, Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, wire::PROTO_UDP, &wire::udp(68, 67, &d))
+        };
+        let pool = (LAST_LEASE - FIRST_LEASE + 1) as u8;
+        let mut offered = BTreeSet::new();
+        for n in 0..pool {
+            let (_, offer) = udp_of(&exchange(&mut lan, &discover_from(n))[0]);
+            offered.insert(offer[16..20].to_vec());
+            // Bound, as a client that took it would be.
+            let mac = [2, 0, 0, 0, 1, n];
+            lan.leases.get_mut(&mac).unwrap().state = "bound";
+        }
+        assert_eq!(offered.len(), pool as usize, "each client its own address");
+        assert!(exchange(&mut lan, &discover_from(pool)).is_empty(), "no address left: no offer");
+        assert_eq!(lan.leases.len(), pool as usize);
+    }
+
+    #[test]
     fn arp_answers_for_ours_only() {
         let mut lan = lan(RouteMode::Link);
         let arp = |target: [u8; 4]| {
@@ -1629,6 +1822,54 @@ mod tests {
     }
 
     #[test]
+    fn a_host_that_vanishes_frees_its_connection() {
+        let mut lan = lan(RouteMode::Domain);
+        lan.set(&with(NetworkState::new(&spec(RouteMode::Domain)), &["host api", "http http://api/ --body hi"]));
+        let api = Ipv4Addr::new(198, 18, 0, 10);
+        // A SYN and nothing after it: the far side's SYN-ACK goes unanswered.
+        Client::new(api, 80).send(&mut lan, 0, wire::TCP_SYN, &[]);
+        Client::open(&mut lan, api, 80);
+        assert_eq!(lan.observed()["connections"], 2);
+        for second in 1..=200 {
+            lan.poll(second * 1_000_000);
+        }
+        assert_eq!(lan.observed()["connections"], 0, "both given up on");
+    }
+
+    #[test]
+    fn dns_answers_over_tcp_and_truncates_what_does_not_fit() {
+        let nat = NetworkSpec { internet: Internet::Nat, ..spec(RouteMode::Default) };
+        let mut lan = Lan::new(&nat, "AH00000000-net1");
+        lan.set(&with(NetworkState::new(&nat), &["host api"]));
+        lan.set_uplink(Box::new(Echo::default()));
+        let gateway = Ipv4Addr::new(198, 18, 0, 1);
+        // Over UDP, the relayed answer that would need fragmenting comes back cut down, TC set.
+        let ask = ipv4_frame(gateway_mac(), host_ip(), gateway, wire::PROTO_UDP, &wire::udp(5353, 53, &query("big.example", dns::TYPE_A)));
+        lan.from_host(0, &ask);
+        let mut replies = lan.poll(0);
+        replies.extend(lan.poll(1));
+        let (_, cut) = udp_of(&replies[0]);
+        assert_ne!(cut[2] & 0x02, 0, "TC");
+        assert_eq!(&cut[6..8], &[0, 0], "no records");
+        // So the host asks over TCP: a fake host's name answered here, and the big one relayed.
+        let mut c = Client::open(&mut lan, gateway, 53);
+        for name in ["api.net1.test", "big.example"] {
+            let q = query(name, dns::TYPE_A);
+            let mut framed = (q.len() as u16).to_be_bytes().to_vec();
+            framed.extend_from_slice(&q);
+            c.send(&mut lan, 0, wire::TCP_ACK | 0x08, &framed);
+            for t in 1..5 {
+                c.read(&mut lan, t);
+            }
+        }
+        let first = u16::from_be_bytes([c.received[0], c.received[1]]) as usize;
+        assert_eq!(dns::read_answer(&c.received[2..2 + first]).unwrap().1, vec![IpAddr::V4(Ipv4Addr::new(198, 18, 0, 10))]);
+        let rest = &c.received[2 + first..];
+        let second = u16::from_be_bytes([rest[0], rest[1]]) as usize;
+        assert_eq!(dns::read_answer(&rest[2..2 + second]).unwrap().1.len(), 120);
+    }
+
+    #[test]
     fn fake_hosts_answer_http() {
         let mut lan = lan(RouteMode::Domain);
         let state = with(NetworkState::new(&spec(RouteMode::Domain)), &["host api", "http http://api/hello --body hi --header X-Test:1", "http http://api/slow --status 503 --delay 300"]);
@@ -1704,8 +1945,11 @@ mod tests {
         fn recv(&mut self, id: u64) -> Option<Vec<u8>> {
             self.inbox.get_mut(&id)?.pop_front()
         }
-        fn resolve(&mut self, id: u64, query: &[u8]) {
-            self.answers.insert(id, dns::answer(&dns::parse(query).unwrap(), dns::NOERROR, &["192.0.2.1".parse().unwrap()]));
+        fn resolve(&mut self, id: u64, query: &[u8], _tcp: bool) {
+            let q = dns::parse(query).unwrap();
+            // big.example's answer is too large for a datagram on the link.
+            let addresses: Vec<IpAddr> = if q.name == "big.example" { (0..120).map(|i| IpAddr::V4(Ipv4Addr::new(192, 0, 2, i))).collect() } else { vec!["192.0.2.1".parse().unwrap()] };
+            self.answers.insert(id, dns::answer(&q, dns::NOERROR, &addresses));
         }
         fn answer(&mut self, id: u64) -> Option<Option<Vec<u8>>> {
             self.answers.remove(&id).map(Some)
@@ -1767,6 +2011,13 @@ mod tests {
         dropped.send(&mut lan, 4_000, wire::TCP_SYN, &[]);
         assert_eq!(dropped.flags_seen, 0, "no answer");
         assert_eq!(lan.observed()["flows"]["recent"][4]["rule"], "drop");
+        // This computer's own loopback and link-local addresses are not out there.
+        for inside in [Ipv4Addr::LOCALHOST, Ipv4Addr::new(169, 254, 1, 1)] {
+            let syn = [0xC0, 0x00, 0, 22, 0, 0, 0, 1, 0, 0, 0, 0, 0x50, wire::TCP_SYN, 0xFF, 0xFF, 0, 0, 0, 0];
+            let replies = exchange(&mut lan, &ipv4_frame(gateway_mac(), host_ip(), inside, wire::PROTO_TCP, &syn));
+            assert_eq!(wire::parse_ipv4(&replies[0][14..]).unwrap().proto, wire::PROTO_ICMP, "{inside}: no route");
+            assert_eq!(lan.observed()["flows"]["recent"].as_array().unwrap().last().unwrap()["outcome"], "unreachable");
+        }
     }
 
     #[test]
@@ -1904,6 +2155,16 @@ mod tests {
         lan.from_host(0, &echo);
         assert!(lan.poll(199_999).is_empty());
         assert_eq!(lan.poll(200_000).len(), 1);
+        // A burst past the queue: what it drops takes no link time, so the link is free again
+        // once the queue has drained, not hours later.
+        for _ in 0..MAX_QUEUE + 1000 {
+            lan.from_host(300_000, &echo);
+        }
+        assert!(lan.observed()["traffic"]["overflowed"].as_u64().unwrap() >= 1000);
+        let drained = 300_000 + MAX_QUEUE as u64 * 100_000;
+        lan.poll(drained + 200_000);
+        lan.from_host(drained + 200_000, &echo);
+        assert!(lan.poll(drained + 600_000).len() == 1, "the next ping waits for the link, not for the dropped frames");
     }
 
     #[test]

@@ -30,6 +30,8 @@ const BUFFER: usize = 256 * 1024;
 const CONNECT_WAIT: Duration = Duration::from_secs(20);
 /// How long each DNS server gets to answer.
 const DNS_WAIT: Duration = Duration::from_secs(2);
+/// How long a connection the host closed keeps sending what the host wrote before it.
+const LINGER: Duration = Duration::from_secs(30);
 /// Datagrams a UDP flow keeps for the host.
 const MAX_DATAGRAMS: usize = 64;
 
@@ -125,6 +127,11 @@ struct Conn {
     to_write: Arc<Notify>,
     /// Wakes the reader: room in `inbound`.
     room: Arc<Notify>,
+    /// The far side let go of it after the host's FIN: the writer sends what is left, then the
+    /// flow goes.
+    closing: bool,
+    /// The writer has sent everything and the FIN: nothing is left to linger for.
+    written: bool,
 }
 
 struct Udp {
@@ -167,6 +174,39 @@ impl Nat {
 
     fn looped_back(&self, local: Option<SocketAddr>) -> bool {
         on_adapter(local, self.subnet, self.prefix6)
+    }
+}
+
+/// One DNS query over TCP to `to` (RFC 1035 §4.2.2: a two-byte length before each message), on
+/// a pinned socket unless the server is on this computer.
+async fn over_tcp(to: SocketAddr, way: &WayOut, query: &[u8]) -> Option<Vec<u8>> {
+    let socket = if to.is_ipv6() { tokio::net::TcpSocket::new_v6() } else { tokio::net::TcpSocket::new_v4() }.ok()?;
+    if !to.ip().is_loopback() {
+        pin(&socket, way, to.is_ipv6()).ok()?;
+    }
+    let exchange = async {
+        let mut stream = socket.connect(to).await.ok()?;
+        let mut framed = (query.len() as u16).to_be_bytes().to_vec();
+        framed.extend_from_slice(query);
+        stream.write_all(&framed).await.ok()?;
+        let mut len = [0u8; 2];
+        stream.read_exact(&mut len).await.ok()?;
+        let mut answer = vec![0u8; u16::from_be_bytes(len) as usize];
+        stream.read_exact(&mut answer).await.ok()?;
+        Some(answer)
+    };
+    tokio::time::timeout(DNS_WAIT, exchange).await.ok().flatten()
+}
+
+/// Unplugging drops the uplink: every flow's task goes, and with it its socket.
+impl Drop for Nat {
+    fn drop(&mut self) {
+        let mut f = lock(&self.flows);
+        for task in f.tasks.drain().flat_map(|(_, tasks)| tasks) {
+            task.abort();
+        }
+        f.tcp.clear();
+        f.udp.clear();
     }
 }
 
@@ -250,6 +290,16 @@ impl Uplink for Nat {
                     if chunk.is_empty() {
                         if shutdown {
                             let _ = writer.shutdown().await;
+                            let mut f = lock(&flows);
+                            if let Some(c) = f.tcp.get_mut(&id) {
+                                c.written = true;
+                            }
+                            if f.tcp.get(&id).is_some_and(|c| c.closing) {
+                                f.tcp.remove(&id);
+                                for task in f.tasks.remove(&id).unwrap_or_default() {
+                                    task.abort();
+                                }
+                            }
                             return;
                         }
                         to_write.notified().await;
@@ -274,7 +324,9 @@ impl Uplink for Nat {
     fn write(&mut self, id: u64, data: &[u8]) -> usize {
         let mut f = lock(&self.flows);
         let Some(c) = f.tcp.get_mut(&id) else { return 0 };
-        if c.status != Some(UplinkStatus::Connected) || c.end.is_some() || c.shutdown {
+        // After the far end's FIN the host may still send (a half-close); only a reset, or the
+        // host's own FIN, ends what it writes.
+        if c.status != Some(UplinkStatus::Connected) || matches!(c.end, Some(UplinkRead::Reset)) || c.shutdown {
             return 0;
         }
         let n = data.len().min(BUFFER.saturating_sub(c.outbound.len()));
@@ -307,8 +359,8 @@ impl Uplink for Nat {
 
     fn send_to(&mut self, id: u64, to: SocketAddr, data: &[u8]) {
         let existing = lock(&self.flows).udp.get(&id).map(|u| u.socket.clone());
-        let socket = match existing {
-            Some(socket) => socket,
+        let (socket, sent) = match existing {
+            Some(socket) => (socket, false),
             None => {
                 // Connected, so the OS picks its source address now (which says whether it
                 // looped) and passes up only what `to` sends back.
@@ -324,6 +376,10 @@ impl Uplink for Nat {
                     self.looped.fetch_add(1, Ordering::Relaxed);
                     return;
                 }
+                // The first datagram goes before tokio has the socket: a socket it has just
+                // registered says WouldBlock until the reactor has seen it writable.
+                let _ = std_socket.send(data);
+                let first = true;
                 let _guard = self.rt.enter();
                 let Ok(socket) = tokio::net::UdpSocket::from_std(std_socket).map(Arc::new) else { return };
                 lock(&self.flows).udp.insert(id, Udp { socket: socket.clone(), inbound: VecDeque::new() });
@@ -331,7 +387,14 @@ impl Uplink for Nat {
                 let receiving = socket.clone();
                 self.task(id, async move {
                     let mut buf = vec![0u8; 65536];
-                    while let Ok(n) = receiving.recv(&mut buf).await {
+                    loop {
+                        let n = match receiving.recv(&mut buf).await {
+                            Ok(n) => n,
+                            // An ICMP error the far end sent back for an earlier datagram, which
+                            // the OS reports on the next receive: the flow goes on.
+                            Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::ConnectionReset) => continue,
+                            Err(_) => return,
+                        };
                         let mut f = lock(&flows);
                         let Some(u) = f.udp.get_mut(&id) else { return };
                         if u.inbound.len() < MAX_DATAGRAMS {
@@ -339,24 +402,33 @@ impl Uplink for Nat {
                         }
                     }
                 });
-                socket
+                (socket, first)
             }
         };
         // A full send buffer drops the datagram, as a congested link would.
-        let _ = socket.try_send(data);
+        if !sent {
+            let _ = socket.try_send(data);
+        }
     }
 
     fn recv(&mut self, id: u64) -> Option<Vec<u8>> {
         lock(&self.flows).udp.get_mut(&id)?.inbound.pop_front()
     }
 
-    fn resolve(&mut self, id: u64, query: &[u8]) {
+    fn resolve(&mut self, id: u64, query: &[u8], tcp: bool) {
         let flows = self.flows.clone();
         let way = self.way.clone();
         let query = query.to_vec();
         self.task(id, async move {
             let mut answer = None;
             for &to in &way.dns_servers {
+                if tcp {
+                    if let Some(whole) = over_tcp(to, &way, &query).await {
+                        answer = Some(whole);
+                        break;
+                    }
+                    continue;
+                }
                 let bind: SocketAddr = if to.is_ipv6() { (Ipv6Addr::UNSPECIFIED, 0).into() } else { ([0, 0, 0, 0], 0).into() };
                 let made = std::net::UdpSocket::bind(bind).and_then(|s| {
                     // A server on this computer is reached over loopback, which a pin would
@@ -385,7 +457,10 @@ impl Uplink for Nat {
                 })
                 .await;
                 if let Ok(Some(reply)) = waited {
-                    answer = Some(reply);
+                    // Truncated (TC): the whole answer comes over TCP from the same server, as a
+                    // stub resolver asks again (RFC 7766 §5). Failing that, the cut answer stands.
+                    let whole = if reply.get(2).is_some_and(|f| f & 0x02 != 0) { over_tcp(to, &way, &query).await } else { None };
+                    answer = Some(whole.unwrap_or(reply));
                     break;
                 }
             }
@@ -399,6 +474,26 @@ impl Uplink for Nat {
 
     fn close(&mut self, id: u64) {
         let mut f = lock(&self.flows);
+        // A connection the host closed gently keeps its writer until what the host sent has
+        // gone, for at most `LINGER`, as an OS lingers on a closed socket.
+        if let Some(c) = f.tcp.get_mut(&id).filter(|c| c.shutdown && !c.written && c.status == Some(UplinkStatus::Connected)) {
+            c.closing = true;
+            c.inbound.clear();
+            c.room.notify_one();
+            let flows = self.flows.clone();
+            drop(f);
+            self.rt.spawn(async move {
+                tokio::time::sleep(LINGER).await;
+                let mut f = lock(&flows);
+                if f.tcp.get(&id).is_some_and(|c| c.closing) {
+                    f.tcp.remove(&id);
+                    for task in f.tasks.remove(&id).unwrap_or_default() {
+                        task.abort();
+                    }
+                }
+            });
+            return;
+        }
         f.tcp.remove(&id);
         f.udp.remove(&id);
         f.dns.remove(&id);
@@ -560,7 +655,7 @@ mod tests {
         nat.send_to(2, udp_at, b"ping");
         assert_eq!(until(|| nat.recv(2)).await, b"ping");
         let query = [0xAB, 0xCD, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        nat.resolve(3, &query);
+        nat.resolve(3, &query, false);
         let answer = until(|| nat.answer(3)).await.expect("answered");
         assert_eq!((answer[0], answer[1], answer[2] & 0x80), (0xAB, 0xCD, 0x80));
         // Nothing listens here: refused.

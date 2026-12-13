@@ -616,7 +616,9 @@ resolve through another network the computer has, and miss the portal.
 
 `network net1 ...` changes it while plugged:
 
-- `host api [ips]`: a name the DNS answers, also as `api.net1.test`.
+- `host api [ips]`: a name the DNS answers, also as `api.net1.test`. Not on the gateway's,
+  the subnet's network or broadcast address, or one the host's lease comes from (.100 to
+  .199).
 - `dns name <ips|nxdomain|servfail|timeout>`: overrides an answer. `timeout` never answers.
 - `http http://<host>[:port]/<path> [--status <n>] [--body <text> | --body-file <file>]
   [--type <mime>] [--header <name>:<value>] [--delay <ms>]`: the fake host answers plain HTTP

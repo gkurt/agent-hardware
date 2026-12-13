@@ -22,6 +22,11 @@ const BUFFER: usize = 64 * 1024;
 /// Connections held at once, past which a new one is refused: a host opening connections in a
 /// loop must not grow the daemon without bound.
 pub const MAX_CONNECTIONS: usize = 256;
+/// A connection that stays quiet this long is probed, and one whose host answers nothing (a
+/// segment or a probe unacknowledged) for `GIVE_UP` is aborted. Without them a host that
+/// vanished mid-connection, or a SYN followed by `down`, holds its slot until the next plug.
+const KEEP_ALIVE: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(60);
+const GIVE_UP: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(120);
 
 /// A TCP connection by its two ends: the host's address and port, and the far side's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -107,6 +112,15 @@ impl Tcp {
                 addrs.push(IpCidr::new(IpAddress::Ipv6(*ip), 64)).expect("room for the gateway");
             }
         });
+        // A host address outside the subnet or prefix (a link-local IPv4 one the host picked
+        // before its lease, say) is still on the link: the IP medium needs no neighbour, so a
+        // default route through the far side's own address reaches it.
+        if let Some((ip, _)) = v4 {
+            let _ = iface.routes_mut().add_default_ipv4_route(ip);
+        }
+        if let Some(ip) = v6.first() {
+            let _ = iface.routes_mut().add_default_ipv6_route(*ip);
+        }
         Tcp { iface, sockets: SocketSet::new(Vec::new()), packets, handles: BTreeMap::new() }
     }
 
@@ -125,6 +139,8 @@ impl Tcp {
         // whole of what the host waits for.
         socket.set_ack_delay(None);
         socket.set_nagle_enabled(false);
+        socket.set_keep_alive(Some(KEEP_ALIVE));
+        socket.set_timeout(Some(GIVE_UP));
         let endpoint = IpListenEndpoint { addr: Some(key.far.0.into()), port: key.far.1 };
         socket.listen(endpoint).expect("a port that is not zero");
         let handle = self.sockets.add(socket);
@@ -155,12 +171,15 @@ impl Tcp {
 
     /// Forget connections that are over: closed, waiting out TIME-WAIT, or back in listen,
     /// which smoltcp does when the host resets a connection it had not finished opening.
-    /// Returns their keys.
+    /// One in TIME-WAIT whose host bytes are not all taken yet stays until they are, or until
+    /// smoltcp closes it. Returns their keys.
     pub fn sweep(&mut self) -> Vec<Key> {
         let mut gone = Vec::new();
         for (key, handle) in &self.handles {
             let state = self.sockets.get::<tcp::Socket>(*handle).state();
-            if matches!(state, tcp::State::Closed | tcp::State::TimeWait | tcp::State::Listen) {
+            let socket = self.sockets.get::<tcp::Socket>(*handle);
+            let drained = socket.recv_queue() == 0;
+            if matches!(state, tcp::State::Closed | tcp::State::Listen) || (state == tcp::State::TimeWait && drained) {
                 gone.push(*key);
             }
         }

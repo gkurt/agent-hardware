@@ -227,6 +227,9 @@ impl Mac {
         if mac[0] & 1 != 0 {
             return Err(Error::invalid(format!("{text} is a group (multicast) address; an adapter's is unicast")));
         }
+        if mac == [0; 6] {
+            return Err(Error::invalid("00:00:00:00:00:00 is no adapter's address"));
+        }
         Ok(Mac(mac))
     }
 
@@ -609,6 +612,12 @@ impl NetworkState {
         };
         let name = dns_name(name)?;
         let mut addresses = words[1..].iter().map(|w| self.address(w)).collect::<Result<Vec<_>>>()?;
+        // A fake host on the gateway's address, the host's leases or the subnet's network or
+        // broadcast address would answer ARP for them, and the host would see its own address
+        // in use.
+        if let Some(ip) = addresses.iter().find(|ip| self.reserved(**ip)) {
+            return Err(Error::invalid(format!("{ip} is the gateway's, the network's, or in the range the host's lease comes from")).with_fix("leave out the address for a free one"));
+        }
         if addresses.is_empty() {
             addresses = match self.hosts.get(&name) {
                 Some(kept) => kept.clone(),
@@ -683,7 +692,8 @@ impl NetworkState {
             match flag.as_str() {
                 "--status" => {
                     let v = value()?;
-                    route.status = v.parse().ok().filter(|s| (100..=599).contains(s)).ok_or_else(|| Error::invalid(format!("'{v}' is not an HTTP status (100 to 599)")))?;
+                    // A 1xx is not a final answer: the client would wait for one forever.
+                    route.status = v.parse().ok().filter(|s| (200..=599).contains(s)).ok_or_else(|| Error::invalid(format!("'{v}' is not a final HTTP status (200 to 599)")))?;
                 }
                 "--body" => route.body = value()?.as_bytes().to_vec(),
                 "--body-file" => {
@@ -691,7 +701,13 @@ impl NetworkState {
                     route.body = read(path)?;
                     file_type = Some(type_of(path));
                 }
-                "--type" => content_type = Some(value()?.clone()),
+                "--type" => {
+                    let v = value()?;
+                    if v.contains(['\r', '\n']) {
+                        return Err(Error::invalid("a content type is one line"));
+                    }
+                    content_type = Some(v.clone());
+                }
                 "--header" => {
                     let v = value()?;
                     let (name, val) = v.split_once(':').ok_or_else(|| Error::invalid(format!("'{v}' is not a header: <name>:<value>")))?;
@@ -722,6 +738,18 @@ impl NetworkState {
         self.http.retain(|r| !(r.host == route.host && r.port == route.port && r.path == route.path));
         self.http.push(route);
         Ok(())
+    }
+
+    /// The far side's own addresses and the host's: the gateway (and its IPv6 one), the
+    /// subnet's network and broadcast addresses, and the lease range.
+    fn reserved(&self, ip: IpAddr) -> bool {
+        match ip {
+            IpAddr::V4(a) => {
+                let leases = (FIRST_LEASE..=LAST_LEASE).any(|n| self.subnet.at(n) == a);
+                a == self.subnet.gateway() || a == self.subnet.base || a == self.subnet.broadcast() || leases
+            }
+            IpAddr::V6(a) => a == Ipv6Addr::from(u128::from(self.prefix6) + 1) || a == self.prefix6,
+        }
     }
 
     /// An address the agent gave, of a version this network carries.
@@ -812,12 +840,16 @@ fn http_url(url: &str) -> Result<(String, u16, String)> {
         return Err(Error::invalid("a fake host answers plain HTTP only: it has no certificate it could honestly present, so port 443 is refused"));
     }
     let rest = lower.strip_prefix("http://").ok_or_else(|| Error::invalid(format!("'{url}' is not an http:// URL")))?;
-    let at = rest.find('/').unwrap_or(rest.len());
+    // The authority ends at the path, the query or the fragment (RFC 3986 §3.2).
+    let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     // The path keeps the case it was given: paths are case-sensitive.
-    let path = if at == rest.len() { "/".to_string() } else { url["http://".len() + at..].split(['?', '#']).next().unwrap_or("/").to_string() };
+    let path = url["http://".len() + at..].split(['?', '#']).next().filter(|p| !p.is_empty()).unwrap_or("/").to_string();
     let authority = &rest[..at];
     let (host, port) = if let Some(inside) = authority.strip_prefix('[') {
         let (host, after) = inside.split_once(']').ok_or_else(|| Error::invalid(format!("'{url}' has no closing ]")))?;
+        if !after.is_empty() && !after.starts_with(':') {
+            return Err(Error::invalid(format!("'{url}' has '{after}' after its address")));
+        }
         (host.to_string(), after.strip_prefix(':'))
     } else {
         match authority.split_once(':') {
@@ -962,6 +994,20 @@ mod tests {
         assert_eq!(s.with(&words("host db")).unwrap().hosts["db"], s.hosts["db"]);
         let v6 = NetworkState { ip: IpMode::V6, ..state() };
         assert!(v6.with(&words("host x 1.2.3.4")).is_err(), "IPv4 on an IPv6-only network");
+        for taken in ["198.18.0.1", "198.18.0.0", "198.18.0.255", "198.18.0.100", "fd12:3456:789a::1"] {
+            assert!(state().with(&words(&format!("host x {taken}"))).is_err(), "{taken}");
+        }
+    }
+
+    #[test]
+    fn http_routes_are_checked() {
+        let s = state().with(&words("host api")).unwrap();
+        assert_eq!(http_url("http://api?x=1").unwrap(), ("api".into(), 80, "/".into()));
+        assert_eq!(http_url("http://[fd00::1]:8080/a").unwrap(), ("fd00::1".into(), 8080, "/a".into()));
+        assert!(http_url("http://[fd00::1]junk/").is_err());
+        assert!(s.with(&words("http http://api/ --status 101")).is_err(), "not a final status");
+        assert!(s.with(&["http".into(), "http://api/".into(), "--type".into(), "a\r\nX: 1".into()]).is_err(), "a type that splits the headers");
+        assert!(Mac::parse("00:00:00:00:00:00").is_err());
     }
 
     #[test]

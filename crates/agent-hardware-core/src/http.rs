@@ -56,6 +56,9 @@ pub struct HttpConnection {
 
 /// Longest request line and headers taken.
 const MAX_HEAD: usize = 64 * 1024;
+/// Longest chunk-size or trailer line taken: a size is a few hex digits, and a line that never
+/// ends must not grow the buffer, nor be rescanned on every push.
+const MAX_LINE: usize = 8 * 1024;
 
 impl HttpConnection {
     pub fn new(max_body: usize) -> Self {
@@ -84,8 +87,9 @@ impl HttpConnection {
         }
     }
 
+    /// The next line, or none while it is still coming. A line past `MAX_LINE` is an error.
     fn line(&mut self) -> Option<Vec<u8>> {
-        let end = self.buf.iter().position(|&b| b == b'\n')?;
+        let end = self.buf.iter().take(MAX_LINE).position(|&b| b == b'\n')?;
         let mut line: Vec<u8> = self.buf.drain(..=end).collect();
         line.pop();
         if line.last() == Some(&b'\r') {
@@ -107,6 +111,15 @@ impl HttpConnection {
     fn done(&mut self) -> Step {
         self.body = Body::Head;
         Step::Event(HttpEvent::Request(self.request.take().expect("a request is being read")))
+    }
+
+    /// Waiting for the rest of a line, unless it is already longer than any line may be.
+    fn more(&mut self) -> Step {
+        if self.buf.len() >= MAX_LINE {
+            self.malformed()
+        } else {
+            Step::More
+        }
     }
 
     fn malformed(&mut self) -> Step {
@@ -138,7 +151,19 @@ impl HttpConnection {
                     .collect();
                 let req = HttpRequest { method: method.into(), path: path.into(), headers, body: Vec::new(), truncated: false };
                 let chunked = req.header("transfer-encoding").is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
-                let length = req.header("content-length").and_then(|l| l.parse::<usize>().ok()).unwrap_or(0);
+                // A Content-Length that is not a number, or two that differ, leave the body's end
+                // unknown: an error, not an empty body (RFC 9112 §6.3).
+                let mut lengths = req.headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.parse::<usize>().ok());
+                let length = match lengths.next() {
+                    None => 0,
+                    Some(None) => return self.malformed(),
+                    Some(Some(first)) => {
+                        if !lengths.all(|l| l == Some(first)) {
+                            return self.malformed();
+                        }
+                        first
+                    }
+                };
                 let expect = req.header("expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
                 self.request = Some(req);
                 self.body = if chunked { Body::ChunkSize } else { Body::Fixed { remaining: length } };
@@ -158,7 +183,7 @@ impl HttpConnection {
                 Step::More
             }
             Body::ChunkSize => {
-                let Some(line) = self.line() else { return Step::More };
+                let Some(line) = self.line() else { return self.more() };
                 let text = String::from_utf8_lossy(&line);
                 let size = text.split(';').next().unwrap_or("").trim();
                 let Ok(size) = usize::from_str_radix(size, 16) else { return self.malformed() };
@@ -175,7 +200,7 @@ impl HttpConnection {
                 Step::Again
             }
             Body::ChunkEnd => {
-                let Some(line) = self.line() else { return Step::More };
+                let Some(line) = self.line() else { return self.more() };
                 if !line.is_empty() {
                     return self.malformed();
                 }
@@ -183,7 +208,7 @@ impl HttpConnection {
                 Step::Again
             }
             Body::Trailer => {
-                let Some(line) = self.line() else { return Step::More };
+                let Some(line) = self.line() else { return self.more() };
                 if line.is_empty() {
                     return self.done();
                 }
@@ -263,6 +288,19 @@ pub fn response_with(status: u16, reason: &str, headers: &[(&str, &str)], body: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_limits_lines_and_lengths() {
+        let mut c = HttpConnection::new(1024);
+        c.push(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n");
+        let ev = c.push(&vec![b'1'; MAX_LINE]);
+        assert!(matches!(ev[..], [HttpEvent::Malformed]), "a size line that never ends");
+        assert!(!c.busy());
+        let ev = c.push(b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd");
+        assert!(matches!(ev[..], [HttpEvent::Malformed]), "two lengths that differ");
+        let ev = c.push(b"POST / HTTP/1.1\r\nContent-Length: x\r\n\r\n");
+        assert!(matches!(ev[..], [HttpEvent::Malformed]), "a length that is not a number");
+    }
 
     #[test]
     fn http_fixed_and_chunked() {

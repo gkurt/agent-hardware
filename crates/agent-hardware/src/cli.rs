@@ -509,9 +509,9 @@ pub enum Command {
     /// that matches wins. Its web: `http http://<host>[:port]/<path> [--status <n>] [--body
     /// <text> | --body-file <file>] [--type <mime>] [--header <name>:<value>] [--delay <ms>]`
     /// makes a fake host answer plain HTTP there (a path ending in * matches by prefix).
-    /// `clear [hosts|dns|flows|http]` forgets them. Its link: down, up, latency=<ms>,
-    /// jitter=<ms>, loss=<percent>, rate=<bits>[k|m|g][bit] (each off to clear), ready
-    /// clears them all.
+    /// `clear [hosts|dns|flows|http]` forgets them. Its portal (under --portal): `portal
+    /// open|closed`. Its link: down, up, latency=<ms>, jitter=<ms>, loss=<percent>,
+    /// rate=<bits>[k|m|g][bit] (each off to clear), ready clears them all.
     Network {
         device: String,
         #[arg(required = true, allow_hyphen_values = true)]

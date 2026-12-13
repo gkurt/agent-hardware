@@ -129,6 +129,18 @@ pub fn answer(query: &Query, rcode: u8, addresses: &[IpAddr]) -> Vec<u8> {
     d
 }
 
+/// An answer too large for a UDP datagram on the link, cut down as RFC 1035 §4.2.1 says: its
+/// header with TC set, the question, and no records, so the host asks again over TCP.
+pub fn truncated(query: &Query, answer: &[u8]) -> Vec<u8> {
+    let flags = answer.get(2..4).map_or(0x8000, |f| u16::from_be_bytes([f[0], f[1]])) | 0x0200;
+    let mut d = Vec::with_capacity(12 + query.question.len());
+    d.extend_from_slice(&query.id.to_be_bytes());
+    d.extend_from_slice(&flags.to_be_bytes());
+    d.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0]);
+    d.extend_from_slice(&query.question);
+    d
+}
+
 /// What a relayed answer says, for the query log: its rcode and the addresses of its A and
 /// AAAA records. None for a message that is not an answer.
 pub fn read_answer(data: &[u8]) -> Option<(u8, Vec<IpAddr>)> {

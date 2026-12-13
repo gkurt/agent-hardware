@@ -473,9 +473,8 @@ pub trait AudioSink: Send + Sync {
     fn play(&self, sound: Sound);
 }
 
-/// A device the OS plays audio to: a speaker. It records what it plays between `start` and
-/// `stop`.
-/// A network adapter's recording of everything that crosses its cable, both ways.
+/// A network adapter: its recording of everything that crosses its cable, both ways, and its
+/// way out to the internet.
 pub trait NetworkPort: Send + Sync {
     /// Start a new recording, discarding any running one.
     fn start_recording(&self);
@@ -485,6 +484,8 @@ pub trait NetworkPort: Send + Sync {
     fn set_uplink(&self, uplink: Box<dyn crate::Uplink>);
 }
 
+/// A device the OS plays audio to: a speaker. It records what it plays between `start` and
+/// `stop`.
 pub trait Recorder: Send + Sync {
     /// Start a new recording, discarding any running one.
     fn start(&self);

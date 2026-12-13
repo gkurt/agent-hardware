@@ -121,6 +121,11 @@ fn le16(d: &[u8], at: usize) -> Option<usize> {
 
 /// The Ethernet frames in an NTB16. Every pointer table the header chains is read; a frame
 /// outside the block is skipped, as is a block that is not NTB16.
+///
+/// The host's bytes bound what this makes: the chain only goes forward, so it ends; a datagram
+/// lies after the header and holds one Ethernet frame (14 to 1514 bytes, plus a CRC); and the
+/// frames together are no larger than the block. Datagrams that point at the same bytes, or a
+/// table that points back at itself, can otherwise ask for gigabytes from one block.
 pub fn parse_ntb(data: &[u8]) -> Vec<Vec<u8>> {
     let mut frames = Vec::new();
     if data.len() < 12 || data[0..4] != NTH16 {
@@ -130,8 +135,8 @@ pub fn parse_ntb(data: &[u8]) -> Vec<Vec<u8>> {
     let block = if block == 0 { data.len() } else { block };
     let data = &data[..block];
     let mut ndp = le16(data, 10).unwrap_or(0);
-    // A chain of tables can't be longer than the block has room for.
-    for _ in 0..block / 12 {
+    let mut total = 0;
+    loop {
         if ndp < 12 || ndp + 8 > data.len() {
             break;
         }
@@ -147,15 +152,21 @@ pub fn parse_ntb(data: &[u8]) -> Vec<Vec<u8>> {
             if index == 0 || length == 0 {
                 break;
             }
-            if let Some(frame) = data.get(index..index + length.saturating_sub(crc)) {
+            let length = length.saturating_sub(crc);
+            let fits = index >= 12 && (14..=MAX_SEGMENT as usize).contains(&length) && total + length <= block;
+            if let Some(frame) = data.get(index..index + length).filter(|_| fits) {
                 frames.push(frame.to_vec());
+                total += length;
             }
             at += 4;
         }
-        ndp = le16(data, ndp + 6).unwrap_or(0);
-        if ndp == 0 {
+        let next = le16(data, ndp + 6).unwrap_or(0);
+        // NCM 1.0 §3.3.1 lets tables come in any order; a chain that never goes backwards still
+        // reads every block a host builds (Linux and Windows chain forwards, if at all).
+        if next <= ndp {
             break;
         }
+        ndp = next;
     }
     frames
 }
@@ -328,11 +339,15 @@ impl UsbNcm {
             return;
         }
         // The speed first, then the connection, as Linux's gadget function does.
+        // A notice the host has not read yet is stale once a newer one of its kind is queued, so
+        // it goes: the queue holds at most one of each, however often the cable is toggled.
         if l.told_speed != Some(speed) {
+            l.notices.retain(|n| n.get(1) != Some(&CONNECTION_SPEED_CHANGE));
             l.notices.push_back(speed_change(speed));
             l.told_speed = Some(speed);
         }
         if l.told_up != Some(up) {
+            l.notices.retain(|n| n.get(1) != Some(&NETWORK_CONNECTION));
             l.notices.push_back(notification(NETWORK_CONNECTION, up as u16, &[]));
             l.told_up = Some(up);
         }
@@ -428,8 +443,14 @@ impl Function for UsbNcm {
                     l.backlog.clear();
                     l.told_up = None;
                     l.told_speed = None;
-                    // A new setting starts the NTB sequence again, as a reset does.
+                    // A new setting starts the NTB sequence again, as a reset does, and alternate
+                    // setting 0 also resets the NTB input size and the packet filter (NCM 1.0 §7.2).
                     l.sequence = 0;
+                    l.notices.clear();
+                    if setup.value == 0 {
+                        l.ntb_in_max = NTB_MAX;
+                        l.filter = 0;
+                    }
                 }
                 self.announce();
                 ControlReply::Ack
@@ -610,6 +631,31 @@ mod tests {
         ntb.extend_from_slice(&64u16.to_le_bytes());
         ntb.extend_from_slice(&[0; 4]);
         assert_eq!(parse_ntb(&ntb), vec![frame]);
+    }
+
+    #[test]
+    fn a_hostile_block_is_bounded() {
+        // A table that points back at itself, whose every entry names the same 1500 bytes.
+        let mut ntb = vec![0u8; 2048];
+        ntb[0..4].copy_from_slice(&NTH16);
+        ntb[8..10].copy_from_slice(&2048u16.to_le_bytes());
+        ntb[10..12].copy_from_slice(&12u16.to_le_bytes());
+        ntb[12..16].copy_from_slice(&NDP16);
+        ntb[16..18].copy_from_slice(&512u16.to_le_bytes());
+        ntb[18..20].copy_from_slice(&12u16.to_le_bytes());
+        for at in (20..520).step_by(4) {
+            ntb[at..at + 2].copy_from_slice(&540u16.to_le_bytes());
+            ntb[at + 2..at + 4].copy_from_slice(&1500u16.to_le_bytes());
+        }
+        let frames = parse_ntb(&ntb);
+        assert_eq!(frames.len(), 1, "no more than the block holds, and the table read once");
+        // A datagram past an Ethernet frame's size, or on top of the header, is skipped.
+        ntb[20..22].copy_from_slice(&4u16.to_le_bytes());
+        ntb[22..24].copy_from_slice(&60u16.to_le_bytes());
+        ntb[24..26].copy_from_slice(&540u16.to_le_bytes());
+        ntb[26..28].copy_from_slice(&1600u16.to_le_bytes());
+        ntb[28..32].fill(0);
+        assert!(parse_ntb(&ntb).is_empty());
     }
 
     // The link comes up when the host selects setting 1: a speed, then the connection; the

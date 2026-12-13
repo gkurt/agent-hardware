@@ -315,8 +315,8 @@ pub enum Request {
     },
     /// Set a network adapter's link or rules, from words: conditions (`down`, `up`,
     /// `latency=200 loss=1`, `ready`), `host <name> [<address>...]`, `dns <name> <answer>`,
-    /// `flow <target>[:port] <action>`, or `clear [hosts|dns|flows]`
-    /// (`agent_hardware_core::NetworkState::with`).
+    /// `flow <target>[:port] <action>`, `http <url> [flags]`, `portal open|closed`, or
+    /// `clear [hosts|dns|flows|http]` (`agent_hardware_core::NetworkState::with`).
     Network {
         device: String,
         words: Vec<String>,

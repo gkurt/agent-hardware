@@ -48,8 +48,9 @@ pub trait Uplink: Send {
     fn send_to(&mut self, id: u64, to: SocketAddr, data: &[u8]);
     /// A datagram `to` sent back to flow `id`.
     fn recv(&mut self, id: u64) -> Option<Vec<u8>>;
-    /// Ask this computer's DNS servers `query`, a DNS message, as flow `id`.
-    fn resolve(&mut self, id: u64, query: &[u8]);
+    /// Ask this computer's DNS servers `query`, a DNS message, as flow `id`: over TCP when the
+    /// host asked over TCP (it wants the whole answer), else over UDP.
+    fn resolve(&mut self, id: u64, query: &[u8], tcp: bool);
     /// The answer to `resolve`: none while waiting, `Some(None)` when no server answered.
     fn answer(&mut self, id: u64) -> Option<Option<Vec<u8>>>;
     /// Forget flow `id`, and close its socket.

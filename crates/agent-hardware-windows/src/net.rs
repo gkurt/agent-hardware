@@ -159,8 +159,10 @@ pub fn ipv4_routes() -> Vec<Subnet> {
     if unsafe { GetIpForwardTable2(AF_INET, &mut table) }.is_err() || table.is_null() {
         return Vec::new();
     }
-    // SAFETY: the table holds NumEntries rows, as it says.
-    let rows = unsafe { std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize) };
+    // SAFETY: the table holds NumEntries rows, as it says. The pointer is taken from the table
+    // itself (addr_of!), not through a reference to its one-element `Table` array, whose bounds
+    // would not cover the rows past the first.
+    let rows = unsafe { std::slice::from_raw_parts(std::ptr::addr_of!((*table).Table).cast::<windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2>(), (*table).NumEntries as usize) };
     let routes = rows
         .iter()
         .map(|row| {

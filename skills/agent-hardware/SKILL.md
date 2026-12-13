@@ -139,7 +139,7 @@ network                          # a USB Ethernet adapter on a network you contr
   plug network                   # --route link|domain|default, --internet nat, --portal, --metered, --subnet, --ip v4|v6|dual
   network net1 host api          # api and api.net1.test resolve; or host api 198.18.0.20
   network net1 dns x.example nxdomain   # servfail, timeout, or addresses
-  network net1 flow api:443 drop # allow | refuse | drop; to any, a name, an IP or a CIDR
+  network net1 flow api:443 drop # allow | refuse | drop | reset-after=<bytes>; to any, a name, an IP or a CIDR
   network net1 latency=200 loss=5 rate=1mbit   # jitter=; down, up; ready clears them all
   record net1                    # record net1 --stop --out ./net1.pcapng
 
@@ -213,7 +213,7 @@ Decide what to do from `error.code`, not the message. Retry only when
 | `PERMISSION_DENIED` | The OS said no: a locked screen, or a privacy setting. |
 | `DAEMON_UNAVAILABLE` | The CLI couldn't start or reach the session's daemon. |
 | `DEVICE_GONE` | The OS removed the device. Check `list`, then plug a new one. |
-| `DISRUPTIVE` | The host would sleep, hibernate or shut down, because the battery level is critical. Do it in a VM instead. Use `--allow-critical` only if the user said so. |
+| `DISRUPTIVE` | The host would sleep, hibernate or shut down, because the battery level is critical; or a network adapter would take this computer's default route (`--route default`). Do it in a VM instead. Use `--allow-critical` or `--allow-default-route` only if the user said so. |
 | `INSTALL_FAILED` | The package manager failed. `details.results` has its output. Run `install` or `uninstall` alone to see what is left before trying again. |
 | `TIMEOUT` | The wait ran out: `expect` saw no match, `approve` had no request, `screenshot` got no picture, or `wait --until` never saw the value. `details` has the last thing seen. |
 | `INTERNAL` | A bug, or an answer from the OS we didn't expect. |

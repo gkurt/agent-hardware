@@ -196,7 +196,7 @@ network Unrestricted, as any wired one. Whether macOS reads it is unverified.
 
 ### DNS
 
-The far side answers DNS on UDP and TCP port 53, from these sources in order:
+The far side answers DNS on UDP and TCP port 53 (RFC 7766), from these sources in order:
 
 1. **The agent's rules** (`network <id> dns`). A rule can give an answer, NXDOMAIN,
    SERVFAIL, or no answer at all (a timeout).
@@ -207,8 +207,15 @@ The far side answers DNS on UDP and TCP port 53, from these sources in order:
    socket. So every record type works, and the daemon's own lookups never ask the far side
    back, as `getaddrinfo` would when the adapter is the host's DNS too. On Linux the servers
    come from systemd-resolved's own list, not its stub at 127.0.0.53. A query no server
-   answers in five seconds gets SERVFAIL.
-4. **Otherwise, NXDOMAIN.**
+   answers in five seconds gets SERVFAIL. A server's truncated answer is asked again over
+   TCP. An answer too large for a datagram on the link goes to the host truncated (TC set),
+   and the host asks again over TCP, as it would of a real resolver. Until the NAT is
+   attached, a moment after the plug, and while 256 lookups are already out, such a query
+   gets no answer, which the host retries, rather than a "no such name" it would cache.
+4. **Otherwise, NXDOMAIN** for a name under the network's domain, or wherever the network is
+   the host's whole DNS (`--route default`). Any other name gets REFUSED: Windows asks every
+   adapter's server for every name, and a "no such name" from this one would not be the
+   truth about the internet's names.
 
 Every query is logged with its name, its type, the answer given and where the answer came
 from.
@@ -226,7 +233,9 @@ far side answered for that address. A rule's action is one of:
 | `drop` | Nothing comes back. The app waits until it times out. |
 | `reset-after <bytes>` | The connection works, then breaks partway through. |
 
-With no matching rule, a flow is allowed if it has somewhere to go. Otherwise it is refused.
+With no matching rule, a flow is allowed if it has somewhere to go. Otherwise a port of a
+far-side address refuses it (TCP RST or ICMP port unreachable), and any other address gets
+ICMP net unreachable: it has no route.
 
 ### The HTTP responder
 
@@ -323,8 +332,9 @@ In a guest nothing is pinned: the daemon's computer keeps its own route.
 
 If the host's default is a VPN, the NAT goes through the VPN, as the user's traffic did.
 
-The adapter's route metric is set high where the OS lets the DHCP lease say so. It is not
-set by changing the host's settings.
+Nothing sets the adapter's route metric: DHCP has no option for it, and changing it would be
+a host setting. So on the host the adapter's default route competes with the computer's own.
+Windows 11 gives both the same metric and sends traffic both ways (see phase 3).
 
 ### `--internet`
 
@@ -359,14 +369,16 @@ plug network [--via usb|tap|tunnel|vm] [--route link|domain|default] [--allow-de
              [--metered] [--mac <addr>] [--seed <n>]
 network <id> down | up | latency=<ms> | jitter=<ms> | loss=<pct> | rate=<bits/s> | ready
 network <id> host <name> [<ip>...]          # a fake host; no ip: the next free one
-network <id> dns <name> <answer|nxdomain|servfail|timeout> [--type a|aaaa|...]
+network <id> dns <name> <address...|nxdomain|servfail|timeout>
 network <id> flow <host|cidr>[:<port>] allow|refuse|drop|reset-after=<bytes>
 network <id> http <http://host[:port]/path> [--status <n>] [--body <text> | --body-file <file>] [--type <mime>] [--header k:v] [--delay <ms>]
 network <id> portal open|closed
 network <id> clear [hosts|dns|flows|http]   # remove rules; nothing given: all of them
 record <id> [--stop [--out <file>.pcapng]]
-expect <id> --dns <pattern> | --flow <pattern> [--timeout-ms <n>]
 ```
+
+An `expect <id> --dns|--flow` that waits for a query or a flow, and a `--type` for `dns`
+rules, are not built: `get` lists the queries and flows, and a rule answers A and AAAA.
 
 The `network` verb takes words in the way `printer`, `scanner` and `battery` do. Its first
 word says which part it sets. Conditions can be combined in one command:
@@ -550,13 +562,16 @@ scenarios to mention before running gains it.
   a connection per adapter. A stable gateway MAC and subnet keep this to one entry per
   subnet, not one per plug. Removing them at unplug would be a host setting in the sense of
   [Host settings](DESIGN.md#host-settings). It is left out of the first version, and `get`
-  names what the OS remembered.
+  does not name what the OS remembered yet.
 - **Firewall prompts.** A Windows app that listens may raise a firewall prompt for the new
   public network. That is the app's behaviour on a real network too, so it is reported, not
   suppressed.
-- **Misuse.** A NIC that answers DNS and HTTP is a small network in a box. It reaches only
-  the host it is plugged into, it is never bridged, and it never answers HTTPS as another
-  site. So it gives no more than a captive portal on a café network does.
+- **Misuse.** A NIC that answers DNS and HTTP is a small network in a box. Without
+  `--internet nat` it reaches only the host it is plugged into, it is never bridged, and it
+  never answers HTTPS as another site. So it gives no more than a captive portal on a café
+  network does. With `nat`, what is on the network reaches what the daemon's computer
+  reaches, its LAN included, as a guest behind slirp or a home router does, but never that
+  computer's own loopback, nor a link-local, multicast or broadcast address of its links.
 
 ## Phases
 
@@ -571,9 +586,9 @@ scenarios to mention before running gains it.
    Windows takes the lease and the IPv6 prefix, `Get-NetAdapter` follows `down` and `up`,
    and the probe's network scenario passes (getaddrinfo, TCP, and fetch in Chrome). It
    passes on CI's Linux runner too, where systemd-networkd is given a file through `sudo -n`.
-3. The HTTP responder, the captive portal, `--internet nat`, `--route default`, and the
-   socket pinning. Built so far: smoltcp ending TCP, the HTTP responder, `reset-after` and
-   the captive portal.
+3. Built. The HTTP responder, the captive portal, `--internet nat`, `--route default`, and
+   the socket pinning: smoltcp ending TCP, the HTTP responder, `reset-after`, the captive
+   portal, the NAT with pinned sockets, and DNS over TCP.
    On Windows 11, curl gets each route's status, headers, delay and body, a 300 KB body
    arrives intact under 40 ms of latency and 2% loss, and `reset-after=50000` gives curl
    exactly 50,000 bytes and a reset. The probe's scenario has Chrome read a route over CORS.

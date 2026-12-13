@@ -1353,7 +1353,7 @@ impl Hub {
             }));
         }
         if kind != DeviceKind::Network && !network.is_empty() {
-            return Err(Error::invalid("--route, --allow-default-route, --subnet, --ip, --mac and --seed are for network adapters"));
+            return Err(Error::invalid("--route, --allow-default-route, --internet, --portal, --metered, --subnet, --ip, --mac and --seed are for network adapters"));
         }
         // A controller model exists only as a USB device, so uinput can't be the one.
         let via = match (model.usb_only(), via) {
@@ -1449,7 +1449,19 @@ impl Hub {
         };
         let serial = usb_serial(&std::env::var(USER_VAR).unwrap_or_default(), &self.session, &id);
         let network = match kind {
-            DeviceKind::Network => network_spec(&network, &id, &serial, vm.is_some())?,
+            DeviceKind::Network => {
+                // This daemon's other adapters have subnets too, which the route table may not
+                // show yet (no lease, or in a guest): a second one must not get the same.
+                let ours: Vec<Subnet> = self
+                    .lock()
+                    .values()
+                    .filter_map(|s| match &*s.state.lock().unwrap_or_else(|e| e.into_inner()) {
+                        State::Network(n) => Some(n.subnet),
+                        _ => None,
+                    })
+                    .collect();
+                network_spec(&network, &id, &serial, vm.is_some(), &ours)?
+            }
             _ => NetworkSpec::default(),
         };
         let spec = PlugSpec {
@@ -2086,7 +2098,7 @@ fn critical(battery: &BatteryState, policy: &CriticalPolicy) -> Error {
 /// asked, so it cannot take the computer's own traffic; in a guest a default route is what a
 /// network is for. The subnet is chosen clear of this computer's routes (a guest's are not
 /// known to us, and its own NAT is behind its own adapter).
-fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool) -> Result<NetworkSpec> {
+fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool, ours: &[Subnet]) -> Result<NetworkSpec> {
     let route = match args.route.as_deref() {
         Some(r) => RouteMode::parse(r)?,
         None if in_vm => RouteMode::Default,
@@ -2104,23 +2116,28 @@ fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool) -> Resu
             "plug it into a VM (plug network --vm <name>), where default is the default; here, --route domain resolves {id}.test names through it and leaves the rest alone; or pass --allow-default-route if this computer's traffic should go there"
         )));
     }
-    let routes = if in_vm { Vec::new() } else { host_routes() };
+    let mut routes = if in_vm { Vec::new() } else { host_routes() };
+    routes.extend_from_slice(ours);
     let subnet = match args.subnet.as_deref() {
         Some(s) => {
             let subnet = Subnet::parse(s)?;
             if let Some(clash) = routes.iter().find(|r| r.prefix > 0 && r.overlaps(&subnet)) {
-                return Err(Error::invalid(format!("{subnet} overlaps {clash}, which this computer already routes")).with_fix("leave out --subnet for a free one"));
+                return Err(Error::invalid(format!("{subnet} overlaps {clash}, which this computer or another adapter of this session already has")).with_fix("leave out --subnet for a free one"));
             }
             subnet
         }
         None => Subnet::choose(&routes)?,
     };
+    let mac = args.mac.as_deref().map(Mac::parse).transpose()?;
+    if mac == Some(Mac::of_gateway(&subnet)) {
+        return Err(Error::invalid(format!("{} is the gateway's MAC address on {subnet}", Mac::of_gateway(&subnet))).with_fix("give another --mac, or leave it out"));
+    }
     Ok(NetworkSpec {
         route,
         ip: args.ip.as_deref().map(IpMode::parse).transpose()?.unwrap_or(IpMode::Dual),
         subnet,
         prefix6: ula_prefix(serial),
-        mac: args.mac.as_deref().map(Mac::parse).transpose()?,
+        mac,
         seed: args.seed,
         domain: format!("{}.test", id.to_ascii_lowercase()),
         portal: args.portal,
