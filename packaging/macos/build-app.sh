@@ -1,24 +1,32 @@
 #!/bin/sh
 # Build AgentHardware.app: the agent-hardware CLI in an app bundle, with the camera extension
-# (drivers/macos-camera) and the network extension (drivers/macos-network) in
-# Contents/Library/SystemExtensions, signed.
+# (drivers/macos-camera), the network extension (drivers/macos-network) and the Ethernet driver
+# (drivers/macos-ethernet) in Contents/Library/SystemExtensions, signed.
 #
 #   packaging/macos/build-app.sh --identity "Developer ID Application: …" --profile app.provisionprofile \
-#     [--tunnel-profile tunnel.provisionprofile]
+#     [--tunnel-profile tunnel.provisionprofile] [--ethernet-profile ethernet.provisionprofile]
 #   packaging/macos/build-app.sh            # ad hoc, without restricted entitlements
 #
 # macOS grants what agent-hardware needs only to an app signed with a provisioning profile that
 # lists it, and finds the profile in the bundle (Contents/embedded.provisionprofile):
 #
-#   com.apple.developer.system-extension.install     activating the extensions (`--via cmio`, `--via tunnel`)
+#   com.apple.developer.system-extension.install     activating the extensions (`--via cmio`, `--via tunnel`,
+#                                                    `--via dext`), and opening the Ethernet driver, which opens
+#                                                    only for an app that claims it
 #   com.apple.developer.hid.virtual.device           virtual HID devices (`--via iohid`)
 #   com.apple.developer.networking.networkextension  starting the packet tunnel (`--via tunnel`)
 #
 # The app is signed with each the profile grants (one is enough); the bundle id and team come
-# from the profile, and the extensions' ids are the app's + ".camera" and + ".tunnel". The
-# network extension claims Network Extensions itself, so it needs a profile of its own, for
-# its id (--tunnel-profile); without one, or without Network Extensions in the app's profile,
-# the app is built without it, and `status` says why `tunnel` is unavailable. Run the app's
+# from the profile, and the extensions' ids are the app's + ".camera", + ".tunnel" and
+# + ".ethernet". The network extension claims Network Extensions itself, so it needs a profile
+# of its own, for its id (--tunnel-profile); without one, or without Network Extensions in the
+# app's profile, the app is built without it, and `status` says why `tunnel` is unavailable.
+# The Ethernet driver likewise needs its own (--ethernet-profile), granting DriverKit,
+# DriverKit Family Networking and DriverKit Allow Third Party UserClients, which Apple grants
+# to development profiles, and DriverKit Allow Any UserClient (development only too: without it
+# the kernel lets an app open the driver only with com.apple.developer.driverkit.userclient-access
+# naming it, which Apple grants on request); the app's must grant System Extensions. It needs
+# Xcode's DriverKit SDK to build (drivers/macos-ethernet/build.sh). Run the app's
 # `sudo .../AgentHardware.app/Contents/MacOS/agent-hardware setup`: it copies the app to
 # /Applications (macOS activates system extensions only from there) and activates from that copy.
 #
@@ -28,7 +36,8 @@
 #
 # Options: --identity NAME, --profile FILE, --extension-profile FILE (the camera extension's own
 # profile, where the team requires one), --tunnel-profile FILE (the network extension's own
-# profile, which it always needs), --out DIR (default target/macos), --no-build
+# profile, which it always needs), --ethernet-profile FILE (the Ethernet driver's own profile,
+# which it always needs), --out DIR (default target/macos), --no-build
 # (package the existing target/release/agent-hardware), --notarize KEYCHAIN_PROFILE,
 # --universal (the CLI for Apple silicon and Intel Macs, from target/<triple>/release, both
 # triples' rustup targets installed; the drivers build.rs and this script compile are already
@@ -49,6 +58,7 @@ identity=-
 profile=
 ext_profile=
 tunnel_profile=
+ethernet_profile=
 notary=
 out="$root/target/macos"
 build=1
@@ -59,6 +69,7 @@ while [ $# -gt 0 ]; do
     --profile) profile=$2; shift 2 ;;
     --extension-profile) ext_profile=$2; shift 2 ;;
     --tunnel-profile) tunnel_profile=$2; shift 2 ;;
+    --ethernet-profile) ethernet_profile=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --no-build) build=; shift ;;
     --notarize) notary=$2; shift 2 ;;
@@ -190,6 +201,32 @@ if [ -n "$tunnel_ext" ]; then
     "$network/Info.plist" > "$tunnel_ext/Contents/Info.plist"
 fi
 
+# The Ethernet driver, built by its own script, as build.rs builds it; signed with what its own
+# profile grants.
+ethernet_id="$bundle_id.ethernet"
+ethernet_ext=
+if ! xcrun --sdk driverkit --show-sdk-path >/dev/null 2>&1; then
+  echo "note: no DriverKit SDK (it comes with Xcode): the app is built without the Ethernet driver" >&2
+elif [ -z "$profile" ] || { [ -n "$ethernet_profile" ] && printf '%s\n' $grants | grep -qx com.apple.developer.system-extension.install; }; then
+  ethernet_ext="$app/Contents/Library/SystemExtensions/$ethernet_id.dext"
+elif [ -n "$ethernet_profile" ]; then
+  echo "note: $profile grants no com.apple.developer.system-extension.install: the app is built without the Ethernet driver, which macOS activates only for an app that has it" >&2
+else
+  echo "note: no --ethernet-profile: the app is built without the Ethernet driver, which needs a profile of its own for $ethernet_id" >&2
+fi
+if [ -n "$ethernet_ext" ]; then
+  ethernet="$root/drivers/macos-ethernet"
+  "$ethernet/build.sh" "$app/Contents/Library/SystemExtensions" "$ethernet_id" >/dev/null
+  # A driver's CFBundleVersion must be a kext version (kernelmanagerd refuses the activation
+  # otherwise): at most 9999.99.99, then a stage and a build of at most 255. So the build's
+  # time as YYMM.D.H, development stage, and the quarter-minute of the hour as the build:
+  # newer on each build, as for the other extensions.
+  minute=$(date +%M)
+  second=$(date +%S)
+  driver_stamp="$(date +%y%m).$(date +%-d).$(date +%-H)d$(( ${minute#0} * 4 + ${second#0} / 15 ))"
+  sed -i '' -e "s/__VERSION__/$driver_stamp/" -e "s/__SHORT_VERSION__/$version/" "$ethernet_ext/Info.plist"
+fi
+
 if [ -n "$profile" ]; then
   # Inside out: the extension is sealed before the app that contains it.
   cp "$camera/AgentHardwareCamera.entitlements" "$work/ext-entitlements.plist"
@@ -224,6 +261,20 @@ if [ -n "$profile" ]; then
       "$tunnel_entitlements"
     codesign --force --options runtime --timestamp --entitlements "$tunnel_entitlements" --sign "$identity" "$tunnel_ext"
   fi
+  if [ -n "$ethernet_ext" ]; then
+    security cms -D -i "$ethernet_profile" > "$work/ethernet-profile.plist"
+    ethernet_app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$work/ethernet-profile.plist" 2>/dev/null ||
+      /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$work/ethernet-profile.plist")
+    [ "$ethernet_app_id" = "$team.$ethernet_id" ] || { echo "the Ethernet profile is for $ethernet_app_id, not $team.$ethernet_id" >&2; exit 1; }
+    for e in com.apple.developer.driverkit com.apple.developer.driverkit.family.networking com.apple.developer.driverkit.allow-any-userclient-access; do
+      /usr/libexec/PlistBuddy -c "Print :Entitlements:$e" "$work/ethernet-profile.plist" >/dev/null 2>&1 || { echo "$ethernet_profile grants no $e" >&2; exit 1; }
+    done
+    cp "$ethernet_profile" "$ethernet_ext/embedded.provisionprofile"
+    cp "$ethernet/AgentHardwareEthernet.entitlements" "$work/ethernet-entitlements.plist"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $ethernet_app_id" -c "Add :com.apple.developer.team-identifier string $team" \
+      "$work/ethernet-entitlements.plist"
+    codesign --force --options runtime --timestamp --entitlements "$work/ethernet-entitlements.plist" --sign "$identity" "$ethernet_ext"
+  fi
   cp "$profile" "$app/Contents/embedded.provisionprofile"
   {
     echo '<?xml version="1.0" encoding="UTF-8"?>'
@@ -245,6 +296,10 @@ else
   codesign --force --entitlements "$camera/AgentHardwareCamera.entitlements" --sign - "$ext"
   if [ -n "$tunnel_ext" ]; then
     codesign --force --entitlements "$network/AgentHardwareTunnel.entitlements" --sign - "$tunnel_ext"
+  fi
+  # Without its DriverKit entitlements, which only a profile grants: macOS never runs it.
+  if [ -n "$ethernet_ext" ]; then
+    codesign --force --sign - "$ethernet_ext"
   fi
   codesign --force --sign - "$app"
 fi
