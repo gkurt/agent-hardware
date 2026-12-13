@@ -26,7 +26,7 @@ administrator has to install.
   usbaudio and HidUsb take it under usbccgp, and Windows names its endpoints "Headset
   Earphone" and "Headset Microphone". On macOS `hal` makes its sound half.
 - A network adapter is USB on Linux and Windows. Linux's `cdc_ncm` and Windows' `UsbNcm`
-  bind it. On macOS it is `tunnel`, below.
+  bind it. On macOS it is `dext` or `tunnel`, below.
 - On Linux and Windows, a MIDI device is USB only. Linux's snd-usb-audio and Windows'
   usbaudio.sys bind it. macOS uses `coremidi` instead.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on
@@ -307,9 +307,38 @@ off the Mac can reach them. Image Capture and Preview scan from the scanner.
 - When the daemon exits, the announcement and the port go at once. A killed daemon's queue
   stays until the next `plug printer` deletes it.
 
+### `dext`
+
+The first backend for network adapters on macOS. The adapter is an Ethernet interface
+(`enN`) of agent-hardware's DriverKit driver, configured by macOS as a USB adapter is: DHCP
+and the router advertisement. The network behind it is the same as over USB.
+
+It works only once the driver is active:
+
+1. A development build of `AgentHardware.app`, with `--ethernet-profile`: the driver's
+   entitlements are development-only, so release builds have none.
+2. Its `sudo ... setup` run, which activates the driver.
+3. The driver allowed in System Settings > General > Login Items & Extensions > Driver
+   Extensions.
+
+`status` says which is missing, and says so when an earlier build of the driver still runs
+until the Mac restarts.
+
+- `os.interface` is the `enN`, `os.mac` its MAC address, and `os.addresses` what macOS
+  gave it. `observed.lease` is the DHCP lease, as over USB.
+- `observed.driver` counts frames the driver dropped (`tx_dropped`, `rx_dropped`) and those
+  waiting for the stack (`rx_waiting`).
+- `down` makes the link inactive, as a cable pulled out does; macOS lets the lease go.
+- Several adapters can run at once, each on a subnet of its own.
+- macOS lists each in System Settings > Network ("Ethernet Adapter (enN)") and keeps it after
+  unplug. The same id gives the same MAC address, and so the same service.
+- Under `--route domain`, macOS keeps the network's DNS server but uses it for no lookup:
+  names resolve only when asked of the gateway itself. Use `tunnel` for that.
+- When the daemon exits, even when killed, the adapter goes.
+
 ### `tunnel`
 
-The only backend for network adapters on macOS. The adapter is
+The other backend for network adapters on macOS, in any signed build. The adapter is
 a packet tunnel of agent-hardware's network extension: a VPN, "agent-hardware network", on a
 `utunN` interface. The network behind it is the same as over USB.
 
@@ -387,7 +416,8 @@ and as administrator on Windows.
   In a cloud sandbox, `pty` and `pulse` work almost everywhere, and `uinput` and `usb` often
   don't. API.md's "Cloud sandboxes" section has a matrix by provider.
 - macOS: it installs the audio plug-in and the reader driver. From an `AgentHardware.app`, it
-  also activates the camera extension, and the network extension where the app has one.
+  also activates the camera extension, and the network extension and the Ethernet driver
+  where the app has them.
 - Windows: its `steps` are to wire a com0com pair for `signal`, register the `mf` camera,
   install the `idd` display driver, and install the `agent-hardware-broker` service.
 

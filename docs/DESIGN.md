@@ -223,7 +223,7 @@ timer.
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | network (the same eSCL scanner on a localhost port, announced with Bonjour; ImageCaptureCore) |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
-| network | usb (CDC-NCM; cdc_ncm) | usb (UsbNcm.sys) | tunnel (agent-hardware's network extension, a packet tunnel; activated from a signed app only) |
+| network | usb (CDC-NCM; cdc_ncm) | usb (UsbNcm.sys) | dext (an Ethernet adapter of agent-hardware's DriverKit driver; development builds only), tunnel (agent-hardware's network extension, a packet tunnel; activated from a signed app only) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -779,8 +779,9 @@ The subnet is picked from 198.18.0.0/15, clear of the host's routes.
 `record` captures the cable as pcapng, with each frame's direction, in `Lan` itself, so
 every backend records the same way.
 
-macOS has no USB/IP client, so there the adapter is a packet tunnel (`tunnel`, below), which
-carries IP packets, not frames. `Lan` has an IP mode for it: `from_host_packet` puts an
+macOS has no USB/IP client, so there the adapter is an Ethernet interface of a DriverKit
+driver (`dext`, below), which carries frames as the USB adapter does, or a packet tunnel
+(`tunnel`, below), which carries IP packets, not frames. `Lan` has an IP mode for it: `from_host_packet` puts an
 Ethernet header on each packet, from a MAC address it gives the host, and `poll_packets`
 takes the header off what it returns. So the far side is the same code on every backend,
 and a recording shows that header. A tunnel has no DHCP, ARP or router advertisement. Its
@@ -1684,6 +1685,29 @@ user, except for one step of `setup`.
     [network.md](network.md) lists. The daemon's end is also tested without macOS: a
     loopback connection with the token gets the far side's answers as bare packets, and one
     without it is refused.
+
+- **`dext`**: a network adapter is an Ethernet interface (`enN`) of agent-hardware's
+  DriverKit driver (`drivers/macos-ethernet`), an `IOUserNetworkEthernet`. It is what a
+  process needs to get a real Ethernet interface whose frames it sees, and that macOS
+  configures as it would a USB adapter: DHCP, the router advertisement, its own checks.
+  - The driver is matched on `IOUserResources`. Each `IOServiceOpen` of it is one adapter:
+    a user client that shares two rings of frames with the daemon (one each way), and creates
+    the `IOUserNetworkEthernet` as its own child, with the MAC address the daemon gives. So
+    the interface goes when the connection does, however the daemon went (principle 7).
+  - The far side is `Lan` in its Ethernet mode. The daemon's tick takes the frames the host
+    sent from one ring, puts what is due in the other, and calls the driver, which hands them
+    to the stack in the buffers it lent. `down` reports the link inactive, and `rate=` a
+    medium.
+  - Activation is the extensions': `setup` asks for it (`__sysext activate ethernet`). Its
+    entitlements (DriverKit, Family Networking, `allow-any-userclient-access`) come from a
+    profile of its own, for the app's id + `.ethernet`, and are development-only. The kernel
+    checks `allow-any-userclient-access` on the driver, not the app; without it an app needs
+    `userclient-access` naming the driver, which Apple grants on request. The user client
+    opens only for an app claiming `system-extension.install` (`IOServiceDEXTEntitlements`).
+  - The daemon finds the interface by the driver's `IOMACAddress` and `IOInterfaceName` in
+    the I/O Registry: macOS hides link-layer addresses from `getifaddrs`.
+  - Verified on a Mac from a development-signed build, as "macOS `dext`" under Verification
+    in [network.md](network.md) lists, with its limits.
 
 ## Layout
 

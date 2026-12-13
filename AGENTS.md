@@ -82,7 +82,7 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
 - A workspace `cargo build` puts the camera DLLs beside `agent-hardware.exe`. Building with
   `-p agent-hardware` alone leaves them in `deps\`. The backends look there too.
 - `cargo clippy --workspace` must be clean on Linux (WSL) and on Windows.
-- Some macOS backends need entitlements: `iohid`, `cmio` and `tunnel`. They run only from
+- Some macOS backends need entitlements: `iohid`, `cmio`, `tunnel` and `dext`. They run only from
   `AgentHardware.app`, which `packaging/macos/build-app.sh` builds. It builds it one of two
   ways:
   - With a development profile for the host. This gives `iohid` and `cmio`.
@@ -90,6 +90,12 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
     because HID is development-only.
   - `tunnel` also needs Network Extensions in the app's profile, and the network extension's
     own profile (`--tunnel-profile`), either way. It is verified from a development build.
+  - `dext` needs the Ethernet driver's own profile (`--ethernet-profile`), whose DriverKit
+    entitlements are development-only, and Xcode's DriverKit SDK. Verified from a
+    development build. A new build of a running driver takes over at the next restart, so
+    the user restarts the Mac after `setup` replaces it. A test of it can take the Mac off
+    its network if something goes wrong: run plugs under `timeout`, behind a watchdog that
+    stops the daemon if the internet goes, and never with `--route default` unasked.
 - Releases build the notarized app in CI, as a universal build (`--universal`).
 - Releases ship static musl Linux builds, Windows x64 and arm64 builds, and the universal
   macOS app. Keep the code free of C dependencies, so that musl needs no C toolchain.
@@ -107,6 +113,8 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   or button fails to compile until every backend handles it.
 - Comments say why. For byte layouts, they cite the spec, such as USB 2.0 ch. 9, HID 1.11 or
   the kernel docs. Comments stay in step with the code.
+- The app icon's files (`.icns`, `.ico`, the favicon) are drawn from `packaging/icons/*.svg`
+  by `bun run --cwd site icons`. Edit the SVGs, never the drawn files.
 - Line endings are LF on every OS (`.gitattributes`). Scripts that write files must write LF
   too. On Windows, Python's text mode writes CRLF unless the file is opened with
   `newline=''`.

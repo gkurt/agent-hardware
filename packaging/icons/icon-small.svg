@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- icon.svg for 16 to 32 pixels, and the site's favicon: the body, the screen and the eyes, without what would blur. -->
+  <rect x="2" y="2" width="28" height="28" rx="7" fill="#ff6e4e" stroke="#1f1b2e" stroke-width="2"/>
+  <rect x="5.5" y="5.5" width="21" height="12.5" rx="2.5" fill="#1f1b2e"/>
+  <path d="M11 9 L14 11.75 L11 14.5" fill="none" stroke="#ffc93f" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="11.5" cy="23.25" r="3.4" fill="#fffdf7" stroke="#1f1b2e" stroke-width="1.4"/>
+  <circle cx="20.5" cy="23.25" r="3.4" fill="#fffdf7" stroke="#1f1b2e" stroke-width="1.4"/>
+  <circle cx="11.9" cy="23.65" r="1.5" fill="#1f1b2e"/>
+  <circle cx="20.9" cy="23.65" r="1.5" fill="#1f1b2e"/>
+</svg>

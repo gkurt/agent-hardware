@@ -1,11 +1,10 @@
 # Design spec: the network adapter
 
-Status: phases 1 to 4 are built, and phase 5 but for `tap` (see [Phases](#phases)): the
+Status: phases 1 to 4 and 6 are built, and phase 5 but for `tap` (see [Phases](#phases)): the
 Linux and Windows `usb` backends and `vm`, the far side with smoltcp ending TCP, the HTTP
 responder, the captive portal, `--internet nat` with pinned sockets, `--metered`, the
-`network` verb, `record`, the probe's scenarios, and the macOS `tunnel`. The `tunnel` is not
-yet verified on a Mac, as no build has been signed with Network Extensions yet. Linux `tap`
-is still a proposal.
+`network` verb, `record`, the probe's scenarios, and the macOS `tunnel` and `dext`, both
+verified on a Mac from a development-signed build. Linux `tap` is still a proposal.
 API.md, DESIGN.md and the agent guide describe what is built. When every phase is built,
 the rest of this text moves into them, and this file goes.
 
@@ -42,7 +41,8 @@ In scope:
 
 - An Ethernet adapter as a USB device of a standard class, on Linux and Windows.
 - The same adapter in a QEMU guest.
-- A layer-3 tunnel on macOS, which has no USB/IP client.
+- On macOS, which has no USB/IP client: an Ethernet adapter of a DriverKit driver, and a
+  layer-3 tunnel.
 - The far side, in core: DHCP, IPv6 router advertisements, ARP and neighbour discovery,
   ICMP echo, DNS, a plain-HTTP responder, link conditions and pcapng recording.
 - An optional way out to the internet through the daemon's own sockets (`--internet nat`).
@@ -365,7 +365,7 @@ once:
 ## Commands
 
 ```
-plug network [--via usb|tap|tunnel|vm] [--route link|domain|default] [--allow-default-route]
+plug network [--via usb|tap|dext|tunnel|vm] [--route link|domain|default] [--allow-default-route]
              [--internet none|nat] [--subnet <cidr>] [--ip v4|v6|dual] [--portal]
              [--metered] [--mac <addr>] [--seed <n>]
 network <id> down | up | latency=<ms> | jitter=<ms> | loss=<pct> | rate=<bits/s> | ready
@@ -409,7 +409,9 @@ Device ids are `net1`, `net2` and so on. The default name is "agent-hardware Eth
 - `details`: the OS's name for the interface, found by MAC address:
   - `enx…` or `usb0` on Linux;
   - the adapter's alias and `InterfaceIndex` on Windows;
-  - `utunN` on macOS, found by the tunnel's address, with the tunnel's settings.
+  - `enN` on macOS under `dext`, found by MAC address in the I/O Registry;
+  - `utunN` on macOS under `tunnel`, found by the tunnel's address, with the tunnel's
+    settings.
 - `observed`, which `timeline` then follows over time:
   - the link as the host has it: alternate setting, packet filter, NTB input size;
   - the DHCP lease and what the request said;
@@ -432,7 +434,7 @@ No new error code is needed:
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | tier 2 | `usb`: CDC-NCM over vhci-hcd, bound by `cdc_ncm` | `usb`: CDC-NCM over usbip-win2, bound by `UsbNcm` | none: no USB/IP client |
-| tier 1 | `tap`: a TAP interface (`/dev/net/tun`, `IFF_TAP`), later | none in the first version. Wintun (layer 3) and TAP-Windows6 (layer 2) are drivers the user would install, as com0com is. | `tunnel`: a NetworkExtension packet tunnel, in `AgentHardware.app` (built) |
+| tier 1 | `tap`: a TAP interface (`/dev/net/tun`, `IFF_TAP`), later | none in the first version. Wintun (layer 3) and TAP-Windows6 (layer 2) are drivers the user would install, as com0com is. | `dext`: a DriverKit Ethernet driver, in `AgentHardware.app` (built; development builds only). `tunnel`: a NetworkExtension packet tunnel, in `AgentHardware.app` (built) |
 | tier 3 | `vm` | `vm` | `vm`, wherever QEMU runs |
 
 ### Linux `usb`
@@ -526,10 +528,62 @@ These are its honest limits. `plug` gives them as its warning:
 - Under `domain`, macOS also adds `<id>.test` to the search domains of its main resolver, so
   a bare `api` resolves as `api.<id>.test`, as it does on Linux and Windows.
 
-A DriverKit Ethernet driver (`IOUserNetworkEthernet`, matched on `IOUserResources`) would
-give a real `en` interface. It needs the DriverKit networking entitlement. The team's
-development profile for it exists (`dev.agent-hardware.cli.ethernet`), but distributing it
-needs Apple to grant it, so it is a later backend, `dext`.
+### macOS `dext`
+
+Verified on macOS 27.2 (Apple silicon), from a build signed with development profiles (see
+[Verification](#verification)).
+
+A DriverKit driver (`drivers/macos-ethernet`) ships in `AgentHardware.app` beside the
+system extensions, as `<app id>.ethernet.dext`, and `setup` activates it as it activates them.
+It gives what the other OSes get: an Ethernet interface, `enN`, which macOS configures as it
+would a USB adapter's, with DHCP and the router advertisement, so `Lan` runs in its Ethernet
+mode, as it does over USB. So `--mac` and `--metered` work, and any number of adapters can be
+plugged at once.
+
+The driver has three classes:
+
+- `AgentHardwareEthernetDriver`, matched on `IOUserResources`, as a driver for no hardware
+  is. It is the service the daemon opens.
+- `AgentHardwareEthernetUserClient`, one per `IOServiceOpen`: one adapter. It shares a
+  memory with the daemon (`AgentHardwareEthernetShared.h`): two rings of 256 slots of 2,048
+  bytes, one for each direction, with each index in a cache line of its own.
+- `AgentHardwareEthernetNIC`, an `IOUserNetworkEthernet` that the user client creates as its
+  child, when the daemon asks, with the MAC address it gives. Its provider is the user
+  client, so when the daemon closes the connection, or dies, the interface goes with it.
+
+The packet path is NetworkingDriverKit's: the stack's Tx submission queue rings the driver,
+which copies each frame into the tx ring and completes the packet; every millisecond the
+daemon takes the tx ring, drives `Lan`, fills the rx ring, and calls the driver, which fills
+the buffers the stack lent it on the Rx submission queue and hands them back on the Rx
+completion queue. `down` reports the link inactive, and `rate=` the medium nearest below it
+(100baseTX, 1000baseT or 10GbaseT).
+
+What it needs, and its honest limits:
+
+- Its entitlements are development-only: DriverKit, DriverKit Family Networking, and
+  `allow-any-userclient-access`, which the kernel checks on the driver
+  (`IOUserServer.cpp`, `serviceNewUserClient`); without it, an app opens the driver only with
+  `com.apple.developer.driverkit.userclient-access` naming it, which Apple grants on request.
+  A Developer ID build carries no Ethernet driver, so a release has `tunnel` only.
+- The driver opens only for an app whose signature claims
+  `com.apple.developer.system-extension.install` (its `IOServiceDEXTEntitlements`), which
+  only a provisioning profile grants. Another team's app with System Extensions could open
+  it; nothing short of `userclient-access` names the apps a driver serves.
+- A driver's `CFBundleVersion` must be a kext version (kernelmanagerd refuses the activation
+  otherwise), so `build-app.sh` stamps it as `YYMM.D.HdN`.
+- macOS cannot stop a driver that is in use, so a new build of it replaces the old one at the
+  next restart ("terminating for upgrade via delegate"). Until then `status` says so.
+- macOS gives an ordinary process `02:00:00:00:00:00` for every link-layer address in
+  `getifaddrs`, so the daemon finds the interface in the I/O Registry, by the driver's
+  `IOMACAddress` and its `IOInterfaceName`.
+- macOS adds a network service, "Ethernet Adapter (enN)", first in the service order, as for
+  a USB adapter it has not seen, and keeps it after unplug. The same id gives the same MAC
+  address, and so the same service.
+- Under `link` the network gives no router, so the adapter is not the Mac's primary network,
+  first in the order or not. Under `domain`, DHCP gives the DNS server and the search domain,
+  and macOS keeps them in the service's state but makes no resolver of them, not even a
+  scoped one: it does so only for a network with a router. So names resolve only when asked
+  of the gateway itself (`dig @198.18.0.1`). The `tunnel` does split DNS with match domains.
 
 ## Shape in code
 
@@ -576,6 +630,24 @@ Each check is made through the OS, not just through the envelope, as AGENTS.md a
 
   Not tried there: `--route default` and `--internet nat`, which would take the Mac's own
   traffic, and a Developer ID build.
+- **macOS `dext`** (done on macOS 27.2, from a development-signed build):
+  - `status` lists `dext` as available once the driver is allowed, and says so when an
+    earlier build of it runs until a restart;
+  - `ifconfig enN` shows the adapter's MAC address, the lease, an address on the /64 from
+    the router advertisement, `media: autoselect (1000baseT <full-duplex>)` and `status:
+    active`; `netstat -rn` shows the gateway's MAC address, learned by ARP;
+  - the gateway answers ping on IPv4 and IPv6, and `curl` reaches a fake host's route over
+    both, and is refused, dropped and reset as the rules say, through the link's latency;
+    `rate=1mbit` makes the medium 100baseTX;
+  - `down` makes the link inactive, and macOS lets the IPv4 address go; `up` brings the lease
+    back;
+  - two adapters run at once, each on a subnet of its own, and `record` captures one;
+  - `--metered` puts option 43 in the lease (`ipconfig getpacket`); whether macOS rates the
+    network expensive is **unverified**;
+  - under `--route domain`, `dig @<gateway>` resolves a fake host, and macOS uses the server
+    for nothing else (above);
+  - unplug, stopping the daemon, or killing it, takes the interface away within half a
+    second, and the Mac's own traffic stays on its own network throughout.
 - **VM guest** (Ubuntu 24.04): the adapter is the guest's only network, with
   `--route default --internet nat`. `apt update` works through it. `loss=100` makes it
   fail, and `ready` makes it work again.
@@ -687,13 +759,22 @@ scenarios to mention before running gains it.
    which NetworkManager reads and Windows ignores. DNS beyond A and AAAA needs no resolver
    crate: the NAT relays a query as it came, so MX, TXT and SRV records resolve in the
    guest through it. `tap` is left for later, for the reason under [Linux `tap`](#linux-tap).
+6. Done. The macOS `dext`: the DriverKit driver, the `dext` backend, `setup` activating it,
+   and `build-app.sh --ethernet-profile`. On a Mac, from a development-signed build, it did
+   all that "macOS `dext`" lists under [Verification](#verification). Getting there took the
+   kernel's own rules: a kext version for the driver, `allow-any-userclient-access` on the
+   driver rather than the app, a restart to replace a running driver, and the I/O Registry
+   for the interface's name.
 
 ## Open questions
 
 Each one is settled by trying it, as the earlier devices were:
 
 - Does macOS read DHCP option 43 `ANDROID_METERED` on wired networks (`NWPath.isExpensive`)?
-  Windows 11 does not: it rates the network Unrestricted.
+  The `dext` adapter's lease carries it. Windows 11 does not: it rates the network
+  Unrestricted.
+- Can the `dext` adapter give split DNS under `--route domain`, as the tunnel does? macOS
+  makes no resolver of a routerless network's DNS server.
 - Does Windows use the RFC 8910 API that option 114 gives? It asks for the option.
 - Does Windows' sign-in window reach the portal on a computer whose only network is the
   adapter? On one that also has its Ethernet, Chrome resolves through the Ethernet and does

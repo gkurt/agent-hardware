@@ -327,9 +327,9 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
         let mut data = json!({ "ran": false, "script": script, "requirements": setup::requirements() });
         if let Some(app) = agent_hardware_macos::sysext::app_bundle() {
             use agent_hardware_macos::sysext::{embedded, Extension};
-            for (key, which) in [("camera_extension", Extension::Camera), ("network_extension", Extension::Tunnel)] {
+            for which in Extension::ALL {
                 if let Some(id) = embedded(which) {
-                    data[key] = json!(format!(
+                    data[envelope_key(which)] = json!(format!(
                         "then copies {} to {} and, from that copy, asks macOS to activate {id} as the user who ran sudo",
                         app.display(),
                         agent_hardware_macos::sysext::APPLICATIONS
@@ -364,7 +364,8 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     let _ = std::fs::remove_dir_all(&staged);
     match status {
         Ok(s) if s.success() => {
-            let (camera, network) = system_extensions("activate");
+            let extensions = system_extensions("activate");
+            let (camera, network, ethernet) = (&extensions["camera_extension"], &extensions["network_extension"], &extensions["ethernet_driver"]);
             let mut next = "coreaudiod and the smart card reader service load the drivers within a few seconds; `agent-hardware status` then shows `hal` and `ifd` available. A daemon already running picks them up without a restart.".to_string();
             if camera["outcome"] == "needs_approval" {
                 next.push_str(" Allow agent-hardware's camera extension in System Settings > General > Login Items & Extensions; its cameras appear then.");
@@ -375,56 +376,63 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
                 next.push_str(" Allow agent-hardware's network extension in System Settings > General > Login Items & Extensions > Network Extensions; `--via tunnel` is available then.");
             }
             if network["extension"].is_string() {
-                next.push_str(" The first `plug network` asks once to add agent-hardware's VPN configuration: allow it.");
+                next.push_str(" The first `plug network --via tunnel` asks once to add agent-hardware's VPN configuration: allow it.");
             }
-            Envelope::ok(
-                "setup",
-                json!({
-                    "ran": true,
-                    "installed": setup::teardown_found(),
-                    "camera_extension": camera,
-                    "network_extension": network,
-                    "next": next,
-                }),
-            )
+            if ethernet["outcome"] == "needs_approval" {
+                next.push_str(" Allow agent-hardware's Ethernet driver in System Settings > General > Login Items & Extensions > Driver Extensions; `--via dext` is available then.");
+            }
+            let mut data = json!({ "ran": true, "installed": setup::teardown_found(), "next": next });
+            for (key, value) in extensions {
+                data[key] = value;
+            }
+            Envelope::ok("setup", data)
         }
         Ok(s) => Envelope::err("setup", Error::internal(format!("the setup script failed ({s}); its output went to stderr")).with_details(json!({ "script": script }))),
         Err(e) => Envelope::err("setup", Error::from_io("running sh", &e)),
     }
 }
 
-/// macOS: activate or deactivate the system extensions this app bundle carries, the camera's
-/// and the network's, as the user who ran sudo (agent_hardware_macos::sysext says why). macOS
-/// activates them only from /Applications, so activating first copies the app there, wherever
-/// it was built or unpacked; deactivating asks from that copy and then removes it, once each
-/// extension has gone. What happened to each, for the envelope: (camera, network).
+/// The envelope's key for what happened to the extension `which`.
 #[cfg(target_os = "macos")]
-fn system_extensions(action: &str) -> (serde_json::Value, serde_json::Value) {
+fn envelope_key(which: agent_hardware_macos::sysext::Extension) -> &'static str {
+    use agent_hardware_macos::sysext::Extension;
+    match which {
+        Extension::Camera => "camera_extension",
+        Extension::Tunnel => "network_extension",
+        Extension::Ethernet => "ethernet_driver",
+    }
+}
+
+/// macOS: activate or deactivate the system extensions this app bundle carries (the camera's,
+/// the network's and the Ethernet driver), as the user who ran sudo (agent_hardware_macos::sysext
+/// says why). macOS activates them only from /Applications, so activating first copies the app
+/// there, wherever it was built or unpacked; deactivating asks from that copy and then removes
+/// it, once each extension has gone. What happened to each, for the envelope, by
+/// [`envelope_key`].
+#[cfg(target_os = "macos")]
+fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value> {
     use agent_hardware_macos::sysext::{self, Extension};
     use std::path::Path;
     let missing = |which: Extension| match which {
         Extension::Camera => "this AgentHardware.app was built without the camera extension",
         Extension::Tunnel => "this AgentHardware.app was built without the network extension: packaging/macos/build-app.sh adds it with --tunnel-profile, a provisioning profile granting Network Extensions for the app's id + \".tunnel\"",
+        Extension::Ethernet => "this AgentHardware.app was built without the Ethernet driver: packaging/macos/build-app.sh adds it with --ethernet-profile, a provisioning profile granting DriverKit networking for the app's id + \".ethernet\"",
     };
+    let all = |value: serde_json::Value| Extension::ALL.into_iter().map(|e| (envelope_key(e).to_string(), value.clone())).collect();
     let Some(bundle) = sysext::app_bundle().filter(|_| Extension::ALL.into_iter().any(|e| sysext::embedded(e).is_some())) else {
-        let not_built = json!({
+        return all(json!({
             "outcome": "not_in_this_build",
-            "message": "this agent-hardware is not in AgentHardware.app, which carries the camera and network extensions: cameras and `--via tunnel` need packaging/macos/build-app.sh's signed app",
-        });
-        return (not_built.clone(), not_built);
+            "message": "this agent-hardware is not in AgentHardware.app, which carries the camera and network extensions and the Ethernet driver: cameras, `--via tunnel` and `--via dext` need packaging/macos/build-app.sh's signed app",
+        }));
     };
     let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| u != "root") else {
-        let skipped = json!({ "outcome": "skipped", "message": "run setup with sudo from the logged-in user: macOS activates the extensions for that user's app" });
-        return (skipped.clone(), skipped);
+        return all(json!({ "outcome": "skipped", "message": "run setup with sudo from the logged-in user: macOS activates the extensions for that user's app" }));
     };
     let applications = Path::new(sysext::APPLICATIONS);
     if action == "activate" {
         let installed = match sysext::install_app(&bundle, applications) {
             Ok(i) => i,
-            Err(e) => {
-                let failed = json!({ "outcome": "failed", "message": e });
-                return (failed.clone(), failed);
-            }
+            Err(e) => return all(json!({ "outcome": "failed", "message": e })),
         };
         let each = |which: Extension| {
             let Some(id) = sysext::embedded(which) else { return json!({ "outcome": "not_in_this_build", "message": missing(which) }) };
@@ -439,7 +447,8 @@ fn system_extensions(action: &str) -> (serde_json::Value, serde_json::Value) {
                 // extension and launchd can refuse the new one while the old one's job is still
                 // going ("Submit job failed ... 37: Operation already in progress", seen on macOS
                 // 27), leaving it enabled with no cameras until a restart. So look for them. (The
-                // network extension runs only while a tunnel does, so there is nothing to see.)
+                // network extension runs only while a tunnel does, so there is nothing to see;
+                // the Ethernet driver's `status` says whether it runs.)
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 let found = loop {
                     if agent_hardware_macos::cmio::probe().is_ok_and(|p| p.slots.iter().any(|s| s.sink)) {
@@ -459,7 +468,7 @@ fn system_extensions(action: &str) -> (serde_json::Value, serde_json::Value) {
             }
             v
         };
-        return (each(Extension::Camera), each(Extension::Tunnel));
+        return Extension::ALL.into_iter().map(|e| (envelope_key(e).to_string(), each(e))).collect();
     }
     let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut copy = None;
@@ -475,16 +484,16 @@ fn system_extensions(action: &str) -> (serde_json::Value, serde_json::Value) {
         v["extension"] = json!(id);
         v
     };
-    let (mut camera, network) = (each(Extension::Camera), each(Extension::Tunnel));
+    let mut done: serde_json::Map<String, serde_json::Value> = Extension::ALL.into_iter().map(|e| (envelope_key(e).to_string(), each(e))).collect();
     // The copy goes once macOS has let go of its extensions; kept, a failed deactivation can be
     // retried from it.
     if let Some(i) = copy.filter(|_| !failed) {
-        camera["removed_app"] = match std::fs::remove_dir_all(&i.app) {
+        done["camera_extension"]["removed_app"] = match std::fs::remove_dir_all(&i.app) {
             Ok(()) => json!(i.app),
             Err(e) => json!(format!("{} stays: {e}", i.app.display())),
         };
     }
-    (camera, network)
+    done
 }
 
 /// macOS: remove the audio plug-in and the reader driver, and restart their services without
@@ -498,9 +507,9 @@ pub fn teardown(print_only: bool) -> Envelope {
     if print_only || !root || found.is_empty() {
         let mut data = json!({ "ran": false, "found": found, "script": script });
         if root && !print_only && agent_hardware_macos::sysext::app_bundle().is_some() {
-            let (camera, network) = system_extensions("deactivate");
-            data["camera_extension"] = camera;
-            data["network_extension"] = network;
+            for (key, value) in system_extensions("deactivate") {
+                data[key] = value;
+            }
         }
         if found.is_empty() {
             data["note"] = json!("setup left nothing here");
@@ -518,24 +527,22 @@ pub fn teardown(print_only: bool) -> Envelope {
     let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
     match status {
         Ok(s) if s.success() => {
-            let (camera, network) = match agent_hardware_macos::sysext::app_bundle() {
-                Some(_) => {
-                    let (c, n) = system_extensions("deactivate");
-                    (Some(c), Some(n))
+            let mut data = json!({
+                "ran": true,
+                "removed": found,
+                "left": setup::teardown_found(),
+                "next": "Packages install added stay: `agent-hardware uninstall` lists them.",
+            });
+            // Each extension's outcome, or null outside an app bundle, which carries none.
+            for which in agent_hardware_macos::sysext::Extension::ALL {
+                data[envelope_key(which)] = serde_json::Value::Null;
+            }
+            if agent_hardware_macos::sysext::app_bundle().is_some() {
+                for (key, value) in system_extensions("deactivate") {
+                    data[key] = value;
                 }
-                None => (None, None),
-            };
-            Envelope::ok(
-                "teardown",
-                json!({
-                    "ran": true,
-                    "removed": found,
-                    "left": setup::teardown_found(),
-                    "camera_extension": camera,
-                    "network_extension": network,
-                    "next": "Packages install added stay: `agent-hardware uninstall` lists them.",
-                }),
-            )
+            }
+            Envelope::ok("teardown", data)
         }
         Ok(s) => Envelope::err(
             "teardown",

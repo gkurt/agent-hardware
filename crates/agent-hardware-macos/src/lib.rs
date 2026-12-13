@@ -21,6 +21,9 @@
 //!   port.
 //! - [`network`]: printers and scanners as network ones on a localhost port, announced with
 //!   Bonjour on this Mac only.
+//! - [`dext`]: network adapters as Ethernet interfaces of agent-hardware's DriverKit driver,
+//!   which macOS runs only for an app signed with provisioning profiles that grant DriverKit
+//!   networking; unavailable, saying so, until it is active.
 //! - [`tunnel`]: network adapters as packet tunnels of agent-hardware's network extension, a
 //!   NetworkExtension system extension, which macOS runs only for an app signed with
 //!   provisioning profiles that grant it; unavailable, saying so, until it is active.
@@ -33,6 +36,7 @@ mod cgvirtual;
 pub mod cmio;
 mod coreaudio;
 mod coremidi;
+mod dext;
 mod diskimage;
 mod hal;
 mod host;
@@ -63,6 +67,8 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(cmio::CmioBackend),
         Box::new(coremidi::CoreMidiBackend),
         Box::new(network::NetworkBackend),
+        // Before tunnel: an Ethernet adapter is what the other OSes get, where a tunnel is a VPN.
+        Box::new(dext::DextBackend),
         Box::new(tunnel::TunnelBackend),
     ]
 }

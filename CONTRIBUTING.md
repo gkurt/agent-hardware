@@ -14,7 +14,7 @@ crates/
 ├── agent-hardware-usb/      # USB descriptors and class implementations (OS-independent)
 ├── agent-hardware-linux/    # usb (vhci-hcd), uinput, pty, pulse
 ├── agent-hardware-windows/  # usb (usbip-win2), sendinput, pointer, dshow, mf, cable, com0com, idd
-├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty, coremidi, network, tunnel
+├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty, coremidi, network, tunnel, dext
 ├── agent-hardware-vcam/     # the DirectShow camera's COM server (DLL)
 ├── agent-hardware-mfcam/    # the Media Foundation camera's source (DLL)
 ├── agent-hardware-wasm/     # the devices in a web page, for the site's unkernel page (wasm32)
@@ -24,6 +24,7 @@ drivers/macos-audio/         # the macOS Audio Server Plug-in (C)
 drivers/macos-smartcard/     # the macOS smart card reader driver (an IFD handler)
 drivers/macos-camera/        # the macOS camera extension (CoreMediaIO)
 drivers/macos-network/       # the macOS network extension (a NetworkExtension packet tunnel)
+drivers/macos-ethernet/      # the macOS Ethernet driver (DriverKit, an IOUserNetworkEthernet)
 packaging/macos/             # AgentHardware.app, signing and notarization
 npm/                         # the npm package, with every platform's build
 skills/agent-hardware/       # the agent guide and its references/, in the binary (`skills get [topic]`)
@@ -124,7 +125,7 @@ Studio's C++ tools and the WDK.
 
 ### macOS
 
-The `iohid`, `cmio` and `tunnel` backends need entitlements. So they run only from
+The `iohid`, `cmio`, `tunnel` and `dext` backends need entitlements. So they run only from
 `AgentHardware.app`, which [packaging/macos/build-app.sh](packaging/macos/build-app.sh) builds.
 It can build the app in two ways:
 
@@ -144,6 +145,19 @@ and plug a network adapter from the app's CLI. Check it through macOS, as
 [docs/network.md](docs/network.md#verification) lists under "macOS": `scutil --nc list`,
 `ifconfig utunN`, `dscacheutil -q host`, `curl`, and the tunnel going with `down` and with
 the daemon.
+
+`dext` is agent-hardware's Ethernet driver ([drivers/macos-ethernet](drivers/macos-ethernet)),
+a DriverKit extension. Its `build.sh` builds it with Xcode's DriverKit SDK (iig, then clang
+for DriverKit, per architecture), and `cargo build` runs it for the host's architecture when
+the SDK is there, so a change to it is checked without signing. Its entitlements are
+development-only: register the app's id + `.ethernet` with DriverKit, DriverKit Family
+Networking and DriverKit Allow Any UserClient, make a development profile for it, and pass it
+with `--ethernet-profile`. Then run the app's `sudo ... setup` and allow the driver in System
+Settings > General > Login Items & Extensions > Driver Extensions. A new build of the driver
+replaces a running one only at the next restart, and `status` says so until then. Check it
+through macOS as docs/network.md lists under "macOS `dext`": `ifconfig enN`, the lease,
+`ping`, `curl`, `down` and `up`, and the interface going with the daemon. Plug it under
+`timeout`, with a watchdog that stops the daemon if the Mac loses the internet.
 
 Releases build the notarized app in CI, with `--universal`. That puts the CLI for Apple
 silicon and Intel in one binary. It needs
@@ -277,6 +291,24 @@ of those browsers that it finds where the OS installs them, or the one `CHROME_P
 The card's text is set in the machine's own fonts, as the page's is. So a picture taken on
 another OS differs a little. Two pictures of the same card can also differ by the shade of a
 pixel or two, so a changed `og.png` alone does not mean that the card changed.
+
+The app icon is the demo's computer, with a prompt on its screen. Its sources are two SVGs in
+`packaging/icons/`: `icon.svg`, drawn on Apple's icon grid, and `icon-small.svg`, the same for
+16 to 32 pixels, which is also the site's favicon. After changing either, draw the icon's
+files again and commit them:
+
+```bash
+bun run --cwd site icons
+```
+
+This runs `site/scripts/icons.ts` in Node (24+), with the same browser as the card. It writes
+`packaging/icons/AgentHardware.icns`, which `build-app.sh` puts in `AgentHardware.app`, and
+`packaging/icons/agent-hardware.ico`, which `crates/agent-hardware/build.rs` links into
+`agent-hardware.exe`. It also writes `site/public/favicon.svg` and
+`site/public/apple-touch-icon.png`. Both icon files hold PNGs, which Windows reads in an `.ico`
+since Vista and macOS in an `.icns` since 10.7. `build.rs` writes the resource file (`.res`)
+itself, so the Windows build needs no resource compiler. A `windows-gnu` build has no icon,
+since GNU ld takes no `.res`.
 
 The intro video is the demo's scene, played by a script. `video/intro.astro` is its page, and
 `video/script.ts` says what happens in it, in order. It starts on the name over the computer

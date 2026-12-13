@@ -4,10 +4,12 @@
 //! macOS SDK (no Xcode Command Line Tools) the build goes on with empty files, and `setup`
 //! and the `hal` and `ifd` backends say what is missing.
 //!
-//! The camera extension (drivers/macos-camera) and the network extension (drivers/macos-network)
-//! are compiled too, though the binary carries neither: packaging/macos/build-app.sh builds them
-//! into the app bundle, signed, as a system extension must be. Compiling them here checks them
-//! on every build.
+//! The camera extension (drivers/macos-camera), the network extension (drivers/macos-network)
+//! and the Ethernet driver (drivers/macos-ethernet) are compiled too, though the binary carries
+//! none of them: packaging/macos/build-app.sh builds them into the app bundle, signed, as a
+//! system extension must be. Compiling them here checks them on every build. The driver needs
+//! Xcode's DriverKit SDK, which the Command Line Tools lack; without it the build goes on, and
+//! says so.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -35,6 +37,34 @@ fn main() {
         "the network extension",
         "tunnel",
     );
+    driver();
+}
+
+/// Build the Ethernet driver with its own script, as build-app.sh does, for this target's
+/// architecture only.
+fn driver() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../drivers/macos-ethernet");
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        println!("cargo:rerun-if-changed={}", entry.path().display());
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    if let Err(why) = xcrun(&["--sdk", "driverkit", "--show-sdk-path"]) {
+        println!("cargo:warning=the Ethernet driver was not built (no DriverKit SDK: it comes with Xcode; {why}); `--via dext` needs it");
+        return;
+    }
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        _ => "x86_64",
+    };
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let o = Command::new(dir.join("build.sh")).arg(&out).arg("dev.agent-hardware.cli.ethernet").arg(arch).output();
+    match o {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => panic!("the Ethernet driver failed to build:\n{}", String::from_utf8_lossy(&o.stderr)),
+        Err(e) => panic!("running drivers/macos-ethernet/build.sh: {e}"),
+    }
 }
 
 fn build(dir: &str, file: &str, min: &str, link: &[&str], what: &str, via: &str) {

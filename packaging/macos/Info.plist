@@ -8,7 +8,9 @@
   bundle of the executable (Contents/embedded.provisionprofile). The camera extension is
   inside, in Contents/Library/SystemExtensions, as macOS activates a system extension only
   for the app that carries it. The CLI is run from Contents/MacOS as before; it has no
-  window. build-app.sh fills in the bundle id and version.
+  window, but Finder, System Settings and the prompts macOS shows for it (camera, extensions)
+  show its icon, Contents/Resources/AgentHardware.icns. build-app.sh fills in the bundle id and
+  version.
 -->
 <plist version="1.0">
 <dict>
@@ -20,6 +22,8 @@
   <string>__BUNDLE_ID__</string>
   <key>CFBundleExecutable</key>
   <string>agent-hardware</string>
+  <key>CFBundleIconFile</key>
+  <string>AgentHardware</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>

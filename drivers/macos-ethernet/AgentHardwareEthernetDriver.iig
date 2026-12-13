@@ -1,0 +1,25 @@
+// agent-hardware's Ethernet driver (`--via dext`): a DriverKit extension whose network
+// interfaces are real `enN` Ethernet adapters, each with the daemon at the far end of its cable.
+//
+// Three classes:
+// - AgentHardwareEthernetDriver (this file), matched on IOUserResources: there is no
+//   hardware, so it is the service an app opens.
+// - AgentHardwareEthernetUserClient, one per IOServiceOpen: one adapter. It holds the memory
+//   the daemon maps, two packet rings (AgentHardwareEthernetShared.h), and creates the adapter
+//   when the daemon asks.
+// - AgentHardwareEthernetNIC, an IOUserNetworkEthernet the user client creates as its child.
+//   Its provider is the user client, so when the daemon closes its connection, or dies, the
+//   user client goes and takes the interface with it.
+#ifndef AgentHardwareEthernetDriver_iig
+#define AgentHardwareEthernetDriver_iig
+
+#include <DriverKit/IOService.iig>
+
+class AgentHardwareEthernetDriver : public IOService
+{
+public:
+    virtual kern_return_t Start(IOService *provider) override;
+    virtual kern_return_t NewUserClient(uint32_t type, IOUserClient **userClient) override;
+};
+
+#endif

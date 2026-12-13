@@ -252,6 +252,30 @@ pub fn hid_event_service_open(serial: &str) -> bool {
     }
 }
 
+/// The BSD name (`en7`) of the DriverKit Ethernet interface whose MAC address is `mac`: its
+/// `IOUserNetworkEthernet` service's `IOInterfaceName`. The I/O Registry, not getifaddrs, since
+/// macOS hands an ordinary process 02:00:00:00:00:00 for every link-layer address there.
+pub fn user_ethernet_named(mac: &[u8; 6]) -> Option<String> {
+    let matching = Owned::dictionary(&[
+        ("IOProviderClass", &Owned::string("IOUserNetworkEthernet")),
+        ("IOPropertyMatch", &Owned::dictionary(&[("IOMACAddress", &Owned::data(mac))])),
+    ]);
+    // SAFETY: IOServiceGetMatchingService consumes one reference to the matching dictionary,
+    // given up here; the service found is +1 and released; the property copy is +1.
+    unsafe {
+        let raw = matching.as_ptr();
+        std::mem::forget(matching);
+        let service = IOServiceGetMatchingService(0, raw);
+        if service == 0 {
+            return None;
+        }
+        let k = Owned::string("IOInterfaceName");
+        let found = IORegistryEntrySearchCFProperty(service, c"IOService".as_ptr(), k.as_ptr(), std::ptr::null(), 0);
+        IOObjectRelease(service);
+        Owned::from_create(found).and_then(|n| n.to_string())
+    }
+}
+
 /// A property of a BSD disk (`disk6`) or of the first of its ancestors that has it: what the
 /// disk image driver says of the image behind it, or the block driver's statistics.
 pub fn disk_property(bsd_name: &str, key: &str) -> Option<Owned> {

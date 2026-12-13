@@ -78,21 +78,9 @@ extern "C" {
 
 // MARK: - The extension's state
 
-/// Whether macOS has the extension `id` activated and enabled, as `systemextensionsctl list`
-/// says: a line with its bundle id and `[activated enabled]`.
-fn active(id: &str) -> bool {
-    let Ok(out) = std::process::Command::new("/usr/bin/systemextensionsctl").arg("list").output() else { return false };
-    listed_active(&String::from_utf8_lossy(&out.stdout), id)
-}
-
 /// Whether the network extension this app carries is active, for `requirements()`.
 pub(crate) fn available() -> bool {
-    sysext::embedded(Extension::Tunnel).is_some_and(|id| active(&id))
-}
-
-fn listed_active(list: &str, id: &str) -> bool {
-    let named = format!("\t{id} (");
-    list.lines().any(|l| l.contains(&named) && l.contains("[activated enabled]"))
+    sysext::embedded(Extension::Tunnel).is_some_and(|id| sysext::active(&id))
 }
 
 // MARK: - NetworkExtension
@@ -475,7 +463,7 @@ impl Backend for TunnelBackend {
     fn status(&self) -> BackendStatus {
         let (available, reason, fix) = match sysext::embedded(Extension::Tunnel) {
             None => (false, Some(NOT_BUILT), Some(FIX_BUILD)),
-            Some(id) if !active(&id) => (false, Some(NOT_ACTIVE), Some(FIX_ACTIVATE)),
+            Some(id) if !sysext::active(&id) => (false, Some(NOT_ACTIVE), Some(FIX_ACTIVATE)),
             Some(_) => (true, None, None),
         };
         BackendStatus { via: Via::Tunnel, available, kinds: self.kinds().to_vec(), reason: reason.map(String::from), fix: fix.map(String::from) }
@@ -710,16 +698,6 @@ impl Drop for TunnelDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_extension_is_active_only_when_listed_so() {
-        let list = "2 extension(s)\n--- com.apple.system_extension.network_extension\nenabled\tactive\tteamID\tbundleID (version)\tname\t[state]\n\
-            *\t*\tST4R95KA9H\tdev.agent-hardware.cli.tunnel (0.4.2/20261213120000)\tagent-hardware Network\t[activated enabled]\n\
-            \t\tST4R95KA9H\tdev.other.tunnel (1.0/1)\tOther\t[activated waiting for user]\n";
-        assert!(listed_active(list, "dev.agent-hardware.cli.tunnel"));
-        assert!(!listed_active(list, "dev.other.tunnel"), "waiting for the user's approval");
-        assert!(!listed_active(list, "dev.agent-hardware.cli"), "a prefix of an id is not the id");
-    }
 
     #[test]
     fn tokens_are_random_hex() {

@@ -254,7 +254,8 @@ agent-hardware expect net1 "flow tcp 198.18.0.10:443"   # wait until the app con
 ```
 
 It is a USB Ethernet adapter (USB CDC NCM 1.0). On macOS, which has no USB/IP client, it is
-a packet tunnel instead (`--via tunnel`, below). The network at the other end of its cable
+an Ethernet adapter of agent-hardware's DriverKit driver (`--via dext`), or a packet tunnel
+(`--via tunnel`), below. The network at the other end of its cable
 is the daemon's. A gateway at `.1` answers DHCP (leases from `.100`), ARP, ping, IPv6 router
 and neighbour discovery on a ULA /64, and DNS. Fake hosts answer plain HTTP from the routes
 the agent sets. By default nothing goes past it. `--internet nat` puts the internet behind
@@ -448,6 +449,7 @@ differs from a real device's.
 | `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
 | `coremidi` | midi | a CoreMIDI virtual source and destination for each port |
 | `network` | printer, scanner | an IPP Everywhere printer or eSCL scanner on a localhost port, announced with Bonjour. Adding a printer's queue takes the `_lpadmin` group |
+| `dext` | network | an Ethernet adapter (`enN`) of agent-hardware's DriverKit driver. Needs a development build of `AgentHardware.app` with DriverKit networking |
 | `tunnel` | network | a packet tunnel (a VPN, `utunN`) of agent-hardware's network extension. Needs a signed `AgentHardware.app` with Network Extensions |
 
 [references/backends.md](skills/agent-hardware/references/backends.md) says what each
@@ -517,7 +519,22 @@ ipp-usb and sane-airscan's `scanimage`.
 
 Those need the HID entitlement, and Apple grants it to development builds only.
 
-The network adapter is a packet tunnel (`tunnel`) of agent-hardware's network extension, which
+The network adapter is an Ethernet adapter of agent-hardware's DriverKit driver (`dext`), in an
+`AgentHardware.app` built with `build-app.sh --ethernet-profile`. `auto` picks it first. It
+is what the other OSes get: an `enN` interface, which macOS configures with DHCP and the
+router advertisement, so `--mac` and `--metered` work and several can run at once.
+
+- Its entitlements (DriverKit, DriverKit Family Networking, Allow Any UserClient) are
+  development-only, so a Developer ID build, as releases are, has no Ethernet driver.
+- macOS lists it in System Settings > Network as a new service, "Ethernet Adapter (enN)",
+  and keeps it after unplug. The same id gives the same MAC address and the same service.
+- `down` makes the link inactive, as a cable pulled out does.
+- Under `--route domain`, macOS keeps the network's DNS server but uses it for no lookup,
+  since the network has no router. Names resolve only when asked of the gateway itself.
+- A new build of the driver replaces a running one at the next restart; `status` says so.
+- When the daemon goes, the adapter goes with it.
+
+Otherwise it is a packet tunnel (`tunnel`) of agent-hardware's network extension, which
 needs an `AgentHardware.app` built with Network Extensions (`build-app.sh --tunnel-profile`).
 The first plug asks the user to allow its VPN configuration, once.
 macOS shows it as a VPN, "agent-hardware network", not as Ethernet:
@@ -811,7 +828,10 @@ Rerun `setup` after upgrading, so that the service runs the new build.
 `sudo agent-hardware setup` does the following:
 
 - It copies `AgentHardware.app` to /Applications.
-- It activates the app's camera extension, and its network extension where the app has one.
+- It activates the app's camera extension, and its network extension and Ethernet driver
+  where the app has them. Its envelope reports each (`camera_extension`,
+  `network_extension`, `ethernet_driver`). A new build of the Ethernet driver takes over
+  from a running one at the next restart.
 - It installs the audio plug-in and the smart card reader driver.
 
 Installing the audio plug-in restarts coreaudiod. That interrupts sound for a moment.

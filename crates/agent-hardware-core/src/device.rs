@@ -319,6 +319,10 @@ pub enum Via {
     /// NetworkExtension system extension, activated from an app signed with a provisioning
     /// profile that grants it. Layer 3: the host sends IP packets, with no Ethernet.
     Tunnel,
+    /// macOS: a network adapter as an Ethernet interface (`enN`) of agent-hardware's DriverKit
+    /// driver, an IOUserNetworkEthernet, activated from an app signed with a provisioning
+    /// profile that grants DriverKit networking. Layer 2, as the USB adapter elsewhere is.
+    Dext,
 }
 
 impl Via {
@@ -346,6 +350,7 @@ impl Via {
             Via::CoreMidi => "coremidi",
             Via::Network => "network",
             Via::Tunnel => "tunnel",
+            Via::Dext => "dext",
         }
     }
 
@@ -375,8 +380,9 @@ impl Via {
             "coremidi" | "core-midi" => Ok(Some(Via::CoreMidi)),
             "network" | "ipp" | "bonjour" | "airprint" => Ok(Some(Via::Network)),
             "tunnel" | "utun" | "packet-tunnel" => Ok(Some(Via::Tunnel)),
+            "dext" | "driverkit" => Ok(Some(Via::Dext)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi, network, tunnel or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi, network, tunnel, dext or vm)"
             ))),
         }
     }

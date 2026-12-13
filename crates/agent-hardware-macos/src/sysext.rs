@@ -1,8 +1,10 @@
 //! Activating and deactivating the system extensions the app carries (SystemExtensions.framework):
-//! the camera extension (`--via cmio`) and the network extension (`--via tunnel`).
+//! the camera extension (`--via cmio`), the network extension (`--via tunnel`) and the Ethernet
+//! driver (`--via dext`), a DriverKit extension, which macOS activates the same way.
 //!
 //! macOS activates a system extension only at the request of the app that carries it
-//! (`Contents/Library/SystemExtensions/<id>.systemextension`), signed with a provisioning
+//! (`Contents/Library/SystemExtensions/<id>.systemextension`, or `<id>.dext` for a driver),
+//! signed with a provisioning
 //! profile that grants `com.apple.developer.system-extension.install`, and run from
 //! /Applications. The CLI is that app's executable when built into `AgentHardware.app`
 //! (packaging/macos/build-app.sh), so `setup` copies the app it runs from into /Applications
@@ -60,16 +62,27 @@ pub enum Extension {
     Camera,
     /// The network extension (drivers/macos-network), a packet tunnel, `--via tunnel`.
     Tunnel,
+    /// The Ethernet driver (drivers/macos-ethernet), a DriverKit extension, `--via dext`.
+    Ethernet,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 2] = [Extension::Camera, Extension::Tunnel];
+    pub const ALL: [Extension; 3] = [Extension::Camera, Extension::Tunnel, Extension::Ethernet];
 
     /// Its name, as the helper takes it, and its bundle id's last part.
     pub fn name(self) -> &'static str {
         match self {
             Extension::Camera => "camera",
             Extension::Tunnel => "tunnel",
+            Extension::Ethernet => "ethernet",
+        }
+    }
+
+    /// Its bundle's extension: a DriverKit driver's is `dext`.
+    fn bundle_extension(self) -> &'static str {
+        match self {
+            Extension::Camera | Extension::Tunnel => "systemextension",
+            Extension::Ethernet => "dext",
         }
     }
 
@@ -96,9 +109,34 @@ fn embedded_in(exe: &Path, which: Extension) -> Option<String> {
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "systemextension"))
+        .filter(|p| p.extension().is_some_and(|e| e == which.bundle_extension()))
         .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
         .find(|id| id.ends_with(&suffix))
+}
+
+/// Whether macOS has the extension `id` activated and enabled, as `systemextensionsctl list`
+/// says: a line with its bundle id and `[activated enabled]`.
+pub(crate) fn active(id: &str) -> bool {
+    let Ok(out) = std::process::Command::new("/usr/bin/systemextensionsctl").arg("list").output() else { return false };
+    listed_active(&String::from_utf8_lossy(&out.stdout), id)
+}
+
+fn listed_active(list: &str, id: &str) -> bool {
+    let named = format!("\t{id} (");
+    list.lines().any(|l| l.contains(&named) && l.contains("[activated enabled]"))
+}
+
+/// Whether an earlier version of the extension `id` is still running, replaced but not yet
+/// stopped: macOS stops a driver that is in use only at the next restart ("terminating for
+/// upgrade via delegate"), and until then the earlier one serves.
+pub(crate) fn replaced_until_restart(id: &str) -> bool {
+    let Ok(out) = std::process::Command::new("/usr/bin/systemextensionsctl").arg("list").output() else { return false };
+    listed_replaced(&String::from_utf8_lossy(&out.stdout), id)
+}
+
+fn listed_replaced(list: &str, id: &str) -> bool {
+    let named = format!("\t{id} (");
+    list.lines().any(|l| l.contains(&named) && l.contains("[terminating for upgrade"))
 }
 
 /// The app bundle this executable is in, for messages.
@@ -333,7 +371,27 @@ mod tests {
         std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.tunnel.systemextension")).unwrap();
         assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Tunnel).as_deref(), Some("dev.example.cli.tunnel"));
         assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera).as_deref(), Some("dev.example.cli.camera"));
+        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Ethernet), None);
+        std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.ethernet.dext")).unwrap();
+        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Ethernet).as_deref(), Some("dev.example.cli.ethernet"), "a driver's bundle is a .dext");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_extension_is_active_only_when_listed_so() {
+        let list = "3 extension(s)\n--- com.apple.system_extension.network_extension\nenabled\tactive\tteamID\tbundleID (version)\tname\t[state]\n\
+            *\t*\tST4R95KA9H\tdev.agent-hardware.cli.tunnel (0.4.2/20261213120000)\tagent-hardware Network\t[activated enabled]\n\
+            \t\tST4R95KA9H\tdev.other.tunnel (1.0/1)\tOther\t[activated waiting for user]\n\
+            --- com.apple.system_extension.driver_extension\nenabled\tactive\tteamID\tbundleID (version)\tname\t[state]\n\
+            *\t*\tST4R95KA9H\tdev.agent-hardware.cli.ethernet (0.4.2/20261214010000)\tagent-hardware Ethernet\t[activated enabled]\n";
+        assert!(listed_active(list, "dev.agent-hardware.cli.tunnel"));
+        assert!(listed_active(list, "dev.agent-hardware.cli.ethernet"));
+        assert!(!listed_active(list, "dev.other.tunnel"), "waiting for the user's approval");
+        assert!(!listed_active(list, "dev.agent-hardware.cli"), "a prefix of an id is not the id");
+        assert!(!listed_replaced(list, "dev.agent-hardware.cli.ethernet"));
+        let upgrading = format!("{list}\t\tST4R95KA9H\tdev.agent-hardware.cli.ethernet (0.4.2/2612.14.1d212)\tagent-hardware Ethernet\t[terminating for upgrade via delegate]\n");
+        assert!(listed_replaced(&upgrading, "dev.agent-hardware.cli.ethernet"), "the earlier build runs until a restart");
+        assert!(listed_active(&upgrading, "dev.agent-hardware.cli.ethernet"), "and the new one is active beside it");
     }
 
     #[test]

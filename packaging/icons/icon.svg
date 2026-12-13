@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The app icon: the site's coral computer (site/src/components/demo/Computer.astro), square, with a prompt on
+       its screen. Its body fills Apple's icon grid, 824 × 824 at (100, 100); icon-small.svg is the one for 16 to 32
+       pixels. The site script icons.ts draws the PNG, .ico and .icns from both. -->
+  <defs>
+    <clipPath id="body"><rect x="112" y="112" width="800" height="800" rx="176"/></clipPath>
+  </defs>
+  <rect x="112" y="112" width="800" height="800" rx="176" fill="#ff6e4e"/>
+  <rect x="112" y="856" width="800" height="56" fill="#e2502f" clip-path="url(#body)"/>
+  <rect x="112" y="112" width="800" height="800" rx="176" fill="none" stroke="#1f1b2e" stroke-width="24"/>
+  <path d="M166 330 V262 Q166 166 262 166 H392" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="18" stroke-linecap="round"/>
+  <rect x="196" y="196" width="632" height="404" rx="56" fill="#1f1b2e"/>
+  <rect x="222" y="222" width="580" height="352" rx="34" fill="#2b2645"/>
+  <g fill="none" stroke="#ffc93f" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M254 306 V262 Q254 254 262 254 H306"/>
+    <path d="M718 254 H762 Q770 254 770 262 V306"/>
+    <path d="M254 490 V534 Q254 542 262 542 H306"/>
+    <path d="M718 542 H762 Q770 542 770 534 V490"/>
+  </g>
+  <path d="M398 340 L468 398 L398 456" fill="none" stroke="#f6f0e3" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="504" y="430" width="122" height="30" rx="8" fill="#ffc93f"/>
+  <ellipse cx="290" cy="790" rx="40" ry="22" fill="#ff3d6e" opacity="0.4"/>
+  <ellipse cx="734" cy="790" rx="40" ry="22" fill="#ff3d6e" opacity="0.4"/>
+  <g stroke="#1f1b2e" stroke-width="14">
+    <circle cx="400" cy="748" r="56" fill="#fffdf7"/>
+    <circle cx="624" cy="748" r="56" fill="#fffdf7"/>
+  </g>
+  <circle cx="406" cy="754" r="26" fill="#1f1b2e"/>
+  <circle cx="630" cy="754" r="26" fill="#1f1b2e"/>
+  <circle cx="397" cy="744" r="8.5" fill="#fff"/>
+  <circle cx="621" cy="744" r="8.5" fill="#fff"/>
+  <path d="M484 786 Q512 812 540 786" fill="none" stroke="#1f1b2e" stroke-width="14" stroke-linecap="round"/>
+</svg>

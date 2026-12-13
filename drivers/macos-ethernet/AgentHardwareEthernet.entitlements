@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  What the Ethernet driver claims, each granted by its provisioning profile (for the app's id +
+  ".ethernet"): DriverKit itself, the networking family (an IOUserNetworkEthernet), and user
+  clients from any app. The kernel checks that last one on the driver, not the app: without
+  it, an app opens the driver only with com.apple.developer.driverkit.userclient-access naming
+  it, which Apple grants on request. Which apps may open it is then the personality's
+  IOServiceDEXTEntitlements (Info.plist). Apple grants all three to development profiles only;
+  packaging/macos/build-app.sh adds the app id and team the profile is matched against.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.developer.driverkit</key>
+  <true/>
+  <key>com.apple.developer.driverkit.family.networking</key>
+  <true/>
+  <key>com.apple.developer.driverkit.allow-any-userclient-access</key>
+  <true/>
+</dict>
+</plist>

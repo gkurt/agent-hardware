@@ -583,7 +583,10 @@ discovery, and DNS. Nothing goes past it, unless it is plugged with `--internet 
   `status`. `os.network` is the network Windows took it to be: its `name`, `category` and
   `remembered` (known from an earlier plug). Under `--route link` and `domain` it is the
   shared "Unidentified network", public, since DHCP gives no router to know it by.
-- On macOS it is a packet tunnel instead (`--via tunnel`): a VPN, "agent-hardware network",
+- On macOS it is an Ethernet adapter of agent-hardware's DriverKit driver (`--via dext`), in
+  a development build of `AgentHardware.app`: an `enN` that macOS configures with DHCP, which
+  `details.interface` names. Under `--route domain` macOS keeps the network's DNS server but
+  uses it for no lookup. Otherwise it is a packet tunnel (`--via tunnel`): a VPN, "agent-hardware network",
   on a `utunN` interface, which `details.interface` names. It needs `AgentHardware.app` built
   with Network Extensions.
   There is no DHCP: the tunnel's settings (`details.settings`) give the host `.100` and

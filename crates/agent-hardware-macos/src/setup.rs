@@ -82,6 +82,17 @@ pub fn requirements() -> Vec<Requirement> {
             note: Some("the first `plug network` asks once to add agent-hardware's VPN configuration, \"agent-hardware network\"".into()),
         },
         Requirement {
+            name: "ethernet-driver",
+            purpose: "--via dext: network adapters that are Ethernet interfaces",
+            needs: "agent-hardware's Ethernet driver, a DriverKit extension, active: AgentHardware.app (packaging/macos/build-app.sh), signed with provisioning profiles granting System Extensions (the app's) and DriverKit, DriverKit Family Networking and DriverKit Allow Third Party UserClients (the driver's own), its setup run (which copies it to /Applications)".into(),
+            installed: Some(crate::dext::available()),
+            install: Install::Manual {
+                url: "https://developer.apple.com/account/resources/profiles/list",
+                steps: "give the app's id the System Extension capability, and register its id + \".ethernet\" with DriverKit, DriverKit Family Networking and DriverKit Allow Third Party UserClients; make a development provisioning profile for each (Apple grants DriverKit networking to development profiles); build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ... --ethernet-profile ...`, run its `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup` (which copies it to /Applications), and allow the driver in System Settings > General > Login Items & Extensions > Driver Extensions",
+            },
+            note: None,
+        },
+        Requirement {
             name: "lpadmin",
             purpose: "--via network: a print queue for each printer, which apps list",
             needs: "membership in macOS's _lpadmin group, which every admin has".into(),

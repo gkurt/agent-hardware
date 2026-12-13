@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/gkurt/agent-hardware/main/packaging/icons/icon.svg" width="128" height="128" alt=""></p>
+
 <h1 align="center">agent-hardware</h1>
 
 <p align="center">Virtual hardware for AI agents: keyboards, cameras, displays and more that the OS treats as real.</p>

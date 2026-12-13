@@ -142,6 +142,9 @@ app="$out/AgentHardware.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 sed -e "s/__BUNDLE_ID__/$bundle_id/" -e "s/__VERSION__/$version/" "$here/Info.plist" > "$app/Contents/Info.plist"
+# The icon Finder, System Settings and macOS's prompts show for the app (CFBundleIconFile).
+mkdir -p "$app/Contents/Resources"
+cp "$root/packaging/icons/AgentHardware.icns" "$app/Contents/Resources/AgentHardware.icns"
 if [ -n "$universal" ]; then
   # One Mach-O with both slices; macOS runs the one for its CPU.
   lipo -create -output "$app/Contents/MacOS/agent-hardware" \
