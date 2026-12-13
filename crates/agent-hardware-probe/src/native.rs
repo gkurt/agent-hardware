@@ -1504,11 +1504,9 @@ mod scanning {
 mod net {
     use serde_json::{json, Value};
     use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-    #[cfg(not(target_os = "macos"))]
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    #[cfg(not(target_os = "macos"))]
     fn run(cmd: &mut Command) -> Result<String, String> {
         let what = format!("{cmd:?}");
         let out = cmd.output().map_err(|e| format!("{what}: {e}"))?;
@@ -1607,12 +1605,65 @@ mod net {
         Ok(json!({ "name": name, "up": up, "ipv4": of("inet"), "ipv6": of("inet6") }))
     }
 
+    /// macOS: the interface `get` named (`enN` for `dext`, `utunN` for `tunnel`), and its
+    /// addresses from `ifconfig`. macOS configures both itself, so `configure` does nothing.
+    /// A tunnel that `up` started again may be another `utunN`, so the interface holding the
+    /// tunnel's IPv4 address stands in for one that has gone. One that is not there at all is
+    /// down: the tunnel's goes with `down`.
     #[cfg(target_os = "macos")]
-    pub fn adapter(_os: &Value, _configure: bool) -> Result<(Value, Option<Configured>), String> {
-        Err("macOS has no backend for a network adapter".into())
+    pub fn adapter(os: &Value, _configure: bool) -> Result<(Value, Option<Configured>), String> {
+        let name = os["interface"].as_str().ok_or_else(|| format!("the device names no interface: {os}"))?;
+        let all = run(&mut Command::new("/sbin/ifconfig"))?;
+        let blocks = ifconfig_blocks(&all);
+        let tunnel = os["settings"]["ipv4"]["address"].as_str().map(|a| format!("inet {a} "));
+        let found = blocks
+            .iter()
+            .find(|(n, _)| *n == name)
+            .or_else(|| tunnel.as_ref().and_then(|t| blocks.iter().find(|(_, b)| b.contains(t.as_str()))));
+        let Some((name, block)) = found else {
+            return Ok((json!({ "name": name, "up": false, "ipv4": [], "ipv6": [], "lease": "" }), None));
+        };
+        Ok((with_lease(ifconfig_addresses(name, block)), None))
     }
 
-    #[cfg(not(target_os = "macos"))]
+    /// `ifconfig`'s output as each interface's name and its lines.
+    #[cfg(target_os = "macos")]
+    fn ifconfig_blocks(all: &str) -> Vec<(&str, String)> {
+        let mut blocks: Vec<(&str, String)> = Vec::new();
+        for line in all.lines() {
+            match (line.starts_with(['\t', ' ']), blocks.last_mut()) {
+                (true, Some((_, block))) => {
+                    block.push_str(line);
+                    block.push('\n');
+                }
+                _ => blocks.push((line.split(':').next().unwrap_or(""), format!("{line}\n"))),
+            }
+        }
+        blocks
+    }
+
+    /// An interface's state from its `ifconfig` lines. An Ethernet interface says `status:
+    /// active` or `inactive` (its link, as the driver reports it); a tunnel has no status line,
+    /// and is up while its flags say RUNNING. A tentative IPv6 address is left out, as on Linux.
+    #[cfg(target_os = "macos")]
+    fn ifconfig_addresses(name: &str, block: &str) -> Value {
+        let flags = block.lines().next().unwrap_or("");
+        let up = match block.lines().find_map(|l| l.trim().strip_prefix("status: ")) {
+            Some(status) => status == "active",
+            None => flags.contains("RUNNING"),
+        };
+        let of = |family: &str| -> Vec<Value> {
+            block
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix(family))
+                .filter(|rest| !rest.contains("tentative"))
+                .filter_map(|rest| rest.split_whitespace().next())
+                .map(|a| json!(a.split('%').next().unwrap_or(a)))
+                .collect()
+        };
+        json!({ "name": name, "up": up, "ipv4": of("inet "), "ipv6": of("inet6 ") })
+    }
+
     fn with_lease(mut found: Value) -> Value {
         // PowerShell's ConvertTo-Json writes a one-element list as the element alone.
         for key in ["ipv4", "ipv6"] {

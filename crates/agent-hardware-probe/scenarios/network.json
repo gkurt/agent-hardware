@@ -20,9 +20,10 @@
       "native": { "do": "resolve", "name": "api.pnet.test" },
       "check": { "addresses": { "$contains": "$h.state.hosts.api.0" } },
       "tries": 30,
-      "hint": "the resolver takes the adapter's DNS server and its domain, pnet.test, from DHCP"
+      "only": ["!macos:dext"],
+      "hint": "the resolver takes the adapter's DNS server and its domain, pnet.test, from DHCP (macOS's tunnel: from the tunnel's settings, as a match domain)"
     },
-    { "native": { "do": "resolve", "name": "nothing.pnet.test" }, "check": { "addresses": [] } },
+    { "native": { "do": "resolve", "name": "nothing.pnet.test" }, "check": { "addresses": [] }, "only": ["!macos:dext"] },
     { "native": { "do": "connect", "address": "$h.state.hosts.api.0", "port": 80, "timeout_ms": 8000 }, "check": { "outcome": "refused" } },
     { "page": { "do": "fetch", "host": "$h.state.hosts.api.0", "port": 80 }, "check": { "outcome": "failed" } },
     { "run": ["network", "$net", "flow", "api:81", "drop"] },
@@ -53,12 +54,21 @@
       "run": ["get", "$net"],
       "check": {
         "observed": {
-          "lease": { "state": "bound" },
-          "dns": { "recent": { "$contains": { "name": "api.pnet.test", "from": "host" } } },
           "flows": { "recent": { "$contains": { "outcome": "dropped", "port": 81, "rule": "drop" } } },
           "http": { "recent": { "$contains": { "status": 200, "route": "http://api/hello" } }, "last": { "$contains": "/nothing -> 404" } }
         }
       }
+    },
+    {
+      "run": ["get", "$net"],
+      "check": { "observed": { "lease": { "state": "bound" } } },
+      "only": ["!macos:tunnel"],
+      "hint": "a tunnel has no DHCP: its settings give the host its address"
+    },
+    {
+      "run": ["get", "$net"],
+      "check": { "observed": { "dns": { "recent": { "$contains": { "name": "api.pnet.test", "from": "host" } } } } },
+      "only": ["!macos:dext"]
     },
     { "run": ["record", "$net", "--stop"], "check": { "recording": { "format": "pcapng", "frames": { "$gt": 10 } } } }
   ]

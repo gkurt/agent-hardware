@@ -56,7 +56,8 @@ const LOAD_WAIT: Duration = Duration::from_secs(15);
 const SAVE_WAIT: Duration = Duration::from_secs(120);
 /// How long the tunnel may take to come up: the first start launches the extension.
 const CONNECT_WAIT: Duration = Duration::from_secs(30);
-/// How long unplug waits for the tunnel to go, so its routes are gone when it returns.
+/// How long unplug waits for the tunnel to go, so its routes are gone when it returns, and
+/// plug for one that is going.
 const DISCONNECT_WAIT: Duration = Duration::from_secs(5);
 /// How the configuration is named in System Settings > VPN.
 const DESCRIPTION: &str = "agent-hardware network";
@@ -135,6 +136,7 @@ fn status_name(status: isize) -> &'static str {
     }
 }
 const CONNECTED: isize = 3;
+const DISCONNECTING: isize = 5;
 const DISCONNECTED: isize = 1;
 const INVALID: isize = 0;
 
@@ -489,7 +491,15 @@ impl Backend for TunnelBackend {
             return Err(Error::new(ErrorCode::Unsupported, "--mac: a packet tunnel carries IP packets, with no Ethernet and so no MAC address"));
         }
         let manager = Manager::load_or_create(&id)?;
-        let status = manager.status();
+        // A tunnel still disconnecting is one going away, most often that of a daemon that has
+        // just stopped (its extension cancels the tunnel when the connection ends): wait for
+        // it, as unplug does, rather than refuse a plug that would work a moment later.
+        let deadline = Instant::now() + DISCONNECT_WAIT;
+        let mut status = manager.status();
+        while status == DISCONNECTING && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            status = manager.status();
+        }
         if status != DISCONNECTED && status != INVALID {
             return Err(Error::new(
                 ErrorCode::BackendUnavailable,

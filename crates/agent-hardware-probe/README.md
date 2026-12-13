@@ -84,7 +84,7 @@ step finds a COM port on Windows and a tty on Linux:
 | `print-queue` (`name`), `print` (`queue`, `text`) | Finds the print queue the OS made of the printer named `name`, and prints text on it. On Windows that is `Get-Printer` and `Out-Printer`, which print through the spooler. A queue of an unplugged printer of the same name is passed over. On Linux it is CUPS's `lpstat -e` and `lp`, with the queue ipp-usb's printer gets. |
 | `scan` (`name`, `source`, `dpi`, `at`) | Scans a page from the scanner named `name`, from the glass (`platen`) or the feeder, as an app does, and returns its `width`, `height` and the colour at each point of `at` (inches from the top left). On Windows that is WIA's scripting API, which saves BMP. On Linux it is `scanimage -L` and `scanimage --format=pnm` with the sane-airscan device ipp-usb shares. On macOS it is ImageCaptureCore, as Image Capture uses it, run from JavaScript for Automation (`src/scan.js`), and `sips` turns the PNG into BMP. |
 | `display-mode` | Reads the mode the OS drives the display in. On Windows, that is the current display settings for its GDI name. On Linux, it is the DRM connector's modes. On macOS, it is CoreGraphics' mode for its display id. |
-| `net-adapter` (`configure`) | Finds the interface the OS made of a network adapter, by its MAC address: its `name`, whether it is `up`, its `ipv4` and `ipv6` addresses, and `lease`, the first IPv4 one. Tentative addresses, still in duplicate detection, are left out. On Windows that is `Get-NetAdapter` and `Get-NetIPAddress`. On Linux it is `/sys/class/net` and `ip -j addr`. With `configure`, a Linux interface that has no address gets one: NetworkManager takes a new wired interface on its own, and otherwise systemd-networkd is given a `.network` file for it through `sudo -n`, removed when the run ends. |
+| `net-adapter` (`configure`) | Finds the interface the OS made of a network adapter, by its MAC address: its `name`, whether it is `up`, its `ipv4` and `ipv6` addresses, and `lease`, the first IPv4 one. Tentative addresses, still in duplicate detection, are left out. On Windows that is `Get-NetAdapter` and `Get-NetIPAddress`. On Linux it is `/sys/class/net` and `ip -j addr`. On macOS it is the interface `get` names, read from `ifconfig`; a tunnel that `up` started again is found by its address, and one that is gone is down. With `configure`, a Linux interface that has no address gets one: NetworkManager takes a new wired interface on its own, and otherwise systemd-networkd is given a `.network` file for it through `sudo -n`, removed when the run ends. |
 | `resolve` (`name`) | Looks a name up through the OS's resolver (getaddrinfo), as apps do. It returns the `addresses`, or none and the `error`. |
 | `connect` (`address`, `port`, `timeout_ms`) | Opens a TCP connection. `outcome` is `connected`, `refused`, `timeout` or `unreachable`, and `ms` how long it took. |
 | `http` (`address`, `port`, `host`, `method`, `path`, `timeout_ms`) | Sends one plain-HTTP request, as an app with its own HTTP code does. `address` is an IP address or a name the OS resolves, and `host` the Host header. Returns the `status`, the `location` header and the `body`. |
@@ -116,6 +116,15 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
   failed after 0.9 s, not timing out, while the IPv6 address was still tentative. So the
   scenario waits for settled addresses first: Chrome on Linux fails a request in flight when
   an address changes.
+
+## What it found (2026-12-14, macOS 27.2, Chrome 159)
+
+- network passes on `dext` and `tunnel`, run with `--cli` pointing at a development-signed
+  `AgentHardware.app`. On `dext`, the resolver steps are passed over: macOS makes no
+  resolver of the network's DNS server under `--route domain`, so network-portal, which
+  reaches the portal by name, is skipped there. network-portal passes on `tunnel`.
+- The run found one bug: a tunnel plugged just after another session stopped was refused
+  while the old one was still disconnecting. `plug` now waits for it.
 
 ## What it found (2026-12-11, macOS 27.2, Chrome 159)
 
