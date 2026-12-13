@@ -168,6 +168,13 @@ export const demos: Demo[] = [
     lines: ['agent-hardware plug scanner | grep -E \'"(id|usb_port)"\''],
   },
   {
+    kind: 'network',
+    label: 'Network',
+    about:
+      'A USB Ethernet adapter (CDC NCM): a communication interface and a data interface whose second setting carries the frames. The guest enumerates it; cdc_ncm would make it a network interface on a network the agent controls.',
+    lines: ['agent-hardware plug network | grep -E \'"(id|usb_port)"\''],
+  },
+  {
     kind: 'display',
     label: 'Display',
     about: 'A Generic USB Display (gud). The guest enumerates it; the screen beside the terminal is kwfb, /dev/fb0.',

@@ -59,6 +59,7 @@ fn spec(kind: DeviceKind, id: &str) -> PlugSpec {
         battery: false,
         ports: 1,
         scanner: false,
+        network: agent_hardware_core::NetworkSpec::default(),
     }
 }
 

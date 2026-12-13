@@ -533,6 +533,7 @@ mod tests {
             battery: false,
             ports: 1,
             scanner: false,
+            network: agent_hardware_core::NetworkSpec::default(),
         }
     }
 }

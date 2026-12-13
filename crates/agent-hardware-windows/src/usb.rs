@@ -86,7 +86,11 @@ impl Backend for UsbBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        DeviceKind::ALL
+        // Every kind but the network adapter, which waits on UsbNcm.sys being seen to bind
+        // it over usbip-win2 (docs/network.md, phase 2).
+        const KINDS: &[DeviceKind] = DeviceKind::ALL.split_last().expect("kinds").1;
+        const { assert!(matches!(DeviceKind::ALL[DeviceKind::ALL.len() - 1], DeviceKind::Network)) };
+        KINDS
     }
 
     fn status(&self) -> BackendStatus {
@@ -139,7 +143,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Headset
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => None,
+            | DeviceKind::Scanner
+            | DeviceKind::Network => None,
         }
     }
 
@@ -327,6 +332,9 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         // A scanner has IPP-USB interfaces only, which usbprint leaves alone: the device
         // starting is all there is to wait for.
         DeviceKind::Scanner => tree.started,
+        // Windows 10 2004 and later have an in-box NCM host driver, UsbNcm.sys. Not yet seen
+        // binding our adapter over usbip-win2 (docs/network.md, open questions).
+        DeviceKind::Network => has("UsbNcm"),
     }
 }
 
@@ -403,7 +411,8 @@ impl Device for UsbDevice {
             | DeviceKind::Headset
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => {}
+            | DeviceKind::Scanner
+            | DeviceKind::Network => {}
         }
         d["pnp"] = tree.to_json();
         d
@@ -447,6 +456,10 @@ impl Device for UsbDevice {
 
     fn scanner(&self) -> Option<&dyn Scanner> {
         self.func.scanner()
+    }
+
+    fn network(&self) -> Option<&dyn agent_hardware_core::NetworkPort> {
+        self.func.network()
     }
 
     fn report(&self, state: &State) -> Result<()> {

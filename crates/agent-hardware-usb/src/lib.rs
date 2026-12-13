@@ -22,6 +22,8 @@
 //! - [`ccid`] and [`CardReader`]: a smart card reader (CCID) holding a PIV card ([`piv`]).
 //! - [`gud`] and [`GudDisplay`]: a monitor (Generic USB Display).
 //! - [`midi`] and [`UsbMidi`]: a MIDI interface (USB MIDI 1.0), one or more ports both ways.
+//! - [`ncm`] and [`UsbNcm`]: an Ethernet adapter (CDC NCM) whose cable leads to a network the
+//!   agent controls.
 //! - [`printer`] and [`UsbPrinter`]: a printer (Printer Class, IPP over USB), with [`ipp`] its
 //!   protocol; and a scanner, alone or in the same device, with [`escl`] its protocol.
 //! - [`pad`]: game controllers that speak their own protocol: [`xbox`] (Xbox 360, XInput),
@@ -53,6 +55,7 @@ pub mod hid_bridge;
 pub mod hid_reports;
 pub mod midi;
 pub mod msc;
+pub mod ncm;
 pub mod piv;
 pub mod printer;
 pub mod ipp;
@@ -88,6 +91,7 @@ pub use escl::ScanService;
 pub use printer::{PrintService, PrinterServices, UsbPrinter};
 pub use class::{identity, UsbFunction};
 pub use midi::{MidiView, UsbMidi};
+pub use ncm::UsbNcm;
 pub use msc::{BlockStore, FileStore, MemStore, MscDevice, MscView};
 pub use speaker::{SpeakerView, UacSpeaker};
 pub use uac::{MicrophoneView, UacDevice};

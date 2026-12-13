@@ -86,6 +86,9 @@ pub enum Request {
         /// Display: where it goes, its mode, and whether it is the primary (see `Configure`).
         #[serde(default)]
         placement: crate::PlacementArgs,
+        /// Network adapter: its routing, subnet, IP versions, MAC address and loss seed.
+        #[serde(default)]
+        network: crate::NetworkArgs,
     },
     Unplug {
         device: Option<String>,
@@ -310,6 +313,14 @@ pub enum Request {
         device: String,
         conditions: Vec<String>,
     },
+    /// Set a network adapter's link or rules, from words: conditions (`down`, `up`,
+    /// `latency=200 loss=1`, `ready`), `host <name> [<address>...]`, `dns <name> <answer>`,
+    /// `flow <target>[:port] <action>`, or `clear [hosts|dns|flows]`
+    /// (`agent_hardware_core::NetworkState::with`).
+    Network {
+        device: String,
+        words: Vec<String>,
+    },
     /// Put paper in a scanner: `sources` on the glass (one) or, with `adf`, stacked in the
     /// feeder, replacing what was there. Each is an absolute path to a PNG, JPEG or PDF (every
     /// page of it), `test-page` or `blank`. None puts the test page on the glass, or empties
@@ -500,6 +511,7 @@ impl Request {
             Request::Printer { .. } => "printer",
             Request::Jobs { .. } => "jobs",
             Request::Scanner { .. } => "scanner",
+            Request::Network { .. } => "network",
             Request::Load { .. } => "load",
             Request::Scans { .. } => "scans",
             Request::VmStart { .. } => "vm start",

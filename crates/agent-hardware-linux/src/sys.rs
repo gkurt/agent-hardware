@@ -85,6 +85,26 @@ pub fn critical_battery() -> Option<agent_hardware_core::CriticalPolicy> {
     Some(upower_policy(&text))
 }
 
+/// The IPv4 subnets this computer routes, from `/proc/net/route`: a network adapter's subnet
+/// is chosen clear of them. Its Destination and Mask columns are hex in the kernel's byte
+/// order, little-endian on every architecture we build for.
+pub fn ipv4_routes() -> Vec<agent_hardware_core::Subnet> {
+    parse_routes(&std::fs::read_to_string("/proc/net/route").unwrap_or_default())
+}
+
+fn parse_routes(table: &str) -> Vec<agent_hardware_core::Subnet> {
+    let hex = |s: &str| u32::from_str_radix(s, 16).ok().map(|n| std::net::Ipv4Addr::from(n.swap_bytes()));
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            let (destination, mask) = (hex(cols.get(1)?)?, hex(cols.get(7)?)?);
+            Some(agent_hardware_core::Subnet::new(destination, u32::from(mask).count_ones() as u8))
+        })
+        .collect()
+}
+
 fn upower_policy(conf: &str) -> agent_hardware_core::CriticalPolicy {
     let value = |key: &str| {
         conf.lines().map(str::trim).filter(|l| !l.starts_with('#')).find_map(|l| {
@@ -101,6 +121,20 @@ fn upower_policy(conf: &str) -> agent_hardware_core::CriticalPolicy {
         minutes: (!by_percent).then_some(seconds / 60),
         action: value("CriticalPowerAction").unwrap_or_else(|| "HybridSleep".into()),
         source: "UPower's PercentageAction / TimeAction and CriticalPowerAction in /etc/UPower/UPower.conf".into(),
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    // A default route through eth0 and WSL's 172.24.0.0/20: the default is kept with prefix 0,
+    // and the /20 with its own.
+    #[test]
+    fn reads_the_route_table() {
+        let table = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+                     eth0\t00000000\t011018AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n\
+                     eth0\t000018AC\t00000000\t0001\t0\t0\t0\t00F0FFFF\t0\t0\t0\n";
+        let routes: Vec<String> = super::parse_routes(table).iter().map(|r| r.to_string()).collect();
+        assert_eq!(routes, ["0.0.0.0/0", "172.24.0.0/20"]);
     }
 }
 
@@ -177,6 +211,9 @@ pub struct Nodes {
     pub fb: Vec<PathBuf>,
     /// Printer nodes (`/dev/usb/lp0`), as usblp makes them for a printer's raw interface.
     pub lp: Vec<PathBuf>,
+    /// Network interfaces (`enx024148...`), from `.../net/<name>` in sysfs. They have no
+    /// `/dev` node: apps reach them by name.
+    pub net: Vec<String>,
 }
 
 /// `name` is `prefix` followed by a number.
@@ -213,6 +250,8 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.midi.push(PathBuf::from("/dev/snd").join(name));
         } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "block") {
             nodes.block.push(PathBuf::from("/dev").join(name));
+        } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "net") {
+            nodes.net.push(name.to_string());
         } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "tty") {
             nodes.tty.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "video") {
@@ -226,6 +265,8 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
         list.sort();
         list.dedup();
     }
+    nodes.net.sort();
+    nodes.net.dedup();
     video.sort();
     video.dedup();
     nodes.video = video.into_iter().map(|(_, p)| p).collect();

@@ -7,7 +7,7 @@ use crate::{capture, disk, feed, host, midi, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
-    PrinterState, Result, ScannerState, Sensor, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
+    PrinterState, Result, ScannerState, Sensor, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -641,6 +641,9 @@ impl Hub {
                 if fps.is_some() {
                     return Err(Error::invalid("--fps is for recording a display"));
                 }
+                if slot.device.network().is_some() {
+                    return record_network(slot, stop, out).await;
+                }
                 self.record(slot, stop, out).await
             }
             Request::Unplug { device, all } => {
@@ -1030,6 +1033,13 @@ impl Hub {
                 report(&slot, State::Printer(now.with(&conditions)?))?;
                 Ok(describe(&slot))
             }
+            Request::Network { device, words } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                let State::Network(now) = current(&slot) else { return Err(wrong_kind(&slot, "network takes a network adapter")) };
+                report(&slot, State::Network(now.with(&words)?))?;
+                Ok(describe(&slot))
+            }
             Request::Scanner { device, conditions } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
@@ -1273,7 +1283,7 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, default, role, placement } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, network, default, role, placement } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1340,6 +1350,9 @@ impl Hub {
                 DeviceKind::Scanner => "--scanner is for printers: a scanner scans already",
                 _ => "--scanner is for printers (a multifunction printer); plug scanner for a scanner alone",
             }));
+        }
+        if kind != DeviceKind::Network && !network.is_empty() {
+            return Err(Error::invalid("--route, --allow-default-route, --subnet, --ip, --mac and --seed are for network adapters"));
         }
         // A controller model exists only as a USB device, so uinput can't be the one.
         let via = match (model.usb_only(), via) {
@@ -1433,8 +1446,13 @@ impl Hub {
         } else {
             (None, String::new())
         };
+        let serial = usb_serial(&std::env::var(USER_VAR).unwrap_or_default(), &self.session, &id);
+        let network = match kind {
+            DeviceKind::Network => network_spec(&network, &id, &serial, vm.is_some())?,
+            _ => NetworkSpec::default(),
+        };
         let spec = PlugSpec {
-            serial: usb_serial(&std::env::var(USER_VAR).unwrap_or_default(), &self.session, &id),
+            serial,
             id: id.clone(),
             kind,
             name: name.unwrap_or_else(|| kind.default_name(model, absolute).to_string()),
@@ -1451,6 +1469,7 @@ impl Hub {
             battery,
             ports,
             scanner,
+            network,
         };
 
         // Backends block while the OS enumerates the device.
@@ -1479,6 +1498,8 @@ impl Hub {
                 DeviceKind::Mouse if absolute => State::Mouse { held: Default::default(), absolute: true, at: None },
                 DeviceKind::Midi => State::Midi(MidiState { ports, held: Default::default() }),
                 DeviceKind::Printer if scanner => State::Printer(PrinterState { scanner: Some(ScannerState::default()), ..PrinterState::default() }),
+                // The far side starts from what it was plugged with: its subnet, route and domain.
+                DeviceKind::Network => State::Network(NetworkState::new(&spec.network)),
                 _ => rest,
             }),
             sequence: tokio::sync::Mutex::new(()),
@@ -1620,7 +1641,7 @@ impl Hub {
     /// Start recording what a speaker plays, or stop and report it (saving a WAV to `out`).
     async fn record(&self, slot: Arc<Slot>, stop: bool, out: Option<String>) -> Result<Value> {
         let Some(recorder) = slot.device.recorder() else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a speaker, headset or display", slot.id, slot.kind.name())));
+            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a speaker, headset, display or network adapter", slot.id, slot.kind.name())));
         };
         let _seq = slot.sequence.lock().await;
         let set_recording = |on: bool| {
@@ -1640,15 +1661,7 @@ impl Hub {
             return Ok(describe(&slot));
         }
         // Check where the file goes before ending the recording, so a typo doesn't lose it.
-        let path = out.map(std::path::PathBuf::from);
-        if let Some(path) = &path {
-            if !path.is_absolute() {
-                return Err(Error::invalid(format!("{} is not an absolute path", path.display())));
-            }
-            if !path.parent().is_some_and(|d| d.is_dir()) {
-                return Err(Error::invalid(format!("no directory to save {} in", path.display())));
-            }
-        }
+        let path = save_path(out)?;
         let Some(recording) = recorder.stop() else {
             return Err(Error::invalid(format!("{0} is not recording; start with: agent-hardware record {0}", slot.id)));
         };
@@ -2062,6 +2075,62 @@ fn critical(battery: &BatteryState, policy: &CriticalPolicy) -> Error {
         .with_details(json!({ "battery": battery, "policy": policy }))
 }
 
+/// What a network adapter is plugged with. On this computer it offers no default route unless
+/// asked, so it cannot take the computer's own traffic; in a guest a default route is what a
+/// network is for. The subnet is chosen clear of this computer's routes (a guest's are not
+/// known to us, and its own NAT is behind its own adapter).
+fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool) -> Result<NetworkSpec> {
+    let route = match args.route.as_deref() {
+        Some(r) => RouteMode::parse(r)?,
+        None if in_vm => RouteMode::Default,
+        None => RouteMode::Link,
+    };
+    if args.allow_default_route && route != RouteMode::Default {
+        return Err(Error::invalid("--allow-default-route goes with --route default"));
+    }
+    if route == RouteMode::Default && !in_vm && !args.allow_default_route {
+        return Err(Error::new(
+            ErrorCode::Disruptive,
+            "--route default offers this computer a default route through the adapter: its own traffic, not a test machine's, would go to the fake network and fail",
+        )
+        .with_fix(format!(
+            "plug it into a VM (plug network --vm <name>), where default is the default; here, --route domain resolves {id}.test names through it and leaves the rest alone; or pass --allow-default-route if this computer's traffic should go there"
+        )));
+    }
+    let routes = if in_vm { Vec::new() } else { host_routes() };
+    let subnet = match args.subnet.as_deref() {
+        Some(s) => {
+            let subnet = Subnet::parse(s)?;
+            if let Some(clash) = routes.iter().find(|r| r.prefix > 0 && r.overlaps(&subnet)) {
+                return Err(Error::invalid(format!("{subnet} overlaps {clash}, which this computer already routes")).with_fix("leave out --subnet for a free one"));
+            }
+            subnet
+        }
+        None => Subnet::choose(&routes)?,
+    };
+    Ok(NetworkSpec {
+        route,
+        ip: args.ip.as_deref().map(IpMode::parse).transpose()?.unwrap_or(IpMode::Dual),
+        subnet,
+        prefix6: ula_prefix(serial),
+        mac: args.mac.as_deref().map(Mac::parse).transpose()?,
+        seed: args.seed,
+        domain: format!("{}.test", id.to_ascii_lowercase()),
+    })
+}
+
+/// The IPv4 subnets this computer routes.
+fn host_routes() -> Vec<Subnet> {
+    #[cfg(target_os = "linux")]
+    {
+        agent_hardware_linux::ipv4_routes()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
 /// What this computer's OS does at its critical battery level, if anything.
 fn critical_battery() -> Option<CriticalPolicy> {
     #[cfg(target_os = "linux")]
@@ -2449,7 +2518,58 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Printer => Err(Error::new(ErrorCode::WrongKind, "a printer has nothing to press; use printer to set its conditions, jobs to read what it printed")),
         DeviceKind::Midi => Err(Error::new(ErrorCode::WrongKind, "a MIDI device plays with midi (note-on C4, cc 7 100, ...) or play (a score); release lets go of held notes")),
         DeviceKind::Scanner => Err(Error::new(ErrorCode::WrongKind, "a scanner has nothing to press; use load to put paper in it, scanner to set its conditions, scans to read what it scanned")),
+        DeviceKind::Network => Err(Error::new(ErrorCode::WrongKind, "a network adapter has nothing to press; use network to set its hosts, DNS, flows and link, record for a capture")),
     }
+}
+
+/// Where `record --stop --out` saves: an absolute path in a directory that exists, checked
+/// before the recording ends so a typo doesn't lose it.
+fn save_path(out: Option<String>) -> Result<Option<std::path::PathBuf>> {
+    let Some(path) = out.map(std::path::PathBuf::from) else { return Ok(None) };
+    if !path.is_absolute() {
+        return Err(Error::invalid(format!("{} is not an absolute path", path.display())));
+    }
+    if !path.parent().is_some_and(|d| d.is_dir()) {
+        return Err(Error::invalid(format!("no directory to save {} in", path.display())));
+    }
+    Ok(Some(path))
+}
+
+/// Start recording a network adapter's cable, both ways, or stop and report the capture,
+/// saving it as pcapng to `out`.
+async fn record_network(slot: Arc<Slot>, stop: bool, out: Option<String>) -> Result<Value> {
+    let _seq = slot.sequence.lock().await;
+    let port = slot.device.network().ok_or_else(|| Error::internal("the network adapter went away"))?;
+    let set_recording = |on: bool| {
+        if let State::Network(network) = &mut *slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+            network.recording = on;
+        }
+    };
+    if !stop {
+        if out.is_some() {
+            return Err(Error::invalid(format!("--out goes with --stop: agent-hardware record {} --stop --out <file.pcapng>", slot.id)));
+        }
+        // As a speaker's does, a new recording replaces a running one.
+        port.start_recording();
+        set_recording(true);
+        return Ok(describe(&slot));
+    }
+    let path = save_path(out)?;
+    let Some(capture) = port.stop_recording() else {
+        return Err(Error::invalid(format!("{0} is not recording; start with: agent-hardware record {0}", slot.id)));
+    };
+    set_recording(false);
+    let mut v = json!({ "recording": capture.summary() });
+    if let Some(path) = path {
+        let target = path.clone();
+        tokio::task::spawn_blocking(move || std::fs::write(&target, &capture.pcapng))
+            .await
+            .map_err(|e| Error::internal(format!("write task failed: {e}")))?
+            .map_err(|e| Error::from_io(&format!("writing {}", path.display()), &e))?;
+        v["saved"] = json!(path);
+    }
+    v["device"] = describe(&slot);
+    Ok(v)
 }
 
 /// Start filming a display, or stop and report the recording, saving it as `out`.
@@ -2480,14 +2600,8 @@ async fn record_display(slot: Arc<Slot>, stop: bool, out: Option<String>, fps: O
         return Ok(describe(&slot));
     }
     // Check where the file goes before ending the recording, so a typo doesn't lose it.
-    let path = out.map(std::path::PathBuf::from);
+    let path = save_path(out)?;
     if let Some(path) = &path {
-        if !path.is_absolute() {
-            return Err(Error::invalid(format!("{} is not an absolute path", path.display())));
-        }
-        if !path.parent().is_some_and(|d| d.is_dir()) {
-            return Err(Error::invalid(format!("no directory to save {} in", path.display())));
-        }
         capture::check_out(path)?;
     }
     let Some(filming) = slot.filming.lock().unwrap_or_else(|e| e.into_inner()).take() else {

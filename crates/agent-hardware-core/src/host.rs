@@ -44,7 +44,8 @@ impl AudioDirection {
             | DeviceKind::Display
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => None,
+            | DeviceKind::Scanner
+            | DeviceKind::Network => None,
         }
     }
 

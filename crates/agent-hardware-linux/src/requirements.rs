@@ -88,6 +88,7 @@ pub fn requirements() -> Vec<Requirement> {
     vec![
         modules("vhci-hcd", "--via usb: every device kind as a standard USB device", "the kernel's USB/IP host controller module"),
         modules("gud", "plug display: a USB display", "the kernel's GUD display driver (Linux 5.13+)"),
+        modules("cdc_ncm", "plug network: a USB Ethernet adapter", "the kernel's CDC NCM driver"),
         Requirement {
             name: "pulse",
             purpose: "--via pulse: microphones and speakers in the sound server",

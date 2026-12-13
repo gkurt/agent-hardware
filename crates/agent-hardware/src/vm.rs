@@ -811,6 +811,10 @@ impl Device for VmDevice {
         self.func.scanner()
     }
 
+    fn network(&self) -> Option<&dyn agent_hardware_core::NetworkPort> {
+        self.func.network()
+    }
+
     fn report(&self, state: &State) -> Result<()> {
         self.alive()?;
         self.func.report(state)

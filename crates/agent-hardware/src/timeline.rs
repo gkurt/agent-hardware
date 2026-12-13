@@ -53,6 +53,8 @@ const LEFT_OUT: &[&str] = &[
     "recent",
     "line_coding",
     "requests",
+    // A network adapter's frame and byte counts.
+    "traffic",
 ];
 
 pub struct Timeline {
@@ -142,6 +144,7 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Midi { device, .. }
         | Request::Play { device, .. }
         | Request::Scanner { device, .. }
+        | Request::Network { device, .. }
         | Request::Load { device, .. }
         | Request::Configure { device, .. } => Some(device),
         Request::Status

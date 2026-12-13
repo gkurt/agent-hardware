@@ -1,4 +1,4 @@
-use agent_hardware_core::{PlacementArgs, Point, Request};
+use agent_hardware_core::{NetworkArgs, PlacementArgs, Point, Request};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -149,6 +149,8 @@ pub enum Command {
         role: Option<String>,
         #[command(flatten)]
         placement: PlacementFlags,
+        #[command(flatten)]
+        network: NetworkFlags,
     },
 
     /// Unplug a device, or every device in the session.
@@ -500,6 +502,19 @@ pub enum Command {
         conditions: Vec<String>,
     },
 
+    /// Set what a network adapter's network does. Its hosts: `host <name> [ip...]` adds a
+    /// name the network's DNS answers, with addresses on its subnet when none are given.
+    /// Its DNS: `dns <name> <ip...|nxdomain|servfail|timeout>` overrides an answer. Its flows:
+    /// `flow <name|ip|cidr|any>[:port] <allow|refuse|drop>`, the newest that matches wins.
+    /// `clear [hosts|dns|flows]` forgets them. Its link: down, up, latency=<ms>,
+    /// jitter=<ms>, loss=<percent>, rate=<bits>[k|m|g][bit] (each off to clear), ready
+    /// clears them all.
+    Network {
+        device: String,
+        #[arg(required = true, allow_hyphen_values = true)]
+        words: Vec<String>,
+    },
+
     /// Put paper in a scanner. Each SOURCE is a PNG, JPEG or PDF file (every page of a PDF),
     /// test-page or blank. A picture fills as much of the glass as it can, keeping its shape;
     /// a PDF page keeps its own size. Without --adf the page goes on the glass, which holds one
@@ -779,6 +794,43 @@ pub struct PlacementFlags {
     compositor: Option<String>,
 }
 
+/// How a network adapter's network is laid out. Fixed for the device's life.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct NetworkFlags {
+    /// Network: link (default on this computer: its own addresses only) | domain (and its
+    /// DNS for <id>.test) | default (and the default route: the default in a VM).
+    #[arg(long)]
+    route: Option<String>,
+    /// Network: let --route default take this computer's own traffic.
+    #[arg(long)]
+    allow_default_route: bool,
+    /// Network: its IPv4 subnet, a /16 to a /24; default a free /24 of 198.18.0.0/15.
+    #[arg(long)]
+    subnet: Option<String>,
+    /// Network: v4 | v6 | dual (default).
+    #[arg(long)]
+    ip: Option<String>,
+    /// Network: the adapter's MAC address; default one from the device's serial.
+    #[arg(long)]
+    mac: Option<String>,
+    /// Network: seeds which frames loss= drops, so a run repeats.
+    #[arg(long)]
+    seed: Option<u64>,
+}
+
+impl NetworkFlags {
+    fn args(&self) -> NetworkArgs {
+        NetworkArgs {
+            route: self.route.clone(),
+            allow_default_route: self.allow_default_route,
+            subnet: self.subnet.clone(),
+            ip: self.ip.clone(),
+            mac: self.mac.clone(),
+            seed: self.seed,
+        }
+    }
+}
+
 impl PlacementFlags {
     fn args(&self) -> PlacementArgs {
         PlacementArgs {
@@ -920,6 +972,7 @@ impl Command {
                 default,
                 role,
                 placement,
+                network,
             } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
@@ -948,6 +1001,7 @@ impl Command {
                 default: *default,
                 role: role.clone(),
                 placement: placement.args(),
+                network: network.args(),
             },
             Command::Configure { device, default, role, reset, placement } => Request::Configure {
                 device: device.clone(),
@@ -995,6 +1049,7 @@ impl Command {
             Command::Printer { device, conditions } => Request::Printer { device: device.clone(), conditions: conditions.clone() },
             Command::Jobs { device, out, job } => Request::Jobs { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Scanner { device, conditions } => Request::Scanner { device: device.clone(), conditions: conditions.clone() },
+            Command::Network { device, words } => Request::Network { device: device.clone(), words: words.clone() },
             Command::Load { device, sources, adf } => Request::Load { device: device.clone(), sources: sources.iter().map(|s| absolute_paper(s)).collect(), adf: *adf },
             Command::Scans { device, out, job } => Request::Scans { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Vm { action } => match action {

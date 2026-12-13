@@ -113,7 +113,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Headset
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => None,
+            | DeviceKind::Scanner
+            | DeviceKind::Network => None,
         }
     }
 
@@ -220,8 +221,11 @@ struct UsbDevice {
 /// The module a device needs where the backend's caveat cannot say so: a controller model is
 /// bound only by its own driver (xpad, hid-playstation, hid-nintendo), but a gamepad is
 /// otherwise a HID gamepad that any kernel's usbhid binds, so `plug` succeeds and `get` says
-/// what is missing.
+/// what is missing. A network adapter is bound by cdc_ncm alone.
 fn needed_module(kind: DeviceKind, model: GamepadModel) -> Option<&'static str> {
+    if kind == DeviceKind::Network {
+        return Some("cdc_ncm");
+    }
     if kind != DeviceKind::Gamepad {
         return None;
     }
@@ -268,6 +272,8 @@ impl UsbDevice {
                 // snd-usb-audio's card with a rawmidi device; the sequencer's ports for it come
                 // with the card (snd-seq-midi).
                 DeviceKind::Midi => !nodes.midi.is_empty(),
+                // cdc_ncm makes a network interface; without it there is nothing to wait for.
+                DeviceKind::Network => !nodes.net.is_empty() || !sys::has_module("cdc_ncm"),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                     !nodes.events.is_empty()
                 }
@@ -358,6 +364,8 @@ impl Device for UsbDevice {
                     d["rawmidi_nodes"] = json!(f.nodes.midi);
                 }
                 DeviceKind::Storage => d["block_nodes"] = json!(f.nodes.block),
+                // The interface cdc_ncm made, `enx` and the MAC under systemd's naming.
+                DeviceKind::Network => d["interfaces"] = json!(f.nodes.net),
                 DeviceKind::Serial | DeviceKind::Gps => d["tty_nodes"] = json!(f.nodes.tty),
                 DeviceKind::SecurityKey => d["hidraw_nodes"] = json!(f.nodes.hidraw),
                 DeviceKind::Sensors => {
@@ -431,6 +439,10 @@ impl Device for UsbDevice {
 
     fn scanner(&self) -> Option<&dyn Scanner> {
         self.func.scanner()
+    }
+
+    fn network(&self) -> Option<&dyn agent_hardware_core::NetworkPort> {
+        self.func.network()
     }
 
     fn report(&self, state: &State) -> Result<()> {

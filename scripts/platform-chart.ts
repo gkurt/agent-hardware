@@ -1,4 +1,4 @@
-// Draws docs/images/platform-support.svg: how many of the 20 device kinds each platform can
+// Draws docs/images/platform-support.svg: how many of the 21 device kinds each platform can
 // plug, from API.md's "Platform status" and "Cloud sandboxes". Rerun it when either changes:
 //   bun scripts/platform-chart.ts
 
@@ -6,38 +6,41 @@
 type Guest = 'kvm' | 'emulated' | null;
 type Row = { name: string; host: number; guestOnly: number; guest: Guest };
 
-const KINDS = 20;
+const KINDS = 21;
 // A kind on the host counts in full. One reached only in a QEMU guest counts less, and less
 // again when the guest is emulated, as it runs many times slower without /dev/kvm.
 const WEIGHT = { kvm: 0.5, emulated: 0.25 };
 
 const OWN: Row[] = [
-  { name: 'Linux PC', host: 20, guestOnly: 0, guest: null },
-  { name: 'Windows 11', host: 20, guestOnly: 0, guest: null },
-  // WSL's kernel lacks gud, so displays go in a guest.
-  { name: 'WSL2', host: 19, guestOnly: 1, guest: 'kvm' },
+  { name: 'Linux PC', host: 21, guestOnly: 0, guest: null },
+  // The network adapter has no Windows backend yet, so it goes in a guest (WHPX).
+  { name: 'Windows 11', host: 20, guestOnly: 1, guest: 'kvm' },
+  // WSL's kernel lacks gud, so displays go in a guest. Its cdc_ncm binds the network
+  // adapter, but WSL leaves the interface down, so that is checked in a guest too.
+  { name: 'WSL2', host: 19, guestOnly: 2, guest: 'kvm' },
   // No HID kinds without Apple's entitlement, and the headset's sound only.
   { name: 'macOS (released app)', host: 13.5, guestOnly: 0, guest: null },
 ];
 
 // pty is serial and gps, pulse is microphone and speaker, and uinput adds keyboard, mouse,
 // gamepad, touchscreen and pen. linux-azure has no sound, so headset and midi go in a guest.
+// The network adapter is checked only in a guest so far, so every row counts it there.
 const CLOUD: Row[] = [
-  { name: 'GitHub Actions (Ubuntu)', host: 18, guestOnly: 2, guest: 'kvm' },
-  { name: 'Cloud VM, stock Ubuntu kernel', host: 18, guestOnly: 2, guest: 'emulated' },
-  { name: 'Cloudflare Sandbox', host: 4, guestOnly: 16, guest: 'kvm' },
-  { name: 'E2B', host: 9, guestOnly: 11, guest: 'emulated' },
-  { name: 'Modal, VM runtime', host: 9, guestOnly: 11, guest: 'emulated' },
-  { name: 'Fly.io Machines', host: 4, guestOnly: 16, guest: 'emulated' },
-  { name: 'Fly.io Sprites', host: 4, guestOnly: 16, guest: 'emulated' },
-  { name: 'Vercel Sandbox', host: 4, guestOnly: 16, guest: 'emulated' },
-  { name: 'Modal, gVisor', host: 4, guestOnly: 16, guest: 'emulated' },
-  { name: 'Claude Code on the web', host: 4, guestOnly: 16, guest: 'emulated' },
-  { name: 'Codex, Replit, CodeSandbox, Cloud Shell', host: 4, guestOnly: 16, guest: 'emulated' },
+  { name: 'GitHub Actions (Ubuntu)', host: 18, guestOnly: 3, guest: 'kvm' },
+  { name: 'Cloud VM, stock Ubuntu kernel', host: 18, guestOnly: 3, guest: 'emulated' },
+  { name: 'Cloudflare Sandbox', host: 4, guestOnly: 17, guest: 'kvm' },
+  { name: 'E2B', host: 9, guestOnly: 12, guest: 'emulated' },
+  { name: 'Modal, VM runtime', host: 9, guestOnly: 12, guest: 'emulated' },
+  { name: 'Fly.io Machines', host: 4, guestOnly: 17, guest: 'emulated' },
+  { name: 'Fly.io Sprites', host: 4, guestOnly: 17, guest: 'emulated' },
+  { name: 'Vercel Sandbox', host: 4, guestOnly: 17, guest: 'emulated' },
+  { name: 'Modal, gVisor', host: 4, guestOnly: 17, guest: 'emulated' },
+  { name: 'Claude Code on the web', host: 4, guestOnly: 17, guest: 'emulated' },
+  { name: 'Codex, Replit, CodeSandbox, Cloud Shell', host: 4, guestOnly: 17, guest: 'emulated' },
 ];
 
 const NOTES = [
-  'Linux PC and Windows 11: every kind, tested with agent-hardware-probe.',
+  'Linux PC: every kind. Windows 11: every kind but the network adapter, which goes in a guest so far. Tested with agent-hardware-probe, the network adapter in a guest.',
   "macOS: no gamepad, touchscreen, pen, security key, sensors or battery, and only the headset's sound, as they need Apple's HID entitlement.",
   'QEMU guests on a Mac host are undocumented, so they score nothing.',
   'WSL2 and GitHub Actions: display or USB audio only in a guest.',

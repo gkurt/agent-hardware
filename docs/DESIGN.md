@@ -88,7 +88,8 @@ transfer of `n` packets completes `n` packet times after the one before it. This
 audio stream at exactly its nominal rate.
 
 Standard classes need no driver on any OS. These are HID, UVC (camera), UAC (audio),
-CDC-ACM (serial), MSC (storage), CCID (smartcards), Printer and MIDI, plus FIDO (over HID) and
+CDC-ACM (serial), CDC-NCM (Ethernet), MSC (storage), CCID (smartcards), Printer and MIDI,
+plus FIDO (over HID) and
 IPP over USB (over Printer), with eSCL over IPP-USB for scanners. Displays are
 the exception, because USB has no display class. GUD (Generic USB Display) is a vendor
 protocol with a driver in Linux since 5.13. It is the one display protocol any stock kernel
@@ -222,6 +223,7 @@ timer.
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | network (the same eSCL scanner on a localhost port, announced with Bonjour; ImageCaptureCore) |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
+| network | usb (CDC-NCM; cdc_ncm) | vm only, for now | vm only, for now |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -750,6 +752,36 @@ The MIDI device is verified end to end like this:
   `snd-seq`, so the ALSA sequencer is not verified.
 - Windows 11 binds `usbaudio.sys`. WinMM lists its ports both ways, and messages pass both
   ways on each port, SysEx included. Chrome's Web MIDI passes the probe's scenario.
+
+A network adapter is a USB Ethernet adapter, CDC-NCM (USB CDC 1.2, NCM 1.0): a
+communication interface with the Ethernet and NCM functional descriptors, and a data
+interface whose alternate setting 1 carries frames in NTB16 blocks. [network.md](network.md)
+is its full design, and says which phases are built.
+
+What makes it useful is the other end of the cable. That is `Lan`, in core: one object that
+takes the host's frames and returns frames for the host, with no threads, files or clock of
+its own. The transport calls `poll(now)`, so it builds for wasm and behaves the same under
+every backend. It plays a gateway: DHCPv4, ARP, ICMP and ICMPv6 echo, the router
+advertisement with RDNSS and DNSSL, neighbour discovery, and DNS. Its packets are written by
+hand (`network/wire.rs`), because nothing needs a TCP connection yet: a flow is answered
+with a reset, an ICMP error or nothing. The agent's part is `NetworkState`, which the
+`network` verb changes like the printer's conditions: fake hosts, DNS overrides, flow rules,
+and the link's conditions. Every frame passes the conditions in each direction on a queue
+with its own due time. A seeded xorshift picks the frames `loss=` drops, so a run repeats.
+
+The adapter must not take over the computer it is plugged into. So on the host it offers
+only addresses unless asked (`--route link`), and a default route is DISRUPTIVE without
+`--allow-default-route`. In a guest the default route is the point, and it is the default.
+The subnet is picked from 198.18.0.0/15, clear of the host's routes.
+
+`record` captures the cable as pcapng, with each frame's direction, in `Lan` itself, so
+every backend records the same way.
+
+It is verified end to end in an Ubuntu 24.04 guest. systemd-networkd takes the lease and the
+IPv6 prefix, and resolved takes the DNS server and the `<id>.test` domain. Fake hosts and
+overrides resolve, and `curl` is refused, dropped or told unreachable as the rules say.
+Latency, rate and loss show in echo times, and `down` takes the carrier away. In WSL,
+`cdc_ncm` binds the adapter, but WSL leaves the interface down.
 
 ## Host settings
 

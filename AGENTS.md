@@ -41,6 +41,8 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   `lsusb`, and read the `event_nodes` that `get` reports.
 - WSL's kernel lacks HID battery support, `hid-multitouch`, `hid-sensor-hub` and `gud`. Verify
   those in a VM guest (`plug --vm`), as CONTRIBUTING.md says.
+- WSL's `cdc_ncm` binds the network adapter, but its interface stays down, and bringing it up
+  takes root. Verify the network adapter in a VM guest, where `vm exec` runs as root.
 - The gamepad models (`--model`) need xpad, `hid-playstation` or `hid-nintendo`. WSL lacks
   them, and so does the Ubuntu minimal image until `linux-modules-extra` is installed in a
   persisted copy. CONTRIBUTING.md says how.

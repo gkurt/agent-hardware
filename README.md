@@ -26,8 +26,8 @@
 
 agent-hardware plugs emulated keyboards, mice, gamepads, touchscreens, pens, webcams,
 microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion
-and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards and
-monitors into a computer, or into a virtual machine.
+and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards, network
+adapters and monitors into a computer, or into a virtual machine.
 The OS enumerates them and binds its own drivers, so apps can't tell them from hardware. A
 gamepad can be a DualSense, DualShock 4, Switch Pro or Xbox controller, with its motion
 sensors, touchpad, lights and battery. An
@@ -106,12 +106,14 @@ agent-hardware timeline                    # what the OS did to each device, and
 | Smart card reader | usb | usb | ifd |
 | Printer, scanner | usb | usb | network |
 | MIDI | usb | usb | coremidi |
+| Network adapter | usb | vm⁵ | vm⁵ |
 | Monitor | usb³ | idd | cgvirtual |
 
 ¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
 ⁴ Its sound only: macOS gets no call buttons or battery without the HID entitlement.
+⁵ Only in a QEMU guest so far.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),
@@ -165,6 +167,7 @@ arguments and returning its envelope:
 | Media | `feed`, `record`, `screenshot` |
 | Storage, serial, printing and scanning | `files`, `send`, `read`, `expect`, `signal`, `jobs`, `printer`, `load`, `scans`, `scanner` |
 | MIDI | `midi`, `play` |
+| Network | `network`, `record` |
 | Security, sensors, power | `approve`, `card`, `position`, `sensor`, `battery` |
 | Virtual machines | `vm start`, `vm list`, `vm wait`, `vm exec`, `vm screenshot`, `vm get`, `vm stop` |
 | Observe and script | `timeline`, `wait`, `batch` |

@@ -1,7 +1,9 @@
 # Design spec: the network adapter
 
-Status: proposal. Nothing here is built yet. When it is built, this text moves into
-[DESIGN.md](DESIGN.md), API.md, CONTRIBUTING.md and the agent guide, and this file goes.
+Status: phase 1 is built (see [Phases](#phases)): the Linux `usb` and `vm` backends, the far
+side without TCP termination, the `network` verb and `record`. The rest is still a proposal.
+API.md, DESIGN.md and the agent guide describe what is built. When every phase is built,
+the rest of this text moves into them, and this file goes.
 
 Facts about the OSes that have not been checked yet are marked **unverified**. Each one is
 also listed under [Open questions](#open-questions), with what would settle it.
@@ -144,10 +146,13 @@ whatever transport carries its frames calls `poll(now)` to drive it. So:
 - unkernel could someday attach it to a paravirtual network device. Until then, the network
   kind is only enumerated there, like the gamepad.
 
-`Lan` is built on smoltcp. smoltcp is pure Rust, has no C, does not need std and builds for
-wasm. It terminates TCP for the HTTP responder and for the NAT. The protocols that are small
-and that the agent controls are core's own code, as the printer's IPP is: DHCPv4, DNS, the
-router advertisement and the rules.
+`Lan` is to be built on smoltcp. smoltcp is pure Rust, has no C, does not need std and
+builds for wasm. It would terminate TCP for the HTTP responder and for the NAT. The
+protocols that are small and that the agent controls are core's own code, as the printer's
+IPP is: DHCPv4, DNS, the router advertisement and the rules.
+
+Phase 1 has no TCP to terminate: a flow is answered with a reset, an ICMP error or nothing.
+So it writes its few packets itself (`network/wire.rs`), and smoltcp comes with phase 3.
 
 ### Addresses
 
@@ -371,9 +376,10 @@ Linux uses the existing USB backend with the new function. NetworkManager or
 systemd-networkd sees the new interface and runs DHCP on it. That is exactly what a real USB
 adapter gets.
 
-`requirements()` gains `cdc_ncm`. It is built into most distribution kernels. Whether WSL's
-kernel has it is **unverified**. If it does not, WSL verification goes through `--vm`, as
-`hid-multitouch` does.
+`requirements()` gains `cdc_ncm`. It is built into most distribution kernels. WSL's kernel
+has it as a module: it binds the adapter and makes `usb0` (WSL has no udev naming). Bringing
+the interface up needs root, though, so the end-to-end checks run in a guest, which is root
+through its agent.
 
 ### Linux `tap`
 
@@ -503,9 +509,13 @@ scenarios to mention before running gains it.
 
 ## Phases
 
-1. Core `Lan` (DHCP, ARP, ICMP, DNS, fake hosts, flow rules, conditions, pcapng), `ncm.rs`,
-   Linux `usb` and `vm`, the `network` verb, `record`, and `get`. Verified in WSL if it has
-   `cdc_ncm`, and otherwise in a guest.
+1. Built. Core `Lan` (DHCP, ARP, ICMP, DNS, fake hosts, flow rules, conditions, pcapng),
+   `ncm.rs`, Linux `usb` and `vm`, the `network` verb, `record`, and `get`. `--route` takes
+   all three modes already, `default` behind `--allow-default-route` on the host. Verified
+   in an Ubuntu 24.04 guest: systemd-networkd takes the lease, the router advertisement's
+   prefix and DNS, resolved answers fake hosts and overrides through the adapter, and `curl`
+   is refused, dropped and told unreachable as the rules say. Latency, rate, loss and `down`
+   change what the guest sees. In WSL, `cdc_ncm` binds the adapter.
 2. Windows `usb`, and the probe scenario.
 3. The HTTP responder, the captive portal, `--internet nat`, `--route default`, and the
    socket pinning.
@@ -518,7 +528,6 @@ Each one is settled by trying it, as the earlier devices were:
 
 - Does `UsbNcm` bind our device over usbip-win2, and does it take NTB16 at high speed? Plug
   it and check Device Manager and `Get-NetAdapter`.
-- Does WSL's kernel have `cdc_ncm`? Check `/proc/config.gz` or `modinfo cdc_ncm`.
 - Does Windows read DHCP option 43 `ANDROID_METERED`, and does macOS read it on wired
   networks? Plug with `--metered` and read `Get-NetConnectionProfile` and
   `NWPath.isExpensive`.

@@ -88,6 +88,12 @@ WSL's kernel leaves out some drivers that distribution kernels have: HID battery
 devices in a VM guest instead (`vm start`, then `plug --vm`). `zcat /proc/config.gz` shows
 what a kernel has. The VM test's Ubuntu minimal image has all of them.
 
+WSL's `cdc_ncm` binds the network adapter and makes `usb0`, but leaves it down, and bringing
+it up takes root. Verify it in a guest instead. There `vm exec` runs as root, so give
+systemd-networkd a `.network` file that matches the adapter's MAC with `DHCP=yes`, run
+`networkctl reload`, and check `ip addr`, `resolvectl status` and `curl` against the rules
+you set.
+
 The gamepad models need their own drivers: xpad, `hid-playstation` and `hid-nintendo`. WSL's
 kernel has none of them, and neither has the Ubuntu minimal image, whose kernel keeps them in
 `linux-modules-extra`. Make a copy of the image, start it once with `vm start <copy>

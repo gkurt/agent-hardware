@@ -568,6 +568,62 @@ them, are kept, and the oldest are dropped past that. A `midi` or `play` goes th
 
 MIDI 2.0 (Universal MIDI Packets) is not offered.
 
+## Network adapter
+
+A network adapter is a USB Ethernet adapter (CDC NCM). Its cable leads to a network the
+daemon keeps, with a gateway at `.1` that answers DHCP, ARP, ping, IPv6 router and neighbour
+discovery, and DNS. Nothing goes past it: it has no internet behind it.
+
+- On Linux, `cdc_ncm` binds it. `os.interfaces` is its name: `enx` and the MAC, or `usb0`
+  where udev does not name it (WSL). NetworkManager or systemd-networkd runs DHCP on it if
+  it manages the interface. WSL leaves it down, and bringing it up takes root, so use a
+  guest (`plug network --vm vm1`) to watch an app use it.
+- Not on Windows or macOS yet. Plug it into a guest there.
+
+What the host takes from it is fixed at plug by `--route`:
+
+- `link` (the default on the host): addresses only. Nothing else on the computer changes.
+- `domain`: the DNS server too, with the search domain `<id>.test`.
+- `default` (the default in a guest): the default route too. On the host it is DISRUPTIVE
+  unless the user asks for it with `--allow-default-route`, since the computer would lose
+  the internet.
+
+The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases start at
+`.100`. Fake hosts start at `.10`, and get an address on the network's IPv6 prefix too.
+
+`network net1 ...` changes it while plugged:
+
+- `host api [ips]`: a name the DNS answers, also as `api.net1.test`.
+- `dns name <ips|nxdomain|servfail|timeout>`: overrides an answer. `timeout` never answers.
+- `flow <any|name|ip|cidr>[:port] <allow|refuse|drop>`: the newest matching rule wins. Drop
+  answers nothing. Refuse answers with a TCP reset or ICMP port unreachable. Allow refuses
+  too for now, because nothing listens yet. Without a rule, the gateway and fake hosts refuse,
+  off-network addresses are unreachable, and unknown addresses on the subnet get no ARP
+  answer.
+- `clear [hosts|dns|flows]`.
+- Conditions, each way: `latency=<ms>`, `jitter=<ms>`, `loss=<percent>`,
+  `rate=<bits>[k|m|g]bit`, `down` and `up`. `ready` clears them. A round trip pays latency
+  twice. Loss hits ARP and neighbour discovery too, so a lossy link loses more than its share
+  of pings, as a real one does.
+
+`get net1` shows:
+
+- `observed.lease`: the address the host took, its `state`, and what its request said
+  (`host_name`, `vendor_class`, `client_id`, the `parameters` it asked for).
+- `observed.addresses`: IPv6 addresses the host claimed. `observed.multicast`: groups it
+  joined.
+- `observed.dns.last` and `recent`: queries with their answer and where it came from (`host`,
+  `rule` or `none`). `observed.flows.last` and `recent`: connections with their outcome
+  (`answered`, `refused`, `dropped`, `unreachable`) and the rule that decided it.
+- `observed.traffic`: frames and bytes both ways, and those lost to `loss` or to the cable
+  being down.
+- `observed.data_interface`: `active` once the host's driver selected the data interface. It
+  is not the interface's state in the OS; `ip link` is.
+
+`record net1` starts a capture of the cable, and `record net1 --stop --out file.pcapng` saves
+it. Each frame carries its direction (inbound is towards the host). The capture keeps its
+last 64 MiB.
+
 ## Display
 
 A display is a USB monitor (Generic USB Display). Linux's `gud` driver makes it an output like

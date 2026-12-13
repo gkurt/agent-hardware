@@ -416,6 +416,7 @@ export class Hardware {
             'printer',
             'midi',
             'scanner',
+            'network',
             'display',
           ]),
         };
@@ -426,7 +427,19 @@ export class Hardware {
           usb: 'every kind is agent-hardware’s USB device on the guest’s kwusb root hub (lsusb, usbdevices)',
           paravirtual: NODES,
           usb_only: {
-            kinds: ['gamepad', 'headset', 'security-key', 'sensors', 'battery', 'smartcard', 'printer', 'scanner', 'midi', 'display'],
+            kinds: [
+              'gamepad',
+              'headset',
+              'security-key',
+              'sensors',
+              'battery',
+              'smartcard',
+              'printer',
+              'scanner',
+              'midi',
+              'network',
+              'display',
+            ],
             why: 'the guest kernel has no USB class drivers; these have no unkernel device to stand in',
           },
         };

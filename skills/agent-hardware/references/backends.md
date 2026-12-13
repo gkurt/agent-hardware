@@ -25,6 +25,8 @@ administrator has to install.
   give apps a speaker, a microphone and call buttons that belong together. On Windows,
   usbaudio and HidUsb take it under usbccgp, and Windows names its endpoints "Headset
   Earphone" and "Headset Microphone". On macOS `hal` makes its sound half.
+- A network adapter is USB on Linux, and only in a guest elsewhere so far. On Linux
+  `cdc_ncm` binds it. Windows' `--via usb` does not offer it yet.
 - On Linux and Windows, a MIDI device is USB only. Linux's snd-usb-audio and Windows'
   usbaudio.sys bind it. macOS uses `coremidi` instead.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on

@@ -96,6 +96,7 @@ impl Device {
             battery: false,
             ports: 1,
             scanner: false,
+            network: agent_hardware_core::NetworkSpec::default(),
         };
         let mut medium = None;
         let (usb, speed) = match kind {
@@ -123,7 +124,8 @@ impl Device {
             | DeviceKind::Headset
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => UsbFunction::new(&spec).map_err(js_error)?,
+            | DeviceKind::Scanner
+            | DeviceKind::Network => UsbFunction::new(&spec).map_err(js_error)?,
         };
         let function = usb.function();
         Ok(Device { usb, medium, function, state: State::new(kind), spec, speed })
@@ -255,7 +257,8 @@ impl Device {
             | DeviceKind::Display
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => {
+            | DeviceKind::Scanner
+            | DeviceKind::Network => {
                 return Err(js_error(Error::new(ErrorCode::WrongKind, format!("a {} has no keys or buttons", self.spec.kind.name()))))
             }
         };
@@ -394,6 +397,8 @@ impl Device {
             | UsbFunction::Pad(_)
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_) => None,
+            // The guest has no cdc_ncm, so no frames cross the cable to come due later.
+            UsbFunction::Network(_) => None,
         }
     }
 

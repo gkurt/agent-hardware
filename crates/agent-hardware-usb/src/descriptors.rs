@@ -94,12 +94,18 @@ pub fn string(id: &Identity, index: u8) -> Option<Vec<u8>> {
         STRING_SERIAL => &id.serial,
         _ => return None,
     };
+    Some(text_string(text))
+}
+
+/// A string descriptor holding `text` as UTF-16LE, for a device's strings past the three of
+/// its [`Identity`].
+pub fn text_string(text: &str) -> Vec<u8> {
     let units: Vec<u16> = text.encode_utf16().take(126).collect();
     let mut d = vec![(2 + units.len() * 2) as u8, DT_STRING];
     for unit in units {
         d.extend_from_slice(&unit.to_le_bytes());
     }
-    Some(d)
+    d
 }
 
 #[cfg(test)]

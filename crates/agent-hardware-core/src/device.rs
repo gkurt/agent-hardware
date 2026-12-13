@@ -1,5 +1,5 @@
 use crate::{
-    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GamepadModel, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent, MidiPort, MidiState, ModemLines, MouseButton,
+    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GamepadModel, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent, MidiPort, MidiState, ModemLines, MouseButton, Capture, NetworkSpec, NetworkState,
     Pattern, PenState, Monitor, Motion, PadBattery, Point, Printer, PrinterState, Readings, Scanner, ScannerState, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES, PAD_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ pub enum DeviceKind {
     Printer,
     Midi,
     Scanner,
+    Network,
 }
 
 impl DeviceKind {
@@ -56,6 +57,7 @@ impl DeviceKind {
         DeviceKind::Printer,
         DeviceKind::Midi,
         DeviceKind::Scanner,
+        DeviceKind::Network,
     ];
     /// The product name the OS shows when the agent gives none: each gamepad model and an
     /// absolute mouse have their own.
@@ -84,6 +86,7 @@ impl DeviceKind {
             DeviceKind::Printer => "agent-hardware Printer",
             DeviceKind::Midi => "agent-hardware MIDI",
             DeviceKind::Scanner => "agent-hardware Scanner",
+            DeviceKind::Network => "agent-hardware Ethernet",
         }
     }
 
@@ -121,6 +124,7 @@ impl DeviceKind {
             DeviceKind::Headset => 0x0012,
             DeviceKind::Midi => 0x0014,
             DeviceKind::Scanner => 0x0013,
+            DeviceKind::Network => 0x0015,
         };
         (PID_CODES, product)
     }
@@ -150,7 +154,8 @@ impl DeviceKind {
             | DeviceKind::Display
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => false,
+            | DeviceKind::Scanner
+            | DeviceKind::Network => false,
         }
     }
 
@@ -180,6 +185,7 @@ impl DeviceKind {
             DeviceKind::Printer => "printer",
             DeviceKind::Midi => "midi",
             DeviceKind::Scanner => "scanner",
+            DeviceKind::Network => "network",
         }
     }
 
@@ -206,6 +212,7 @@ impl DeviceKind {
             DeviceKind::Printer => "prn",
             DeviceKind::Midi => "midi",
             DeviceKind::Scanner => "scan",
+            DeviceKind::Network => "net",
         }
     }
 
@@ -231,6 +238,7 @@ impl DeviceKind {
             "printer" | "prn" | "lp" | "ipp" => Ok(DeviceKind::Printer),
             "midi" | "synth" | "synthesizer" | "instrument" | "midi-keyboard" => Ok(DeviceKind::Midi),
             "scanner" | "scan" | "escl" | "airscan" => Ok(DeviceKind::Scanner),
+            "network" | "net" | "nic" | "ethernet" | "eth" | "network-adapter" => Ok(DeviceKind::Network),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -405,6 +413,8 @@ pub struct PlugSpec {
     /// A printer that scans too (`plug printer --scanner`), as a multifunction printer does.
     /// Ignored by other kinds: a scanner always scans.
     pub scanner: bool,
+    /// A network adapter's subnet, routing mode and addresses. Ignored by other kinds.
+    pub network: NetworkSpec,
 }
 
 /// Who touches a security key when a site asks for it.
@@ -465,6 +475,14 @@ pub trait AudioSink: Send + Sync {
 
 /// A device the OS plays audio to: a speaker. It records what it plays between `start` and
 /// `stop`.
+/// A network adapter's recording of everything that crosses its cable, both ways.
+pub trait NetworkPort: Send + Sync {
+    /// Start a new recording, discarding any running one.
+    fn start_recording(&self);
+    /// End the recording; `None` if none was running.
+    fn stop_recording(&self) -> Option<Capture>;
+}
+
 pub trait Recorder: Send + Sync {
     /// Start a new recording, discarding any running one.
     fn start(&self);
@@ -545,6 +563,11 @@ pub trait Device: Send + Sync {
     /// The paper it holds and the scans the host made, if it is a scanner (or a printer
     /// plugged with `--scanner`).
     fn scanner(&self) -> Option<&dyn Scanner> {
+        None
+    }
+
+    /// The recording of its cable, if it is a network adapter.
+    fn network(&self) -> Option<&dyn NetworkPort> {
         None
     }
 
@@ -694,6 +717,9 @@ pub enum State {
     /// The conditions the agent put the scanner in; the paper it holds and the scans the host
     /// made are in `observed`, and `scans` lists the scans.
     Scanner(ScannerState),
+    /// The link's conditions, its routing, the fake hosts and the DNS and flow rules; what the
+    /// host did on the network is in `observed`.
+    Network(NetworkState),
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -752,6 +778,8 @@ impl State {
             DeviceKind::Printer => State::Printer(PrinterState::default()),
             DeviceKind::Midi => State::Midi(MidiState::default()),
             DeviceKind::Scanner => State::Scanner(ScannerState::default()),
+            // The daemon makes it from the plug's own NetworkSpec, which knows the subnet.
+            DeviceKind::Network => State::Network(NetworkState::new(&NetworkSpec::default())),
         }
     }
 
@@ -777,6 +805,7 @@ impl State {
             State::Printer(_) => DeviceKind::Printer,
             State::Midi(_) => DeviceKind::Midi,
             State::Scanner(_) => DeviceKind::Scanner,
+            State::Network(_) => DeviceKind::Network,
         }
     }
 
@@ -837,7 +866,8 @@ impl State {
             | State::Display { .. }
             | State::Printer(_)
             | State::Midi(_)
-            | State::Scanner(_) => None,
+            | State::Scanner(_)
+            | State::Network(_) => None,
         }
     }
 
@@ -887,7 +917,8 @@ impl State {
             | State::Display { .. }
             | State::Printer(_)
             | State::Midi(_)
-            | State::Scanner(_) => None,
+            | State::Scanner(_)
+            | State::Network(_) => None,
         }
     }
 
@@ -1070,7 +1101,8 @@ impl State {
             | State::Display { .. }
             | State::Printer(_)
             | State::Midi(_)
-            | State::Scanner(_) => Vec::new(),
+            | State::Scanner(_)
+            | State::Network(_) => Vec::new(),
         }
     }
 }

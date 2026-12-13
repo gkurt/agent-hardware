@@ -32,6 +32,7 @@ async fn main() -> std::io::Result<()> {
         battery: false,
         ports: 1,
         scanner: false,
+        network: agent_hardware_core::NetworkSpec::default(),
     };
     let (func, speed) = UsbFunction::new(&spec).map_err(|e| std::io::Error::other(e.message))?;
     let export = Export::new(1, 2, speed);
