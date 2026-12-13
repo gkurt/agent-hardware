@@ -135,7 +135,7 @@ midi                             # USB MIDI 1.0 (Linux, Windows); CoreMIDI ports
   release midi1                  # note-off for every held note
   expect midi1 "note-on A4"      # what the app sent; read midi1 --wait-ms 500
 
-network                          # a USB Ethernet adapter on a network you control; Linux, --vm
+network                          # a USB Ethernet adapter on a network you control; Linux, Windows, --vm
   plug network                   # --route link|domain|default, --subnet, --ip v4|v6|dual
   network net1 host api          # api and api.net1.test resolve; or host api 198.18.0.20
   network net1 dns x.example nxdomain   # servfail, timeout, or addresses

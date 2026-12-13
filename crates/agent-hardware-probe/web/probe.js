@@ -544,6 +544,24 @@ function reset() {
   showMouse();
 }
 
+// A request as a web app makes one, to http://<host>:<port>/: `answered` (any response at
+// all), `failed` (the browser's network error, as for a reset or an unreachable host) or
+// `timeout` (nothing came back).
+async function fetchUrl(cmd) {
+  const start = performance.now();
+  try {
+    await fetch(`http://${cmd.host}:${cmd.port ?? 80}/`, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(cmd.timeout_ms ?? 8000),
+    });
+    return { outcome: 'answered', ms: Math.round(performance.now() - start) };
+  } catch (e) {
+    const outcome = e.name === 'TimeoutError' ? 'timeout' : 'failed';
+    return { outcome, error: String(e), ms: Math.round(performance.now() - start) };
+  }
+}
+
 async function handle(cmd) {
   switch (cmd.do) {
     case 'reset':
@@ -610,6 +628,8 @@ async function handle(cmd) {
       if (!midi) throw new Error('no MIDI port open: do midi first');
       midi.output.send(cmd.data);
       return {};
+    case 'fetch':
+      return fetchUrl(cmd);
     case 'devices':
       return { devices: (await listDevices()).map((d) => ({ kind: d.kind, label: d.label })) };
     default:

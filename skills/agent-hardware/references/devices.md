@@ -578,12 +578,17 @@ discovery, and DNS. Nothing goes past it: it has no internet behind it.
   where udev does not name it (WSL). NetworkManager or systemd-networkd runs DHCP on it if
   it manages the interface. WSL leaves it down, and bringing it up takes root, so use a
   guest (`plug network --vm vm1`) to watch an app use it.
-- Not on Windows or macOS yet. Plug it into a guest there.
+- On Windows, `UsbNcm` binds it. `os.adapter` is the adapter as Windows lists it: its
+  `alias` (`Ethernet 2`), `interface_index`, `addresses`, `gateways`, `dns_servers` and
+  `status`. Windows files the network as an unidentified, public one.
+- Not on macOS yet. Plug it into a guest there.
 
 What the host takes from it is fixed at plug by `--route`:
 
 - `link` (the default on the host): addresses only. Nothing else on the computer changes.
-- `domain`: the DNS server too, with the search domain `<id>.test`.
+- `domain`: the DNS server too, with the search domain `<id>.test`. Windows then sends it
+  every name the computer looks up. The ones nobody gave, outside `<id>.test`, are answered
+  REFUSED, so Windows takes the real network's answer.
 - `default` (the default in a guest): the default route too. On the host it is DISRUPTIVE
   unless the user asks for it with `--allow-default-route`, since the computer would lose
   the internet.
@@ -613,7 +618,8 @@ The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases st
 - `observed.addresses`: IPv6 addresses the host claimed. `observed.multicast`: groups it
   joined.
 - `observed.dns.last` and `recent`: queries with their answer and where it came from (`host`,
-  `rule` or `none`). `observed.flows.last` and `recent`: connections with their outcome
+  `rule` or `none`). An answer is the addresses, `nxdomain`, `servfail`, `timeout`, or
+  `refused` for a name outside the network that it does not own. `observed.flows.last` and `recent`: connections with their outcome
   (`answered`, `refused`, `dropped`, `unreachable`) and the rule that decided it.
 - `observed.traffic`: frames and bytes both ways, and those lost to `loss` or to the cable
   being down.

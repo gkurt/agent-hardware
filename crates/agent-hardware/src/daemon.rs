@@ -2125,7 +2125,11 @@ fn host_routes() -> Vec<Subnet> {
     {
         agent_hardware_linux::ipv4_routes()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        agent_hardware_windows::ipv4_routes()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         Vec::new()
     }

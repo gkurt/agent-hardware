@@ -46,7 +46,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `printer` | `prn1` | an IPP Everywhere printer over USB. `jobs` reads back what apps printed. With `--scanner`, it scans too |
 | `scanner` | `scan1` | an eSCL scanner over USB, with a glass and a document feeder. `load` puts paper in, and `scans` reads back what apps scanned |
 | `midi` | `midi1` | a USB MIDI interface. Apps see a MIDI port both ways: `midi` and `play` send to them, and `read` and `expect` take what they send |
-| `network` | `net1` | a USB Ethernet adapter. Its cable leads to a small network the agent controls: DHCP, DNS, fake hosts, flow rules and link conditions. `record` captures it as pcapng. Linux so far |
+| `network` | `net1` | a USB Ethernet adapter. Its cable leads to a small network the agent controls: DHCP, DNS, fake hosts, flow rules and link conditions. `record` captures it as pcapng. Linux and Windows |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
 ## Commands
@@ -257,7 +257,10 @@ behind it yet.
 
 - `link`, the default on this computer: its addresses only. The computer's own traffic and
   DNS stay as they were.
-- `domain`: the DNS server too, with the search domain `<id>.test`.
+- `domain`: the DNS server too, with the search domain `<id>.test`. Windows asks every
+  adapter's DNS server for every name, so `get` then lists all the names the computer looks
+  up. Names outside `<id>.test` that no `host` or `dns` gave are answered REFUSED, and
+  Windows takes the real network's answer.
 - `default`: the default route too. It is the default in a VM. On this computer it is
   DISRUPTIVE without `--allow-default-route`, because the computer's own traffic would go to
   a network with no internet.
@@ -275,7 +278,9 @@ that matches wins. `drop` answers nothing, so the app waits for its timeout. `re
 answers with a TCP reset, or port unreachable for UDP. `allow` lets it reach whatever listens
 there, and nothing listens yet, so it is refused too. With no rule, the gateway and fake
 hosts refuse, and an address off the network gets ICMP unreachable. An address on the subnet
-that no host has gets no ARP answer, as on a real network.
+that no host has gets no ARP answer, as on a real network. A DNS name nobody gave is NXDOMAIN
+under `<id>.test`, and under `--route default`, where the network is all the DNS there is.
+Elsewhere it is REFUSED.
 
 The conditions apply to every frame, each way. `latency` delays each way, so a round trip
 takes twice as long. `jitter` varies it. `loss` drops a share of frames, ARP and neighbour
@@ -286,6 +291,8 @@ that link speed. `down` pulls the cable: the host sees no carrier.
 parameter list), the IPv6 addresses it claimed, the multicast groups it joined, the last DNS
 queries and flows with the rule that decided each, and frame counts both ways. On Linux,
 `os.interfaces` is the interface's name (`enx` and the MAC, or `usb0` without udev's naming).
+On Windows, `os.adapter` is the adapter as Windows lists it: its alias (`Ethernet 2`),
+interface index, addresses, gateways and DNS servers. Windows' `UsbNcm` driver binds it.
 `record` captures every frame in both directions as pcapng, which Wireshark reads. A
 capture keeps its last 64 MiB.
 
@@ -327,8 +334,7 @@ Lighter backends need less setup, or none:
 ### Windows
 
 `--via usb` works the same way, through usbip-win2's virtual host controller. Windows binds
-its in-box class drivers. It plugs every kind but the network adapter, which is not yet
-checked with Windows' `UsbNcm` driver. The lighter backends need nothing signed:
+its in-box class drivers. The lighter backends need nothing signed:
 
 | `--via` | Kinds | What it is |
 |---|---|---|
@@ -392,8 +398,7 @@ guest has an `agent-hardware` command that runs a subset of these commands.
 
 ## Platform status
 
-**Linux** (including WSL2) and **Windows 11**: every device works, except the network
-adapter on Windows, which is not built there yet. Each was checked with
+**Linux** (including WSL2) and **Windows 11**: every device works. Each was checked with
 [agent-hardware-probe](crates/agent-hardware-probe/README.md) in Chrome or a native app.
 The scanner is checked on Windows through WIA, and on Linux through
 ipp-usb and sane-airscan's `scanimage`.

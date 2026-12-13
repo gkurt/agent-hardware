@@ -223,7 +223,7 @@ timer.
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | network (the same eSCL scanner on a localhost port, announced with Bonjour; ImageCaptureCore) |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
-| network | usb (CDC-NCM; cdc_ncm) | vm only, for now | vm only, for now |
+| network | usb (CDC-NCM; cdc_ncm) | usb (UsbNcm.sys) | vm only, for now |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -781,7 +781,13 @@ It is verified end to end in an Ubuntu 24.04 guest. systemd-networkd takes the l
 IPv6 prefix, and resolved takes the DNS server and the `<id>.test` domain. Fake hosts and
 overrides resolve, and `curl` is refused, dropped or told unreachable as the rules say.
 Latency, rate and loss show in echo times, and `down` takes the carrier away. In WSL,
-`cdc_ncm` binds the adapter, but WSL leaves the interface down.
+`cdc_ncm` binds the adapter, but WSL leaves the interface down. On Windows 11, `UsbNcm` binds
+it, and the probe's network scenario passes: the lease, getaddrinfo, TCP refused, dropped and
+slowed, fetch in Chrome, and the cable pulled and put back.
+
+Windows sends every DNS query to every adapter's server. So outside its own domain, and
+unless it is the host's whole DNS, the far side answers a name it was not given with
+REFUSED, not NXDOMAIN, which Windows could cache as the name's absence.
 
 ## Host settings
 

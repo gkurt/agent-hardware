@@ -13,8 +13,7 @@ const WEIGHT = { kvm: 0.5, emulated: 0.25 };
 
 const OWN: Row[] = [
   { name: 'Linux PC', host: 21, guestOnly: 0, guest: null },
-  // The network adapter has no Windows backend yet, so it goes in a guest (WHPX).
-  { name: 'Windows 11', host: 20, guestOnly: 1, guest: 'kvm' },
+  { name: 'Windows 11', host: 21, guestOnly: 0, guest: null },
   // WSL's kernel lacks gud, so displays go in a guest. Its cdc_ncm binds the network
   // adapter, but WSL leaves the interface down, so that is checked in a guest too.
   { name: 'WSL2', host: 19, guestOnly: 2, guest: 'kvm' },
@@ -40,7 +39,7 @@ const CLOUD: Row[] = [
 ];
 
 const NOTES = [
-  'Linux PC: every kind. Windows 11: every kind but the network adapter, which goes in a guest so far. Tested with agent-hardware-probe, the network adapter in a guest.',
+  'Linux PC and Windows 11: every kind, tested with agent-hardware-probe (on Linux, the network adapter in a guest).',
   "macOS: no gamepad, touchscreen, pen, security key, sensors or battery, and only the headset's sound, as they need Apple's HID entitlement.",
   'QEMU guests on a Mac host are undocumented, so they score nothing.',
   'WSL2 and GitHub Actions: display or USB audio only in a guest.',

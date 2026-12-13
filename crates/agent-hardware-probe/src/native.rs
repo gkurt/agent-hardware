@@ -3,8 +3,10 @@
 //! is read and written where the OS mounted it, a smart card is read over PC/SC, a display's
 //! mode is read from the OS's display settings, a printer is printed to through the spooler
 //! or CUPS, and a scanner is scanned from through WIA or SANE. On X11, an input device is
-//! looked up in the X server, for steps that must wait until X has it. A step names the device by the `os` object `plug` returned, so one
-//! scenario finds a COM port on Windows and a tty on Linux.
+//! looked up in the X server, for steps that must wait until X has it. A network adapter is
+//! found by its MAC address, and used through the OS's resolver and TCP. A step names the
+//! device by the `os` object `plug` returned, so one scenario finds a COM port on Windows and
+//! a tty on Linux.
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -17,6 +19,7 @@ use std::time::{Duration, Instant};
 pub struct Native {
     ports: HashMap<String, serial::Port>,
     mounts: Vec<mount::Mounted>,
+    networks: Vec<net::Configured>,
 }
 
 fn text<'a>(cmd: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -104,6 +107,13 @@ impl Native {
             "x-input" => x_input::device(text(cmd, "name")?),
             "print-queue" => printing::queue(text(cmd, "name")?),
             "print" => printing::print(text(cmd, "queue")?, text(cmd, "text")?),
+            "net-adapter" => {
+                let (found, configured) = net::adapter(&cmd["os"], cmd["configure"].as_bool().unwrap_or(false))?;
+                self.networks.extend(configured);
+                Ok(found)
+            }
+            "resolve" => Ok(net::resolve(text(cmd, "name")?)),
+            "connect" => net::connect(text(cmd, "address")?, cmd["port"].as_u64().unwrap_or(80) as u16, timeout(cmd, 5000)),
             "scan" => scanning::scan(text(cmd, "name")?, cmd["source"].as_str().unwrap_or("platen"), cmd["dpi"].as_u64().unwrap_or(100) as u32, &cmd["at"]),
             other => Err(format!("unknown native command {other:?}")),
         }
@@ -1484,6 +1494,155 @@ mod scanning {
             let page = ppm(&ppm_bytes).unwrap();
             assert_eq!((page.width, page.height, page.rgb.as_slice()), (2, 1, &[1, 2, 3, 4, 5, 6][..]));
         }
+    }
+}
+
+/// A network adapter as apps meet it: the interface the OS made of it and its addresses, a
+/// name looked up through the OS's resolver (getaddrinfo, as every app's is), and a TCP
+/// connection's outcome.
+mod net {
+    use serde_json::{json, Value};
+    use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    fn run(cmd: &mut Command) -> Result<String, String> {
+        let what = format!("{cmd:?}");
+        let out = cmd.output().map_err(|e| format!("{what}: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("{what}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn mac(os: &Value) -> Result<String, String> {
+        os["mac"].as_str().map(str::to_ascii_lowercase).ok_or_else(|| format!("the device has no MAC address: {os}"))
+    }
+
+    /// What this run set up for an interface, undone when the run ends.
+    pub struct Configured {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        file: std::path::PathBuf,
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    impl Drop for Configured {
+        fn drop(&mut self) {
+            let _ = Command::new("sudo").args(["-n", "rm", "-f"]).arg(&self.file).output();
+            let _ = Command::new("networkctl").arg("reload").output();
+        }
+    }
+
+    /// The interface with the adapter's MAC address: its name, whether it is up, and its
+    /// addresses. `lease` is its first IPv4 address, or empty.
+    #[cfg(windows)]
+    pub fn adapter(os: &Value, _configure: bool) -> Result<(Value, Option<Configured>), String> {
+        let mac = mac(os)?.replace(':', "-");
+        let script = format!(
+            "$a = Get-NetAdapter | Where-Object {{ $_.MacAddress -eq '{mac}' }} | Select-Object -First 1; if (-not $a) {{ exit 0 }}; \
+             $ip = {{ param($f) @(Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily $f -ErrorAction SilentlyContinue | ForEach-Object {{ $_.IPAddress }}) }}; \
+             [pscustomobject]@{{ name = $a.Name; up = ($a.Status -eq 'Up'); ipv4 = @(& $ip IPv4); ipv6 = @(& $ip IPv6) }} | ConvertTo-Json -Compress"
+        );
+        let out = run(Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]))?;
+        let found: Value = serde_json::from_str(out.trim()).map_err(|_| format!("Windows lists no adapter with MAC {mac} yet"))?;
+        Ok((with_lease(found), None))
+    }
+
+    /// Linux: the interface under /sys/class/net with the MAC, and its addresses from `ip`.
+    /// With `configure`, an interface that has no IPv4 address gets one by DHCP, as a desktop's
+    /// network manager would: systemd-networkd is given a `.network` file for it, through
+    /// `sudo -n`. NetworkManager configures a new wired interface on its own.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn adapter(os: &Value, configure: bool) -> Result<(Value, Option<Configured>), String> {
+        let mac = mac(os)?;
+        let name = std::fs::read_dir("/sys/class/net")
+            .map_err(|e| format!("/sys/class/net: {e}"))?
+            .flatten()
+            .find(|e| std::fs::read_to_string(e.path().join("address")).is_ok_and(|a| a.trim().eq_ignore_ascii_case(&mac)))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .ok_or_else(|| format!("no interface has MAC {mac} yet"))?;
+        let found = linux_addresses(&name)?;
+        if !configure || found["ipv4"].as_array().is_some_and(|a| !a.is_empty()) {
+            return Ok((with_lease(found), None));
+        }
+        let file = std::path::PathBuf::from(format!("/run/systemd/network/10-agent-hardware-probe-{name}.network"));
+        // Written on an earlier try: networkd is still to take the lease.
+        if file.exists() {
+            return Ok((with_lease(found), None));
+        }
+        let unit = format!("[Match]\nMACAddress={mac}\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n");
+        let wrote = Command::new("sh")
+            .args(["-c", &format!("printf '%s' \"$1\" | sudo -n tee {} >/dev/null", file.display()), "sh", &unit])
+            .output()
+            .map_err(|e| format!("sh: {e}"))?;
+        if !wrote.status.success() {
+            return Err(format!(
+                "{name} has no address, and NetworkManager did not configure it; writing a systemd-networkd file for it needs `sudo -n`, which said {:?}",
+                String::from_utf8_lossy(&wrote.stderr).trim()
+            ));
+        }
+        let configured = Configured { file };
+        run(Command::new("networkctl").arg("reload"))?;
+        Ok((json!({ "name": name, "up": false, "ipv4": [], "ipv6": [], "lease": "", "configured_by": "systemd-networkd" }), Some(configured)))
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn linux_addresses(name: &str) -> Result<Value, String> {
+        let out = run(Command::new("ip").args(["-j", "addr", "show", "dev", name]))?;
+        let parsed: Value = serde_json::from_str(&out).map_err(|e| format!("ip -j addr: {e}"))?;
+        let link = &parsed[0];
+        let of = |family: &str| -> Vec<Value> {
+            link["addr_info"].as_array().into_iter().flatten().filter(|a| a["family"] == family).map(|a| a["local"].clone()).collect()
+        };
+        let up = link["operstate"] == "UP";
+        Ok(json!({ "name": name, "up": up, "ipv4": of("inet"), "ipv6": of("inet6") }))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn adapter(_os: &Value, _configure: bool) -> Result<(Value, Option<Configured>), String> {
+        Err("macOS has no backend for a network adapter".into())
+    }
+
+    fn with_lease(mut found: Value) -> Value {
+        // PowerShell's ConvertTo-Json writes a one-element list as the element alone.
+        for key in ["ipv4", "ipv6"] {
+            if let Value::String(one) = &found[key] {
+                found[key] = json!([one]);
+            }
+        }
+        found["lease"] = found["ipv4"].get(0).cloned().unwrap_or(json!(""));
+        found
+    }
+
+    /// A name through the OS's resolver. A failure is a result, not an error: a step checks
+    /// that a name does not resolve as much as that one does.
+    pub fn resolve(name: &str) -> Value {
+        match (name, 0).to_socket_addrs() {
+            Ok(found) => {
+                let mut addresses: Vec<String> = found.map(|a| a.ip().to_string()).collect();
+                addresses.sort();
+                addresses.dedup();
+                json!({ "name": name, "addresses": addresses, "error": null })
+            }
+            Err(e) => json!({ "name": name, "addresses": [], "error": e.to_string() }),
+        }
+    }
+
+    /// A TCP connection as an app opens one: `connected`, `refused` (a reset), `timeout`
+    /// (nothing came back) or `unreachable` (an ICMP error), with how long it took.
+    pub fn connect(address: &str, port: u16, timeout: Duration) -> Result<Value, String> {
+        let ip = address.parse().map_err(|_| format!("{address:?} is not an IP address"))?;
+        let start = Instant::now();
+        let outcome = match TcpStream::connect_timeout(&SocketAddr::new(ip, port), timeout) {
+            Ok(_) => "connected".to_string(),
+            Err(e) => match e.kind() {
+                std::io::ErrorKind::ConnectionRefused => "refused".into(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "timeout".into(),
+                std::io::ErrorKind::HostUnreachable | std::io::ErrorKind::NetworkUnreachable => "unreachable".into(),
+                _ => format!("error: {e}"),
+            },
+        };
+        Ok(json!({ "outcome": outcome, "ms": start.elapsed().as_millis() as u64 }))
     }
 }
 

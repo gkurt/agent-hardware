@@ -86,11 +86,7 @@ impl Backend for UsbBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        // Every kind but the network adapter, which waits on UsbNcm.sys being seen to bind
-        // it over usbip-win2 (docs/network.md, phase 2).
-        const KINDS: &[DeviceKind] = DeviceKind::ALL.split_last().expect("kinds").1;
-        const { assert!(matches!(DeviceKind::ALL[DeviceKind::ALL.len() - 1], DeviceKind::Network)) };
-        KINDS
+        DeviceKind::ALL
     }
 
     fn status(&self) -> BackendStatus {
@@ -332,8 +328,7 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         // A scanner has IPP-USB interfaces only, which usbprint leaves alone: the device
         // starting is all there is to wait for.
         DeviceKind::Scanner => tree.started,
-        // Windows 10 2004 and later have an in-box NCM host driver, UsbNcm.sys. Not yet seen
-        // binding our adapter over usbip-win2 (docs/network.md, open questions).
+        // Windows 10 2004 and later have an in-box NCM host driver, UsbNcm.sys.
         DeviceKind::Network => has("UsbNcm"),
     }
 }
@@ -395,6 +390,12 @@ impl Device for UsbDevice {
                     .collect();
                 d["disks"] = json!(disks);
             }
+            // The adapter as Windows lists it, found by its MAC address.
+            DeviceKind::Network => {
+                if let Some(adapter) = d["mac"].as_str().and_then(|m| agent_hardware_core::Mac::parse(m).ok()).and_then(crate::net::adapter) {
+                    d["adapter"] = adapter;
+                }
+            }
             DeviceKind::Keyboard
             | DeviceKind::Mouse
             | DeviceKind::Gamepad
@@ -411,8 +412,7 @@ impl Device for UsbDevice {
             | DeviceKind::Headset
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner
-            | DeviceKind::Network => {}
+            | DeviceKind::Scanner => {}
         }
         d["pnp"] = tree.to_json();
         d

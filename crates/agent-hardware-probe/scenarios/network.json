@@ -1,0 +1,53 @@
+{
+  "name": "network",
+  "about": "An app on a network the agent controls. The OS takes a DHCP lease on the adapter, finds a fake host by name through its own resolver, and is refused, dropped, slowed and cut off as the agent says: getaddrinfo and TCP natively, fetch in the browser. The adapter is plugged with --route domain, so the computer's own traffic keeps its route.",
+  "kind": "network",
+  "skip": {
+    "wsl": "WSL leaves the adapter's interface down, and bringing it up needs root, for which sudo asks a password there. Check it in a guest instead, as CONTRIBUTING.md says."
+  },
+  "steps": [
+    { "plug": "network", "as": "net", "args": ["--id", "pnet", "--route", "domain"] },
+    { "run": ["record", "$net"] },
+    {
+      "native": { "do": "net-adapter", "os": "$net.os", "configure": true },
+      "check": { "up": true, "lease": { "$contains": "198.1" } },
+      "as": "nic",
+      "tries": 100,
+      "hint": "the OS takes a lease on a new wired interface: Windows and NetworkManager on their own, systemd-networkd once given a .network file"
+    },
+    { "run": ["network", "$net", "host", "api"], "as": "h" },
+    {
+      "native": { "do": "resolve", "name": "api.pnet.test" },
+      "check": { "addresses": { "$contains": "$h.state.hosts.api.0" } },
+      "tries": 30,
+      "hint": "the resolver takes the adapter's DNS server and its domain, pnet.test, from DHCP"
+    },
+    { "native": { "do": "resolve", "name": "nothing.pnet.test" }, "check": { "addresses": [] } },
+    { "native": { "do": "connect", "address": "$h.state.hosts.api.0", "port": 80, "timeout_ms": 8000 }, "check": { "outcome": "refused" } },
+    { "page": { "do": "fetch", "host": "$h.state.hosts.api.0", "port": 80 }, "check": { "outcome": "failed" } },
+    { "run": ["network", "$net", "flow", "api:81", "drop"] },
+    { "native": { "do": "connect", "address": "$h.state.hosts.api.0", "port": 81, "timeout_ms": 3000 }, "check": { "outcome": "timeout" } },
+    { "page": { "do": "fetch", "host": "$h.state.hosts.api.0", "port": 81, "timeout_ms": 3000 }, "check": { "outcome": "timeout" } },
+    { "run": ["network", "$net", "latency=300"] },
+    {
+      "native": { "do": "connect", "address": "$h.state.hosts.api.0", "port": 80, "timeout_ms": 8000 },
+      "check": { "outcome": "refused", "ms": { "$gt": 550 } },
+      "hint": "300 ms each way puts at least 600 ms between the SYN and its reset"
+    },
+    { "run": ["network", "$net", "ready", "down"] },
+    { "native": { "do": "net-adapter", "os": "$net.os" }, "check": { "up": false }, "tries": 50, "hint": "the host sees the carrier go" },
+    { "run": ["network", "$net", "up"] },
+    { "native": { "do": "net-adapter", "os": "$net.os" }, "check": { "up": true }, "tries": 50 },
+    {
+      "run": ["get", "$net"],
+      "check": {
+        "observed": {
+          "lease": { "state": "bound" },
+          "dns": { "recent": { "$contains": { "name": "api.pnet.test", "from": "host" } } },
+          "flows": { "recent": { "$contains": { "outcome": "dropped", "port": 81, "rule": "drop" } } }
+        }
+      }
+    },
+    { "run": ["record", "$net", "--stop"], "check": { "recording": { "format": "pcapng", "frames": { "$gt": 10 } } } }
+  ]
+}

@@ -196,7 +196,8 @@ on every OS.
   display modes.
 
 The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends the
-desktop. The printer and scanner scenarios leave a print queue on Windows. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
+desktop. The printer and scanner scenarios leave a print queue on Windows. The network
+scenario adds a network adapter. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
 
 ## Adding a device kind
 

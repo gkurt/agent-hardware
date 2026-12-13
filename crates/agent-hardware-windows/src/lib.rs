@@ -27,12 +27,14 @@ mod dshow;
 mod host;
 mod idd;
 mod mf;
+mod net;
 mod pointer;
 mod sendinput;
 
 use agent_hardware_core::{Backend, HostSettings};
 
 pub use agent_hardware_vcam::registry::process_started;
+pub use net::ipv4_routes;
 pub use sys::{critical_battery, elevated, keyboard_layout, platform, whpx};
 
 /// Every backend this OS has, most faithful first.

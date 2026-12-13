@@ -14,6 +14,7 @@ through the OS's own interfaces:
 - read a smart card's PIV certificate over PC/SC
 - read a display's mode
 - print a page through the OS's print queue
+- find a network adapter's interface and lease, resolve a name, and open a TCP connection
 
 The runner plugs and drives devices through the `agent-hardware` CLI, as an agent would. Then
 it checks both the page and the native steps. The page is plain HTML and JavaScript. The
@@ -63,7 +64,7 @@ narrows the backends. Each step is one of these:
 |---|---|
 | `{"plug": "<kind>", "as": "<alias>", "args": [...]}` | Plugs a device. `{run}` in an argument becomes a word unique to the run within an invocation. That word is its session's name. |
 | `{"run": ["<command>", "$alias", ...], "check": <pattern>, "as": "<alias>"}` | Runs a CLI command. `$alias` is the device's id. `$alias.a.b` is a field of what that step returned. `check` matches the command's data. |
-| `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | Asks the page to do something, and waits for it. The commands are `focus-text`, `arm-pointer-lock`, `zero-motion`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `midi` (`name`: open the MIDI ports of that name), `midi-send` (`data`) and `reset`. `$alias.result.x` is its result. |
+| `{"page": {"do": "<command>", ...}, "as": "<alias>"}` | Asks the page to do something, and waits for it. The commands are `focus-text`, `arm-pointer-lock`, `zero-motion`, `camera`, `microphone`, `where`, `play`, `battery`, `sensors`, `webauthn-create`, `webauthn-get`, `midi` (`name`: open the MIDI ports of that name), `midi-send` (`data`), `fetch` (`host`, `port`, `timeout_ms`: `outcome` is `answered`, `failed` or `timeout`) and `reset`. `$alias.result.x` is its result, and `check` matches it. |
 | `{"native": {"do": "<command>", "os": "$alias.os", ...}, "check": <pattern>, "as": "<alias>", "tries": n}` | Does what a native app does (see below), in this process. `tries` runs it again, 300 ms apart, while it fails or until `check` matches. |
 | `{"expect": <pattern>, "timeout_ms": n}` | Waits for a page event that matches the pattern. It waits after the last plug, run or page step. |
 | `{"restart_browser": "why"}` | Closes the browser and opens a new one. This is for what a browser takes in only once. |
@@ -83,6 +84,9 @@ step finds a COM port on Windows and a tty on Linux:
 | `print-queue` (`name`), `print` (`queue`, `text`) | Finds the print queue the OS made of the printer named `name`, and prints text on it. On Windows that is `Get-Printer` and `Out-Printer`, which print through the spooler. A queue of an unplugged printer of the same name is passed over. On Linux it is CUPS's `lpstat -e` and `lp`, with the queue ipp-usb's printer gets. |
 | `scan` (`name`, `source`, `dpi`, `at`) | Scans a page from the scanner named `name`, from the glass (`platen`) or the feeder, as an app does, and returns its `width`, `height` and the colour at each point of `at` (inches from the top left). On Windows that is WIA's scripting API, which saves BMP. On Linux it is `scanimage -L` and `scanimage --format=pnm` with the sane-airscan device ipp-usb shares. On macOS it is ImageCaptureCore, as Image Capture uses it, run from JavaScript for Automation (`src/scan.js`), and `sips` turns the PNG into BMP. |
 | `display-mode` | Reads the mode the OS drives the display in. On Windows, that is the current display settings for its GDI name. On Linux, it is the DRM connector's modes. On macOS, it is CoreGraphics' mode for its display id. |
+| `net-adapter` (`configure`) | Finds the interface the OS made of a network adapter, by its MAC address: its `name`, whether it is `up`, its `ipv4` and `ipv6` addresses, and `lease`, the first IPv4 one. On Windows that is `Get-NetAdapter` and `Get-NetIPAddress`. On Linux it is `/sys/class/net` and `ip -j addr`. With `configure`, a Linux interface that has no address gets one: NetworkManager takes a new wired interface on its own, and otherwise systemd-networkd is given a `.network` file for it through `sudo -n`, removed when the run ends. |
+| `resolve` (`name`) | Looks a name up through the OS's resolver (getaddrinfo), as apps do. It returns the `addresses`, or none and the `error`. |
+| `connect` (`address`, `port`, `timeout_ms`) | Opens a TCP connection. `outcome` is `connected`, `refused`, `timeout` or `unreachable`, and `ms` how long it took. |
 | `x-input` (`name`) | Asks the X server about the input device named `name`, with `xinput`. It returns `listed`, `enabled` (X reads its events only from then on) and `tool`, whether X has made a tool device for it. xf86-input-libinput makes a pen's tool device when the pen first comes into proximity. |
 
 A pattern matches an event when each of its keys matches. The operators are `$gt`, `$lt`,
@@ -96,6 +100,16 @@ ipp-usb, or ipp-usb, `scanimage` and sane-airscan, are not installed. The printe
 scenarios skip on them, so they run on any Linux machine that has the packages, WSL included.
 `x11` applies in an X11 session (`DISPLAY` set, no `WAYLAND_DISPLAY`) with `xinput` installed.
 The pen scenario uses it to wait until X has the pen before it restarts the browser.
+
+## What it found (2026-12-13, Windows 11 26300, Chrome 158)
+
+- network (usb) passes. `UsbNcm` binds the adapter under usbccgp, and Windows takes the
+  lease and the IPv6 prefix. getaddrinfo resolves a fake host through the adapter's DNS
+  under `--route domain`. A reset takes Windows about 2 s to report as refused, because it
+  sends the SYN twice more first. Chrome's fetch fails on the reset and times out on a drop.
+- Windows asks every adapter's DNS server for every name. So the network now answers names
+  outside its domain with REFUSED, not NXDOMAIN.
+- `ConvertTo-Json` in Windows PowerShell writes a one-element list as the element alone.
 
 ## What it found (2026-12-11, macOS 27.2, Chrome 159)
 

@@ -46,8 +46,8 @@ fn product_string(spec: &PlugSpec) -> String {
     let short = || spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name).to_string();
     match spec.kind {
         // snd-usb-audio names a MIDI device's card and ports, and Windows its MIDI ports, from
-        // iProduct alone too; and Windows names a network adapter from it.
-        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Headset | DeviceKind::Midi | DeviceKind::Network => spec.name.clone(),
+        // iProduct alone too.
+        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Headset | DeviceKind::Midi => spec.name.clone(),
         DeviceKind::Keyboard
         | DeviceKind::Mouse
         | DeviceKind::Gamepad
@@ -62,7 +62,9 @@ fn product_string(spec: &PlugSpec) -> String {
         | DeviceKind::Smartcard
         | DeviceKind::Display
         | DeviceKind::Printer
-        | DeviceKind::Scanner => short(),
+        | DeviceKind::Scanner
+        // Windows describes a network adapter as "<iManufacturer> <iProduct>" too.
+        | DeviceKind::Network => short(),
     }
 }
 

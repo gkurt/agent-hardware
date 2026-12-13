@@ -12,6 +12,9 @@ pub const TYPE_AAAA: u16 = 28;
 pub const NOERROR: u8 = 0;
 pub const SERVFAIL: u8 = 2;
 pub const NXDOMAIN: u8 = 3;
+/// Not this server's to answer (RFC 1035 §4.1.1): what a name outside the network gets where
+/// the network is not the host's only DNS, so no host takes it as the name's absence.
+pub const REFUSED: u8 = 5;
 
 /// How long a host may keep an answer. Short, so a rule the agent changes takes effect soon.
 const TTL: u32 = 5;
@@ -94,14 +97,15 @@ pub fn encode_name(name: &str) -> Vec<u8> {
 }
 
 /// The answer to `query`: `rcode`, and a record for each address of the type it asked for.
-/// Authoritative (AA), recursion available (RA) as a home router's forwarder says, and the
-/// client's recursion-desired bit echoed (RFC 1035 §4.1.1).
+/// Authoritative (AA) unless refused, recursion available (RA) as a home router's forwarder
+/// says, and the client's recursion-desired bit echoed (RFC 1035 §4.1.1).
 pub fn answer(query: &Query, rcode: u8, addresses: &[IpAddr]) -> Vec<u8> {
     let records: Vec<&IpAddr> = addresses
         .iter()
         .filter(|a| matches!((a, query.qtype), (IpAddr::V4(_), TYPE_A | 255) | (IpAddr::V6(_), TYPE_AAAA | 255)))
         .collect();
-    let flags = 0x8000 | 0x0400 | (query.flags & 0x0100) | 0x0080 | rcode as u16;
+    let authoritative = if rcode == REFUSED { 0 } else { 0x0400 };
+    let flags = 0x8000 | authoritative | (query.flags & 0x0100) | 0x0080 | rcode as u16;
     let mut d = Vec::with_capacity(12 + query.question.len() + records.len() * 28);
     d.extend_from_slice(&query.id.to_be_bytes());
     d.extend_from_slice(&flags.to_be_bytes());

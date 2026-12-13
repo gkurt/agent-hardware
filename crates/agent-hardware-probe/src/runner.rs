@@ -441,7 +441,14 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
         } else if let Some(cmd) = page_cmd {
             mark = shared.last_event();
             let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(PAGE_TIMEOUT);
-            let done = page(shared, scenario::substitute(cmd, &devices), timeout).map_err(fail)?;
+            let cmd = scenario::substitute(cmd, &devices);
+            let done = page(shared, cmd.clone(), timeout).map_err(fail)?;
+            if let Some(pattern) = check {
+                let pattern = scenario::substitute(pattern, &devices);
+                if !scenario::matches(&pattern, &done["result"]) {
+                    return Err(fail(format!("the page's {cmd} returned {}, which does not match {pattern}", done["result"])));
+                }
+            }
             if let Some(name) = alias {
                 devices.insert(name.clone(), done);
             }

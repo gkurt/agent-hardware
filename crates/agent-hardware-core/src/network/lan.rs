@@ -796,8 +796,15 @@ impl Lan {
 
     /// Resolve a query: the agent's DNS rules first, then the fake hosts, by the name or by
     /// the name with this network's domain taken off. `None` for a timeout, which is no answer.
+    ///
+    /// A name that is none of those is absent (NXDOMAIN) under the network's own domain, or
+    /// where the network is the host's whole DNS (`--route default`). Otherwise it is REFUSED:
+    /// Windows asks every adapter's server for every name, and an authoritative "no such name"
+    /// from this one is not the truth about the internet's names.
     fn dns(&mut self, q: &dns::Query) -> Option<Vec<u8>> {
         let domain_suffix = format!(".{}", self.state.domain);
+        let ours = q.name.eq_ignore_ascii_case(&self.state.domain) || q.name.to_ascii_lowercase().ends_with(&domain_suffix);
+        let missing = if ours || self.state.route == RouteMode::Default { (dns::NXDOMAIN, "nxdomain") } else { (dns::REFUSED, "refused") };
         let candidates: Vec<&str> = [Some(q.name.as_str()), q.name.strip_suffix(&domain_suffix)].into_iter().flatten().collect();
         let rule = candidates.iter().find_map(|n| self.state.dns.get(*n));
         let host = candidates.iter().find_map(|n| self.state.hosts.get(*n));
@@ -812,7 +819,7 @@ impl Lan {
             }
             (Some(DnsAnswer::Addresses(a)), _) => (Some(dns::NOERROR), a.clone(), "rule", Value::Null),
             (None, Some(a)) => (Some(dns::NOERROR), a.clone(), "host", Value::Null),
-            (None, None) => (Some(dns::NXDOMAIN), Vec::new(), "none", json!("nxdomain")),
+            (None, None) => (Some(missing.0), Vec::new(), "none", json!(missing.1)),
         };
         let reply = rcode.map(|r| dns::answer(q, r, &addresses));
         let answer = if answer.is_null() {
@@ -943,9 +950,11 @@ mod tests {
         let a = ask(&mut lan, "api.net1.test").unwrap();
         assert_eq!(&a[a.len() - 4..], &[198, 18, 0, 10]);
         assert_eq!(ask(&mut lan, "down.example.com").unwrap()[3] & 0x0F, dns::SERVFAIL);
-        assert_eq!(ask(&mut lan, "nowhere.example.com").unwrap()[3] & 0x0F, dns::NXDOMAIN);
+        // Outside the network's domain, a name nobody gave is not this server's to deny.
+        assert_eq!(ask(&mut lan, "nowhere.example.com").unwrap()[3] & 0x0F, dns::REFUSED);
+        assert_eq!(ask(&mut lan, "nowhere.net1.test").unwrap()[3] & 0x0F, dns::NXDOMAIN);
         let observed = lan.observed();
-        assert_eq!(observed["dns"]["last"], "A nowhere.example.com -> nxdomain");
+        assert_eq!(observed["dns"]["last"], "A nowhere.net1.test -> nxdomain");
         assert_eq!(observed["dns"]["recent"][0]["answer"][0], "198.18.0.10");
     }
 

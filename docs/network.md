@@ -1,7 +1,8 @@
 # Design spec: the network adapter
 
-Status: phase 1 is built (see [Phases](#phases)): the Linux `usb` and `vm` backends, the far
-side without TCP termination, the `network` verb and `record`. The rest is still a proposal.
+Status: phases 1 and 2 are built (see [Phases](#phases)): the Linux and Windows `usb`
+backends and `vm`, the far side without TCP termination, the `network` verb, `record`, and
+the probe's scenario. The rest is still a proposal.
 API.md, DESIGN.md and the agent guide describe what is built. When every phase is built,
 the rest of this text moves into them, and this file goes.
 
@@ -61,8 +62,8 @@ The adapter is CDC-NCM: the Network Control Model of the USB communications clas
 1.2, and NCM 1.0). It is chosen because:
 
 - Linux binds `cdc_ncm`.
-- Windows 10 2004 and later, and Windows 11, ship an in-box NCM host driver, `UsbNcm.sys`
-  (**unverified** over usbip-win2).
+- Windows 10 2004 and later, and Windows 11, ship an in-box NCM host driver, `UsbNcm.sys`.
+  It binds the adapter over usbip-win2 under `usbccgp`, and takes NTB16 at high speed.
 - macOS binds NCM too, which matters for a macOS guest someday.
 
 The alternatives were weighed and passed over:
@@ -276,7 +277,7 @@ So the routing mode is explicit, and its default does the least:
 | `--route` | DHCP offers | what the host does |
 |---|---|---|
 | `link` (default) | an address, with no router, no DNS server and no domain | It reaches the subnet only, so the fake hosts by address. Its traffic and its DNS stay where they were. |
-| `domain` | the above, plus the DNS server, with the domain `<id>.test` (options 6 and 119) | Names under `<id>.test` resolve on this adapter, where the OS supports per-domain DNS (systemd-resolved does). Everything else is unchanged. Windows' behaviour here is **unverified**. |
+| `domain` | the above, plus the DNS server, with the domain `<id>.test` (options 6 and 119) | Names under `<id>.test` resolve on this adapter. systemd-resolved routes them there by the domain. Windows sends every query to every adapter's server at once, and takes the answer that names an address, so its own names still resolve; the far side answers names outside `<id>.test` with REFUSED, so no NXDOMAIN of ours is cached for them. The far side's query log then shows every name the computer looks up. |
 | `default` | a router, the DNS server, and the domain | The adapter becomes the host's way to the network, in full. |
 
 On the host, `--route default` is refused with DISRUPTIVE, the same code as a battery at the
@@ -366,7 +367,7 @@ No new error code is needed:
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| tier 2 | `usb`: CDC-NCM over vhci-hcd, bound by `cdc_ncm` | `usb`: CDC-NCM over usbip-win2, bound by `UsbNcm` (**unverified**) | none: no USB/IP client |
+| tier 2 | `usb`: CDC-NCM over vhci-hcd, bound by `cdc_ncm` | `usb`: CDC-NCM over usbip-win2, bound by `UsbNcm` | none: no USB/IP client |
 | tier 1 | `tap`: a TAP interface (`/dev/net/tun`, `IFF_TAP`), later | none in the first version. Wintun (layer 3) and TAP-Windows6 (layer 2) are drivers the user would install, as com0com is. | `tunnel`: a NetworkExtension packet tunnel, in `AgentHardware.app` |
 | tier 3 | `vm` | `vm` | `vm`, wherever QEMU runs |
 
@@ -399,8 +400,10 @@ Windows uses the existing usbip-win2 path. Windows then does three things:
 2. It probes it with NCSI.
 3. It remembers it under `NetworkList\Profiles`.
 
-`get` reports the profile name and category Windows gave the network, read through
-`INetworkListManager`.
+`get` reports the adapter as IP Helper lists it, found by MAC address (`os.adapter`): its
+alias, interface index, addresses, gateways, DNS servers and suffix, and link speed. The
+profile's name and category (`Get-NetConnectionProfile`: "Unidentified network", Public) are
+not reported yet; `INetworkListManager` would give them.
 
 ### macOS `tunnel`
 
@@ -516,7 +519,10 @@ scenarios to mention before running gains it.
    prefix and DNS, resolved answers fake hosts and overrides through the adapter, and `curl`
    is refused, dropped and told unreachable as the rules say. Latency, rate, loss and `down`
    change what the guest sees. In WSL, `cdc_ncm` binds the adapter.
-2. Windows `usb`, and the probe scenario.
+2. Built. Windows `usb`, and the probe scenario. Verified on Windows 11: `UsbNcm` binds it,
+   Windows takes the lease and the IPv6 prefix, `Get-NetAdapter` follows `down` and `up`,
+   and the probe's network scenario passes (getaddrinfo, TCP, and fetch in Chrome). Its
+   Linux path, which gives systemd-networkd a file through `sudo -n`, is first run in CI.
 3. The HTTP responder, the captive portal, `--internet nat`, `--route default`, and the
    socket pinning.
 4. The macOS `tunnel`.
@@ -526,13 +532,9 @@ scenarios to mention before running gains it.
 
 Each one is settled by trying it, as the earlier devices were:
 
-- Does `UsbNcm` bind our device over usbip-win2, and does it take NTB16 at high speed? Plug
-  it and check Device Manager and `Get-NetAdapter`.
 - Does Windows read DHCP option 43 `ANDROID_METERED`, and does macOS read it on wired
   networks? Plug with `--metered` and read `Get-NetConnectionProfile` and
   `NWPath.isExpensive`.
-- How does Windows use a link's DNS when the link has no gateway (`--route domain`)? It may
-  query every adapter's server. Check with `Resolve-DnsName` and the far side's query log.
 - Does a packet tunnel coexist with a VPN the user already has running?
 - Does NetworkManager manage a TAP device it did not create?
 - Is DNS beyond A and AAAA through the host's resolver worth a resolver crate? That depends
