@@ -10,7 +10,8 @@ use windows::Win32::Networking::NetworkListManager::{
     INetworkListManager, NetworkListManager, NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED, NLM_NETWORK_CATEGORY_PRIVATE, NLM_NETWORK_CATEGORY_PUBLIC,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
-use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, FILETIME, NO_ERROR};
+use windows::Win32::Storage::FileSystem::LocalFileTimeToFileTime;
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetAdaptersAddresses, GetBestInterfaceEx, GetIpForwardTable2, GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
 };
@@ -111,10 +112,16 @@ fn network_of(adapter: GUID, plugged: SystemTime) -> windows::core::Result<Optio
     }
 }
 
-/// A FILETIME's two halves as a time: 100 ns ticks since 1601-01-01.
+/// A FILETIME's two halves as a time: 100 ns ticks since 1601-01-01, in local time, as the
+/// Network List Manager gives it (on a UTC+3 computer, its times are three hours ahead of
+/// UTC).
 fn filetime(low: u32, high: u32) -> Option<SystemTime> {
     const UNIX_FROM_1601: u64 = 11_644_473_600;
-    let ticks = (u64::from(high) << 32) | u64::from(low);
+    let local = FILETIME { dwLowDateTime: low, dwHighDateTime: high };
+    let mut utc = FILETIME::default();
+    // SAFETY: both are FILETIMEs on this stack.
+    unsafe { LocalFileTimeToFileTime(&local, &mut utc) }.ok()?;
+    let ticks = (u64::from(utc.dwHighDateTime) << 32) | u64::from(utc.dwLowDateTime);
     let since_unix = (ticks / 10_000_000).checked_sub(UNIX_FROM_1601)?;
     Some(UNIX_EPOCH + Duration::from_secs(since_unix))
 }

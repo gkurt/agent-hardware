@@ -576,7 +576,9 @@ scenarios to mention before running gains it.
   Windows, `get` names the network Windows took the adapter's to be (`os.network`), and
   whether Windows knew it from an earlier plug. Windows identifies a network by its default
   gateway's MAC, so under `--route link` and `domain`, where DHCP gives no router, every
-  plug is the one shared "Unidentified network" and nothing new is remembered.
+  plug is the one shared "Unidentified network" and nothing new is remembered. Under
+  `--route default` on Windows 11, a first plug made "Network 4", and a second plug with the
+  same subnet got the same network back, with the same id and first-seen time.
   NetworkManager's connections are not reported.
 - **Firewall prompts.** A Windows app that listens may raise a firewall prompt for the new
   public network. That is the app's behaviour on a real network too, so it is reported, not
