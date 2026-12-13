@@ -35,6 +35,7 @@ const OPT_RENEWAL: u8 = 58;
 const OPT_REBINDING: u8 = 59;
 const OPT_VENDOR_CLASS: u8 = 60;
 const OPT_CLIENT_ID: u8 = 61;
+const OPT_CAPTIVE_PORTAL: u8 = 114;
 const OPT_DOMAIN_SEARCH: u8 = 119;
 const OPT_END: u8 = 255;
 
@@ -118,6 +119,8 @@ pub struct Offer<'a> {
     pub router: Option<Ipv4Addr>,
     pub dns: Option<Ipv4Addr>,
     pub domain: Option<&'a str>,
+    /// A captive portal's API URI (RFC 8910 §2.1).
+    pub captive_portal: Option<&'a str>,
     pub lease_secs: u32,
 }
 
@@ -163,6 +166,9 @@ pub fn reply(request: &Message, kind: u8, yiaddr: Ipv4Addr, offer: &Offer<'_>) -
             option(OPT_DOMAIN_NAME, domain.as_bytes());
             // Domain search (RFC 3397) is a list of names in DNS form.
             option(OPT_DOMAIN_SEARCH, &super::dns::encode_name(domain));
+        }
+        if let Some(uri) = offer.captive_portal {
+            option(OPT_CAPTIVE_PORTAL, uri.as_bytes());
         }
     }
     d.push(OPT_END);
@@ -212,6 +218,7 @@ pub(crate) mod tests {
             router: None,
             dns: None,
             domain: None,
+            captive_portal: None,
             lease_secs: 3600,
         };
         let r = reply(&m, OFFER, Ipv4Addr::new(198, 18, 0, 100), &offer);

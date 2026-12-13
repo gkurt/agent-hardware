@@ -1,0 +1,61 @@
+{
+  "name": "network-portal",
+  "about": "A captive portal in front of the network (plug network --portal). While it is closed, an OS's connectivity check is redirected to the portal's page, other connections are refused, and its API (RFC 8908) says the network is captive. Pressing the page's Accept opens it, and the check then gets the answer Windows expects. The requests go to the portal by name with the check's Host header, since --route domain gives the host no default route: whether the OS itself then shows its sign-in window needs one, which would take this computer's own traffic, so it is not checked here.",
+  "kind": "network",
+  "skip": {
+    "wsl": "WSL leaves the adapter's interface down, and bringing it up needs root, for which sudo asks a password there. Check it in a guest instead, as CONTRIBUTING.md says."
+  },
+  "steps": [
+    { "plug": "network", "as": "net", "args": ["--id", "pcafe", "--route", "domain", "--portal"] },
+    {
+      "native": { "do": "net-adapter", "os": "$net.os", "configure": true },
+      "check": { "up": true, "lease": { "$contains": "198.1" }, "ipv6": { "$contains": { "$contains": "fd" } } },
+      "tries": 100,
+      "hint": "the OS takes a lease on a new wired interface and an address in the network's ULA prefix"
+    },
+    { "run": ["get", "$net"], "check": { "observed": { "portal": { "state": "closed", "url": "http://portal.pcafe.test/" } } } },
+    {
+      "native": { "do": "resolve", "name": "portal.pcafe.test" },
+      "check": { "addresses": { "$contains": { "$contains": "198.1" } } },
+      "tries": 30,
+      "hint": "the network's DNS answers the portal's name with its gateway"
+    },
+    {
+      "native": { "do": "http", "address": "portal.pcafe.test", "host": "www.msftconnecttest.com", "path": "/connecttest.txt" },
+      "check": { "status": 302, "location": "http://portal.pcafe.test/" }
+    },
+    {
+      "native": { "do": "http", "address": "portal.pcafe.test", "path": "/api" },
+      "check": { "status": 200, "body": { "$contains": "\"captive\": true" } }
+    },
+    {
+      "native": { "do": "http", "address": "portal.pcafe.test", "path": "/" },
+      "check": { "status": 200, "body": { "$contains": "action=\"/accept\"" } }
+    },
+    { "native": { "do": "http", "address": "portal.pcafe.test", "method": "POST", "path": "/accept" }, "check": { "status": 303 } },
+    {
+      "native": { "do": "http", "address": "portal.pcafe.test", "host": "www.msftconnecttest.com", "path": "/connecttest.txt" },
+      "check": { "status": 200, "body": "Microsoft Connect Test" }
+    },
+    {
+      "run": ["get", "$net"],
+      "check": {
+        "observed": {
+          "portal": { "state": "open", "accepted_by_host": true },
+          "lease": { "parameters": { "$contains": 114 } },
+          "http": { "recent": { "$contains": { "method": "POST", "status": 303, "route": "portal" } } }
+        }
+      }
+    },
+    { "run": ["network", "$net", "portal", "closed"] },
+    {
+      "native": { "do": "http", "address": "portal.pcafe.test", "host": "www.msftconnecttest.com", "path": "/connecttest.txt" },
+      "check": { "status": 302 }
+    },
+    { "run": ["network", "$net", "portal", "open"] },
+    {
+      "native": { "do": "http", "address": "portal.pcafe.test", "host": "www.msftconnecttest.com", "path": "/connecttest.txt" },
+      "check": { "status": 200 }
+    }
+  ]
+}

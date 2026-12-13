@@ -1,9 +1,9 @@
-//! The fake hosts' plain-HTTP responder: one per TCP connection the far side took. It reads
-//! requests as they arrive, answers each from the agent's routes ([`super::HttpRoute`]), and
-//! holds an answer back for its route's delay. Answers go out in the order the requests came,
-//! as HTTP/1.1 requires of a connection (RFC 9112 §9.3.2).
+//! The far side's plain-HTTP responder: one per TCP connection it took. It reads requests as
+//! they arrive, answers each from the captive portal ([`super::portal`]) or the agent's routes
+//! ([`super::HttpRoute`]), and holds an answer back for its route's delay. Answers go out in
+//! the order the requests came, as HTTP/1.1 requires of a connection (RFC 9112 §9.3.2).
 
-use super::{HttpRoute, NetworkState};
+use super::{portal, HttpRoute, NetworkState};
 use crate::http::{self, HttpConnection, HttpEvent, HttpRequest};
 use std::collections::VecDeque;
 use std::net::IpAddr;
@@ -16,8 +16,20 @@ pub struct Served {
     pub method: String,
     pub url: String,
     pub status: u16,
-    /// The route that answered, or none for a 404 or a malformed request.
+    /// The route that answered, `portal` for the captive portal, or none for a 404 or a
+    /// malformed request.
     pub route: Option<String>,
+    /// The host pressed the portal page's Accept.
+    pub accepted: bool,
+}
+
+/// What an answer depends on besides the request.
+pub struct Context<'a> {
+    pub state: &'a NetworkState,
+    /// The captive portal: whether it is open, by the agent or the host, and its URL.
+    pub portal: Option<(bool, String)>,
+    /// Whether the connection is to one of the far side's own addresses, where the portal is.
+    pub to_gateway: bool,
 }
 
 /// One connection's responder.
@@ -38,7 +50,7 @@ impl Responder {
 
     /// Bytes from the host, at `now` microseconds, to a connection to `dst`:`port`. Returns
     /// what each finished request got.
-    pub fn take(&mut self, state: &NetworkState, dst: IpAddr, port: u16, data: &[u8], now: u64) -> Vec<Served> {
+    pub fn take(&mut self, ctx: &Context<'_>, dst: IpAddr, port: u16, data: &[u8], now: u64) -> Vec<Served> {
         let mut served = Vec::new();
         for event in self.reader.push(data) {
             // Nothing after a close is answered.
@@ -48,7 +60,7 @@ impl Responder {
             match event {
                 HttpEvent::Continue => self.queue(now, b"HTTP/1.1 100 Continue\r\n\r\n".to_vec()),
                 HttpEvent::Request(req) => {
-                    let (answer, delay_ms, s) = answer(state, dst, port, &req);
+                    let (answer, delay_ms, s) = answer(ctx, dst, port, &req);
                     let close = wants_close(&req);
                     self.queue(now + delay_ms as u64 * 1000, answer);
                     self.closing |= close;
@@ -58,7 +70,7 @@ impl Responder {
                     let body = b"not an HTTP/1.1 request\n";
                     self.queue(now, response(400, &[], "text/plain; charset=utf-8", body, false, true));
                     self.closing = true;
-                    served.push(Served { method: "?".into(), url: format!("http://{}", host_port(dst, port)), status: 400, route: None });
+                    served.push(Served { method: "?".into(), url: format!("http://{}", host_port(dst, port)), status: 400, route: None, accepted: false });
                 }
             }
         }
@@ -130,35 +142,56 @@ pub fn routes_at(state: &NetworkState, dst: IpAddr, port: u16) -> impl Iterator<
     })
 }
 
-/// The answer to one request, its delay, and what to log. A route whose host is the name the
-/// request asked for (its Host header, with or without the network's domain) wins over one
-/// that only shares the address; then an exact path over a prefix, and a longer prefix over a
-/// shorter one. With none, 404.
-fn answer(state: &NetworkState, dst: IpAddr, port: u16, req: &HttpRequest) -> (Vec<u8>, u32, Served) {
+/// The answer to one request, its delay, and what to log. A network with a captive portal
+/// answers a connectivity check itself, and its own address serves the portal; while closed,
+/// it redirects everything else to the portal. Otherwise a route answers: one whose host is
+/// the name the request asked for (its Host header, with or without the network's domain)
+/// wins over one that only shares the address; then an exact path over a prefix, and a longer
+/// prefix over a shorter one. With none, 404.
+fn answer(ctx: &Context<'_>, dst: IpAddr, port: u16, req: &HttpRequest) -> (Vec<u8>, u32, Served) {
+    let state = ctx.state;
     // The request target is a path, or an absolute URL when sent to a proxy (RFC 9112 §3.2.2).
     let target = req.path.strip_prefix("http://").map_or(req.path.as_str(), |rest| rest.find('/').map_or("/", |i| &rest[i..]));
     let path = target.split(['?', '#']).next().unwrap_or("/");
-    let asked = req.header("host").map(|h| {
+    let full = req.header("host").map(|h| {
         let h = h.trim().trim_end_matches('.').to_ascii_lowercase();
-        let h = match h.strip_prefix('[') {
+        match h.strip_prefix('[') {
             Some(v6) => v6.split(']').next().unwrap_or("").to_string(),
             None => h.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(h.clone(), |(n, _)| n.to_string()),
-        };
-        h.strip_suffix(&format!(".{}", state.domain)).map(String::from).unwrap_or(h)
+        }
     });
+    let asked = full.as_ref().map(|h| h.strip_suffix(&format!(".{}", state.domain)).map(String::from).unwrap_or(h.clone()));
     let url = format!("http://{}{target}", asked.as_deref().map_or_else(|| host_port(dst, port), |h| if port == 80 { h.to_string() } else { format!("{h}:{port}") }));
     let head = req.method.eq_ignore_ascii_case("HEAD");
+    let served = |status: u16, route: Option<&str>, accepted: bool| Served { method: req.method.clone(), url: url.clone(), status, route: route.map(String::from), accepted };
+    if let Some((open, portal_url)) = &ctx.portal {
+        let check = full.as_deref().filter(|h| portal::is_check(h));
+        if let Some(host) = check {
+            if *open {
+                let (status, bytes) = portal::check(host, path, head).expect("a check's host");
+                return (bytes, 0, served(status, Some("portal"), false));
+            }
+            return (portal::redirect(portal_url, head), 0, served(302, Some("portal"), false));
+        }
+        if ctx.to_gateway && port == 80 {
+            let (status, bytes, accepted) = portal::serve(*open, &req.method, path, portal_url, head);
+            return (bytes, 0, served(status, Some("portal"), accepted));
+        }
+        if !open {
+            return (portal::redirect(portal_url, head), 0, served(302, Some("portal"), false));
+        }
+    }
     let best = routes_at(state, dst, port)
         .filter(|r| r.matches(path))
         .max_by_key(|r| (asked.as_deref() == Some(r.host.as_str()), !r.path.ends_with('*'), r.path.len()));
     let Some(route) = best else {
         let body = format!("no route for {path} on this host\n");
-        let s = Served { method: req.method.clone(), url, status: 404, route: None };
+        let s = served(404, None, false);
         return (response(404, &[], "text/plain; charset=utf-8", body.as_bytes(), head, false), 0, s);
     };
     let headers: Vec<(&str, &str)> = route.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let bytes = response(route.status, &headers, &route.content_type, &route.body, head, wants_close(req));
-    let s = Served { method: req.method.clone(), url, status: route.status, route: Some(route.url()) };
+    let s = served(route.status, Some(&route.url()), false);
     (bytes, route.delay_ms, s)
 }
 

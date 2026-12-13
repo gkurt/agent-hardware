@@ -2117,6 +2117,7 @@ fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool) -> Resu
         mac: args.mac.as_deref().map(Mac::parse).transpose()?,
         seed: args.seed,
         domain: format!("{}.test", id.to_ascii_lowercase()),
+        portal: args.portal,
     })
 }
 

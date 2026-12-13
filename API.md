@@ -240,6 +240,7 @@ agent-hardware plug network                     # -> net1, on a network of its o
 agent-hardware plug network --vm vm1            # in a guest, where it is the default route
 agent-hardware network net1 host api            # api and api.net1.test resolve, to .10
 agent-hardware network net1 dns cdn.example.com nxdomain   # or servfail, timeout, addresses
+`agent-hardware network net1 portal open         # under --portal; or closed
 agent-hardware network net1 http http://api/v1/* --body-file ./users.json --header Access-Control-Allow-Origin:*
 agent-hardware network net1 http http://api/slow --status 503 --delay 2000
 agent-hardware network net1 flow api:443 drop   # allow | refuse | drop | reset-after=<bytes>; any, a name, an IP, a CIDR
@@ -270,6 +271,20 @@ the agent sets. Nothing goes past it: there is no internet behind it yet.
 The subnet is the first /24 of 198.18.0.0/15 (RFC 2544's test range) that the host does not
 route already. `--subnet` picks one, a /16 to a /24. `--ip v4|v6|dual` (default dual),
 `--mac` and `--seed` (which frames `loss=` drops) are fixed at plug too.
+
+`--portal` puts a captive portal in front of the network, as a café's or a hotel's, closed at
+first. Its DNS answers the OSes' connectivity checks (Windows' `www.msftconnecttest.com`,
+`captive.apple.com`, Android's `connectivitycheck.gstatic.com`, NetworkManager's
+`nmcheck.gnome.org` and `connectivity-check.ubuntu.com`, Firefox's
+`detectportal.firefox.com`, and others) and `portal.<id>.test` with the gateway. DHCP option
+114 and the router advertisement's option 37 point to its API (RFC 8910). While it is closed,
+every plain-HTTP request is redirected (302) to `http://portal.<id>.test/`, and every other
+flow is refused. The page has an Accept button, which opens the portal as a user would.
+`network <id> portal open` and `portal closed` set it, and forget what the host accepted.
+Once it is open, each check gets the answer its OS expects, even with no internet behind the
+network, and flows follow the rules. Under `--route link` the host has no name for it, so its
+URL is the gateway's address. `observed.portal` has its `state`, `accepted_by_host` and
+`url`, and its requests are in `observed.http` with the route `portal`.
 
 `host` adds a name the network's DNS answers, under its domain too. Without addresses it
 gets the next free one from `.10`, and one on the IPv6 prefix. `dns` overrides what a name

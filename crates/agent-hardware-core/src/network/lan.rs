@@ -5,10 +5,11 @@
 //! down, loss, a rate cap, latency and jitter.
 
 use super::pcap::{Direction, Recorder};
-use super::responder::{self, Responder, Served};
+use super::portal;
+use super::responder::{self, Context, Responder, Served};
 use super::tcp::{Key, Tcp, MAX_CONNECTIONS};
 use super::wire::{self, Ip, Packet};
-use super::{dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, FlowRule, Mac, NetworkSpec, NetworkState, RouteMode, FIRST_LEASE, LAST_LEASE};
+use super::{dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, FlowRule, Mac, NetworkSpec, NetworkState, PortalState, RouteMode, FIRST_LEASE, LAST_LEASE};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -203,6 +204,8 @@ pub struct Lan {
     /// The host's MAC address, which the connections' segments go to.
     host_mac: Option<[u8; 6]>,
     http_log: VecDeque<HttpEntry>,
+    /// The host pressed the portal page's Accept since the agent last set the portal.
+    portal_accepted: bool,
 }
 
 impl Lan {
@@ -218,6 +221,7 @@ impl Lan {
             conns: BTreeMap::new(),
             host_mac: None,
             http_log: VecDeque::new(),
+            portal_accepted: false,
             gateway_mac,
             gateway_ll,
             gateway6,
@@ -247,7 +251,42 @@ impl Lan {
             self.inbound.clear();
             self.outbound.clear();
         }
+        if state.portal_set != self.state.portal_set {
+            self.portal_accepted = false;
+        }
         self.state = state.clone();
+    }
+
+    /// Whether the network has a portal, and it is open: by the agent, or by the host's Accept.
+    fn portal_open(&self) -> Option<bool> {
+        self.state.portal.map(|p| p == PortalState::Open || self.portal_accepted)
+    }
+
+    fn portal_closed(&self) -> bool {
+        self.portal_open() == Some(false)
+    }
+
+    /// The portal's URL: by name where the host has this network's DNS.
+    fn portal_url(&self) -> String {
+        let gateway = if self.state.ip.v4() { IpAddr::V4(self.state.subnet.gateway()) } else { IpAddr::V6(self.gateway6) };
+        portal::url(self.state.route != RouteMode::Link, &self.state.domain, gateway)
+    }
+
+    /// The portal's API URI (RFC 8908), which DHCP and the router advertisement offer.
+    fn portal_api(&self) -> Option<String> {
+        self.state.portal.map(|_| format!("{}api", self.portal_url()))
+    }
+
+    /// The far side's own addresses that hosts reach it at, of the versions it carries.
+    fn gateways(&self) -> Vec<IpAddr> {
+        let mut g = Vec::new();
+        if self.state.ip.v4() {
+            g.push(IpAddr::V4(self.state.subnet.gateway()));
+        }
+        if self.state.ip.v6() {
+            g.push(IpAddr::V6(self.gateway6));
+        }
+        g
     }
 
     pub fn link_up(&self) -> bool {
@@ -337,6 +376,11 @@ impl Lan {
                 "recent": self.http_log.iter().map(HttpEntry::json).collect::<Vec<_>>(),
             },
             "connections": self.conns.len(),
+            "portal": self.portal_open().map(|open| json!({
+                "state": if open { "open" } else { "closed" },
+                "accepted_by_host": self.portal_accepted,
+                "url": self.portal_url(),
+            })),
             "traffic": {
                 "frames_from_host": self.traffic.frames_from_host,
                 "bytes_from_host": self.traffic.bytes_from_host,
@@ -546,14 +590,18 @@ impl Lan {
     fn flow(&mut self, p: &Packet<'_>, proto: &'static str, port: Option<u16>, src_mac: [u8; 6], refusal: Option<Vec<u8>>, key: Option<Key>) -> Vec<([u8; 6], u16, Vec<u8>)> {
         let dst: IpAddr = p.dst.into();
         let rule = self.rule(dst, port).cloned();
-        let listens = key.is_some() && port.is_some_and(|port| responder::routes_at(&self.state, dst, port).next().is_some());
+        // A portal takes plain HTTP to its own address, and while closed to any address.
+        let portal_takes = key.is_some() && port == Some(80) && self.state.portal.is_some() && (self.portal_closed() || self.is_gateway(dst));
+        let listens = portal_takes || (key.is_some() && port.is_some_and(|port| responder::routes_at(&self.state, dst, port).next().is_some()));
         // Too many connections at once: refused, as a server's full backlog is.
         let room = self.tcp.len() < MAX_CONNECTIONS;
         // With no rule, a port something listens on takes the connection, another port of a
-        // far-side address refuses it, and any other address has no route.
+        // far-side address refuses it, and any other address has no route. A closed portal
+        // refuses every flow it does not take.
         let outcome = match (rule.as_ref().map(|r| r.action), self.owns(dst)) {
             (Some(FlowAction::Drop), _) => Outcome::Dropped,
             (Some(FlowAction::Refuse), _) => Outcome::Refused,
+            _ if self.portal_closed() && !portal_takes => Outcome::Refused,
             (Some(FlowAction::Allow | FlowAction::ResetAfter) | None, _) if listens && room => Outcome::Connected,
             (Some(FlowAction::Allow | FlowAction::ResetAfter), _) | (None, true) => Outcome::Refused,
             (None, false) => Outcome::Unreachable,
@@ -646,6 +694,8 @@ impl Lan {
     fn serve(&mut self, now: u64) {
         let mut served: Vec<Served> = Vec::new();
         let mut resets = Vec::new();
+        let portal = self.portal_open().map(|open| (open, self.portal_url()));
+        let gateways = [IpAddr::V4(self.state.subnet.gateway()), IpAddr::V6(self.gateway6), IpAddr::V6(self.gateway_ll)];
         for key in self.tcp.keys() {
             let (Some(conn), Some(socket)) = (self.conns.get_mut(&key), self.tcp.socket(&key)) else { continue };
             let mut data = Vec::new();
@@ -657,7 +707,8 @@ impl Lan {
                 }
             }
             if !data.is_empty() {
-                served.extend(conn.responder.take(&self.state, key.far.0, key.far.1, &data, now));
+                let ctx = Context { state: &self.state, portal: portal.clone(), to_gateway: gateways.contains(&key.far.0) };
+                served.extend(conn.responder.take(&ctx, key.far.0, key.far.1, &data, now));
             }
             let established = matches!(socket.state(), smoltcp::socket::tcp::State::Established | smoltcp::socket::tcp::State::CloseWait);
             if let Some(max) = conn.reset_after {
@@ -691,6 +742,7 @@ impl Lan {
             self.log_flow("tcp", key.far.0, Some(key.far.1), Some(FlowAction::ResetAfter), &Outcome::Reset);
         }
         for s in served {
+            self.portal_accepted |= s.accepted;
             self.log_http(s);
         }
     }
@@ -871,6 +923,14 @@ impl Lan {
             rest.extend_from_slice(&DNS_LIFETIME.to_be_bytes());
             rest.extend_from_slice(&names);
         }
+        if let Some(api) = self.portal_api() {
+            // Captive-Portal (RFC 8910 §2.3): the URI, padded with NULs to 8-byte units.
+            let mut option = vec![37, 0];
+            option.extend_from_slice(api.as_bytes());
+            option.resize(option.len().div_ceil(8) * 8, 0);
+            option[1] = (option.len() / 8) as u8;
+            rest.extend_from_slice(&option);
+        }
         wire::icmpv6(134, 0, &rest)
     }
 
@@ -930,6 +990,7 @@ impl Lan {
         }
         let route = self.state.route;
         let subnet = self.state.subnet;
+        let api = self.portal_api();
         let offer = dhcp::Offer {
             server,
             mask: subnet.mask(),
@@ -937,6 +998,7 @@ impl Lan {
             router: (route == RouteMode::Default).then_some(server),
             dns: (route != RouteMode::Link).then_some(server),
             domain: (route != RouteMode::Link).then_some(self.state.domain.as_str()),
+            captive_portal: api.as_deref(),
             lease_secs: LEASE_SECS,
         };
         let body = dhcp::reply(m, kind, yiaddr, &offer);
@@ -980,9 +1042,12 @@ impl Lan {
         let missing = if ours || self.state.route == RouteMode::Default { (dns::NXDOMAIN, "nxdomain") } else { (dns::REFUSED, "refused") };
         let candidates: Vec<&str> = [Some(q.name.as_str()), q.name.strip_suffix(&domain_suffix)].into_iter().flatten().collect();
         let rule = candidates.iter().find_map(|n| self.state.dns.get(*n));
+        // A portal answers its own name and the OSes' connectivity checks, which a rule can
+        // still override.
+        let portal = self.state.portal.and_then(|_| portal::dns(&q.name, &self.state.domain, &self.gateways()));
         let host = candidates.iter().find_map(|n| self.state.hosts.get(*n));
-        let (rcode, addresses, from, answer) = match (rule, host) {
-            (Some(DnsAnswer::Failure(f)), _) => {
+        let (rcode, addresses, from, answer) = match (rule, portal, host) {
+            (Some(DnsAnswer::Failure(f)), _, _) => {
                 let rcode = match f {
                     DnsFailure::NxDomain => Some(dns::NXDOMAIN),
                     DnsFailure::ServFail => Some(dns::SERVFAIL),
@@ -990,9 +1055,10 @@ impl Lan {
                 };
                 (rcode, Vec::new(), "rule", json!(f.name()))
             }
-            (Some(DnsAnswer::Addresses(a)), _) => (Some(dns::NOERROR), a.clone(), "rule", Value::Null),
-            (None, Some(a)) => (Some(dns::NOERROR), a.clone(), "host", Value::Null),
-            (None, None) => (Some(missing.0), Vec::new(), "none", json!(missing.1)),
+            (Some(DnsAnswer::Addresses(a)), _, _) => (Some(dns::NOERROR), a.clone(), "rule", Value::Null),
+            (None, Some(a), _) => (Some(dns::NOERROR), a, "portal", Value::Null),
+            (None, None, Some(a)) => (Some(dns::NOERROR), a.clone(), "host", Value::Null),
+            (None, None, None) => (Some(missing.0), Vec::new(), "none", json!(missing.1)),
         };
         let reply = rcode.map(|r| dns::answer(q, r, &addresses));
         let answer = if answer.is_null() {
@@ -1036,6 +1102,7 @@ mod tests {
             mac: None,
             seed: Some(7),
             domain: "net1.test".into(),
+            portal: false,
         }
     }
 
@@ -1159,6 +1226,7 @@ mod tests {
     /// The host's end of one TCP connection, written by hand: it sends segments and reads
     /// back the far side's.
     struct Client {
+        src_port: u16,
         dst: Ipv4Addr,
         port: u16,
         seq: u32,
@@ -1168,12 +1236,15 @@ mod tests {
     }
 
     impl Client {
+        /// Each client takes a port of its own, as a host's connections do.
         fn new(dst: Ipv4Addr, port: u16) -> Client {
-            Client { dst, port, seq: 1000, ack: 0, received: Vec::new(), flags_seen: 0 }
+            static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(49152);
+            let src_port = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Client { src_port, dst, port, seq: 1000, ack: 0, received: Vec::new(), flags_seen: 0 }
         }
 
         fn send(&mut self, lan: &mut Lan, now: u64, flags: u8, data: &[u8]) {
-            let mut t = vec![0xC0, 0x01];
+            let mut t = self.src_port.to_be_bytes().to_vec();
             t.extend_from_slice(&self.port.to_be_bytes());
             t.extend_from_slice(&self.seq.to_be_bytes());
             t.extend_from_slice(&self.ack.to_be_bytes());
@@ -1243,6 +1314,46 @@ mod tests {
         let mut other = Client::new(api, 81);
         other.send(&mut lan, 400_000, wire::TCP_SYN, &[]);
         assert_ne!(other.flags_seen & wire::TCP_RST, 0);
+    }
+
+    #[test]
+    fn a_closed_portal_redirects_until_accepted() {
+        let with_portal = NetworkSpec { portal: true, ..spec(RouteMode::Default) };
+        let mut lan = Lan::new(&with_portal, "AH00000000-net1");
+        let state = NetworkState::new(&with_portal);
+        lan.set(&state);
+        // The checks' names resolve to the gateway, where the portal is.
+        let q = ipv4_frame(gateway_mac(), host_ip(), Ipv4Addr::new(198, 18, 0, 1), wire::PROTO_UDP, &wire::udp(5353, 53, &query("www.msftconnecttest.com", dns::TYPE_A)));
+        let a = udp_of(&exchange(&mut lan, &q)[0]).1;
+        assert_eq!(&a[a.len() - 4..], &[198, 18, 0, 1]);
+        assert_eq!(lan.observed()["dns"]["last"], "A www.msftconnecttest.com -> 198.18.0.1");
+        let gateway = Ipv4Addr::new(198, 18, 0, 1);
+        let get = |lan: &mut Lan, dst: Ipv4Addr, request: &[u8]| {
+            let mut c = Client::open(lan, dst, 80);
+            c.send(lan, 0, wire::TCP_ACK | 0x08, request);
+            String::from_utf8_lossy(&c.received).into_owned()
+        };
+        let check = b"GET /connecttest.txt HTTP/1.1\r\nHost: www.msftconnecttest.com\r\n\r\n";
+        let text = get(&mut lan, gateway, check);
+        assert!(text.starts_with("HTTP/1.1 302 Found\r\n") && text.contains("Location: http://portal.net1.test/\r\n"), "{text}");
+        // Plain HTTP anywhere is redirected; any other flow is refused.
+        let far = Ipv4Addr::new(203, 0, 113, 9);
+        assert!(get(&mut lan, far, b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n").starts_with("HTTP/1.1 302"));
+        let mut tls = Client::new(far, 443);
+        tls.send(&mut lan, 0, wire::TCP_SYN, &[]);
+        assert_ne!(tls.flags_seen & wire::TCP_RST, 0, "refused");
+        // The page's Accept opens it, and the check gets what Windows expects.
+        assert!(get(&mut lan, gateway, b"GET / HTTP/1.1\r\nHost: portal.net1.test\r\n\r\n").contains("action=\"/accept\""));
+        assert!(get(&mut lan, gateway, b"POST /accept HTTP/1.1\r\nHost: portal.net1.test\r\nContent-Length: 0\r\n\r\n").starts_with("HTTP/1.1 303"));
+        assert_eq!(lan.observed()["portal"], json!({ "state": "open", "accepted_by_host": true, "url": "http://portal.net1.test/" }));
+        assert!(get(&mut lan, gateway, check).ends_with("\r\n\r\nMicrosoft Connect Test"));
+        let api = get(&mut lan, gateway, b"GET /api HTTP/1.1\r\nHost: portal.net1.test\r\n\r\n");
+        assert!(api.contains("application/captive+json") && api.contains("\"captive\": false"), "{api}");
+        // Closing it again forgets the host's acceptance.
+        let closed = state.with(&["portal".into(), "closed".into()]).unwrap();
+        lan.set(&closed);
+        assert!(get(&mut lan, gateway, check).starts_with("HTTP/1.1 302"));
+        assert!(NetworkState::new(&spec(RouteMode::Link)).with(&["portal".into(), "open".into()]).is_err(), "no portal");
     }
 
     #[test]

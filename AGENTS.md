@@ -52,8 +52,8 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   runs the same scenarios on every OS.
 - The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends
   the desktop. The printer and scanner scenarios leave a print queue on Windows. The network
-  scenario adds a network adapter, and on Linux gives systemd-networkd a file for it. Say so
-  before running them.
+  scenarios (`network`, `network-portal`) add a network adapter, and on Linux give
+  systemd-networkd a file for it. Say so before running them.
 - The CLI crate needs Rust 1.92 (hayro, the PDF reader). In WSL, `rustup update` if the
   toolchain is older.
 - The Windows backends build natively on Windows. They are `agent-hardware-windows` and the

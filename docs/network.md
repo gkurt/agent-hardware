@@ -243,15 +243,24 @@ wait curl saw 14 KB of a 50 KB rule; with it, exactly 50 KB.
 - **While the portal is closed:**
   - The OS's connectivity probes get the portal's redirect: `msftconnecttest.com` on
     Windows, `captive.apple.com` on macOS, and NetworkManager's configured check URL.
-  - Every other plain-HTTP request also gets the redirect.
+  - Every other plain-HTTP request also gets the redirect, a 302 to
+    `http://portal.<id>.test/` (the gateway's address under `--route link`, where the host
+    has no name for it).
   - Every other flow is refused.
-  - The far side also offers the portal's URL in DHCP option 114 and the IPv6 RA option
-    (RFC 8910).
-- **After `network <id> portal open`:** the probes get their expected answers, and flows
-  follow the rules and `--internet` again.
+  - The far side also offers the portal's API in DHCP option 114 and the IPv6 RA option 37
+    (RFC 8910). The API answers as RFC 8908 says, with `captive` and `user-portal-url`.
+- **After `network <id> portal open`, or the page's Accept:** the probes get their expected
+  answers, and flows follow the rules and `--internet` again. `portal closed` closes it, and
+  forgets that the host accepted.
 
-The probe names are answered whatever `--internet` says, so that the OS's check works even
-on an isolated network.
+The probe names, and `dns.msftncsi.com` with the addresses NCSI expects, are answered
+whatever `--internet` says, so that the OS's check works even on an isolated network. A
+`dns` rule still overrides them. The page's Accept button is a form POST, so a test can open
+the portal the way a user does, through the OS's sign-in window or a browser.
+
+`network/portal.rs` holds the checks: each OS's host, path and expected answer. The
+responder asks it first, by the request's Host header, so a check is answered even when it
+reaches the gateway by address.
 
 ### Link conditions
 
@@ -534,10 +543,15 @@ scenarios to mention before running gains it.
    and the probe's network scenario passes (getaddrinfo, TCP, and fetch in Chrome). It
    passes on CI's Linux runner too, where systemd-networkd is given a file through `sudo -n`.
 3. The HTTP responder, the captive portal, `--internet nat`, `--route default`, and the
-   socket pinning. Built so far: smoltcp ending TCP, the HTTP responder and `reset-after`.
+   socket pinning. Built so far: smoltcp ending TCP, the HTTP responder, `reset-after` and
+   the captive portal.
    On Windows 11, curl gets each route's status, headers, delay and body, a 300 KB body
    arrives intact under 40 ms of latency and 2% loss, and `reset-after=50000` gives curl
    exactly 50,000 bytes and a reset. The probe's scenario has Chrome read a route over CORS.
+   Its `network-portal` scenario walks the portal through on Windows: the redirect, the API,
+   the page's Accept, then NCSI's expected answer. Windows asks DHCP for option 114. Whether
+   Windows then shows its sign-in window needs `--route default`, so it is checked in a guest,
+   not on the host.
 4. The macOS `tunnel`.
 5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA.
 

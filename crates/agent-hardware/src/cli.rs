@@ -819,6 +819,10 @@ pub struct NetworkFlags {
     /// Network: seeds which frames loss= drops, so a run repeats.
     #[arg(long)]
     seed: Option<u64>,
+    /// Network: a captive portal in front of it, closed until `network <id> portal open` or
+    /// the host accepts it on the portal's page.
+    #[arg(long)]
+    portal: bool,
 }
 
 impl NetworkFlags {
@@ -830,6 +834,7 @@ impl NetworkFlags {
             ip: self.ip.clone(),
             mac: self.mac.clone(),
             seed: self.seed,
+            portal: self.portal,
         }
     }
 }

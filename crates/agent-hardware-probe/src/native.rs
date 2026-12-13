@@ -114,6 +114,7 @@ impl Native {
             }
             "resolve" => Ok(net::resolve(text(cmd, "name")?)),
             "connect" => net::connect(text(cmd, "address")?, cmd["port"].as_u64().unwrap_or(80) as u16, timeout(cmd, 5000)),
+            "http" => net::http(cmd, timeout(cmd, 5000)),
             "scan" => scanning::scan(text(cmd, "name")?, cmd["source"].as_str().unwrap_or("platen"), cmd["dpi"].as_u64().unwrap_or(100) as u32, &cmd["at"]),
             other => Err(format!("unknown native command {other:?}")),
         }
@@ -1635,6 +1636,40 @@ mod net {
             }
             Err(e) => json!({ "name": name, "addresses": [], "error": e.to_string() }),
         }
+    }
+
+    /// A plain-HTTP request to `address` (an IP address, or a name the OS resolves; `port`,
+    /// default 80), with `host` as its Host header (default the address): `method` (default
+    /// GET) and `path` (default /). Returns the `status`, the `location` header, and the `body`
+    /// as text, read until the server closes.
+    pub fn http(cmd: &Value, timeout: Duration) -> Result<Value, String> {
+        use std::io::{Read, Write};
+        use std::net::ToSocketAddrs;
+        let address = cmd["address"].as_str().ok_or("http needs an address")?;
+        let port = cmd["port"].as_u64().unwrap_or(80) as u16;
+        let host = cmd["host"].as_str().unwrap_or(address);
+        let method = cmd["method"].as_str().unwrap_or("GET");
+        let path = cmd["path"].as_str().unwrap_or("/");
+        let to = (address, port).to_socket_addrs().map_err(|e| format!("resolve {address}: {e}"))?.next().ok_or_else(|| format!("{address} has no address"))?;
+        let mut stream = TcpStream::connect_timeout(&to, timeout).map_err(|e| format!("connect {address}:{port}: {e}"))?;
+        stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        let request = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).map_err(|e| format!("send: {e}"))?;
+        let mut got = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(e) if got.is_empty() => return Err(format!("read: {e}")),
+                Err(_) => break,
+            }
+        }
+        let text = String::from_utf8_lossy(&got).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head.split(' ').nth(1).and_then(|s| s.parse::<u16>().ok()).ok_or_else(|| format!("not an HTTP response: {head:?}"))?;
+        let location = head.lines().find_map(|l| l.split_once(':').filter(|(n, _)| n.eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string()));
+        Ok(json!({ "status": status, "location": location, "body": body }))
     }
 
     /// A TCP connection as an app opens one: `connected`, `refused` (a reset), `timeout`

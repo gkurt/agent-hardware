@@ -12,6 +12,7 @@ mod dhcp;
 mod dns;
 mod lan;
 mod pcap;
+mod portal;
 mod responder;
 mod tcp;
 mod wire;
@@ -69,6 +70,14 @@ named_enum!(
     Refuse => "refuse",
     Drop => "drop",
     ResetAfter => "reset-after",
+});
+
+named_enum!(
+    /// A captive portal's state, as the agent sets it. `closed` redirects plain HTTP to the
+    /// portal's page and refuses every other flow; `open` lets the network be used.
+    PortalState, "portal state" {
+    Closed => "closed",
+    Open => "open",
 });
 
 named_enum!(
@@ -282,6 +291,9 @@ pub struct NetworkArgs {
     /// Seeds the link's losses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
+    /// Put a captive portal, closed, in front of the network.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub portal: bool,
 }
 
 impl NetworkArgs {
@@ -305,6 +317,8 @@ pub struct NetworkSpec {
     pub seed: Option<u64>,
     /// The network's own DNS domain, `<id>.test` (RFC 2606 reserves .test).
     pub domain: String,
+    /// A captive portal, closed at first.
+    pub portal: bool,
 }
 
 impl Default for NetworkSpec {
@@ -317,6 +331,7 @@ impl Default for NetworkSpec {
             mac: None,
             seed: None,
             domain: "net.test".into(),
+            portal: false,
         }
     }
 }
@@ -473,6 +488,12 @@ pub struct NetworkState {
     pub flows: Vec<FlowRule>,
     /// What fake hosts answer over plain HTTP, one route per host, port and path.
     pub http: Vec<HttpRoute>,
+    /// The captive portal, if the network has one.
+    pub portal: Option<PortalState>,
+    /// Counts `portal` commands, so the far side forgets the host's own acceptance of the
+    /// portal when the agent sets it again, even to the state it was in.
+    #[serde(skip)]
+    pub portal_set: u32,
     /// A recording of the cable is running (`record`).
     pub recording: bool,
 }
@@ -494,6 +515,8 @@ impl NetworkState {
             dns: BTreeMap::new(),
             flows: Vec::new(),
             http: Vec::new(),
+            portal: spec.portal.then_some(PortalState::Closed),
+            portal_set: 0,
             recording: false,
         }
     }
@@ -517,6 +540,14 @@ impl NetworkState {
             "dns" => next.add_dns(&words[1..])?,
             "flow" => next.add_flow(&words[1..])?,
             "http" => next.add_http(&words[1..], read)?,
+            "portal" => {
+                let [state] = &words[1..] else { return Err(Error::invalid("network <id> portal open|closed")) };
+                if next.portal.is_none() {
+                    return Err(Error::invalid("this network has no captive portal").with_fix("plug it with --portal"));
+                }
+                next.portal = Some(PortalState::parse(state)?);
+                next.portal_set += 1;
+            }
             "clear" => {
                 let what: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
                 if let Some(bad) = what.iter().find(|w| !CLEARABLE.contains(&w.as_str())) {
@@ -725,7 +756,7 @@ fn apply_condition(mut c: Conditions, word: &str) -> Result<Conditions> {
         _ => {
             return Err(Error::invalid(format!("unknown network condition '{word}'")).with_details(json!({
                 "valid": CONDITION_WORDS,
-                "rules": ["host <name> [<address>...]", "dns <name> <address...|nxdomain|servfail|timeout>", "flow <target>[:port] allow|refuse|drop|reset-after=<bytes>", "http http://<host>[:port]/<path> [--status <n>] [--body <text>|--body-file <file>] [--type <mime>] [--header <k>:<v>] [--delay <ms>]", "clear [hosts|dns|flows|http]"],
+                "rules": ["host <name> [<address>...]", "dns <name> <address...|nxdomain|servfail|timeout>", "flow <target>[:port] allow|refuse|drop|reset-after=<bytes>", "http http://<host>[:port]/<path> [--status <n>] [--body <text>|--body-file <file>] [--type <mime>] [--header <k>:<v>] [--delay <ms>]", "portal open|closed", "clear [hosts|dns|flows|http]"],
             })))
         }
     }

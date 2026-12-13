@@ -596,6 +596,12 @@ What the host takes from it is fixed at plug by `--route`:
 The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases start at
 `.100`. Fake hosts start at `.10`, and get an address on the network's IPv6 prefix too.
 
+`--portal` puts a captive portal in front, closed at first. Plain HTTP anywhere is
+redirected to `http://portal.<id>.test/`, other flows are refused, and the OSes'
+connectivity-check names resolve to the gateway. The page's Accept button opens it, as does
+`network <id> portal open`. Once open, each check gets its OS's expected answer, even with
+no internet behind it.
+
 `network net1 ...` changes it while plugged:
 
 - `host api [ips]`: a name the DNS answers, also as `api.net1.test`.
@@ -612,6 +618,7 @@ The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases st
   second later. Without a rule, an HTTP route's port connects, the gateway's and fake hosts'
   other ports refuse, off-network addresses are unreachable, and unknown addresses on the
   subnet get no ARP answer.
+- `portal open|closed` (under `--portal`): also forgets what the host accepted.
 - `clear [hosts|dns|flows|http]`.
 - Conditions, each way: `latency=<ms>`, `jitter=<ms>`, `loss=<percent>`,
   `rate=<bits>[k|m|g]bit`, `down` and `up`. `ready` clears them. A round trip pays latency
@@ -630,7 +637,9 @@ The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases st
 - `observed.flows.last` and `recent`: connections with their outcome (`connected`,
   `answered`, `refused`, `dropped`, `unreachable`, `reset`) and the rule that decided it.
 - `observed.http.last` and `recent`: requests with the URL asked for, the status, and the
-  route that answered (none for a 404). `observed.connections`: TCP connections open now.
+  route that answered (`portal` for the portal, none for a 404). `observed.connections`: TCP
+  connections open now.
+- `observed.portal` (under `--portal`): `state`, `accepted_by_host`, `url`.
 - `observed.traffic`: frames and bytes both ways, and those lost to `loss` or to the cable
   being down.
 - `observed.data_interface`: `active` once the host's driver selected the data interface. It
