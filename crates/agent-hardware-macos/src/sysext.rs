@@ -100,18 +100,32 @@ pub fn embedded(which: Extension) -> Option<String> {
 }
 
 fn embedded_in(exe: &Path, which: Extension) -> Option<String> {
+    bundle_in(exe, which).and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+}
+
+/// The bundle of the extension `which` in the app whose executable is `exe`.
+fn bundle_in(exe: &Path, which: Extension) -> Option<PathBuf> {
     // <App>.app/Contents/MacOS/agent-hardware -> <App>.app/Contents/Library/SystemExtensions.
     let contents = exe.parent()?.parent()?;
     let dir = contents.join("Library/SystemExtensions");
     let suffix = format!(".{}", which.name());
     // A system extension's bundle is named after its bundle id.
-    std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == which.bundle_extension()))
-        .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .find(|id| id.ends_with(&suffix))
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
+        p.extension().is_some_and(|e| e == which.bundle_extension()) && p.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(&suffix))
+    })
+}
+
+/// Whether this build signed the extension `which` with its provisioning profile, which
+/// `build-app.sh` embeds in it. Only a profile grants an extension its entitlements: an ad hoc
+/// build carries it without them, and macOS never activates it, so `setup` cannot help.
+pub fn provisioned(which: Extension) -> bool {
+    let Some(bundle) = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).and_then(|e| bundle_in(&e, which)) else { return false };
+    // A driver's bundle is flat; a system extension's has Contents.
+    let profile = match which {
+        Extension::Ethernet => bundle.join("embedded.provisionprofile"),
+        Extension::Camera | Extension::Tunnel => bundle.join("Contents/embedded.provisionprofile"),
+    };
+    profile.is_file()
 }
 
 /// Whether macOS has the extension `id` activated and enabled, as `systemextensionsctl list`
@@ -206,12 +220,22 @@ pub fn install_app(from: &Path, applications: &Path) -> Result<Installed, String
     Ok(Installed { app, copied: true })
 }
 
-/// The app bundle in `applications` that carries the extension `id`, as setup installed it:
-/// what teardown deactivates from and removes. Another app of the same name is not ours.
-pub fn installed_app(applications: &Path, name: &str, which: Extension, id: &str) -> Option<Installed> {
+/// The app's bundle id, `dev.agent-hardware.cli`, from the extensions this build carries
+/// (each is the app's id + `.` + its name).
+pub fn app_id() -> Option<String> {
+    Extension::ALL.into_iter().find_map(|which| Some(embedded(which)?.strip_suffix(&format!(".{}", which.name()))?.to_string()))
+}
+
+/// The app bundle in `applications` that setup installed, of the app `app_id`, and the id of
+/// the extension `which` it carries: what teardown deactivates from and removes. That copy can
+/// be another build than the one running (a development build's Ethernet driver, torn down
+/// from a release, which has none), so it is the copy's extensions that are asked about.
+/// Another app of the same name is not ours.
+pub fn installed_app(applications: &Path, name: &str, which: Extension, app_id: &str) -> Option<(Installed, String)> {
     let app = applications.join(name);
-    let ours = embedded_in(&app.join("Contents/MacOS/agent-hardware"), which).is_some_and(|e| e == id);
-    ours.then_some(Installed { app, copied: false })
+    let id = embedded_in(&app.join("Contents/MacOS/agent-hardware"), which)?;
+    let ours = id.strip_suffix(&format!(".{}", which.name())) == Some(app_id);
+    ours.then_some((Installed { app, copied: false }, id))
 }
 
 struct Ivars {
@@ -418,8 +442,10 @@ mod tests {
         // Run from the copy, it is not copied onto itself.
         let again = install_app(&installed.app.canonicalize().unwrap(), &applications).unwrap();
         assert!(!again.copied);
-        assert!(installed_app(&applications, "AgentHardware.app", Extension::Camera, "dev.example.cli.camera").is_some());
-        assert!(installed_app(&applications, "AgentHardware.app", Extension::Camera, "dev.other.camera").is_none());
+        let (copy, id) = installed_app(&applications, "AgentHardware.app", Extension::Camera, "dev.example.cli").unwrap();
+        assert_eq!((copy.app, id.as_str()), (applications.join("AgentHardware.app"), "dev.example.cli.camera"));
+        assert!(installed_app(&applications, "AgentHardware.app", Extension::Camera, "dev.other").is_none(), "another app of that name");
+        assert!(installed_app(&applications, "AgentHardware.app", Extension::Tunnel, "dev.example.cli").is_none(), "an extension the copy lacks");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

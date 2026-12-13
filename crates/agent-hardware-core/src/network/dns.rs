@@ -33,7 +33,15 @@ pub struct Query {
     pub qclass: u16,
     /// The question's bytes as they came, which the answer repeats.
     pub question: Vec<u8>,
+    /// The largest UDP answer the host takes: the size its EDNS0 OPT record offers (RFC 6891
+    /// §6.2.3), and 512 bytes without one (RFC 1035 §4.2.1).
+    pub udp_size: u16,
 }
+
+/// The largest UDP answer for a query that offers no larger one (RFC 1035 §4.2.1).
+pub const UDP_SIZE: u16 = 512;
+/// The OPT pseudo-record's type (RFC 6891 §6.1.2).
+const OPT: u16 = 41;
 
 /// The name of a record type, for the agent to read.
 pub fn type_name(qtype: u16) -> String {
@@ -78,6 +86,14 @@ pub fn parse(data: &[u8]) -> Option<Query> {
         at += len;
     }
     let fixed = data.get(at..at + 4)?;
+    // A query's OPT record is its only additional one, right after the question, with the
+    // root's empty name and the size it takes as its class; a size under 512 means 512.
+    let counts = |i: usize| u16::from_be_bytes([data[i], data[i + 1]]);
+    let opt = (counts(6) == 0 && counts(8) == 0 && counts(10) == 1)
+        .then(|| data.get(at + 4..at + 9))
+        .flatten()
+        .filter(|rr| rr[0] == 0 && u16::from_be_bytes([rr[1], rr[2]]) == OPT)
+        .map(|rr| u16::from_be_bytes([rr[3], rr[4]]).max(UDP_SIZE));
     Some(Query {
         id: u16::from_be_bytes([data[0], data[1]]),
         flags,
@@ -85,6 +101,7 @@ pub fn parse(data: &[u8]) -> Option<Query> {
         qtype: u16::from_be_bytes([fixed[0], fixed[1]]),
         qclass: u16::from_be_bytes([fixed[2], fixed[3]]),
         question: data[12..at + 4].to_vec(),
+        udp_size: opt.unwrap_or(UDP_SIZE),
     })
 }
 
@@ -220,6 +237,23 @@ pub(crate) mod tests {
         d.extend_from_slice(&qtype.to_be_bytes());
         d.extend_from_slice(&1u16.to_be_bytes());
         d
+    }
+
+    /// `query` with an EDNS0 OPT record offering `size` bytes (RFC 6891 §6.1.2).
+    pub(crate) fn query_edns(name: &str, qtype: u16, size: u16) -> Vec<u8> {
+        let mut d = query(name, qtype);
+        d[11] = 1;
+        d.extend_from_slice(&[0, 0, 41]);
+        d.extend_from_slice(&size.to_be_bytes());
+        d.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        d
+    }
+
+    #[test]
+    fn a_query_says_how_large_an_answer_it_takes() {
+        assert_eq!(parse(&query("example.com", TYPE_A)).unwrap().udp_size, 512);
+        assert_eq!(parse(&query_edns("example.com", TYPE_A, 1232)).unwrap().udp_size, 1232);
+        assert_eq!(parse(&query_edns("example.com", TYPE_A, 100)).unwrap().udp_size, 512, "under 512 means 512");
     }
 
     #[test]

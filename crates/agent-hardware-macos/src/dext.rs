@@ -46,7 +46,7 @@ use serde_json::{json, Value};
 use std::ffi::{c_char, c_void, CStr};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -77,11 +77,15 @@ const SELECT_LINK: u32 = 2;
 const SERVICE: &CStr = c"AgentHardwareEthernetDriver";
 /// How long the interface may take to appear once the driver made the adapter.
 const APPEAR_WAIT: Duration = Duration::from_secs(10);
+/// The longest wait between kicks while frames wait in the rx ring and the driver takes none.
+const KICK_RETRY: Duration = Duration::from_millis(100);
 /// How long unplug waits for the interface to go, so it is gone when unplug returns.
 const GONE_WAIT: Duration = Duration::from_secs(5);
 
 const NOT_BUILT: &str = "this agent-hardware is not in an AgentHardware.app that carries the Ethernet driver: it is a DriverKit extension, \
      which macOS runs only for an app signed with provisioning profiles that grant DriverKit networking";
+const UNSIGNED: &str = "this AgentHardware.app carries the Ethernet driver without its entitlements (it was built without \
+     --ethernet-profile): macOS activates the driver only when its provisioning profile signs it";
 const FIX_BUILD: &str = "build AgentHardware.app with packaging/macos/build-app.sh: --identity, --profile (the app's, granting System \
      Extensions) and --ethernet-profile (the driver's, for the app's id + \".ethernet\", granting \
      DriverKit, DriverKit Family Networking and DriverKit Allow Any UserClient); then run its \
@@ -198,8 +202,12 @@ impl Rings {
             // SAFETY: the slot's length and frame, which the driver wrote before publishing head.
             let length = unsafe { slot.cast::<u32>().read_unaligned() } as usize;
             if (1..=FRAME_MAX).contains(&length) {
+                // Copied out, not borrowed as a slice: the memory is the driver's too, and a
+                // driver that broke the protocol could write it while it is read.
+                let mut frame = vec![0u8; length];
                 // SAFETY: as above, within the slot.
-                frames.push(unsafe { std::slice::from_raw_parts(slot.add(4), length) }.to_vec());
+                unsafe { std::ptr::copy_nonoverlapping(slot.add(4), frame.as_mut_ptr(), length) };
+                frames.push(frame);
             }
             tail = tail.wrapping_add(1);
         }
@@ -237,7 +245,10 @@ struct Connection {
     connect: IoConnect,
     rings: Rings,
     address: u64,
-    closed: AtomicBool,
+    /// Whether the rings are still mapped. `close` unmaps them while holding it for writing,
+    /// so a reader that holds it ([`Connection::rings`]) never reads unmapped memory: a `get`
+    /// can still hold the device while an `unplug` closes it.
+    mapped: RwLock<bool>,
 }
 
 impl Connection {
@@ -262,16 +273,22 @@ impl Connection {
         let (mut address, mut size) = (0u64, 0u64);
         // SAFETY: the user client's memory of type 0, mapped anywhere in this task.
         let kr = unsafe { IOConnectMapMemory64(connect, 0, task(), &mut address, &mut size, MAP_ANYWHERE) };
-        let connection = Connection { connect, rings: Rings { base: address as *mut u8 }, address, closed: AtomicBool::new(kr != 0) };
+        let connection = Connection { connect, rings: Rings { base: address as *mut u8 }, address, mapped: RwLock::new(kr == 0) };
         if kr != 0 {
             // SAFETY: closed once; the mapping failed, so there is none to undo.
             unsafe { IOServiceClose(connect) };
             return Err(Error::new(ErrorCode::BackendUnavailable, format!("mapping the Ethernet driver's rings failed (0x{kr:08x})")));
         }
-        if !connection.rings.valid(size) {
+        if !connection.rings(|r| r.valid(size)).unwrap_or(false) {
             return Err(Error::new(ErrorCode::BackendUnavailable, "agent-hardware's Ethernet driver shares rings of another layout: it is from another build").with_fix(FIX_RUNNING));
         }
         Ok(connection)
+    }
+
+    /// `f` on the rings, or None once they are unmapped.
+    fn rings<T>(&self, f: impl FnOnce(&Rings) -> T) -> Option<T> {
+        let mapped = self.mapped.read().unwrap_or_else(PoisonError::into_inner);
+        mapped.then(|| f(&self.rings))
     }
 
     fn call(&self, selector: u32, input: &[u64]) -> i32 {
@@ -299,10 +316,12 @@ impl Connection {
 
     /// Unmap the rings and close the user client, once: the driver takes the adapter away.
     fn close(&self) {
-        if self.closed.swap(true, Ordering::AcqRel) {
+        let mut mapped = self.mapped.write().unwrap_or_else(PoisonError::into_inner);
+        if !std::mem::replace(&mut *mapped, false) {
             return;
         }
-        // SAFETY: the mapping made in `open`, undone once, then the connection closed once.
+        // SAFETY: the mapping made in `open`, undone once with no reader holding it, then the
+        // connection closed once.
         unsafe {
             IOConnectUnmapMemory64(self.connect, 0, task(), self.address);
             IOServiceClose(self.connect);
@@ -342,10 +361,11 @@ impl Shared {
 /// sent, put what is due for it in the rx ring, and keep the driver's link as the far side's.
 fn tick(shared: &Shared) {
     let mut link = None;
+    let (mut waited, mut kicked, mut retry) = (0u32, Instant::now(), Duration::from_millis(1));
     while !shared.stop.load(Ordering::Acquire) {
         std::thread::sleep(Duration::from_millis(1));
-        let rings = &shared.connection.rings;
-        let sent = rings.take_tx();
+        // The rings are unmapped only after this thread is joined, so this holds until then.
+        let Some(sent) = shared.connection.rings(Rings::take_tx) else { return };
         let (frames, now_link) = {
             let now = shared.now();
             let mut lan = shared.lan();
@@ -358,19 +378,34 @@ fn tick(shared: &Shared) {
             shared.connection.link(now_link.0, now_link.1);
             link = Some(now_link);
         }
-        let mut put = false;
-        for frame in &frames {
-            if rings.put_rx(frame) {
-                put = true;
-            } else {
-                shared.discarded.fetch_add(1, Ordering::Relaxed);
+        let Some((put, waiting)) = shared.connection.rings(|rings| {
+            let mut put = false;
+            for frame in &frames {
+                if rings.put_rx(frame) {
+                    put = true;
+                } else {
+                    shared.discarded.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            (put, rings.rx_waiting())
+        }) else {
+            return;
+        };
+        // Kicked again while frames wait, since the driver hands them over only while the stack
+        // has buffers lent to it, but less often the longer it takes none: an interface the host
+        // disabled (`ifconfig enN down`) takes nothing, and a kick a millisecond would go into
+        // the driver for as long as it stays so.
+        if waiting < waited || put {
+            retry = Duration::from_millis(1);
+        }
+        if waiting > 0 && kicked.elapsed() >= retry {
+            shared.connection.kick();
+            kicked = Instant::now();
+            if !put {
+                retry = (retry * 2).min(KICK_RETRY);
             }
         }
-        // Kicked again while frames wait: the driver hands them over only while the stack has
-        // buffers lent to it.
-        if put || rings.rx_waiting() > 0 {
-            shared.connection.kick();
-        }
+        waited = waiting;
     }
 }
 
@@ -424,6 +459,7 @@ impl Backend for DextBackend {
     fn status(&self) -> BackendStatus {
         let (available, reason, fix) = match sysext::embedded(Extension::Ethernet) {
             None => (false, Some(NOT_BUILT), Some(FIX_BUILD)),
+            Some(_) if !sysext::provisioned(Extension::Ethernet) => (false, Some(UNSIGNED), Some(FIX_BUILD)),
             Some(id) if !sysext::active(&id) => (false, Some(NOT_ACTIVE), Some(FIX_ACTIVATE)),
             Some(id) if sysext::replaced_until_restart(&id) => (false, Some(REPLACED), Some(FIX_REPLACED)),
             Some(_) => match service() {
@@ -455,7 +491,13 @@ impl Backend for DextBackend {
         }
         let mac = spec.network.mac.unwrap_or_else(|| Mac::of_adapter(&spec.serial));
         if let Some((name, _)) = interface_of(mac) {
-            return Err(Error::new(ErrorCode::BackendUnavailable, format!("{name} already has the MAC address {mac}")).with_fix("plug with another --mac"));
+            // The address given is taken: an argument to change. The address of this id is
+            // taken by an adapter of the same id, most often one still going away.
+            return Err(match spec.network.mac {
+                Some(_) => Error::invalid(format!("--mac {mac}: {name} already has it")).with_fix("plug with another --mac"),
+                None => Error::new(ErrorCode::BackendUnavailable, format!("{name} already has this adapter's MAC address {mac}: an adapter of the same id, in this session or another, still has it"))
+                    .with_fix("unplug that adapter, or plug with another --id or --mac"),
+            });
         }
         let connection = Connection::open()?;
         connection.create(mac)?;
@@ -475,6 +517,16 @@ impl Backend for DextBackend {
         let deadline = Instant::now() + APPEAR_WAIT;
         while interface_of(mac).is_none() {
             if Instant::now() >= deadline {
+                // configd names no interface it has not seen before while the screen is locked
+                // ("Console locked, network interface[new] ignored"), as for a USB adapter
+                // plugged then; one it knows, by its MAC address, it names all the same.
+                if crate::cg::screen_locked() {
+                    return Err(Error::new(
+                        ErrorCode::PermissionDenied,
+                        format!("macOS names no network interface it has not seen before while the screen is locked, and this adapter's ({mac}) is new to it"),
+                    )
+                    .with_fix("unlock the Mac and plug again; once macOS has named it, the same id or --mac plugs while locked too"));
+                }
                 return Err(Error::new(
                     ErrorCode::BackendUnavailable,
                     format!("agent-hardware's Ethernet driver made the adapter, but no interface with its MAC address ({mac}) appeared within {}s", APPEAR_WAIT.as_secs()),
@@ -530,12 +582,18 @@ impl Device for DextDevice {
 
     fn observed(&self) -> Value {
         let mut v = self.shared.lan().observed();
-        let rings = &self.shared.connection.rings;
-        v["driver"] = json!({
-            "tx_dropped": rings.counter(OFF_TX_DROPPED),
-            "rx_dropped": rings.counter(OFF_RX_DROPPED),
-            "rx_waiting": rings.rx_waiting(),
-        });
+        // Null once unplug has closed the connection.
+        v["driver"] = self
+            .shared
+            .connection
+            .rings(|rings| {
+                json!({
+                    "tx_dropped": rings.counter(OFF_TX_DROPPED),
+                    "rx_dropped": rings.counter(OFF_RX_DROPPED),
+                    "rx_waiting": rings.rx_waiting(),
+                })
+            })
+            .unwrap_or(Value::Null);
         v["traffic"]["discarded"] = json!(self.shared.discarded.load(Ordering::Relaxed));
         v
     }

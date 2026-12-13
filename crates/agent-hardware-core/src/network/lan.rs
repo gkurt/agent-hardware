@@ -1150,6 +1150,10 @@ impl Lan {
             return;
         }
         if let Some(answer) = self.dns(&q) {
+            // A message is at most 65,535 bytes over TCP, its length a u16 (RFC 1035 §4.2.2):
+            // one longer, which only an agent's own rules can make, goes as truncated. A
+            // relayed answer came framed, so it fits.
+            let answer = if answer.len() > usize::from(u16::MAX) { dns::truncated(&q, &answer) } else { answer };
             self.answer_over_tcp(key, &answer, false);
         }
     }
@@ -1671,10 +1675,12 @@ impl Lan {
     fn dns(&mut self, q: &dns::Query) -> Option<Vec<u8>> {
         let (ours, candidates) = self.names_for(&q.name);
         let missing = if ours || self.state.route == RouteMode::Default { (dns::NXDOMAIN, "nxdomain") } else { (dns::REFUSED, "refused") };
-        let failure = candidates.iter().find_map(|n| match self.state.dns.get(*n) {
+        // The rule for the name as asked comes first, then the one without the domain, as in
+        // `records_of`: `dns api servfail` does not beat `dns api.net1.test <address>`.
+        let failure = match candidates.iter().find_map(|n| self.state.dns.get(*n)) {
             Some(DnsAnswer::Failure(f)) => Some(*f),
             Some(DnsAnswer::Records(_)) | None => None,
-        });
+        };
         // A portal answers its own name and the OSes' connectivity checks, which a rule can
         // still override.
         let portal = self.state.portal.and_then(|_| portal::dns(&q.name, &self.state.domain, &self.gateways()));
@@ -1732,14 +1738,16 @@ impl Lan {
     }
 }
 
-/// A DNS answer for a UDP datagram from `ours`: one that would need fragmenting on the link
-/// is cut down, and the host asks again over TCP (RFC 1035 §4.2.1).
+/// A DNS answer for a UDP datagram from `ours`: one larger than the host takes (512 bytes, or
+/// what its EDNS0 record offers), or than fits the link unfragmented, is cut down, and the
+/// host asks again over TCP (RFC 1035 §4.2.1).
 fn datagram(query: &dns::Query, answer: Vec<u8>, ours: impl Into<Ip>) -> Vec<u8> {
     let header = match ours.into() {
         Ip::V4(_) => 28,
         Ip::V6(_) => 48,
     };
-    if answer.len() + header > MTU as usize { dns::truncated(query, &answer) } else { answer }
+    let room = usize::from(query.udp_size).min(MTU as usize - header);
+    if answer.len() > room { dns::truncated(query, &answer) } else { answer }
 }
 
 #[cfg(test)]
@@ -2065,6 +2073,26 @@ mod tests {
         let rest = &c.received[2 + first..];
         let second = u16::from_be_bytes([rest[0], rest[1]]) as usize;
         assert_eq!(dns::read_answer(&rest[2..2 + second]).unwrap().1.len(), 120);
+    }
+
+    #[test]
+    fn the_full_names_rule_comes_first_and_a_datagram_keeps_to_what_the_host_takes() {
+        let mut lan = lan(RouteMode::Domain);
+        let long = "x".repeat(200);
+        let txt = format!("dns notes.net1.test txt {long} {long} {long}");
+        lan.set(&with(NetworkState::new(&spec(RouteMode::Domain)), &["dns api servfail", "dns api.net1.test 198.18.0.50", &txt]));
+        let gateway = Ipv4Addr::new(198, 18, 0, 1);
+        let ask = |lan: &mut Lan, q: Vec<u8>| {
+            lan.from_host(0, &ipv4_frame(gateway_mac(), host_ip(), gateway, wire::PROTO_UDP, &wire::udp(5353, 53, &q)));
+            udp_of(&lan.poll(0)[0]).1.to_vec()
+        };
+        let a = ask(&mut lan, query("api.net1.test", dns::TYPE_A));
+        assert_eq!(dns::read_answer(&a), Some((dns::NOERROR, vec![IpAddr::V4(Ipv4Addr::new(198, 18, 0, 50))])), "not the short name's servfail");
+        // TXT, 16 (RFC 1035 §3.2.2).
+        let plain = ask(&mut lan, query("notes.net1.test", 16));
+        assert!(plain.len() <= 512 && plain[2] & 0x02 != 0, "cut down to 512 bytes, TC set: {} bytes", plain.len());
+        let edns = ask(&mut lan, dns::tests::query_edns("notes.net1.test", 16, 1232));
+        assert!(edns.len() > 600 && edns[2] & 0x02 == 0, "whole, as the host offers 1232 bytes: {} bytes", edns.len());
     }
 
     #[test]

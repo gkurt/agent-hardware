@@ -172,25 +172,46 @@ static NEPacketTunnelNetworkSettings *network_settings(NSDictionary *s) {
     return settings;
 }
 
+/// One connection to the daemon. The descriptor is closed when the last holder lets go of it:
+/// the provider, the relay thread and the packet callbacks each hold it, so none of them ever
+/// reads, writes or shuts down a descriptor number that has since been given to the next
+/// tunnel's connection. Ending the tunnel only shuts it down, and marks it ended, so that
+/// its relays tell the tunnel being stopped or started again from the daemon going away.
+@interface AHConnection : NSObject
+@property(nonatomic, readonly) int fd;
+@end
+
+@implementation AHConnection {
+    _Atomic(BOOL) _ended;
+}
+
+- (instancetype)initWithFd:(int)fd {
+    if ((self = [super init])) _fd = fd;
+    return self;
+}
+
+- (BOOL)ended {
+    return _ended;
+}
+
+- (void)shut {
+    _ended = YES;
+    shutdown(_fd, SHUT_RDWR);
+}
+
+- (void)dealloc {
+    close(_fd);
+}
+
+@end
+
 @interface AHTunnelProvider : NEPacketTunnelProvider
 @end
 
 @implementation AHTunnelProvider {
-    /// The connection to the daemon; -1 before the tunnel starts. Ending the tunnel only shuts
-    /// it down: it is closed with the provider, so a packet callback still running never writes
-    /// to a descriptor number something else has since been given.
-    int _fd;
-    /// Set once the tunnel is stopping, so its connection ending is no failure.
-    _Atomic(BOOL) _stopping;
-}
-
-- (instancetype)init {
-    if ((self = [super init])) _fd = -1;
-    return self;
-}
-
-- (void)dealloc {
-    if (_fd >= 0) close(_fd);
+    /// The connection to the daemon; nil before the tunnel starts. Only the provider's own
+    /// calls touch it; the relays hold the connection they were given.
+    AHConnection *_connection;
 }
 
 - (void)startTunnelWithOptions:(NSDictionary<NSString *, NSObject *> *)options completionHandler:(void (^)(NSError *))completionHandler {
@@ -207,12 +228,10 @@ static NEPacketTunnelNetworkSettings *network_settings(NSDictionary *s) {
         completionHandler(failure(@"the daemon's tunnel configuration is malformed"));
         return;
     }
-    // A tunnel started again (`network <id> up`) is a new session.
-    _stopping = NO;
-    if (_fd >= 0) {
-        close(_fd);
-        _fd = -1;
-    }
+    // A tunnel started again (`network <id> up`) is a new session: the old connection is shut
+    // down, and closed once its relays let go of it.
+    [_connection shut];
+    _connection = nil;
     int fd = connect_loopback(port.unsignedShortValue);
     NSData *tokenBytes = [token dataUsingEncoding:NSUTF8StringEncoding];
     if (fd < 0 || !write_all(fd, (const uint8_t *)kHello, sizeof kHello) || !write_all(fd, tokenBytes.bytes, tokenBytes.length)) {
@@ -220,43 +239,47 @@ static NEPacketTunnelNetworkSettings *network_settings(NSDictionary *s) {
         completionHandler(failure([NSString stringWithFormat:@"cannot reach the agent-hardware daemon on port %@", port]));
         return;
     }
-    _fd = fd;
+    AHConnection *connection = [[AHConnection alloc] initWithFd:fd];
+    _connection = connection;
     // Weakly: macOS holds the provider for as long as the tunnel runs.
     __weak AHTunnelProvider *weak = self;
     [self setTunnelNetworkSettings:settings
                  completionHandler:^(NSError *error) {
                      if (error) {
                          os_log_error(logger(), "macOS refused the tunnel's settings: %{public}@", error);
-                         shutdown(fd, SHUT_RDWR);
+                         [connection shut];
                          completionHandler(error);
                          return;
                      }
-                     [weak relayFromDaemon:fd];
-                     [weak relayToDaemon:fd];
+                     [weak relayFromDaemon:connection];
+                     [weak relayToDaemon:connection];
                      completionHandler(nil);
                  }];
 }
 
 /// Packets macOS sends into the tunnel, to the daemon; again after each batch.
-- (void)relayToDaemon:(int)fd {
+- (void)relayToDaemon:(AHConnection *)connection {
     __weak AHTunnelProvider *weak = self;
     [self.packetFlow readPacketsWithCompletionHandler:^(NSArray<NSData *> *packets, NSArray<NSNumber *> *protocols) {
         AHTunnelProvider *provider = weak;
-        if (!provider || provider->_stopping) return;
+        // Stopped, or started again with a connection of its own.
+        if (!provider || connection.ended) return;
+        int fd = connection.fd;
         for (NSData *packet in packets) {
             if (packet.length == 0 || packet.length > MAX_PACKET) continue;
             uint8_t len[2] = {(uint8_t)(packet.length >> 8), (uint8_t)packet.length};
             if (!write_all(fd, len, 2) || !write_all(fd, packet.bytes, packet.length)) return;
         }
-        [provider relayToDaemon:fd];
+        [provider relayToDaemon:connection];
     }];
 }
 
 /// The daemon's packets, to macOS, on a thread of their own; when the connection ends, the
 /// tunnel goes.
-- (void)relayFromDaemon:(int)fd {
+- (void)relayFromDaemon:(AHConnection *)connection {
     __weak AHTunnelProvider *weak = self;
     [NSThread detachNewThreadWithBlock:^{
+        int fd = connection.fd;
         NSMutableArray<NSData *> *batch = [NSMutableArray array];
         NSMutableArray<NSNumber *> *families = [NSMutableArray array];
         uint8_t buf[MAX_PACKET];
@@ -281,9 +304,11 @@ static NEPacketTunnelNetworkSettings *network_settings(NSDictionary *s) {
                 }
             }
         }
-        shutdown(fd, SHUT_RDWR);
+        // Ended by the daemon, not by the tunnel stopping or starting again.
+        BOOL gone = !connection.ended;
+        [connection shut];
         AHTunnelProvider *provider = weak;
-        if (provider && !provider->_stopping) {
+        if (provider && gone) {
             os_log(logger(), "the daemon's connection ended: cancelling the tunnel");
             [provider cancelTunnelWithError:failure(@"the agent-hardware daemon that runs this network went away")];
         }
@@ -291,9 +316,8 @@ static NEPacketTunnelNetworkSettings *network_settings(NSDictionary *s) {
 }
 
 - (void)stopTunnelWithReason:(NEProviderStopReason)reason completionHandler:(void (^)(void))completionHandler {
-    _stopping = YES;
     // Wakes the relay thread, which then ends.
-    if (_fd >= 0) shutdown(_fd, SHUT_RDWR);
+    [_connection shut];
     completionHandler();
 }
 

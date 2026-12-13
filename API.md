@@ -324,8 +324,8 @@ gets the next free one from `.10`, and one on the IPv6 prefix. `dns` overrides w
 answers. `timeout` sends no answer. `dns <name> cname <name>`, `txt <text>...` (each word a
 record), `mx <preference> <name>...` and `srv <priority> <weight> <port> <name>...` give the
 name records of that kind, replacing only that kind's earlier ones; addresses are a kind
-too. A CNAME stands alone, and comes with its target's records when the target is the
-network's own.
+too. A CNAME stands alone, and comes with its target's records when the network has
+them (a `dns` rule or a fake host).
 
 `expect net1 <pattern>` waits until the host does something on the network whose line
 matches: `dns A api.net1.test -> 198.18.0.10`, `flow tcp 198.18.0.10:443 (api) refused`,
@@ -532,6 +532,9 @@ router advertisement, so `--mac` and `--metered` work and several can run at onc
 - Under `--route domain`, macOS keeps the network's DNS server but uses it for no lookup,
   since the network has no router. Names resolve only when asked of the gateway itself.
 - A new build of the driver replaces a running one at the next restart; `status` says so.
+- While the Mac's screen is locked, macOS names no network interface it has not seen before.
+  So an adapter with a new MAC address plugs only on an unlocked Mac (`PERMISSION_DENIED`
+  says so); one plugged before, with the same id or `--mac`, plugs either way.
 - When the daemon goes, the adapter goes with it.
 
 Otherwise it is a packet tunnel (`tunnel`) of agent-hardware's network extension, which

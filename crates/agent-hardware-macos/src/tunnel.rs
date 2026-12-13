@@ -64,6 +64,8 @@ const DESCRIPTION: &str = "agent-hardware network";
 
 const NOT_BUILT: &str = "this agent-hardware is not in an AgentHardware.app that carries the network extension: a packet tunnel is a \
      NetworkExtension system extension, which macOS runs only for an app signed with provisioning profiles that grant Network Extensions";
+const UNSIGNED: &str = "this AgentHardware.app carries the network extension without its entitlements (it was built without \
+     --tunnel-profile): macOS activates the extension only when its provisioning profile signs it";
 const FIX_BUILD: &str = "build AgentHardware.app with packaging/macos/build-app.sh: --identity, --profile (the app's, granting System \
      Extensions and Network Extensions) and --tunnel-profile (the extension's, for the app's id + \".tunnel\"); then run its \
      `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup`";
@@ -465,6 +467,7 @@ impl Backend for TunnelBackend {
     fn status(&self) -> BackendStatus {
         let (available, reason, fix) = match sysext::embedded(Extension::Tunnel) {
             None => (false, Some(NOT_BUILT), Some(FIX_BUILD)),
+            Some(_) if !sysext::provisioned(Extension::Tunnel) => (false, Some(UNSIGNED), Some(FIX_BUILD)),
             Some(id) if !sysext::active(&id) => (false, Some(NOT_ACTIVE), Some(FIX_ACTIVATE)),
             Some(_) => (true, None, None),
         };

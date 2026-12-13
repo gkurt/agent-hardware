@@ -374,6 +374,11 @@ impl UsbNcm {
             let over = l.backlog.len().saturating_sub(MAX_BACKLOG);
             l.backlog.drain(..over);
             l.discarded += over as u64;
+            // The oldest went, which may be frames that came back: what `returned` counts at the
+            // front is no longer there to order by.
+            if over > 0 {
+                l.returned.clear();
+            }
         }
         self.ready.notify_one();
     }
@@ -514,6 +519,7 @@ impl Function for UsbNcm {
             // A frame no NTB the host takes can hold.
             l.backlog.pop_front();
             l.discarded += 1;
+            l.returned.clear();
             return None;
         }
         let frames: Vec<Vec<u8>> = l.backlog.drain(..n).collect();
@@ -536,6 +542,8 @@ impl Function for UsbNcm {
             let sequence = data.get(6..8).map_or(0, |s| u16::from_le_bytes([s[0], s[1]]));
             let frames = parse_ntb(&data);
             let at: usize = l.returned.iter().filter(|(s, _)| sequence.wrapping_sub(*s) as i16 > 0).map(|(_, n)| n).sum();
+            // Never past the end, whatever `returned` says.
+            let at = at.min(l.backlog.len());
             l.returned.push((sequence, frames.len()));
             for (i, frame) in frames.into_iter().enumerate() {
                 l.backlog.insert(at + i, frame);

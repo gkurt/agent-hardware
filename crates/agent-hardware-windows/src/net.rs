@@ -11,7 +11,8 @@ use windows::Win32::Networking::NetworkListManager::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, FILETIME, NO_ERROR};
-use windows::Win32::Storage::FileSystem::LocalFileTimeToFileTime;
+use windows::Win32::Foundation::SYSTEMTIME;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetAdaptersAddresses, GetBestInterfaceEx, GetIpForwardTable2, GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
 };
@@ -114,13 +115,19 @@ fn network_of(adapter: GUID, plugged: SystemTime) -> windows::core::Result<Optio
 
 /// A FILETIME's two halves as a time: 100 ns ticks since 1601-01-01, in local time, as the
 /// Network List Manager gives it (on a UTC+3 computer, its times are three hours ahead of
-/// UTC).
+/// UTC). It is taken back to UTC by the time zone's rule for that date, not today's bias as
+/// `LocalFileTimeToFileTime` does, so a network first seen across a daylight-saving change is
+/// not an hour off.
 fn filetime(low: u32, high: u32) -> Option<SystemTime> {
     const UNIX_FROM_1601: u64 = 11_644_473_600;
     let local = FILETIME { dwLowDateTime: low, dwHighDateTime: high };
-    let mut utc = FILETIME::default();
-    // SAFETY: both are FILETIMEs on this stack.
-    unsafe { LocalFileTimeToFileTime(&local, &mut utc) }.ok()?;
+    let (mut local_st, mut utc_st, mut utc) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
+    // SAFETY: all on this stack; no time zone given means the computer's current one.
+    unsafe {
+        FileTimeToSystemTime(&local, &mut local_st).ok()?;
+        TzSpecificLocalTimeToSystemTime(None, &local_st, &mut utc_st).ok()?;
+        SystemTimeToFileTime(&utc_st, &mut utc).ok()?;
+    }
     let ticks = (u64::from(utc.dwHighDateTime) << 32) | u64::from(utc.dwLowDateTime);
     let since_unix = (ticks / 10_000_000).checked_sub(UNIX_FROM_1601)?;
     Some(UNIX_EPOCH + Duration::from_secs(since_unix))

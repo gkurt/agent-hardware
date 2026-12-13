@@ -19,7 +19,7 @@ const TAIL: usize = 64;
 /// a regular expression with `regex`. Consume through that event.
 pub async fn expect(port: &dyn NetworkPort, pattern: &str, regex: bool, timeout_ms: u64) -> Result<Value> {
     if timeout_ms > MAX_WAIT_MS {
-        return Err(Error::invalid(format!("--timeout is at most {MAX_WAIT_MS} ms")));
+        return Err(Error::invalid(format!("--timeout-ms is at most {MAX_WAIT_MS}")));
     }
     let matcher = if regex { Matcher::new(pattern, true)? } else { Matcher::new(&pattern.to_ascii_lowercase(), false)? };
     let line = |e: &NetEvent| if regex { e.line.clone() } else { e.line.to_ascii_lowercase() };

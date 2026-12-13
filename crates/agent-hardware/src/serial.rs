@@ -104,7 +104,7 @@ impl Matcher {
 /// Wait until the host's writes contain `pattern`; consume through the match.
 pub async fn expect(port: &dyn SerialPort, pattern: &str, regex: bool, timeout_ms: u64) -> Result<Value> {
     if timeout_ms > MAX_WAIT_MS {
-        return Err(Error::invalid(format!("--timeout is at most {MAX_WAIT_MS} ms")));
+        return Err(Error::invalid(format!("--timeout-ms is at most {MAX_WAIT_MS}")));
     }
     let matcher = Matcher::new(pattern, regex)?;
     let started = Instant::now();

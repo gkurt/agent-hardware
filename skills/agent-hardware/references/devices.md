@@ -585,11 +585,11 @@ discovery, and DNS. Nothing goes past it, unless it is plugged with `--internet 
   shared "Unidentified network", public, since DHCP gives no router to know it by.
 - On macOS it is an Ethernet adapter of agent-hardware's DriverKit driver (`--via dext`), in
   a development build of `AgentHardware.app`: an `enN` that macOS configures with DHCP, which
-  `details.interface` names. Under `--route domain` macOS keeps the network's DNS server but
+  `os.interface` names. Under `--route domain` macOS keeps the network's DNS server but
   uses it for no lookup. Otherwise it is a packet tunnel (`--via tunnel`): a VPN, "agent-hardware network",
-  on a `utunN` interface, which `details.interface` names. It needs `AgentHardware.app` built
+  on a `utunN` interface, which `os.interface` names. It needs `AgentHardware.app` built
   with Network Extensions.
-  There is no DHCP: the tunnel's settings (`details.settings`) give the host `.100` and
+  There is no DHCP: the tunnel's settings (`os.settings`) give the host `.100` and
   `::100`. macOS runs no captive-portal check on it. `down` disconnects the VPN. `--metered`
   and `--mac` are UNSUPPORTED. One tunnel runs at a time on the Mac, and the first plug asks
   the user once to add the VPN configuration.

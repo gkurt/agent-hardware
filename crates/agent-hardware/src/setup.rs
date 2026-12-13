@@ -471,11 +471,19 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
         return Extension::ALL.into_iter().map(|e| (envelope_key(e).to_string(), each(e))).collect();
     }
     let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let app_id = sysext::app_id().unwrap_or_default();
     let mut copy = None;
     let mut failed = false;
     let mut each = |which: Extension| {
-        let Some(id) = sysext::embedded(which) else { return json!({ "outcome": "not_in_this_build", "message": missing(which) }) };
-        let installed = sysext::installed_app(applications, &name, which, &id);
+        // The installed copy's extensions, asked about from that copy, since it can be another
+        // build; else this build's, from here.
+        let (installed, id) = match sysext::installed_app(applications, &name, which, &app_id) {
+            Some((installed, id)) => (Some(installed), id),
+            None => match sysext::embedded(which) {
+                Some(id) => (None, id),
+                None => return json!({ "outcome": "not_in_this_build", "message": missing(which) }),
+            },
+        };
         let exe = installed.as_ref().map_or_else(|| bundle.join("Contents/MacOS/agent-hardware"), |i| i.executable());
         let outcome = sysext::run_as(&exe, &user, action, which);
         failed |= matches!(outcome, sysext::Outcome::Failed(_));
@@ -488,16 +496,17 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
     // The copy goes once macOS has let go of its extensions; kept, a failed deactivation can be
     // retried from it.
     if let Some(i) = copy.filter(|_| !failed) {
-        done["camera_extension"]["removed_app"] = match std::fs::remove_dir_all(&i.app) {
+        let removed = match std::fs::remove_dir_all(&i.app) {
             Ok(()) => json!(i.app),
             Err(e) => json!(format!("{} stays: {e}", i.app.display())),
         };
+        done.insert("removed_app".into(), removed);
     }
     done
 }
 
 /// macOS: remove the audio plug-in and the reader driver, and restart their services without
-/// them; deactivate the camera and network extensions.
+/// them; deactivate the camera and network extensions and the Ethernet driver.
 #[cfg(target_os = "macos")]
 pub fn teardown(print_only: bool) -> Envelope {
     use agent_hardware_macos::setup;

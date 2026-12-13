@@ -330,6 +330,8 @@ until the Mac restarts.
   waiting for the stack (`rx_waiting`).
 - `down` makes the link inactive, as a cable pulled out does; macOS lets the lease go.
 - Several adapters can run at once, each on a subnet of its own.
+- While the screen is locked, macOS names no interface it has not seen before: a new id or
+  `--mac` is PERMISSION_DENIED then. One plugged before plugs either way.
 - macOS lists each in System Settings > Network ("Ethernet Adapter (enN)") and keeps it after
   unplug. The same id gives the same MAC address, and so the same service.
 - Under `--route domain`, macOS keeps the network's DNS server but uses it for no lookup:

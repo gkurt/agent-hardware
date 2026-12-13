@@ -142,7 +142,7 @@ network                          # a USB Ethernet adapter on a network you contr
   network net1 flow api:443 drop # allow | refuse | drop | reset-after=<bytes>; to any, a name, an IP or a CIDR
   network net1 latency=200 loss=5 rate=1mbit   # jitter=; down, up; ready clears them all
   record net1                    # record net1 --stop --out ./net1.pcapng
-  expect net1 "flow tcp api"     # wait for a DNS answer, flow or HTTP request; --regex
+  expect net1 "(api) refused"    # wait for a DNS answer, flow or HTTP request; --regex
 
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd

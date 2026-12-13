@@ -50,6 +50,7 @@ extern "C" {
     // symbol is linked rather than the name spelled.
     static kCGDisplayShowDuplicateLowResolutionModes: crate::cf::CFTypeRef;
     fn CGGetOnlineDisplayList(max: u32, displays: *mut DisplayId, count: *mut u32) -> CGError;
+    fn CGSessionCopyCurrentDictionary() -> crate::cf::CFTypeRef;
     fn CGDisplayBounds(display: DisplayId) -> CGRect;
     fn CGDisplayIsMain(display: DisplayId) -> u32;
     fn CGDisplayIsActive(display: DisplayId) -> u32;
@@ -472,4 +473,12 @@ pub fn picture(id: DisplayId) -> Option<(u32, u32, Vec<u8>)> {
         }
         Some((w as u32, h as u32, rgb))
     }
+}
+
+/// Whether the login session's screen is locked: its session dictionary then has
+/// `CGSSessionScreenIsLocked` set. With no session (over SSH), it is not.
+pub fn screen_locked() -> bool {
+    // SAFETY: a dictionary under the create rule, or null.
+    let Some(session) = (unsafe { crate::cf::Owned::from_create(CGSessionCopyCurrentDictionary()) }) else { return false };
+    session.get("CGSSessionScreenIsLocked").and_then(|v| v.to_bool()).unwrap_or(false)
 }

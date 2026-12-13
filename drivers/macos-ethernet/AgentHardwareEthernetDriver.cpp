@@ -54,8 +54,9 @@ static MediaWord fullDuplex(MediaWord media) {
     return media | kIOUserNetworkMediaOptionFullDuplex;
 }
 
-// The medium for a link of `bps`, as a cable of that speed would be: the nearest of the
-// supported ones at or below it, full duplex.
+// The medium for a link of `bps`, as a cable of that speed would be: the fastest of the
+// supported ones at or below it, full duplex, and the slowest, 100baseTX, below them all (the
+// real rate goes out with reportDataBandwidths).
 static MediaWord mediaFor(uint64_t bps) {
     MediaWord media = kIOUserNetworkMediaEthernet100BaseTX;
     if (bps >= 10000000000ULL) {
@@ -357,6 +358,12 @@ kern_return_t IMPL(AgentHardwareEthernetNIC, Start) {
 
 fail:
     LOG("starting the adapter failed: 0x%x", ret);
+    // A Tx source that got its handler is cancelled, as Stop cancels it: no interface was
+    // registered, so nothing waits on it.
+    if (ivars->txData != nullptr) {
+        ivars->txData->Cancel(^{
+        });
+    }
     Stop(provider, SUPERDISPATCH);
     return ret;
 }

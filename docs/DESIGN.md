@@ -1737,7 +1737,10 @@ user, except for one step of `setup`.
     profile of its own, for the app's id + `.ethernet`, and are development-only. The kernel
     checks `allow-any-userclient-access` on the driver, not the app; without it an app needs
     `userclient-access` naming the driver, which Apple grants on request. The user client
-    opens only for an app claiming `system-extension.install` (`IOServiceDEXTEntitlements`).
+    opens only for an app claiming `system-extension.install` (`IOServiceDEXTEntitlements`),
+    which only a provisioning profile grants: an ad hoc signed program's `IOServiceOpen` gets
+    `kIOReturnNotPermitted`, and one that claims the entitlement without a profile is killed at
+    launch. Another team's app with System Extensions could still open it.
   - The daemon finds the interface by the driver's `IOMACAddress` and `IOInterfaceName` in
     the I/O Registry: macOS hides link-layer addresses from `getifaddrs`.
   - macOS requires three things it does not state. A driver's `CFBundleVersion` must be a
@@ -1746,7 +1749,9 @@ user, except for one step of `setup`.
     And a network with no router gets no resolver from its DNS server, not even a scoped
     one, so names do not resolve under `--route domain`.
   - macOS adds a network service for each new interface, as it does for a USB adapter, and
-    keeps it after unplug.
+    keeps it after unplug. While the screen is locked, configd names no interface it has not
+    seen before ("Console locked, network interface[new] ignored"), so a new MAC address
+    plugs only on an unlocked Mac, and `plug` says so; one it knows plugs either way.
   - Verified on a Mac from a development-signed build: the lease and the router
     advertisement, ping and fake hosts over IPv4 and IPv6, `down` and `up`, the medium
     following `rate=`, two adapters at once, `record`, the interface going with unplug, stop

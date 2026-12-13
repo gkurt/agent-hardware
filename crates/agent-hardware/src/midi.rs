@@ -46,7 +46,7 @@ pub async fn read(port: &dyn MidiPort, wait_ms: u64, max: Option<usize>) -> Resu
 /// literal ignores case, so `note-on c4` finds `note-on C4 100 channel=1`.
 pub async fn expect(port: &dyn MidiPort, pattern: &str, regex: bool, timeout_ms: u64) -> Result<Value> {
     if timeout_ms > MAX_WAIT_MS {
-        return Err(Error::invalid(format!("--timeout is at most {MAX_WAIT_MS} ms")));
+        return Err(Error::invalid(format!("--timeout-ms is at most {MAX_WAIT_MS}")));
     }
     let matcher = if regex { Matcher::new(pattern, true)? } else { Matcher::new(&pattern.to_ascii_lowercase(), false)? };
     let line = |e: &MidiEvent| if regex { e.line() } else { e.line().to_ascii_lowercase() };
