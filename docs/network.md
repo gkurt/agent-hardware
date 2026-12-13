@@ -521,8 +521,8 @@ scenarios to mention before running gains it.
    change what the guest sees. In WSL, `cdc_ncm` binds the adapter.
 2. Built. Windows `usb`, and the probe scenario. Verified on Windows 11: `UsbNcm` binds it,
    Windows takes the lease and the IPv6 prefix, `Get-NetAdapter` follows `down` and `up`,
-   and the probe's network scenario passes (getaddrinfo, TCP, and fetch in Chrome). Its
-   Linux path, which gives systemd-networkd a file through `sudo -n`, is first run in CI.
+   and the probe's network scenario passes (getaddrinfo, TCP, and fetch in Chrome). It
+   passes on CI's Linux runner too, where systemd-networkd is given a file through `sudo -n`.
 3. The HTTP responder, the captive portal, `--internet nat`, `--route default`, and the
    socket pinning.
 4. The macOS `tunnel`.

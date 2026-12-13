@@ -110,6 +110,11 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
 - Windows asks every adapter's DNS server for every name. So the network now answers names
   outside its domain with REFUSED, not NXDOMAIN.
 - `ConvertTo-Json` in Windows PowerShell writes a one-element list as the element alone.
+- On CI's Linux runner (2026-12-13) the scenario passes too. There, systemd-networkd takes the
+  lease within 0.3 s, and `networkctl reload` needs root. Chrome's fetch to a dropped port
+  failed after 0.9 s, not timing out, while the IPv6 address was still tentative. So the
+  scenario waits for settled addresses first: Chrome on Linux fails a request in flight when
+  an address changes.
 
 ## What it found (2026-12-11, macOS 27.2, Chrome 159)
 
