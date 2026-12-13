@@ -89,7 +89,7 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   - With Developer ID profiles and `--notarize`, for any Mac. This gives cameras only,
     because HID is development-only.
   - `tunnel` also needs Network Extensions in the app's profile, and the network extension's
-    own profile (`--tunnel-profile`), either way. It is not yet verified on a Mac.
+    own profile (`--tunnel-profile`), either way. It is verified from a development build.
 - Releases build the notarized app in CI, as a universal build (`--universal`).
 - Releases ship static musl Linux builds, Windows x64 and arm64 builds, and the universal
   macOS app. Keep the code free of C dependencies, so that musl needs no C toolchain.

@@ -113,7 +113,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
 ⁴ Its sound only: macOS gets no call buttons or battery without the HID entitlement.
-⁵ A packet tunnel (a VPN), with an `AgentHardware.app` signed with Network Extensions. Built, not yet verified on a Mac, so a QEMU guest is the checked way.
+⁵ A packet tunnel (a VPN), with an `AgentHardware.app` signed with Network Extensions.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),

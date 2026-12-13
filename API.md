@@ -430,7 +430,7 @@ differs from a real device's.
 | `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
 | `coremidi` | midi | a CoreMIDI virtual source and destination for each port |
 | `network` | printer, scanner | an IPP Everywhere printer or eSCL scanner on a localhost port, announced with Bonjour. Adding a printer's queue takes the `_lpadmin` group |
-| `tunnel` | network | a packet tunnel (a VPN, `utunN`) of agent-hardware's network extension. Needs a signed `AgentHardware.app` with Network Extensions. Not yet verified |
+| `tunnel` | network | a packet tunnel (a VPN, `utunN`) of agent-hardware's network extension. Needs a signed `AgentHardware.app` with Network Extensions |
 
 [references/backends.md](skills/agent-hardware/references/backends.md) says what each
 backend reports in `get`, and its limits.
@@ -501,7 +501,7 @@ Those need the HID entitlement, and Apple grants it to development builds only.
 
 The network adapter is a packet tunnel (`tunnel`) of agent-hardware's network extension, which
 needs an `AgentHardware.app` built with Network Extensions (`build-app.sh --tunnel-profile`).
-It is built but not yet verified on a Mac, so a guest (`--vm`) is the checked way for now.
+The first plug asks the user to allow its VPN configuration, once.
 macOS shows it as a VPN, "agent-hardware network", not as Ethernet:
 
 - There is no DHCP or router advertisement. The tunnel's settings give the host `.100` and

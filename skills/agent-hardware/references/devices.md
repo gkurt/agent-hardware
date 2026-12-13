@@ -583,7 +583,7 @@ discovery, and DNS. Nothing goes past it, unless it is plugged with `--internet 
   `status`. Windows files the network as an unidentified, public one.
 - On macOS it is a packet tunnel instead (`--via tunnel`): a VPN, "agent-hardware network",
   on a `utunN` interface, which `details.interface` names. It needs `AgentHardware.app` built
-  with Network Extensions, and is not yet verified on a Mac, so a guest is the checked way.
+  with Network Extensions.
   There is no DHCP: the tunnel's settings (`details.settings`) give the host `.100` and
   `::100`. macOS runs no captive-portal check on it. `down` disconnects the VPN. `--metered`
   and `--mac` are UNSUPPORTED. One tunnel runs at a time on the Mac, and the first plug asks

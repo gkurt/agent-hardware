@@ -223,7 +223,7 @@ timer.
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | network (the same eSCL scanner on a localhost port, announced with Bonjour; ImageCaptureCore) |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
-| network | usb (CDC-NCM; cdc_ncm) | usb (UsbNcm.sys) | tunnel (agent-hardware's network extension, a packet tunnel; activated from a signed app only; not yet verified on a Mac) |
+| network | usb (CDC-NCM; cdc_ncm) | usb (UsbNcm.sys) | tunnel (agent-hardware's network extension, a packet tunnel; activated from a signed app only) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
 
 Cameras add *streams* to the model. `feed <id> <source>` points a camera at a pattern, an
@@ -1680,10 +1680,10 @@ user, except for one step of `setup`.
     network extension, and `status` says so.
   - `status` lists `tunnel` as available once `systemextensionsctl list` shows the
     extension activated and enabled.
-  - Not yet verified on a Mac: no build has been signed with Network Extensions yet. The
-    daemon's end is tested without macOS: a loopback connection with the token gets the far
-    side's answers as bare packets, and one without it is refused. What would verify it is
-    under "macOS tunnel" in [network.md](network.md).
+  - Verified on a Mac from a development-signed build, as "macOS" under Verification in
+    [network.md](network.md) lists. The daemon's end is also tested without macOS: a
+    loopback connection with the token gets the far side's answers as bare packets, and one
+    without it is refused.
 
 ## Layout
 

@@ -467,7 +467,8 @@ not reported yet; `INetworkListManager` would give them.
 
 ### macOS `tunnel`
 
-Built, and not yet verified on a Mac (see [Verification](#verification)).
+Verified on macOS 27.2 (Apple silicon), from a build signed with development profiles (see
+[Verification](#verification)). A Developer ID build is not yet tried.
 
 An `NEPacketTunnelProvider` system extension (`drivers/macos-network`) ships in
 `AgentHardware.app` beside the camera extension. `setup` activates it the way it activates the
@@ -481,7 +482,8 @@ the app's id + `.tunnel`, and the app needs the entitlement too, to start the tu
 The daemon starts the tunnel through `NETunnelProviderManager`, with one option, `config`:
 JSON with a loopback port the daemon listens on, a token, and the tunnel's settings. The
 first plug saves the configuration ("agent-hardware network"), and macOS asks the user once
-to allow it. The extension connects to the port and sends `AHT1` and the token. Then packets
+to allow it ("would like to add VPN configurations"). `plug` waits up to 120 seconds for the
+answer. The extension connects to the port and sends `AHT1` and the token. Then packets
 cross the connection both ways, each as its length (u16, big-endian) and its bytes. When the
 connection ends, the extension cancels the tunnel, so the interface goes with the daemon.
 
@@ -506,11 +508,17 @@ These are its honest limits. `plug` gives them as its warning:
   again.
 - The configuration is one per app, so one tunnel runs at a time on the Mac, whichever
   session plugged it. A second plug is BACKEND_UNAVAILABLE, and says so.
-- It probably competes with a VPN the user has running (**unverified**).
+- Its configuration sits beside another VPN's: Tailscale's, disconnected, did not get in its
+  way. Two tunnels connected at once are **unverified**.
+- Under `link`, macOS still adds a default route on the `utunN`, scoped to it (flag `I`).
+  The computer's own traffic does not take it: `route get` still gives the real interface.
+- Under `domain`, macOS also adds `<id>.test` to the search domains of its main resolver, so
+  a bare `api` resolves as `api.<id>.test`, as it does on Linux and Windows.
 
 A DriverKit Ethernet driver (`IOUserNetworkEthernet`, matched on `IOUserResources`) would
-give a real `en` interface. It needs the DriverKit networking entitlement from Apple, so it
-is a later backend, `dext`, if Apple grants it.
+give a real `en` interface. It needs the DriverKit networking entitlement. The team's
+development profile for it exists (`dev.agent-hardware.cli.ethernet`), but distributing it
+needs Apple to grant it, so it is a later backend, `dext`.
 
 ## Shape in code
 
@@ -542,14 +550,21 @@ Each check is made through the OS, not just through the envelope, as AGENTS.md a
     lease;
   - `Get-NetConnectionProfile` shows the network's category and connectivity;
   - NCSI reports the portal.
-- **macOS** (not yet done: it needs a build signed with Network Extensions):
-  - `status` lists `tunnel` as available after `setup`;
+- **macOS** (done on macOS 27.2, from a development-signed build):
+  - `status` lists `tunnel` as available once the extension is allowed;
   - `scutil --nc list` shows the tunnel connected, and `get` names its `utunN`;
-  - `ifconfig utunN` shows its address;
-  - `dscacheutil -q host` resolves a name under the tunnel's match domain (`--route domain`);
-  - `curl` reaches a fake host's route, and is refused and dropped as the rules say;
+  - `ifconfig utunN` shows `.100` and `::100`, and the gateway answers ping on both;
+  - `dscacheutil -q host` resolves a name under the tunnel's match domain (`--route domain`),
+    `scutil --dns` shows a supplemental resolver for `<id>.test` on the `utunN`, and other
+    names still resolve as before;
+  - `curl` reaches a fake host's route over IPv4 and IPv6, and is refused, dropped and reset
+    as the rules say, through the link's latency;
   - `down` takes the tunnel away and `up` brings it back;
-  - stopping the daemon (or killing it) takes the tunnel away.
+  - stopping the daemon, or killing it, takes the tunnel away within half a second;
+  - a second plug is refused while one tunnel runs.
+
+  Not tried there: `--route default` and `--internet nat`, which would take the Mac's own
+  traffic, and a Developer ID build.
 - **VM guest** (Ubuntu 24.04): the adapter is the guest's only network, with
   `--route default --internet nat`. `apt update` works through it. `loss=100` makes it
   fail, and `ready` makes it work again.
@@ -643,12 +658,14 @@ scenarios to mention before running gains it.
    for an IP version the pinned interface lacks fails as unreachable, and the far side offers
    no IPv6 default router when its way out has no IPv6 (Windows waits out a TCP connection
    that ICMPv6 calls unreachable, so a default route there would only make apps wait).
-4. Built, not yet verified on a Mac. The macOS `tunnel`: the network extension, `Lan`'s IP
-   mode and the tunnel's settings, the `tunnel` backend, `setup` activating it, and
-   `build-app.sh --tunnel-profile`. The daemon's end is tested without macOS: a loopback
-   connection with the token gets the far side's answers as bare packets, and one without it
-   is refused. The extension is compiled on every build. Running it needs provisioning
-   profiles with Network Extensions, which no build has had yet.
+4. Done. The macOS `tunnel`: the network extension, `Lan`'s IP mode and the tunnel's
+   settings, the `tunnel` backend, `setup` activating it, and `build-app.sh
+   --tunnel-profile`. The daemon's end is also tested without macOS: a loopback connection
+   with the token gets the far side's answers as bare packets, and one without it is
+   refused. On a Mac, from a development-signed build, it did all that "macOS" lists under
+   [Verification](#verification). That run found one bug: `down` answered before macOS had
+   taken the tunnel down, so its envelope still said connected. It now waits, as `unplug`
+   does.
 5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA. Built: `--metered`,
    which NetworkManager reads and Windows ignores. DNS beyond A and AAAA needs no resolver
    crate: the NAT relays a query as it came, so MX, TXT and SRV records resolve in the
@@ -664,8 +681,8 @@ Each one is settled by trying it, as the earlier devices were:
 - Does Windows' sign-in window reach the portal on a computer whose only network is the
   adapter? On one that also has its Ethernet, Chrome resolves through the Ethernet and does
   not (see phase 3).
-- Does a packet tunnel coexist with a VPN the user already has running?
-- Does the macOS tunnel come up as built? Everything under "macOS" in
-  [Verification](#verification) is still to be seen, from the first build signed with
-  Network Extensions.
+- Does the packet tunnel coexist with another VPN connected at the same time? Beside
+  Tailscale's configuration, disconnected, it works.
+- Does the tunnel behave the same from a Developer ID build, and under `--route default`
+  with `--internet nat`?
 

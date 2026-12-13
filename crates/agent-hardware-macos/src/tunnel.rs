@@ -598,8 +598,18 @@ impl TunnelDevice {
         }
         // Wake the accept loop to see `stop`.
         let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], self.port)), Duration::from_millis(200));
+        self.wait_down();
+    }
+
+    /// Wait a moment for macOS to take the tunnel down and the extension's connection to end,
+    /// so the envelope that follows shows it gone rather than going.
+    fn wait_down(&self) {
         let deadline = Instant::now() + DISCONNECT_WAIT;
-        while self.manager.status() != DISCONNECTED && self.manager.status() != INVALID && Instant::now() < deadline {
+        while Instant::now() < deadline {
+            let status = self.manager.status();
+            if (status == DISCONNECTED || status == INVALID) && self.shared.link().is_none() {
+                return;
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -650,6 +660,7 @@ impl Device for TunnelDevice {
         let down = network.conditions.down;
         if down && self.up.swap(false, Ordering::AcqRel) {
             self.manager.stop();
+            self.wait_down();
         } else if !down && !self.up.swap(true, Ordering::AcqRel) {
             if let Err(e) = self.start() {
                 self.up.store(false, Ordering::Release);

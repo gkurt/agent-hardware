@@ -309,7 +309,7 @@ off the Mac can reach them. Image Capture and Preview scan from the scanner.
 
 ### `tunnel`
 
-The only backend for network adapters on macOS, and not yet verified on a Mac. The adapter is
+The only backend for network adapters on macOS. The adapter is
 a packet tunnel of agent-hardware's network extension: a VPN, "agent-hardware network", on a
 `utunN` interface. The network behind it is the same as over USB.
 
@@ -319,6 +319,7 @@ It works only once the extension is active, as for `cmio`:
    System Extensions and Network Extensions.
 2. Its `sudo ... setup` run, which activates the extension.
 3. The extension allowed in System Settings, and on the first plug, the VPN configuration.
+   `plug` waits up to 120 seconds for that answer, so someone must be at the Mac.
 
 `status` says which is missing.
 
