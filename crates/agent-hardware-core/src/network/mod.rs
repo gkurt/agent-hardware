@@ -19,6 +19,7 @@ mod uplink;
 mod wire;
 
 pub use lan::Lan;
+pub use lan::NetEvent;
 pub use pcap::Capture;
 pub use uplink::{Uplink, UplinkRead, UplinkStatus};
 
@@ -531,8 +532,65 @@ impl Serialize for HttpRoute {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum DnsAnswer {
-    Addresses(Vec<IpAddr>),
+    Records(Vec<DnsRecord>),
     Failure(DnsFailure),
+}
+
+/// A record a `dns` rule gives a name (RFC 1035 §3.3, RFC 2782 for SRV).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DnsRecord {
+    /// An A or AAAA record.
+    Address(IpAddr),
+    Cname(String),
+    Txt(String),
+    Mx { preference: u16, exchange: String },
+    Srv { priority: u16, weight: u16, port: u16, target: String },
+}
+
+/// The record types a `dns` rule can give, by the word that names them.
+const RECORD_KINDS: [&str; 4] = ["cname", "txt", "mx", "srv"];
+
+impl DnsRecord {
+    /// Its type's number, as a query asks for it.
+    pub fn qtype(&self) -> u16 {
+        match self {
+            DnsRecord::Address(IpAddr::V4(_)) => 1,
+            DnsRecord::Address(IpAddr::V6(_)) => 28,
+            DnsRecord::Cname(_) => 5,
+            DnsRecord::Txt(_) => 16,
+            DnsRecord::Mx { .. } => 15,
+            DnsRecord::Srv { .. } => 33,
+        }
+    }
+
+    /// The word a rule names its kind by: a rule replaces the earlier records of its kind, and
+    /// addresses of both versions are one kind.
+    fn kind(&self) -> &'static str {
+        match self {
+            DnsRecord::Address(_) => "address",
+            DnsRecord::Cname(_) => "cname",
+            DnsRecord::Txt(_) => "txt",
+            DnsRecord::Mx { .. } => "mx",
+            DnsRecord::Srv { .. } => "srv",
+        }
+    }
+
+    /// As a rule writes it and the query log shows it: an address, or `txt <text>` and so on.
+    pub fn text(&self) -> String {
+        match self {
+            DnsRecord::Address(ip) => ip.to_string(),
+            DnsRecord::Cname(target) => format!("cname {target}"),
+            DnsRecord::Txt(text) => format!("txt {text}"),
+            DnsRecord::Mx { preference, exchange } => format!("mx {preference} {exchange}"),
+            DnsRecord::Srv { priority, weight, port, target } => format!("srv {priority} {weight} {port} {target}"),
+        }
+    }
+}
+
+impl Serialize for DnsRecord {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(&self.text())
+    }
 }
 
 /// What the agent set on a network adapter.
@@ -668,17 +726,32 @@ impl NetworkState {
         Ok(())
     }
 
+    /// A rule gives a name its addresses, or its records of one kind, replacing that kind's
+    /// earlier ones and keeping the rest; or a failure, which replaces them all. A CNAME stands
+    /// alone, as RFC 1034 §3.6.2 says, so it and the other kinds replace each other.
     fn add_dns(&mut self, words: &[String]) -> Result<()> {
+        const USAGE: &str = "network <id> dns <name> <address...|cname <name>|txt <text>...|mx <preference> <name>...|srv <priority> <weight> <port> <name>...|nxdomain|servfail|timeout>";
         let [name, answers @ ..] = words else {
-            return Err(Error::invalid("network <id> dns <name> <address...|nxdomain|servfail|timeout>"));
+            return Err(Error::invalid(USAGE));
         };
         let name = dns_name(name)?;
-        let answer = match answers {
-            [] => return Err(Error::invalid("give the answer: addresses, or nxdomain, servfail or timeout")),
-            [one] if DnsFailure::from_name(one).is_some() => DnsAnswer::Failure(DnsFailure::parse(one)?),
-            many => DnsAnswer::Addresses(many.iter().map(|w| self.address(w)).collect::<Result<_>>()?),
+        let new = match answers {
+            [] => return Err(Error::invalid("give the answer: addresses, records, or nxdomain, servfail or timeout").with_fix(USAGE)),
+            [one] if DnsFailure::from_name(one).is_some() => {
+                self.dns.insert(name, DnsAnswer::Failure(DnsFailure::parse(one)?));
+                return Ok(());
+            }
+            [kind, data @ ..] if RECORD_KINDS.contains(&kind.to_ascii_lowercase().as_str()) => records(&kind.to_ascii_lowercase(), data)?,
+            many => many.iter().map(|w| self.address(w).map(DnsRecord::Address)).collect::<Result<_>>()?,
         };
-        self.dns.insert(name, answer);
+        let cname = new.iter().any(|r| matches!(r, DnsRecord::Cname(_)));
+        let mut kept = match self.dns.remove(&name) {
+            Some(DnsAnswer::Records(r)) => r,
+            Some(DnsAnswer::Failure(_)) | None => Vec::new(),
+        };
+        kept.retain(|r| !cname && !matches!(r, DnsRecord::Cname(_)) && !new.iter().any(|n| n.kind() == r.kind()));
+        kept.extend(new);
+        self.dns.insert(name, DnsAnswer::Records(kept));
         Ok(())
     }
 
@@ -929,6 +1002,37 @@ fn type_of(path: &str) -> &'static str {
     }
 }
 
+/// The records of one kind a `dns` rule gives: `cname <name>`, `txt <text>...` (each word a
+/// record), `mx <preference> <name>...` or `srv <priority> <weight> <port> <name>...`.
+fn records(kind: &str, data: &[String]) -> Result<Vec<DnsRecord>> {
+    let number = |w: &String| w.parse::<u16>().map_err(|_| Error::invalid(format!("'{w}' is not a number from 0 to 65535")));
+    let bad = |usage: &str| Error::invalid(format!("dns <name> {usage}"));
+    match kind {
+        "cname" => match data {
+            [target] => Ok(vec![DnsRecord::Cname(dns_name(target)?)]),
+            _ => Err(bad("cname <name>")),
+        },
+        // A TXT record's strings are at most 255 bytes each (RFC 1035 §3.3.14); one longer is
+        // sent as several, which is how SPF and DKIM records carry long text.
+        "txt" if !data.is_empty() => data
+            .iter()
+            .map(|t| if t.len() > 4000 { Err(Error::invalid("a TXT record is at most 4000 bytes here")) } else { Ok(DnsRecord::Txt(t.clone())) })
+            .collect(),
+        "txt" => Err(bad("txt <text>...")),
+        "mx" if !data.is_empty() && data.len() % 2 == 0 => data
+            .chunks(2)
+            .map(|c| Ok(DnsRecord::Mx { preference: number(&c[0])?, exchange: dns_name(&c[1])? }))
+            .collect(),
+        "mx" => Err(bad("mx <preference> <name>...")),
+        "srv" if !data.is_empty() && data.len() % 4 == 0 => data
+            .chunks(4)
+            .map(|c| Ok(DnsRecord::Srv { priority: number(&c[0])?, weight: number(&c[1])?, port: number(&c[2])?, target: dns_name(&c[3])? }))
+            .collect(),
+        "srv" => Err(bad("srv <priority> <weight> <port> <name>...")),
+        other => Err(Error::internal(format!("no record kind {other}"))),
+    }
+}
+
 /// A DNS name the agent gave, lower case and without a trailing dot.
 fn dns_name(word: &str) -> Result<String> {
     let name = word.trim_end_matches('.').to_ascii_lowercase();
@@ -1097,10 +1201,24 @@ mod tests {
     fn dns_rules_take_addresses_or_a_failure() {
         let s = state().with(&words("dns a.example.com nxdomain")).unwrap().with(&words("dns b.example.com 192.0.2.1 2001:db8::1")).unwrap();
         assert_eq!(s.dns["a.example.com"], DnsAnswer::Failure(DnsFailure::NxDomain));
-        assert!(matches!(&s.dns["b.example.com"], DnsAnswer::Addresses(a) if a.len() == 2));
+        assert!(matches!(&s.dns["b.example.com"], DnsAnswer::Records(a) if a.len() == 2));
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["dns"]["a.example.com"], "nxdomain");
         assert_eq!(json["dns"]["b.example.com"][0], "192.0.2.1");
         assert!(s.with(&words("clear dns")).unwrap().dns.is_empty());
+
+        // Each kind of record replaces only its own kind; a CNAME stands alone.
+        let s = s.with(&words("dns b.example.com txt v=spf1 hello")).unwrap().with(&words("dns b.example.com MX 10 mail.example.com 20 b.example.com")).unwrap();
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["dns"]["b.example.com"], json!(["192.0.2.1", "2001:db8::1", "txt v=spf1", "txt hello", "mx 10 mail.example.com", "mx 20 b.example.com"]));
+        let s = s.with(&words("dns b.example.com 192.0.2.7")).unwrap().with(&words("dns _sip._tcp.b.example.com srv 10 5 5060 sip.example.com")).unwrap();
+        assert_eq!(serde_json::to_value(&s).unwrap()["dns"]["b.example.com"][0], "txt v=spf1", "addresses go to the end");
+        assert_eq!(serde_json::to_value(&s).unwrap()["dns"]["_sip._tcp.b.example.com"], json!(["srv 10 5 5060 sip.example.com"]));
+        let s = s.with(&words("dns b.example.com cname c.example.com")).unwrap();
+        assert_eq!(s.dns["b.example.com"], DnsAnswer::Records(vec![DnsRecord::Cname("c.example.com".into())]));
+        assert_eq!(serde_json::to_value(s.with(&words("dns b.example.com 192.0.2.1")).unwrap()).unwrap()["dns"]["b.example.com"], json!(["192.0.2.1"]));
+        for bad in ["dns x mx 10", "dns x mx ten mail", "dns x srv 1 2 3", "dns x cname a b", "dns x cname a..b", "dns x txt"] {
+            assert!(s.with(&words(bad)).is_err(), "{bad}");
+        }
     }
 }

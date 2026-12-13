@@ -580,7 +580,9 @@ discovery, and DNS. Nothing goes past it, unless it is plugged with `--internet 
   guest (`plug network --vm vm1`) to watch an app use it.
 - On Windows, `UsbNcm` binds it. `os.adapter` is the adapter as Windows lists it: its
   `alias` (`Ethernet 2`), `interface_index`, `addresses`, `gateways`, `dns_servers` and
-  `status`. Windows files the network as an unidentified, public one.
+  `status`. `os.network` is the network Windows took it to be: its `name`, `category` and
+  `remembered` (known from an earlier plug). Under `--route link` and `domain` it is the
+  shared "Unidentified network", public, since DHCP gives no router to know it by.
 - On macOS it is a packet tunnel instead (`--via tunnel`): a VPN, "agent-hardware network",
   on a `utunN` interface, which `details.interface` names. It needs `AgentHardware.app` built
   with Network Extensions.
@@ -626,6 +628,8 @@ resolve through another network the computer has, and miss the portal.
   the subnet's network or broadcast address, or one the host's lease comes from (.100 to
   .199).
 - `dns name <ips|nxdomain|servfail|timeout>`: overrides an answer. `timeout` never answers.
+  `dns name cname <name>`, `txt <text>...`, `mx <pref> <name>...` or `srv <prio> <weight>
+  <port> <name>...` gives it records of that kind, replacing only that kind's.
 - `http http://<host>[:port]/<path> [--status <n>] [--body <text> | --body-file <file>]
   [--type <mime>] [--header <name>:<value>] [--delay <ms>]`: the fake host answers plain HTTP
   there. The host is a fake host's name or address. A path ending in `*` matches by prefix.
@@ -666,6 +670,11 @@ resolve through another network the computer has, and miss the portal.
   being down.
 - `observed.data_interface`: `active` once the host's driver selected the data interface. It
   is not the interface's state in the OS; `ip link` is.
+
+`expect net1 <pattern>` waits until a line of what the host did matches, and consumes
+through it: `dns A api.net1.test -> 198.18.0.10`, `flow tcp 198.18.0.10:443 (api) refused`,
+`http GET http://api/x -> 200`. Ignoring case, or `--regex`. Each query, flow and request is
+an event, a repeat too.
 
 `record net1` starts a capture of the cable, and `record net1 --stop --out file.pcapng` saves
 it. Each frame carries its direction (inbound is towards the host). The capture keeps its

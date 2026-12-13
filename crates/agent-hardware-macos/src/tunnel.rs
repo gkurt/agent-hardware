@@ -28,7 +28,7 @@
 
 use crate::sysext::{self, Extension};
 use agent_hardware_core::{
-    Backend, BackendStatus, Capture, Device, DeviceKind, Error, ErrorCode, InputEvent, Lan, NetworkPort, PlugSpec, Result, State, Uplink, Via,
+    Backend, BackendStatus, Capture, Device, DeviceKind, Error, ErrorCode, InputEvent, Lan, NetEvent, NetworkPort, PlugSpec, Result, State, Uplink, Via,
 };
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -690,6 +690,14 @@ impl NetworkPort for TunnelDevice {
 
     fn set_uplink(&self, uplink: Box<dyn Uplink>) {
         self.shared.lan().set_uplink(uplink);
+    }
+
+    fn events(&self) -> Vec<NetEvent> {
+        self.shared.lan().events()
+    }
+
+    fn consume_events(&self, seq: u64) {
+        self.shared.lan().consume_events(seq);
     }
 }
 

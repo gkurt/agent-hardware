@@ -30,7 +30,7 @@ use agent_hardware_usb::{serve, UsbFunction};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// usbip-win2's virtual host controller: its root-enumerated device's hardware id
 /// (the uninstall instructions in its README remove `ROOT\USBIP_WIN2\UDE`). Matched as a
@@ -201,6 +201,7 @@ impl Backend for UsbBackend {
             task: Mutex::new(Some(task)),
             instance: Mutex::new(None),
             image: spec.disk.as_ref().map(|d| d.path.clone()),
+            plugged: SystemTime::now(),
         };
         if imported_rx.recv_timeout(Duration::from_secs(10)).is_err() {
             let _ = device.unplug();
@@ -286,6 +287,8 @@ struct UsbDevice {
     instance: Mutex<Option<String>>,
     /// A storage device's disk image file.
     image: Option<PathBuf>,
+    /// When it was plugged: a network Windows first saw before then is one it remembered.
+    plugged: SystemTime,
 }
 
 /// The driver service a kind's class driver runs as, for knowing it bound.
@@ -390,10 +393,15 @@ impl Device for UsbDevice {
                     .collect();
                 d["disks"] = json!(disks);
             }
-            // The adapter as Windows lists it, found by its MAC address.
+            // The adapter as Windows lists it, found by its MAC address, and the network
+            // Windows took it to be.
             DeviceKind::Network => {
-                if let Some(adapter) = d["mac"].as_str().and_then(|m| agent_hardware_core::Mac::parse(m).ok()).and_then(crate::net::adapter) {
+                let Some(mac) = d["mac"].as_str().and_then(|m| agent_hardware_core::Mac::parse(m).ok()) else { return d };
+                if let Some(adapter) = crate::net::adapter(mac) {
                     d["adapter"] = adapter;
+                }
+                if let Some(network) = crate::net::network(mac, self.plugged) {
+                    d["network"] = network;
                 }
             }
             DeviceKind::Keyboard

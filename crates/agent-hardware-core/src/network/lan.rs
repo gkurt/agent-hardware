@@ -10,8 +10,8 @@ use super::responder::{self, Context, Responder, Served};
 use super::tcp::{Key, Tcp, MAX_CONNECTIONS};
 use super::wire::{self, Ip, Packet};
 use super::{
-    dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, FlowRule, Internet, Mac, NetworkSpec, NetworkState, PortalState, RouteMode, TunnelDns, TunnelSettings, TunnelV4, TunnelV6, Uplink, UplinkRead,
-    UplinkStatus, FIRST_LEASE, LAST_LEASE,
+    dhcp, dns, Capture, DnsAnswer, DnsFailure, DnsRecord, FlowAction, FlowRule, Internet, Mac, NetworkSpec, NetworkState, PortalState, RouteMode, TunnelDns, TunnelSettings, TunnelV4, TunnelV6, Uplink,
+    UplinkRead, UplinkStatus, FIRST_LEASE, LAST_LEASE,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -22,6 +22,21 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 const LEASE_SECS: u32 = 3600;
 /// Entries kept in each of `observed`'s logs.
 const LOG_LEN: usize = 32;
+/// Events kept for `expect`, past which the oldest go: a ping a second fills it in 17
+/// minutes, and an agent that waits reads them long before.
+const MAX_EVENTS: usize = 1024;
+
+/// One thing the host did on the network, for `expect`: a DNS answer, a new flow, or an HTTP
+/// request. Unlike `observed`'s logs, a repeat is an event of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetEvent {
+    /// Counted from the first event of the plug.
+    pub seq: u64,
+    /// What an agent's pattern is matched against: `dns A api.net1.test -> 198.18.0.20`,
+    /// `flow tcp 198.18.0.20:443 (api) refused`, `http GET http://api/x -> 200`.
+    pub line: String,
+    pub json: Value,
+}
 /// Frames held in each direction, past which more are dropped, as a router's buffer
 /// overflows: a host sending faster than `rate` must not grow the daemon without bound.
 const MAX_QUEUE: usize = 4096;
@@ -307,6 +322,9 @@ pub struct Lan {
     seq: u64,
     dns_log: VecDeque<DnsEntry>,
     flow_log: VecDeque<FlowEntry>,
+    /// What `expect` has not consumed yet, and how many events there have been.
+    events: VecDeque<NetEvent>,
+    events_seen: u64,
     traffic: Traffic,
     recorder: Option<Recorder>,
     tcp: Tcp,
@@ -364,6 +382,8 @@ impl Lan {
             seq: 0,
             dns_log: VecDeque::new(),
             flow_log: VecDeque::new(),
+            events: VecDeque::new(),
+            events_seen: 0,
             traffic: Traffic::default(),
             recorder: None,
         }
@@ -548,6 +568,30 @@ impl Lan {
         self.recorder.take().map(|r| r.finish(now))
     }
 
+    /// The events `expect` has not consumed, oldest first.
+    pub fn events(&self) -> Vec<NetEvent> {
+        self.events.iter().cloned().collect()
+    }
+
+    /// Consume the events up to and including `seq`.
+    pub fn consume_events(&mut self, seq: u64) {
+        while self.events.front().is_some_and(|e| e.seq <= seq) {
+            self.events.pop_front();
+        }
+    }
+
+    fn event(&mut self, kind: &str, line: String, mut json: Value) {
+        json["kind"] = json!(kind);
+        if let Some(o) = json.as_object_mut() {
+            o.remove("count");
+        }
+        if self.events.len() == MAX_EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back(NetEvent { seq: self.events_seen, line: format!("{kind} {line}"), json });
+        self.events_seen += 1;
+    }
+
     /// What the host did on the network, for `get`.
     pub fn observed(&self) -> Value {
         let lease = self.last_lease.and_then(|mac| self.leases.get(&mac).map(|l| (mac, l))).map(|(mac, l)| {
@@ -578,6 +622,7 @@ impl Lan {
                 "last": self.http_log.back().map(HttpEntry::line),
                 "recent": self.http_log.iter().map(HttpEntry::json).collect::<Vec<_>>(),
             },
+            "events": { "unread": self.events.len(), "total": self.events_seen },
             "connections": self.conns.len() + self.connecting.len(),
             "internet": self.state.internet.name(),
             "uplink": self.uplink.as_ref().map(|u| u.observed()),
@@ -713,7 +758,7 @@ impl Lan {
     /// The names the far side gave an address: fake hosts', and `dns` rules'.
     fn names_of(&self, ip: IpAddr) -> Vec<String> {
         let hosts = self.state.hosts.iter().filter(|(_, a)| a.contains(&ip)).map(|(n, _)| n.clone());
-        let rules = self.state.dns.iter().filter(|(_, a)| matches!(a, DnsAnswer::Addresses(list) if list.contains(&ip))).map(|(n, _)| n.clone());
+        let rules = self.state.dns.iter().filter(|(_, a)| matches!(a, DnsAnswer::Records(list) if list.contains(&DnsRecord::Address(ip)))).map(|(n, _)| n.clone());
         let mut names: Vec<String> = hosts.chain(rules).collect();
         names.dedup();
         names
@@ -753,7 +798,10 @@ impl Lan {
                         self.resolving.insert(id, Resolving { mac: src_mac, host: p.src, port: u.src_port, ours: p.dst, query: q, started: self.clock, tcp: None });
                         return Vec::new();
                     }
-                    return self.dns(&q).map(|answer| reply(wire::ip_packet(p.dst, p.src, wire::PROTO_UDP, &wire::udp(dns::PORT, u.src_port, &answer)))).unwrap_or_default();
+                    return self
+                        .dns(&q)
+                        .map(|answer| reply(wire::ip_packet(p.dst, p.src, wire::PROTO_UDP, &wire::udp(dns::PORT, u.src_port, &datagram(&q, answer, p.dst)))))
+                        .unwrap_or_default();
                 }
                 if to_group {
                     return Vec::new();
@@ -886,11 +934,11 @@ impl Lan {
     }
 
     fn log_flow(&mut self, proto: &'static str, to: IpAddr, port: Option<u16>, rule: Option<FlowAction>, outcome: &Outcome) {
-        let names = self.names_of(to);
-        let outcome = outcome.name();
+        let entry = FlowEntry { proto, to, port, names: self.names_of(to), rule, outcome: outcome.name(), count: 1 };
+        self.event("flow", entry.line(), entry.json());
         // The same flow again (UDP retries, a ping each second) counts on its entry, which
         // moves to the end.
-        if let Some(i) = self.flow_log.iter().position(|e| e.proto == proto && e.to == to && e.port == port && e.outcome == outcome) {
+        if let Some(i) = self.flow_log.iter().position(|e| e.proto == entry.proto && e.to == entry.to && e.port == entry.port && e.outcome == entry.outcome) {
             let mut e = self.flow_log.remove(i).expect("index in range");
             e.count += 1;
             self.flow_log.push_back(e);
@@ -899,7 +947,7 @@ impl Lan {
         if self.flow_log.len() == LOG_LEN {
             self.flow_log.pop_front();
         }
-        self.flow_log.push_back(FlowEntry { proto, to, port, names, rule, outcome, count: 1 });
+        self.flow_log.push_back(entry);
     }
 
     /// Run the connections at `now`: smoltcp takes what came in, the responders answer, and
@@ -1244,13 +1292,11 @@ impl Lan {
                 Some((a, (rcode, addresses))) => (a.to_vec(), (rcode, addresses)),
                 None => (dns::answer(&r.query, dns::SERVFAIL, &[]), (dns::SERVFAIL, Vec::new())),
             };
-            let (ethertype, header) = if matches!(r.host, Ip::V6(_)) { (wire::ETHERTYPE_IPV6, 48) } else { (wire::ETHERTYPE_IPV4, 28) };
+            let ethertype = if matches!(r.host, Ip::V6(_)) { wire::ETHERTYPE_IPV6 } else { wire::ETHERTYPE_IPV4 };
             match r.tcp {
                 Some(key) => tcp_answers.push((key, bytes)),
-                // An answer that would need fragmenting is cut down, and the host asks again
-                // over TCP.
                 None => {
-                    let bytes = if bytes.len() + header > MTU as usize { dns::truncated(&r.query, &bytes) } else { bytes };
+                    let bytes = datagram(&r.query, bytes, r.ours);
                     replies.push((r.mac, ethertype, wire::ip_packet(r.ours, r.host, wire::PROTO_UDP, &wire::udp(dns::PORT, r.port, &bytes))));
                 }
             }
@@ -1278,6 +1324,8 @@ impl Lan {
     }
 
     fn log_http(&mut self, s: Served) {
+        let entry = HttpEntry { method: s.method.clone(), url: s.url.clone(), status: s.status, route: s.route.clone(), count: 1 };
+        self.event("http", entry.line(), entry.json());
         if let Some(i) = self.http_log.iter().position(|e| e.method == s.method && e.url == s.url && e.status == s.status) {
             let mut e = self.http_log.remove(i).expect("index in range");
             e.count += 1;
@@ -1606,16 +1654,39 @@ impl Lan {
         self.state.internet == Internet::Nat && !ours && !answered && !portal
     }
 
+    /// A name's records from the agent's rules or its fake hosts, and which gave them; none
+    /// for a name they do not give, or one a rule fails.
+    fn records_of(&self, name: &str) -> Option<(Vec<DnsRecord>, &'static str)> {
+        let (_, candidates) = self.names_for(name);
+        if let Some(rule) = candidates.iter().find_map(|n| self.state.dns.get(*n)) {
+            return match rule {
+                DnsAnswer::Records(r) => Some((r.clone(), "rule")),
+                DnsAnswer::Failure(_) => None,
+            };
+        }
+        let host = candidates.iter().find_map(|n| self.state.hosts.get(*n))?;
+        Some((host.iter().copied().map(DnsRecord::Address).collect(), "host"))
+    }
+
     fn dns(&mut self, q: &dns::Query) -> Option<Vec<u8>> {
         let (ours, candidates) = self.names_for(&q.name);
         let missing = if ours || self.state.route == RouteMode::Default { (dns::NXDOMAIN, "nxdomain") } else { (dns::REFUSED, "refused") };
-        let rule = candidates.iter().find_map(|n| self.state.dns.get(*n));
+        let failure = candidates.iter().find_map(|n| match self.state.dns.get(*n) {
+            Some(DnsAnswer::Failure(f)) => Some(*f),
+            Some(DnsAnswer::Records(_)) | None => None,
+        });
         // A portal answers its own name and the OSes' connectivity checks, which a rule can
         // still override.
         let portal = self.state.portal.and_then(|_| portal::dns(&q.name, &self.state.domain, &self.gateways()));
-        let host = candidates.iter().find_map(|n| self.state.hosts.get(*n));
-        let (rcode, addresses, from, answer) = match (rule, portal, host) {
-            (Some(DnsAnswer::Failure(f)), _, _) => {
+        let rules_and_hosts = self.records_of(&q.name);
+        let found = match (failure, rules_and_hosts, portal) {
+            (Some(f), _, _) => Err(f),
+            (None, Some((r, from)), _) if from == "rule" => Ok(Some((r, from))),
+            (None, _, Some(a)) => Ok(Some((a.into_iter().map(DnsRecord::Address).collect(), "portal"))),
+            (None, found, None) => Ok(found),
+        };
+        let (rcode, records, from, answer) = match found {
+            Err(f) => {
                 let rcode = match f {
                     DnsFailure::NxDomain => Some(dns::NXDOMAIN),
                     DnsFailure::ServFail => Some(dns::SERVFAIL),
@@ -1623,28 +1694,31 @@ impl Lan {
                 };
                 (rcode, Vec::new(), "rule", json!(f.name()))
             }
-            (Some(DnsAnswer::Addresses(a)), _, _) => (Some(dns::NOERROR), a.clone(), "rule", Value::Null),
-            (None, Some(a), _) => (Some(dns::NOERROR), a, "portal", Value::Null),
-            (None, None, Some(a)) => (Some(dns::NOERROR), a.clone(), "host", Value::Null),
-            (None, None, None) => (Some(missing.0), Vec::new(), "none", json!(missing.1)),
+            Ok(Some((records, from))) => (Some(dns::NOERROR), records, from, Value::Null),
+            Ok(None) => (Some(missing.0), Vec::new(), "none", json!(missing.1)),
         };
-        let reply = rcode.map(|r| dns::answer(q, r, &addresses));
-        let answer = if answer.is_null() {
-            let sent: Vec<String> = addresses
-                .iter()
-                .filter(|a| matches!((a, q.qtype), (IpAddr::V4(_), dns::TYPE_A | 255) | (IpAddr::V6(_), dns::TYPE_AAAA | 255)))
-                .map(IpAddr::to_string)
-                .collect();
-            json!(sent)
-        } else {
-            answer
-        };
+        let mut sent: Vec<(Option<String>, DnsRecord)> = dns::select(&records, q.qtype).into_iter().map(|r| (None, r.clone())).collect();
+        // A CNAME to a name of this network's own comes with that name's records, as an
+        // authoritative server gives what it holds (RFC 1034 §4.3.2); one hop, so two rules
+        // that point at each other end.
+        if let [(None, DnsRecord::Cname(target))] = sent.as_slice() {
+            let target = target.clone();
+            if q.qtype != dns::TYPE_CNAME {
+                if let Some((more, _)) = self.records_of(&target) {
+                    let chased: Vec<DnsRecord> = dns::select(&more, q.qtype).into_iter().filter(|r| !matches!(r, DnsRecord::Cname(_))).cloned().collect();
+                    sent.extend(chased.into_iter().map(|r| (Some(target.clone()), r)));
+                }
+            }
+        }
+        let reply = rcode.map(|r| dns::answer(q, r, &sent.iter().map(|(owner, r)| (owner.as_deref(), r)).collect::<Vec<_>>()));
+        let answer = if answer.is_null() { json!(sent.iter().map(|(_, r)| r.text()).collect::<Vec<_>>()) } else { answer };
         self.log_dns(DnsEntry { name: q.name.clone(), qtype: dns::type_name(q.qtype), answer, from, count: 1 });
         reply
     }
 
     /// Log a query; the same query with the same answer counts on its entry.
     fn log_dns(&mut self, entry: DnsEntry) {
+        self.event("dns", entry.line(), entry.json());
         if let Some(i) = self.dns_log.iter().position(|e| e.name == entry.name && e.qtype == entry.qtype && e.answer == entry.answer) {
             let mut e = self.dns_log.remove(i).expect("index in range");
             e.count += 1;
@@ -1656,6 +1730,16 @@ impl Lan {
         }
         self.dns_log.push_back(entry);
     }
+}
+
+/// A DNS answer for a UDP datagram from `ours`: one that would need fragmenting on the link
+/// is cut down, and the host asks again over TCP (RFC 1035 §4.2.1).
+fn datagram(query: &dns::Query, answer: Vec<u8>, ours: impl Into<Ip>) -> Vec<u8> {
+    let header = match ours.into() {
+        Ip::V4(_) => 28,
+        Ip::V6(_) => 48,
+    };
+    if answer.len() + header > MTU as usize { dns::truncated(query, &answer) } else { answer }
 }
 
 #[cfg(test)]
@@ -1803,6 +1887,49 @@ mod tests {
         let observed = lan.observed();
         assert_eq!(observed["dns"]["last"], "A nowhere.net1.test -> nxdomain");
         assert_eq!(observed["dns"]["recent"][0]["answer"][0], "198.18.0.10");
+
+        // Each answer is an event for `expect`, a repeat too, until consumed.
+        ask(&mut lan, "api.net1.test").unwrap();
+        let events = lan.events();
+        let lines: Vec<&str> = events.iter().map(|e| e.line.as_str()).collect();
+        assert_eq!(lines[0], "dns A api.net1.test -> 198.18.0.10");
+        assert_eq!((lines.len(), lines[4], events[4].seq), (5, "dns A api.net1.test -> 198.18.0.10", 4));
+        assert_eq!((events[2].json["kind"].as_str(), events[2].json["answer"].as_str(), events[2].json.get("count")), (Some("dns"), Some("refused"), None));
+        lan.consume_events(2);
+        assert_eq!(lan.events().iter().map(|e| e.seq).collect::<Vec<_>>(), [3, 4]);
+        assert_eq!(lan.observed()["events"], json!({ "unread": 2, "total": 5 }));
+    }
+
+    #[test]
+    fn dns_rules_answer_every_kind_of_record() {
+        let mut lan = lan(RouteMode::Domain);
+        let words = |t: &str| t.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let mut state = NetworkState::new(&spec(RouteMode::Domain));
+        for rule in ["host api", "dns www.example.com cname api.net1.test", "dns mail.example.com mx 10 mx1.example.com", "dns mail.example.com txt v=spf1"] {
+            state = state.with(&words(rule)).unwrap();
+        }
+        lan.set(&state);
+        let ask = |lan: &mut Lan, name: &str, qtype: u16| {
+            let q = ipv4_frame(gateway_mac(), host_ip(), Ipv4Addr::new(198, 18, 0, 1), wire::PROTO_UDP, &wire::udp(5353, 53, &query(name, qtype)));
+            udp_of(&exchange(lan, &q)[0]).1
+        };
+        // The CNAME, then api's own A record under api's name.
+        let a = ask(&mut lan, "www.example.com", dns::TYPE_A);
+        assert_eq!(u16::from_be_bytes([a[6], a[7]]), 2);
+        assert_eq!(&a[a.len() - 4..], &[198, 18, 0, 10]);
+        assert!(a.windows(4).any(|w| w == b"\x03api"), "the target is named");
+        let mx = ask(&mut lan, "mail.example.com", 15);
+        assert_eq!(u16::from_be_bytes([mx[6], mx[7]]), 1, "only the MX record");
+        assert!(mx.ends_with(&[0, 10, 3, b'm', b'x', b'1', 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0]));
+        let txt = ask(&mut lan, "mail.example.com", 16);
+        assert!(txt.ends_with(&[0, 7, 6, b'v', b'=', b's', b'p', b'f', b'1']), "rdlength, then one character-string");
+        // A name with records but none of the type asked has no data, which is not NXDOMAIN.
+        let aaaa = ask(&mut lan, "mail.example.com", dns::TYPE_AAAA);
+        assert_eq!((aaaa[3] & 0x0F, u16::from_be_bytes([aaaa[6], aaaa[7]])), (dns::NOERROR, 0));
+        let lines: Vec<String> = lan.events().into_iter().map(|e| e.line).collect();
+        assert_eq!(lines[0], "dns A www.example.com -> cname api.net1.test 198.18.0.10");
+        assert_eq!(lines[1], "dns MX mail.example.com -> mx 10 mx1.example.com");
+        assert_eq!(lines[3], "dns AAAA mail.example.com -> no records");
     }
 
     #[test]
@@ -2020,7 +2147,8 @@ mod tests {
             let q = dns::parse(query).unwrap();
             // big.example's answer is too large for a datagram on the link.
             let addresses: Vec<IpAddr> = if q.name == "big.example" { (0..120).map(|i| IpAddr::V4(Ipv4Addr::new(192, 0, 2, i))).collect() } else { vec!["192.0.2.1".parse().unwrap()] };
-            self.answers.insert(id, dns::answer(&q, dns::NOERROR, &addresses));
+            let records: Vec<DnsRecord> = addresses.into_iter().map(DnsRecord::Address).filter(|r| r.qtype() == q.qtype).collect();
+            self.answers.insert(id, dns::answer(&q, dns::NOERROR, &records.iter().map(|r| (None, r)).collect::<Vec<_>>()));
         }
         fn answer(&mut self, id: u64) -> Option<Option<Vec<u8>>> {
             self.answers.remove(&id).map(Some)

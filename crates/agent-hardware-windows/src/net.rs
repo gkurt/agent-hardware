@@ -1,10 +1,17 @@
 //! What Windows made of a network adapter, and the routes it has: IP Helper's adapter list and
-//! IPv4 route table.
+//! IPv4 route table, and the Network List Manager's networks.
 
 use agent_hardware_core::{Mac, Subnet};
 use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use windows::core::GUID;
+use windows::Win32::Networking::NetworkListManager::{
+    INetworkListManager, NetworkListManager, NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED, NLM_NETWORK_CATEGORY_PRIVATE, NLM_NETWORK_CATEGORY_PUBLIC,
+};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, FILETIME, NO_ERROR};
+use windows::Win32::Storage::FileSystem::LocalFileTimeToFileTime;
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetAdaptersAddresses, GetBestInterfaceEx, GetIpForwardTable2, GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
 };
@@ -32,6 +39,96 @@ unsafe fn ip(sa: *const SOCKADDR) -> Option<IpAddr> {
 pub fn adapter(mac: Mac) -> Option<Value> {
     // SAFETY: `describe` gets an entry of the list while its buffer is alive.
     find_adapter(|a| a.PhysicalAddressLength == 6 && a.PhysicalAddress[..6] == mac.0, |a| unsafe { describe(a) })
+}
+
+/// The network Windows took the adapter with this MAC address to be, as the Network List
+/// Manager (and Settings' network list) has it: its name, its category (public, private or
+/// domain), and when Windows first saw it. Windows keeps a network after the adapter goes,
+/// and knows it again by its gateway's MAC address; so a network first seen before `plugged`
+/// is one Windows remembered from an earlier plug with the same subnet. None until Windows
+/// has identified the network, a few seconds after the lease.
+///
+/// Its registry keys (NetworkList\Profiles and Signatures) are for administrators only; the
+/// Network List Manager's COM interface is not.
+pub fn network(mac: Mac, plugged: SystemTime) -> Option<Value> {
+    // The adapter's own GUID is its AdapterName, "{...}"; NetworkGuid is something else.
+    // SAFETY: AdapterName is a C string in the list's buffer, alive while `read` runs.
+    let name = find_adapter(|a| a.PhysicalAddressLength == 6 && a.PhysicalAddress[..6] == mac.0, |a| unsafe { a.AdapterName.to_string() }.ok())??;
+    let text = name.trim_start_matches('{').trim_end_matches('}');
+    // GUID's From<&str> panics on anything but 8-4-4-4-12 hex digits.
+    let form = text.len() == 36 && text.char_indices().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() });
+    let guid = form.then(|| GUID::from(text))?;
+    // In a thread of its own, so its apartment is its own whatever thread asks.
+    std::thread::scope(|s| s.spawn(|| on_its_own_apartment(guid, plugged)).join().ok().flatten())
+}
+
+fn on_its_own_apartment(adapter: GUID, plugged: SystemTime) -> Option<Value> {
+    // SAFETY: this thread's apartment, left below.
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        return None;
+    }
+    let found = network_of(adapter, plugged).ok().flatten();
+    // SAFETY: matches the CoInitializeEx above, after every interface from it is released.
+    unsafe { CoUninitialize() };
+    found
+}
+
+fn network_of(adapter: GUID, plugged: SystemTime) -> windows::core::Result<Option<Value>> {
+    // SAFETY: COM calls on interfaces this thread made, in its own apartment.
+    unsafe {
+        let nlm: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)?;
+        let connections = nlm.GetNetworkConnections()?;
+        loop {
+            let mut one = [None];
+            let mut fetched = 0;
+            connections.Next(&mut one, Some(&mut fetched))?;
+            let Some(connection) = one[0].take().filter(|_| fetched == 1) else { return Ok(None) };
+            if connection.GetAdapterId()? != adapter {
+                continue;
+            }
+            let network = connection.GetNetwork()?;
+            let (mut created_low, mut created_high, mut connected_low, mut connected_high) = (0, 0, 0, 0);
+            network.GetTimeCreatedAndConnected(&mut created_low, &mut created_high, &mut connected_low, &mut connected_high)?;
+            let category = network.GetCategory()?;
+            let category = if category == NLM_NETWORK_CATEGORY_PUBLIC {
+                "public"
+            } else if category == NLM_NETWORK_CATEGORY_PRIVATE {
+                "private"
+            } else if category == NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED {
+                "domain"
+            } else {
+                "unknown"
+            };
+            let first_seen = filetime(created_low, created_high);
+            return Ok(Some(json!({
+                "name": network.GetName()?.to_string(),
+                "id": format!("{:?}", network.GetNetworkId()?),
+                "category": category,
+                "first_seen_unix": first_seen.map(unix),
+                // Windows dates a new network a moment after the plug, so a second's slack.
+                "remembered": first_seen.is_some_and(|t| t + Duration::from_secs(1) < plugged),
+            })));
+        }
+    }
+}
+
+/// A FILETIME's two halves as a time: 100 ns ticks since 1601-01-01, in local time, as the
+/// Network List Manager gives it (on a UTC+3 computer, its times are three hours ahead of
+/// UTC).
+fn filetime(low: u32, high: u32) -> Option<SystemTime> {
+    const UNIX_FROM_1601: u64 = 11_644_473_600;
+    let local = FILETIME { dwLowDateTime: low, dwHighDateTime: high };
+    let mut utc = FILETIME::default();
+    // SAFETY: both are FILETIMEs on this stack.
+    unsafe { LocalFileTimeToFileTime(&local, &mut utc) }.ok()?;
+    let ticks = (u64::from(utc.dwHighDateTime) << 32) | u64::from(utc.dwLowDateTime);
+    let since_unix = (ticks / 10_000_000).checked_sub(UNIX_FROM_1601)?;
+    Some(UNIX_EPOCH + Duration::from_secs(since_unix))
+}
+
+/// Seconds since 1970, as `get` gives times.
+fn unix(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 /// Where Windows sends traffic for the internet: the interface for IPv4 and for IPv6, by

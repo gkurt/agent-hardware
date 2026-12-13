@@ -1,13 +1,16 @@
-//! DNS over UDP (RFC 1035): a query's question, read, and the far side's answer, built. The
-//! far side is an authoritative server for its own names and refuses recursion it cannot do,
-//! so its answers are short: the question, then A or AAAA records.
+//! DNS (RFC 1035): a query's question, read, and the far side's answer, built. The far side
+//! is an authoritative server for its own names and refuses recursion it cannot do, so its
+//! answers are short: the question, then the records of the type asked, or a CNAME.
 
+use super::DnsRecord;
 use std::net::IpAddr;
 
 pub const PORT: u16 = 53;
 
 pub const TYPE_A: u16 = 1;
+pub const TYPE_CNAME: u16 = 5;
 pub const TYPE_AAAA: u16 = 28;
+pub const TYPE_ANY: u16 = 255;
 
 pub const NOERROR: u8 = 0;
 pub const SERVFAIL: u8 = 2;
@@ -37,7 +40,7 @@ pub fn type_name(qtype: u16) -> String {
     match qtype {
         TYPE_A => "A".into(),
         2 => "NS".into(),
-        5 => "CNAME".into(),
+        TYPE_CNAME => "CNAME".into(),
         6 => "SOA".into(),
         12 => "PTR".into(),
         15 => "MX".into(),
@@ -45,7 +48,7 @@ pub fn type_name(qtype: u16) -> String {
         TYPE_AAAA => "AAAA".into(),
         33 => "SRV".into(),
         65 => "HTTPS".into(),
-        255 => "ANY".into(),
+        TYPE_ANY => "ANY".into(),
         other => format!("TYPE{other}"),
     }
 }
@@ -96,14 +99,20 @@ pub fn encode_name(name: &str) -> Vec<u8> {
     d
 }
 
-/// The answer to `query`: `rcode`, and a record for each address of the type it asked for.
-/// Authoritative (AA) unless refused, recursion available (RA) as a home router's forwarder
-/// says, and the client's recursion-desired bit echoed (RFC 1035 §4.1.1).
-pub fn answer(query: &Query, rcode: u8, addresses: &[IpAddr]) -> Vec<u8> {
-    let records: Vec<&IpAddr> = addresses
-        .iter()
-        .filter(|a| matches!((a, query.qtype), (IpAddr::V4(_), TYPE_A | 255) | (IpAddr::V6(_), TYPE_AAAA | 255)))
-        .collect();
+/// Which of a name's records answer a query of type `qtype`: those of its type (all of them
+/// for ANY), or the name's CNAME, which answers every type (RFC 1034 §3.6.2).
+pub fn select(records: &[DnsRecord], qtype: u16) -> Vec<&DnsRecord> {
+    if let Some(cname) = records.iter().find(|r| matches!(r, DnsRecord::Cname(_))) {
+        return vec![cname];
+    }
+    records.iter().filter(|r| qtype == TYPE_ANY || r.qtype() == qtype).collect()
+}
+
+/// The answer to `query`: `rcode`, and `records` as given, each owned by the question's name
+/// or by the name beside it (a CNAME's target). Authoritative (AA) unless refused, recursion
+/// available (RA) as a home router's forwarder says, and the client's recursion-desired bit
+/// echoed (RFC 1035 §4.1.1).
+pub fn answer(query: &Query, rcode: u8, records: &[(Option<&str>, &DnsRecord)]) -> Vec<u8> {
     let authoritative = if rcode == REFUSED { 0 } else { 0x0400 };
     let flags = 0x8000 | authoritative | (query.flags & 0x0100) | 0x0080 | rcode as u16;
     let mut d = Vec::with_capacity(12 + query.question.len() + records.len() * 28);
@@ -113,20 +122,37 @@ pub fn answer(query: &Query, rcode: u8, addresses: &[IpAddr]) -> Vec<u8> {
     d.extend_from_slice(&(records.len() as u16).to_be_bytes());
     d.extend_from_slice(&[0, 0, 0, 0]);
     d.extend_from_slice(&query.question);
-    for address in records {
-        // The name is a pointer to the question's, at offset 12 (RFC 1035 §4.1.4).
-        d.extend_from_slice(&[0xC0, 12]);
-        let (kind, data) = match address {
-            IpAddr::V4(a) => (TYPE_A, a.octets().to_vec()),
-            IpAddr::V6(a) => (TYPE_AAAA, a.octets().to_vec()),
-        };
-        d.extend_from_slice(&kind.to_be_bytes());
+    for (owner, record) in records {
+        match owner {
+            Some(name) => d.extend_from_slice(&encode_name(name)),
+            // A pointer to the question's name, at offset 12 (RFC 1035 §4.1.4).
+            None => d.extend_from_slice(&[0xC0, 12]),
+        }
+        let data = rdata(record);
+        d.extend_from_slice(&record.qtype().to_be_bytes());
         d.extend_from_slice(&1u16.to_be_bytes());
         d.extend_from_slice(&TTL.to_be_bytes());
         d.extend_from_slice(&(data.len() as u16).to_be_bytes());
         d.extend_from_slice(&data);
     }
     d
+}
+
+/// A record's data (RFC 1035 §3.3 and §3.4.1, RFC 3596 for AAAA, RFC 2782 for SRV). Names
+/// in it are not compressed: SRV's must not be, and the others' need not be.
+fn rdata(record: &DnsRecord) -> Vec<u8> {
+    match record {
+        DnsRecord::Address(IpAddr::V4(a)) => a.octets().to_vec(),
+        DnsRecord::Address(IpAddr::V6(a)) => a.octets().to_vec(),
+        DnsRecord::Cname(target) => encode_name(target),
+        // Character-strings of at most 255 bytes each, one after another.
+        DnsRecord::Txt(text) if text.is_empty() => vec![0],
+        DnsRecord::Txt(text) => text.as_bytes().chunks(255).flat_map(|c| std::iter::once(c.len() as u8).chain(c.iter().copied())).collect(),
+        DnsRecord::Mx { preference, exchange } => [preference.to_be_bytes().as_slice(), &encode_name(exchange)].concat(),
+        DnsRecord::Srv { priority, weight, port, target } => {
+            [priority.to_be_bytes().as_slice(), &weight.to_be_bytes(), &port.to_be_bytes(), &encode_name(target)].concat()
+        }
+    }
 }
 
 /// An answer too large for a UDP datagram on the link, cut down as RFC 1035 §4.2.1 says: its
@@ -199,8 +225,10 @@ pub(crate) mod tests {
     #[test]
     fn reads_a_relayed_answer() {
         let q = parse(&query("example.com", TYPE_A)).unwrap();
-        let a = answer(&q, NOERROR, &["93.184.215.14".parse().unwrap(), "2606:2800::1".parse().unwrap()]);
-        assert_eq!(read_answer(&a), Some((NOERROR, vec!["93.184.215.14".parse().unwrap()])));
+        let a = DnsRecord::Address("93.184.215.14".parse().unwrap());
+        let aaaa = DnsRecord::Address("2606:2800::1".parse().unwrap());
+        let a = answer(&q, NOERROR, &[(None, &a), (None, &aaaa)]);
+        assert_eq!(read_answer(&a), Some((NOERROR, vec!["93.184.215.14".parse().unwrap(), "2606:2800::1".parse().unwrap()])));
         assert_eq!(read_answer(&answer(&q, NXDOMAIN, &[])), Some((NXDOMAIN, vec![])));
         assert_eq!(read_answer(&query("example.com", TYPE_A)), None, "a query");
     }
@@ -209,7 +237,9 @@ pub(crate) mod tests {
     fn answers_only_the_type_asked() {
         let q = parse(&query("API.example.com", TYPE_A)).unwrap();
         assert_eq!(q.name, "api.example.com");
-        let a = answer(&q, NOERROR, &["198.18.0.10".parse().unwrap(), "fd00::10".parse().unwrap()]);
+        let records = [DnsRecord::Address("198.18.0.10".parse().unwrap()), DnsRecord::Address("fd00::10".parse().unwrap())];
+        let picked = select(&records, q.qtype);
+        let a = answer(&q, NOERROR, &picked.iter().map(|r| (None, *r)).collect::<Vec<_>>());
         assert_eq!(&a[0..2], &[0xAB, 0xCD]);
         assert_eq!(u16::from_be_bytes([a[2], a[3]]) & 0x000F, 0);
         assert_eq!(u16::from_be_bytes([a[6], a[7]]), 1, "one A record, no AAAA");

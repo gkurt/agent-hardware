@@ -25,6 +25,7 @@ mod paths;
 mod midi;
 #[cfg(any(unix, windows))]
 mod nat;
+mod net;
 #[cfg(any(unix, windows))]
 mod serial;
 #[cfg(any(unix, windows))]
