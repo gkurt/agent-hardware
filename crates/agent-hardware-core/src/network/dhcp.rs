@@ -26,6 +26,7 @@ const OPT_DNS: u8 = 6;
 const OPT_HOST_NAME: u8 = 12;
 const OPT_DOMAIN_NAME: u8 = 15;
 const OPT_BROADCAST: u8 = 28;
+const OPT_VENDOR_SPECIFIC: u8 = 43;
 const OPT_REQUESTED_IP: u8 = 50;
 const OPT_LEASE_TIME: u8 = 51;
 const OPT_MESSAGE_TYPE: u8 = 53;
@@ -121,6 +122,8 @@ pub struct Offer<'a> {
     pub domain: Option<&'a str>,
     /// A captive portal's API URI (RFC 8910 §2.1).
     pub captive_portal: Option<&'a str>,
+    /// Say the network is metered.
+    pub metered: bool,
     pub lease_secs: u32,
 }
 
@@ -169,6 +172,12 @@ pub fn reply(request: &Message, kind: u8, yiaddr: Ipv4Addr, offer: &Offer<'_>) -
         }
         if let Some(uri) = offer.captive_portal {
             option(OPT_CAPTIVE_PORTAL, uri.as_bytes());
+        }
+        if offer.metered {
+            // Vendor-specific information (RFC 2132 §8.4) holding this text is how Android's
+            // hotspot says it is metered, and NetworkManager reads it so (its internal DHCP
+            // client asks for option 43 to see it).
+            option(OPT_VENDOR_SPECIFIC, b"ANDROID_METERED");
         }
     }
     d.push(OPT_END);
@@ -219,6 +228,7 @@ pub(crate) mod tests {
             dns: None,
             domain: None,
             captive_portal: None,
+            metered: false,
             lease_secs: 3600,
         };
         let r = reply(&m, OFFER, Ipv4Addr::new(198, 18, 0, 100), &offer);

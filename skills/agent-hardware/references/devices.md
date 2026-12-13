@@ -603,6 +603,9 @@ shows the pin, the DNS servers, and `looped` (flows that went into the adapter a
 The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases start at
 `.100`. Fake hosts start at `.10`, and get an address on the network's IPv6 prefix too.
 
+`--metered` makes DHCP say the network is metered. NetworkManager honours it; Windows does
+not.
+
 `--portal` puts a captive portal in front, closed at first. Plain HTTP anywhere is
 redirected to `http://portal.<id>.test/`, other flows are refused, and the OSes'
 connectivity-check names resolve to the gateway. The page's Accept button opens it, as does

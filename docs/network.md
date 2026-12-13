@@ -1,9 +1,10 @@
 # Design spec: the network adapter
 
-Status: phases 1 to 3 are built (see [Phases](#phases)): the Linux and Windows `usb`
-backends and `vm`, the far side with smoltcp ending TCP, the HTTP responder, the captive
-portal, `--internet nat` with pinned sockets, the `network` verb, `record`, and the probe's
-scenarios. The rest is still a proposal.
+Status: phases 1 to 3 are built, and phase 5 but for `tap` (see [Phases](#phases)): the
+Linux and Windows `usb` backends and `vm`, the far side with smoltcp ending TCP, the HTTP
+responder, the captive portal, `--internet nat` with pinned sockets, `--metered`, the
+`network` verb, `record`, and the probe's scenarios. The macOS `tunnel` and Linux `tap` are
+still proposals.
 API.md, DESIGN.md and the agent guide describe what is built. When every phase is built,
 the rest of this text moves into them, and this file goes.
 
@@ -188,8 +189,10 @@ and `get` shows it:
 - the client identifier (option 61).
 
 What the far side offers depends on the routing mode, below. With `--metered`, it adds
-option 43 with the text `ANDROID_METERED`. NetworkManager reads this as a metered
-connection. Whether Windows and macOS read it is **unverified**.
+option 43 with the text `ANDROID_METERED`, as Android's hotspot does. NetworkManager reads
+this as a metered connection (`nmcli` shows `GENERAL.METERED: yes (guessed)`; verified in an
+Ubuntu 24.04 guest). Windows 11 asks for option 43 but does not read this text: it rates the
+network Unrestricted, as any wired one. Whether macOS reads it is unverified.
 
 ### DNS
 
@@ -429,6 +432,15 @@ Whether NetworkManager manages a TAP device it did not create is **unverified**.
 not, `tap` has to configure the address itself, which goes against the "OS does it"
 fidelity. So `tap` comes later.
 
+Tried in an Ubuntu 24.04 guest: the user that owns a persistent TAP device attaches to it
+without privilege, and its carrier comes up. NetworkManager leaves it unmanaged, as every
+tun/tap device it did not create. With a configuration file that matches `ah-tap*` and
+`managed=1`, and a restart, it manages it, but it makes no automatic connection for a tun
+device, as it does for Ethernet, so it never runs DHCP there. `setup` would have to add a
+connection profile, or `tap` configure the address itself. systemd-networkd would run DHCP
+on it from a `.network` file, as it does for the USB adapter. So `tap` waits until a host
+that lacks vhci-hcd asks for it.
+
 ### Windows `usb`
 
 Windows uses the existing usbip-win2 path. Windows then does three things:
@@ -579,16 +591,16 @@ scenarios to mention before running gains it.
    as to fake hosts. The pinned sockets connect over TCP and UDP on Windows 11 (`Ethernet`, by
    index) and in WSL (`eth0`, by name, unprivileged).
 4. The macOS `tunnel`.
-5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA.
+5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA. Built: `--metered`,
+   which NetworkManager reads and Windows ignores. DNS beyond A and AAAA needs no resolver
+   crate: the NAT relays a query as it came, so MX, TXT and SRV records resolve in the
+   guest through it. `tap` is left for later, for the reason under [Linux `tap`](#linux-tap).
 
 ## Open questions
 
 Each one is settled by trying it, as the earlier devices were:
 
-- Does Windows read DHCP option 43 `ANDROID_METERED`, and does macOS read it on wired
-  networks? Plug with `--metered` and read `Get-NetConnectionProfile` and
-  `NWPath.isExpensive`.
+- Does macOS read DHCP option 43 `ANDROID_METERED` on wired networks (`NWPath.isExpensive`)?
+  Windows 11 does not: it rates the network Unrestricted.
 - Does a packet tunnel coexist with a VPN the user already has running?
-- Does NetworkManager manage a TAP device it did not create?
-- Is DNS beyond A and AAAA through the host's resolver worth a resolver crate? That depends
-  on whether apps under test need SRV, TXT or HTTPS records.
+

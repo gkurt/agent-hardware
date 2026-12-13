@@ -286,6 +286,10 @@ The subnet is the first /24 of 198.18.0.0/15 (RFC 2544's test range) that the ho
 route already. `--subnet` picks one, a /16 to a /24. `--ip v4|v6|dual` (default dual),
 `--mac` and `--seed` (which frames `loss=` drops) are fixed at plug too.
 
+`--metered` adds DHCP option 43 with `ANDROID_METERED`, as a phone's hotspot does.
+NetworkManager then treats the network as metered (`nmcli` shows `GENERAL.METERED: yes`).
+Windows ignores it and rates the network Unrestricted, as any wired one.
+
 `--portal` puts a captive portal in front of the network, as a café's or a hotel's, closed at
 first. Its DNS answers the OSes' connectivity checks (Windows' `www.msftconnecttest.com`,
 `captive.apple.com`, Android's `connectivitycheck.gstatic.com`, NetworkManager's

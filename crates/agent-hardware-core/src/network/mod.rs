@@ -308,6 +308,9 @@ pub struct NetworkArgs {
     /// `none` or `nat`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub internet: Option<String>,
+    /// Offer the network as metered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metered: bool,
 }
 
 impl NetworkArgs {
@@ -334,6 +337,8 @@ pub struct NetworkSpec {
     /// A captive portal, closed at first.
     pub portal: bool,
     pub internet: Internet,
+    /// DHCP says the network is metered (option 43, `ANDROID_METERED`).
+    pub metered: bool,
 }
 
 impl Default for NetworkSpec {
@@ -348,6 +353,7 @@ impl Default for NetworkSpec {
             domain: "net.test".into(),
             portal: false,
             internet: Internet::Off,
+            metered: false,
         }
     }
 }
@@ -497,6 +503,7 @@ pub struct NetworkState {
     pub prefix6: Ipv6Addr,
     pub domain: String,
     pub internet: Internet,
+    pub metered: bool,
     /// Fake hosts: names the far side answers, at addresses it owns.
     pub hosts: BTreeMap<String, Vec<IpAddr>>,
     /// DNS answers the agent set, which win over the fake hosts'.
@@ -529,6 +536,7 @@ impl NetworkState {
             prefix6: spec.prefix6,
             domain: spec.domain.clone(),
             internet: spec.internet,
+            metered: spec.metered,
             hosts: BTreeMap::new(),
             dns: BTreeMap::new(),
             flows: Vec::new(),

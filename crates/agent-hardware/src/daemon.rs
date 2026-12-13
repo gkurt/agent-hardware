@@ -2125,6 +2125,7 @@ fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool) -> Resu
         domain: format!("{}.test", id.to_ascii_lowercase()),
         portal: args.portal,
         internet: args.internet.as_deref().map(Internet::parse).transpose()?.unwrap_or(Internet::Off),
+        metered: args.metered,
     })
 }
 

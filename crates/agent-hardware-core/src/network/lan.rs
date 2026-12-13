@@ -1305,6 +1305,7 @@ impl Lan {
             dns: (route != RouteMode::Link).then_some(server),
             domain: (route != RouteMode::Link).then_some(self.state.domain.as_str()),
             captive_portal: api.as_deref(),
+            metered: self.state.metered,
             lease_secs: LEASE_SECS,
         };
         let body = dhcp::reply(m, kind, yiaddr, &offer);
@@ -1429,6 +1430,7 @@ mod tests {
             domain: "net1.test".into(),
             portal: false,
             internet: Internet::Off,
+            metered: false,
         }
     }
 
@@ -1483,6 +1485,18 @@ mod tests {
         let (_, ack) = udp_of(&replies[0]);
         assert_eq!(&ack[240..243], &[53, 1, dhcp::ACK]);
         assert_eq!(lan.observed()["lease"]["state"], "bound");
+    }
+
+    #[test]
+    fn a_metered_network_says_so_in_dhcp() {
+        let metered = NetworkSpec { metered: true, ..spec(RouteMode::Link) };
+        let mut far = Lan::new(&metered, "AH00000000-net1");
+        let d = ipv4_frame(wire::BROADCAST_MAC, Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, wire::PROTO_UDP, &wire::udp(68, 67, &discover(HOST)));
+        let (_, offer) = udp_of(&exchange(&mut far, &d)[0]);
+        let option: &[u8] = &[43, 15, b'A', b'N', b'D', b'R', b'O', b'I', b'D', b'_', b'M', b'E', b'T', b'E', b'R', b'E', b'D'];
+        assert!(offer.windows(option.len()).any(|w| w == option));
+        let (_, plain) = udp_of(&exchange(&mut lan(RouteMode::Link), &d)[0]);
+        assert!(!plain.windows(15).any(|w| w == b"ANDROID_METERED"));
     }
 
     #[test]

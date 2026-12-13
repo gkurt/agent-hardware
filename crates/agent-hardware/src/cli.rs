@@ -823,6 +823,9 @@ pub struct NetworkFlags {
     /// the daemon's own sockets.
     #[arg(long)]
     internet: Option<String>,
+    /// Network: DHCP says it is metered (option 43, ANDROID_METERED), as a phone's hotspot does.
+    #[arg(long)]
+    metered: bool,
     /// Network: a captive portal in front of it, closed until `network <id> portal open` or
     /// the host accepts it on the portal's page.
     #[arg(long)]
@@ -840,6 +843,7 @@ impl NetworkFlags {
             seed: self.seed,
             portal: self.portal,
             internet: self.internet.clone(),
+            metered: self.metered,
         }
     }
 }
