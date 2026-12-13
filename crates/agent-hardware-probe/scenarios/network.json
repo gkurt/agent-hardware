@@ -1,6 +1,6 @@
 {
   "name": "network",
-  "about": "An app on a network the agent controls. The OS takes a DHCP lease on the adapter, finds a fake host by name through its own resolver, and is refused, dropped, slowed and cut off as the agent says: getaddrinfo and TCP natively, fetch in the browser. The adapter is plugged with --route domain, so the computer's own traffic keeps its route.",
+  "about": "An app on a network the agent controls. The OS takes a DHCP lease on the adapter, finds a fake host by name through its own resolver, is answered over HTTP by the routes the agent set, and is refused, dropped, slowed and cut off as the agent says: getaddrinfo and TCP natively, fetch in the browser. The adapter is plugged with --route domain, so the computer's own traffic keeps its route.",
   "kind": "network",
   "skip": {
     "wsl": "WSL leaves the adapter's interface down, and bringing it up needs root, for which sudo asks a password there. Check it in a guest instead, as CONTRIBUTING.md says."
@@ -28,11 +28,22 @@
     { "run": ["network", "$net", "flow", "api:81", "drop"] },
     { "native": { "do": "connect", "address": "$h.state.hosts.api.0", "port": 81, "timeout_ms": 3000 }, "check": { "outcome": "timeout" } },
     { "page": { "do": "fetch", "host": "$h.state.hosts.api.0", "port": 81, "timeout_ms": 3000 }, "check": { "outcome": "timeout" } },
+    { "run": ["network", "$net", "http", "http://api/hello", "--body", "hi", "--header", "Access-Control-Allow-Origin:*"] },
+    {
+      "native": { "do": "connect", "address": "$h.state.hosts.api.0", "port": 80, "timeout_ms": 8000 },
+      "check": { "outcome": "connected" }
+    },
+    {
+      "page": { "do": "fetch", "host": "$h.state.hosts.api.0", "path": "/hello", "read": true },
+      "check": { "outcome": "answered", "status": 200, "body": "hi" },
+      "hint": "a route makes the fake host answer plain HTTP, over a TCP connection the far side's smoltcp ends"
+    },
+    { "page": { "do": "fetch", "host": "$h.state.hosts.api.0", "path": "/nothing" }, "check": { "outcome": "answered" } },
     { "run": ["network", "$net", "latency=300"] },
     {
       "native": { "do": "connect", "address": "$h.state.hosts.api.0", "port": 80, "timeout_ms": 8000 },
-      "check": { "outcome": "refused", "ms": { "$gt": 550 } },
-      "hint": "300 ms each way puts at least 600 ms between the SYN and its reset"
+      "check": { "outcome": "connected", "ms": { "$gt": 550 } },
+      "hint": "300 ms each way puts at least 600 ms between the SYN and its SYN-ACK"
     },
     { "run": ["network", "$net", "ready", "down"] },
     { "native": { "do": "net-adapter", "os": "$net.os" }, "check": { "up": false }, "tries": 50, "hint": "the host sees the carrier go" },
@@ -44,7 +55,8 @@
         "observed": {
           "lease": { "state": "bound" },
           "dns": { "recent": { "$contains": { "name": "api.pnet.test", "from": "host" } } },
-          "flows": { "recent": { "$contains": { "outcome": "dropped", "port": 81, "rule": "drop" } } }
+          "flows": { "recent": { "$contains": { "outcome": "dropped", "port": 81, "rule": "drop" } } },
+          "http": { "recent": { "$contains": { "status": 200, "route": "http://api/hello" } }, "last": { "$contains": "/nothing -> 404" } }
         }
       }
     },

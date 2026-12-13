@@ -240,7 +240,9 @@ agent-hardware plug network                     # -> net1, on a network of its o
 agent-hardware plug network --vm vm1            # in a guest, where it is the default route
 agent-hardware network net1 host api            # api and api.net1.test resolve, to .10
 agent-hardware network net1 dns cdn.example.com nxdomain   # or servfail, timeout, addresses
-agent-hardware network net1 flow api:443 drop   # allow | refuse | drop; any, a name, an IP, a CIDR
+agent-hardware network net1 http http://api/v1/* --body-file ./users.json --header Access-Control-Allow-Origin:*
+agent-hardware network net1 http http://api/slow --status 503 --delay 2000
+agent-hardware network net1 flow api:443 drop   # allow | refuse | drop | reset-after=<bytes>; any, a name, an IP, a CIDR
 agent-hardware network net1 latency=300 jitter=50 loss=2 rate=1mbit
 agent-hardware network net1 down                # the cable pulled; up plugs it back
 agent-hardware network net1 ready               # clears every condition
@@ -250,8 +252,8 @@ agent-hardware record net1 --stop --out /tmp/net1.pcapng
 
 It is a USB Ethernet adapter (USB CDC NCM 1.0). The network at the other end of its cable
 is the daemon's. A gateway at `.1` answers DHCP (leases from `.100`), ARP, ping, IPv6 router
-and neighbour discovery on a ULA /64, and DNS. Nothing goes past it: there is no internet
-behind it yet.
+and neighbour discovery on a ULA /64, and DNS. Fake hosts answer plain HTTP from the routes
+the agent sets. Nothing goes past it: there is no internet behind it yet.
 
 `--route` says what the host takes from the network:
 
@@ -273,11 +275,26 @@ route already. `--subnet` picks one, a /16 to a /24. `--ip v4|v6|dual` (default 
 gets the next free one from `.10`, and one on the IPv6 prefix. `dns` overrides what a name
 answers. `timeout` sends no answer.
 
+`http <url>` makes a fake host answer plain HTTP at that URL: `http://<host>[:port]/<path>`,
+where the host is a fake host's name or one of its addresses. A path ending in `*` matches
+every path that starts with what comes before it. `--status` (default 200), `--body` or
+`--body-file` (at most 16 MiB), `--type` (the content type; by default from the file's
+extension, or text), `--header <name>:<value>` (repeatable) and `--delay <ms>` set the
+answer. A route for the same URL replaces the old one. A request no route matches gets 404.
+HEAD gets the headers. The far side ends the TCP connection itself (smoltcp), so the host
+sees a real peer that retransmits and closes properly, through the link's conditions.
+`https://` is refused: a fake host has no certificate it could honestly present. A web page
+can read an answer only if the route allows it, as a real API must: add
+`--header Access-Control-Allow-Origin:*`.
+
 `flow` decides what happens to a TCP connection, a UDP datagram or a ping. The newest rule
 that matches wins. `drop` answers nothing, so the app waits for its timeout. `refuse`
 answers with a TCP reset, or port unreachable for UDP. `allow` lets it reach whatever listens
-there, and nothing listens yet, so it is refused too. With no rule, the gateway and fake
-hosts refuse, and an address off the network gets ICMP unreachable. An address on the subnet
+there: an HTTP route's port, or else it is refused as a closed port is. `reset-after=<bytes>`
+lets a connection work until the host has acknowledged that many bytes, then resets it, a
+quarter second later so the app has read them: a download that breaks partway. With no
+rule, a port an HTTP route listens on connects, the gateway's and fake hosts' other ports
+refuse, and an address off the network gets ICMP unreachable. An address on the subnet
 that no host has gets no ARP answer, as on a real network. A DNS name nobody gave is NXDOMAIN
 under `<id>.test`, and under `--route default`, where the network is all the DNS there is.
 Elsewhere it is REFUSED.
@@ -289,7 +306,9 @@ that link speed. `down` pulls the cable: the host sees no carrier.
 
 `get` shows the lease and what the host asked for in it (its host name, vendor class and
 parameter list), the IPv6 addresses it claimed, the multicast groups it joined, the last DNS
-queries and flows with the rule that decided each, and frame counts both ways. On Linux,
+queries and flows with the rule that decided each, the last HTTP requests with the status
+and route that answered each (`observed.http`), the connections open (`connections`), and
+frame counts both ways. On Linux,
 `os.interfaces` is the interface's name (`enx` and the MAC, or `usb0` without udev's naming).
 On Windows, `os.adapter` is the adapter as Windows lists it: its alias (`Ethernet 2`),
 interface index, addresses, gateways and DNS servers. Windows' `UsbNcm` driver binds it.

@@ -13,6 +13,7 @@ mod envelope;
 mod error;
 mod gps;
 mod host;
+pub mod http;
 #[macro_use]
 mod input;
 mod layout;

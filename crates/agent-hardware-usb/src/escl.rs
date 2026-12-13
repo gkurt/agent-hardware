@@ -16,7 +16,7 @@
 //! (`jpeg-encoder`), PNG (`png`), or PDF (a JPEG in a one-page PDF written here). All are pure
 //! Rust, so the service builds for wasm32 as the rest of this crate does.
 
-use crate::ipp::{self, HttpRequest};
+use agent_hardware_core::http::{self, HttpRequest};
 use agent_hardware_core::{ColorMode, ScanJob, ScanPage, ScanState, ScannedPage, Scanner, ScannerState, Tray, FEEDER_CAPACITY, JPEG, PDF, PNG, SCAN_BED, SCAN_UNITS_PER_INCH};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -333,7 +333,7 @@ impl ScanService {
             ("POST", "/eSCL/ScanJobs", _) => Answer::Now(self.create(&String::from_utf8_lossy(&req.body), host)),
             ("GET", _, Some(job)) if job.ends_with("/NextDocument") => self.next_document(job.trim_end_matches("/NextDocument")),
             ("DELETE", _, Some(job)) => Answer::Now(self.delete(job)),
-            _ => Answer::Now(ipp::http_response(404, "Not Found", "text/plain", b"not found\n")),
+            _ => Answer::Now(http::response(404, "Not Found", "text/plain", b"not found\n")),
         }
     }
 
@@ -412,11 +412,11 @@ impl ScanService {
     fn create(&self, body: &str, host: &str) -> Vec<u8> {
         let settings = match Settings::parse(body) {
             Ok(s) => s,
-            Err(e) => return ipp::http_response(409, "Conflict", "text/plain", format!("{e}\n").as_bytes()),
+            Err(e) => return http::response(409, "Conflict", "text/plain", format!("{e}\n").as_bytes()),
         };
         let mut s = self.lock();
         if s.state.offline {
-            return ipp::http_response(503, "Service Unavailable", "text/plain", b"the scanner is offline\n");
+            return http::response(503, "Service Unavailable", "text/plain", b"the scanner is offline\n");
         }
         // A job whose client went away stops holding the scanner.
         for i in 0..s.jobs.len() {
@@ -425,15 +425,15 @@ impl ScanService {
             }
         }
         if s.busy() {
-            return ipp::http_response(503, "Service Unavailable", "text/plain", b"a scan is in progress\n");
+            return http::response(503, "Service Unavailable", "text/plain", b"a scan is in progress\n");
         }
         if settings.source == Tray::Feeder {
             // ScannerStatus says which: sane-airscan reads it after a refusal.
             if let Some(fault) = s.feeder_fault() {
-                return ipp::http_response(409, "Conflict", "text/plain", format!("{fault}\n").as_bytes());
+                return http::response(409, "Conflict", "text/plain", format!("{fault}\n").as_bytes());
             }
             if s.feeder.is_empty() {
-                return ipp::http_response(409, "Conflict", "text/plain", b"the document feeder is empty\n");
+                return http::response(409, "Conflict", "text/plain", b"the document feeder is empty\n");
             }
         }
         let id = s.next_id;
@@ -460,13 +460,13 @@ impl ScanService {
             images: Vec::new(),
         });
         let location = format!("http://{host}/eSCL/ScanJobs/{uuid}");
-        ipp::http_response_with(201, "Created", &[("Location", &location)], None)
+        http::response_with(201, "Created", &[("Location", &location)], None)
     }
 
     /// `GET <job>/NextDocument`: the job's next page, taken off the glass or the feeder now,
     /// and rendered by the [`Answer::Render`] this returns.
     fn next_document(self: &Arc<Self>, uuid: &str) -> Answer {
-        let not_found = || Answer::Now(ipp::http_response(404, "Not Found", "text/plain", b"no more pages\n"));
+        let not_found = || Answer::Now(http::response(404, "Not Found", "text/plain", b"no more pages\n"));
         let mut s = self.lock();
         let Some(i) = s.jobs.iter().position(|r| r.job.uuid == uuid) else { return not_found() };
         s.jobs[i].active = Instant::now();
@@ -475,7 +475,7 @@ impl ScanService {
         }
         if s.state.offline {
             s.end(i, ScanState::Aborted, Some("the scanner went offline"));
-            return Answer::Now(ipp::http_response(503, "Service Unavailable", "text/plain", b"the scanner is offline\n"));
+            return Answer::Now(http::response(503, "Service Unavailable", "text/plain", b"the scanner is offline\n"));
         }
         let page = match s.jobs[i].settings.source {
             Tray::Platen => s.platen.clone(),
@@ -483,7 +483,7 @@ impl ScanService {
                 if let Some(fault) = s.feeder_fault() {
                     // The sheet stays in the feeder, as a jammed one does until cleared.
                     s.end(i, ScanState::Aborted, Some(fault));
-                    return Answer::Now(ipp::http_response(409, "Conflict", "text/plain", format!("{fault}\n").as_bytes()));
+                    return Answer::Now(http::response(409, "Conflict", "text/plain", format!("{fault}\n").as_bytes()));
                 }
                 let Some(page) = s.feeder.pop_front() else {
                     // The stack ran out: the job is done, and 404 says so (sane-airscan then
@@ -517,14 +517,14 @@ impl ScanService {
             }
             Self::drop_oldest(&mut s);
         }
-        ipp::http_response(200, "OK", settings.format.mime(), &document)
+        http::response(200, "OK", settings.format.mime(), &document)
     }
 
     /// `DELETE <job>`: a job still processing is canceled; a finished one stays listed.
     fn delete(&self, uuid: &str) -> Vec<u8> {
         let mut s = self.lock();
         let Some(i) = s.jobs.iter().position(|r| r.job.uuid == uuid) else {
-            return ipp::http_response(404, "Not Found", "text/plain", b"no such job\n");
+            return http::response(404, "Not Found", "text/plain", b"no such job\n");
         };
         if s.jobs[i].job.state == ScanState::Processing {
             // A feeder job whose pages were all fetched ended as the host meant it to.
@@ -535,7 +535,7 @@ impl ScanService {
             };
             s.end(i, state, None);
         }
-        ipp::http_response_with(200, "OK", &[], None)
+        http::response_with(200, "OK", &[], None)
     }
 
     /// Forget the oldest pages' bytes past [`MAX_KEPT`]; the newest is always kept.
@@ -627,7 +627,7 @@ fn input_caps() -> String {
 }
 
 fn xml_response(xml: &str) -> Vec<u8> {
-    ipp::http_response(200, "OK", "text/xml", xml.as_bytes())
+    http::response(200, "OK", "text/xml", xml.as_bytes())
 }
 
 fn escape(s: &str) -> String {
@@ -806,7 +806,7 @@ fn pdf(s: &Settings, width: u32, height: u32, jpeg: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipp::{HttpConnection, HttpEvent};
+    use agent_hardware_core::http::{HttpConnection, HttpEvent};
 
     const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scan:ScanSettings xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">

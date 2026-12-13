@@ -1,11 +1,14 @@
 //! The far side's link: everything behind the cable. It answers what a host sends on a small
 //! network of its own (DHCP, ARP, neighbour discovery, ping, DNS) and decides each new flow
-//! by the agent's rules. Every frame passes the link's conditions both ways: down, loss,
-//! a rate cap, latency and jitter.
+//! by the agent's rules. A TCP connection to a port an HTTP route listens on is taken, and
+//! smoltcp ends it ([`super::tcp`]). Every frame passes the link's conditions both ways:
+//! down, loss, a rate cap, latency and jitter.
 
 use super::pcap::{Direction, Recorder};
+use super::responder::{self, Responder, Served};
+use super::tcp::{Key, Tcp, MAX_CONNECTIONS};
 use super::wire::{self, Ip, Packet};
-use super::{dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, Mac, NetworkSpec, NetworkState, RouteMode, FIRST_LEASE, LAST_LEASE};
+use super::{dhcp, dns, Capture, DnsAnswer, DnsFailure, FlowAction, FlowRule, Mac, NetworkSpec, NetworkState, RouteMode, FIRST_LEASE, LAST_LEASE};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -25,7 +28,7 @@ const ROUTER_LIFETIME: u16 = 1800;
 const PREFIX_VALID: u32 = 86_400;
 const PREFIX_PREFERRED: u32 = 14_400;
 const DNS_LIFETIME: u32 = 600;
-const MTU: u32 = 1500;
+pub(super) const MTU: u32 = 1500;
 
 struct Queued {
     due: u64,
@@ -120,19 +123,58 @@ struct Traffic {
 /// What became of a new flow.
 enum Outcome {
     Answered,
+    /// A TCP connection the far side took.
+    Connected,
     Refused,
     Dropped,
     Unreachable,
+    /// A connection `reset-after` broke.
+    Reset,
 }
 
 impl Outcome {
     fn name(&self) -> &'static str {
         match self {
             Outcome::Answered => "answered",
+            Outcome::Connected => "connected",
             Outcome::Refused => "refused",
             Outcome::Dropped => "dropped",
             Outcome::Unreachable => "unreachable",
+            Outcome::Reset => "reset",
         }
+    }
+}
+
+/// A TCP connection the far side took: its responder, and how much the host has been sent,
+/// for `reset-after`.
+struct Conn {
+    responder: Responder,
+    reset_after: Option<u64>,
+    to_host: u64,
+    /// When the host had acknowledged all `reset-after` let through.
+    acked_at: Option<u64>,
+}
+
+/// How long `reset-after` waits after the host acknowledged its bytes. An OS throws away what
+/// an app has not read yet when a reset comes (Windows does), so without the wait an app sees
+/// fewer bytes than the rule says.
+const RESET_GRACE: u64 = 250_000;
+
+struct HttpEntry {
+    method: String,
+    url: String,
+    status: u16,
+    route: Option<String>,
+    count: u64,
+}
+
+impl HttpEntry {
+    fn line(&self) -> String {
+        format!("{} {} -> {}", self.method, self.url, self.status)
+    }
+
+    fn json(&self) -> Value {
+        json!({ "method": self.method, "url": self.url, "status": self.status, "route": self.route, "count": self.count })
     }
 }
 
@@ -156,16 +198,29 @@ pub struct Lan {
     flow_log: VecDeque<FlowEntry>,
     traffic: Traffic,
     recorder: Option<Recorder>,
+    tcp: Tcp,
+    conns: BTreeMap<Key, Conn>,
+    /// The host's MAC address, which the connections' segments go to.
+    host_mac: Option<[u8; 6]>,
+    http_log: VecDeque<HttpEntry>,
 }
 
 impl Lan {
     pub fn new(spec: &NetworkSpec, serial: &str) -> Lan {
         let gateway_mac = Mac::of_gateway(&spec.subnet).0;
         let seed = spec.seed.unwrap_or_else(|| u64::from(super::fnv(serial.as_bytes())) << 32 | 0x9E37_79B9);
+        let gateway_ll = wire::link_local(gateway_mac);
+        let gateway6 = Ipv6Addr::from(u128::from(spec.prefix6) + 1);
+        let v4 = spec.ip.v4().then_some((spec.subnet.gateway(), spec.subnet.prefix));
+        let v6: &[Ipv6Addr] = if spec.ip.v6() { &[gateway6, gateway_ll] } else { &[] };
         Lan {
+            tcp: Tcp::new(v4, v6, seed, 0),
+            conns: BTreeMap::new(),
+            host_mac: None,
+            http_log: VecDeque::new(),
             gateway_mac,
-            gateway_ll: wire::link_local(gateway_mac),
-            gateway6: Ipv6Addr::from(u128::from(spec.prefix6) + 1),
+            gateway_ll,
+            gateway6,
             state: NetworkState::new(spec),
             leases: BTreeMap::new(),
             last_lease: None,
@@ -225,7 +280,9 @@ impl Lan {
                     self.enqueue(true, due, reply);
                 }
             }
+            self.pump(q.due);
         }
+        self.pump(now);
         let ready = self.outbound.partition_point(|q| q.due <= now);
         let mut out = Vec::with_capacity(ready);
         for q in self.outbound.drain(..ready) {
@@ -237,11 +294,6 @@ impl Lan {
             out.push(q.frame);
         }
         out
-    }
-
-    /// When the next frame is due, in either direction.
-    pub fn next_due(&self) -> Option<u64> {
-        [self.inbound.first(), self.outbound.first()].into_iter().flatten().map(|q| q.due).min()
     }
 
     /// Start recording the cable; `wall` is the time of day at `now`, in microseconds since
@@ -280,6 +332,11 @@ impl Lan {
                 "last": self.flow_log.back().map(FlowEntry::line),
                 "recent": self.flow_log.iter().map(FlowEntry::json).collect::<Vec<_>>(),
             },
+            "http": {
+                "last": self.http_log.back().map(HttpEntry::line),
+                "recent": self.http_log.iter().map(HttpEntry::json).collect::<Vec<_>>(),
+            },
+            "connections": self.conns.len(),
             "traffic": {
                 "frames_from_host": self.traffic.frames_from_host,
                 "bytes_from_host": self.traffic.bytes_from_host,
@@ -433,10 +490,16 @@ impl Lan {
                 if to_group {
                     return Vec::new();
                 }
-                self.flow(p, "udp", Some(u.dst_port), src_mac, None)
+                self.flow(p, "udp", Some(u.dst_port), src_mac, None, None)
             }
             wire::PROTO_TCP if !to_group => {
                 let Some(t) = wire::parse_tcp(p.payload) else { return Vec::new() };
+                let key = Key { host: (p.src.into(), t.src_port), far: (dst, t.dst_port) };
+                if self.tcp.knows(&key) {
+                    self.host_mac = Some(src_mac);
+                    self.tcp.input(p.raw);
+                    return Vec::new();
+                }
                 let new = t.flags & (wire::TCP_SYN | wire::TCP_ACK) == wire::TCP_SYN;
                 let rst = wire::tcp_reset(&t);
                 if !new {
@@ -447,7 +510,7 @@ impl Lan {
                         _ => Vec::new(),
                     };
                 }
-                self.flow(p, "tcp", Some(t.dst_port), src_mac, rst)
+                self.flow(p, "tcp", Some(t.dst_port), src_mac, rst, Some(key))
             }
             wire::PROTO_ICMP => self.icmpv4(p, src_mac, to_group),
             wire::PROTO_IGMP => {
@@ -467,29 +530,46 @@ impl Lan {
     }
 
     /// The newest rule that matches, by the destination's address and names.
-    fn rule_for(&self, dst: IpAddr, port: Option<u16>) -> Option<FlowAction> {
+    fn rule(&self, dst: IpAddr, port: Option<u16>) -> Option<&FlowRule> {
         let names = self.names_of(dst);
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        self.state.flows.iter().rev().find(|r| r.target.matches(dst, &names) && (r.port.is_none() || r.port == port)).map(|r| r.action)
+        self.state.flows.iter().rev().find(|r| r.target.matches(dst, &names) && (r.port.is_none() || r.port == port))
+    }
+
+    fn rule_for(&self, dst: IpAddr, port: Option<u16>) -> Option<FlowAction> {
+        self.rule(dst, port).map(|r| r.action)
     }
 
     /// Decide a new flow, log it, and answer it: `refusal` is what refusing it sends (a TCP
-    /// reset), or none for an ICMP port unreachable.
-    fn flow(&mut self, p: &Packet<'_>, proto: &'static str, port: Option<u16>, src_mac: [u8; 6], refusal: Option<Vec<u8>>) -> Vec<([u8; 6], u16, Vec<u8>)> {
+    /// reset), or none for an ICMP port unreachable. `key` is a TCP connection's, which the far
+    /// side takes when an HTTP route listens on its port.
+    fn flow(&mut self, p: &Packet<'_>, proto: &'static str, port: Option<u16>, src_mac: [u8; 6], refusal: Option<Vec<u8>>, key: Option<Key>) -> Vec<([u8; 6], u16, Vec<u8>)> {
         let dst: IpAddr = p.dst.into();
-        let rule = self.rule_for(dst, port);
-        // Nothing listens on the far side yet, so an allowed flow meets a closed port. With no
-        // rule, a far-side address refuses as a closed port does, and any other has no route.
-        let outcome = match (rule, self.owns(dst)) {
+        let rule = self.rule(dst, port).cloned();
+        let listens = key.is_some() && port.is_some_and(|port| responder::routes_at(&self.state, dst, port).next().is_some());
+        // Too many connections at once: refused, as a server's full backlog is.
+        let room = self.tcp.len() < MAX_CONNECTIONS;
+        // With no rule, a port something listens on takes the connection, another port of a
+        // far-side address refuses it, and any other address has no route.
+        let outcome = match (rule.as_ref().map(|r| r.action), self.owns(dst)) {
             (Some(FlowAction::Drop), _) => Outcome::Dropped,
-            (Some(FlowAction::Refuse | FlowAction::Allow), _) | (None, true) => Outcome::Refused,
+            (Some(FlowAction::Refuse), _) => Outcome::Refused,
+            (Some(FlowAction::Allow | FlowAction::ResetAfter) | None, _) if listens && room => Outcome::Connected,
+            (Some(FlowAction::Allow | FlowAction::ResetAfter), _) | (None, true) => Outcome::Refused,
             (None, false) => Outcome::Unreachable,
         };
-        self.log_flow(proto, dst, port, rule, &outcome);
+        self.log_flow(proto, dst, port, rule.as_ref().map(|r| r.action), &outcome);
+        if let (Outcome::Connected, Some(key)) = (&outcome, key) {
+            self.host_mac = Some(src_mac);
+            let reset_after = rule.filter(|r| r.action == FlowAction::ResetAfter).and_then(|r| r.bytes);
+            self.conns.insert(key, Conn { responder: Responder::new(), reset_after, to_host: 0, acked_at: None });
+            self.tcp.accept(key, p.raw);
+            return Vec::new();
+        }
         let v6 = matches!(p.src, Ip::V6(_));
         let ethertype = if v6 { wire::ETHERTYPE_IPV6 } else { wire::ETHERTYPE_IPV4 };
         let packet = match outcome {
-            Outcome::Dropped | Outcome::Answered => return Vec::new(),
+            Outcome::Dropped | Outcome::Answered | Outcome::Connected | Outcome::Reset => return Vec::new(),
             Outcome::Refused => match refusal {
                 Some(rst) => wire::ip_packet(p.dst, p.src, wire::PROTO_TCP, &rst),
                 // Port unreachable: ICMP 3/3, ICMPv6 1/4.
@@ -533,6 +613,99 @@ impl Lan {
             self.flow_log.pop_front();
         }
         self.flow_log.push_back(FlowEntry { proto, to, port, names, rule, outcome, count: 1 });
+    }
+
+    /// Run the connections at `now`: smoltcp takes what came in, the responders answer, and
+    /// the segments for the host go through the link's conditions.
+    fn pump(&mut self, now: u64) {
+        if self.conns.is_empty() {
+            return;
+        }
+        let mut packets = self.tcp.poll(now);
+        self.serve(now);
+        packets.extend(self.tcp.poll(now));
+        for key in self.tcp.sweep() {
+            self.conns.remove(&key);
+        }
+        let Some(mac) = self.host_mac else { return };
+        for packet in packets {
+            let ethertype = match packet.first().map(|b| b >> 4) {
+                Some(4) => wire::ETHERTYPE_IPV4,
+                Some(6) => wire::ETHERTYPE_IPV6,
+                _ => continue,
+            };
+            let frame = wire::frame(mac, self.gateway_mac, ethertype, &packet);
+            if let Some(due) = self.schedule(1, now, frame.len()) {
+                self.enqueue(true, due, frame);
+            }
+        }
+    }
+
+    /// Each connection reads what the host sent, sends what is due, and closes or resets as
+    /// its responder and rule say.
+    fn serve(&mut self, now: u64) {
+        let mut served: Vec<Served> = Vec::new();
+        let mut resets = Vec::new();
+        for key in self.tcp.keys() {
+            let (Some(conn), Some(socket)) = (self.conns.get_mut(&key), self.tcp.socket(&key)) else { continue };
+            let mut data = Vec::new();
+            let mut buf = [0u8; 4096];
+            while socket.can_recv() {
+                match socket.recv_slice(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => data.extend_from_slice(&buf[..n]),
+                }
+            }
+            if !data.is_empty() {
+                served.extend(conn.responder.take(&self.state, key.far.0, key.far.1, &data, now));
+            }
+            let established = matches!(socket.state(), smoltcp::socket::tcp::State::Established | smoltcp::socket::tcp::State::CloseWait);
+            if let Some(max) = conn.reset_after {
+                // Reset once the host has acknowledged the bytes it was to get, and its app has
+                // had a moment to read them.
+                if established && conn.to_host >= max && socket.send_queue() == 0 {
+                    let acked = *conn.acked_at.get_or_insert(now);
+                    if now >= acked + RESET_GRACE {
+                        socket.abort();
+                        resets.push(key);
+                    }
+                    continue;
+                }
+            }
+            if socket.can_send() {
+                let room = socket.send_capacity() - socket.send_queue();
+                let limit = conn.reset_after.map_or(usize::MAX, |max| max.saturating_sub(conn.to_host) as usize);
+                let bytes = conn.responder.due(now, room.min(limit));
+                let sent = socket.send_slice(&bytes).unwrap_or(0);
+                conn.responder.unsend(&bytes[sent..]);
+                conn.to_host += sent as u64;
+            }
+            // Close when the responder is done, or the host is (it sent its FIN) and nothing
+            // more is coming.
+            let host_done = socket.state() == smoltcp::socket::tcp::State::CloseWait;
+            if conn.responder.finished() || (host_done && !conn.responder.pending()) {
+                socket.close();
+            }
+        }
+        for key in resets {
+            self.log_flow("tcp", key.far.0, Some(key.far.1), Some(FlowAction::ResetAfter), &Outcome::Reset);
+        }
+        for s in served {
+            self.log_http(s);
+        }
+    }
+
+    fn log_http(&mut self, s: Served) {
+        if let Some(i) = self.http_log.iter().position(|e| e.method == s.method && e.url == s.url && e.status == s.status) {
+            let mut e = self.http_log.remove(i).expect("index in range");
+            e.count += 1;
+            self.http_log.push_back(e);
+            return;
+        }
+        if self.http_log.len() == LOG_LEN {
+            self.http_log.pop_front();
+        }
+        self.http_log.push_back(HttpEntry { method: s.method, url: s.url, status: s.status, route: s.route, count: 1 });
     }
 
     fn icmpv4(&mut self, p: &Packet<'_>, src_mac: [u8; 6], to_group: bool) -> Vec<([u8; 6], u16, Vec<u8>)> {
@@ -981,6 +1154,117 @@ mod tests {
         assert_eq!(flows[0]["outcome"], "dropped");
         assert_eq!(flows[0]["names"][0], "api");
         assert_eq!(flows[2]["outcome"], "unreachable");
+    }
+
+    /// The host's end of one TCP connection, written by hand: it sends segments and reads
+    /// back the far side's.
+    struct Client {
+        dst: Ipv4Addr,
+        port: u16,
+        seq: u32,
+        ack: u32,
+        received: Vec<u8>,
+        flags_seen: u8,
+    }
+
+    impl Client {
+        fn new(dst: Ipv4Addr, port: u16) -> Client {
+            Client { dst, port, seq: 1000, ack: 0, received: Vec::new(), flags_seen: 0 }
+        }
+
+        fn send(&mut self, lan: &mut Lan, now: u64, flags: u8, data: &[u8]) {
+            let mut t = vec![0xC0, 0x01];
+            t.extend_from_slice(&self.port.to_be_bytes());
+            t.extend_from_slice(&self.seq.to_be_bytes());
+            t.extend_from_slice(&self.ack.to_be_bytes());
+            t.extend_from_slice(&[0x50, flags, 0xFF, 0xFF, 0, 0, 0, 0]);
+            t.extend_from_slice(data);
+            self.seq = self.seq.wrapping_add(data.len() as u32 + (flags & (wire::TCP_SYN | wire::TCP_FIN) != 0) as u32);
+            lan.from_host(now, &ipv4_frame(gateway_mac(), host_ip(), self.dst, wire::PROTO_TCP, &t));
+            self.read(lan, now);
+        }
+
+        /// Take the far side's segments due by `now`: their data in order, and their flags.
+        fn read(&mut self, lan: &mut Lan, now: u64) {
+            for frame in lan.poll(now) {
+                let p = wire::parse_ipv4(&frame[14..]).unwrap();
+                assert_eq!(p.proto, wire::PROTO_TCP);
+                let t = wire::parse_tcp(p.payload).unwrap();
+                self.flags_seen |= t.flags;
+                let offset = (p.payload[12] >> 4) as usize * 4;
+                if t.flags & wire::TCP_SYN != 0 {
+                    self.ack = t.seq.wrapping_add(1);
+                } else if t.seq == self.ack {
+                    self.received.extend_from_slice(&p.payload[offset..]);
+                    self.ack = self.ack.wrapping_add(t.len as u32 + (t.flags & wire::TCP_FIN != 0) as u32);
+                }
+            }
+        }
+
+        fn open(lan: &mut Lan, dst: Ipv4Addr, port: u16) -> Client {
+            let mut c = Client::new(dst, port);
+            c.send(lan, 0, wire::TCP_SYN, &[]);
+            assert_ne!(c.flags_seen & wire::TCP_SYN, 0, "a SYN-ACK");
+            c.send(lan, 0, wire::TCP_ACK, &[]);
+            c
+        }
+    }
+
+    fn with(state: NetworkState, rules: &[&str]) -> NetworkState {
+        rules.iter().fold(state, |s, r| s.with(&r.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap())
+    }
+
+    #[test]
+    fn fake_hosts_answer_http() {
+        let mut lan = lan(RouteMode::Domain);
+        let state = with(NetworkState::new(&spec(RouteMode::Domain)), &["host api", "http http://api/hello --body hi --header X-Test:1", "http http://api/slow --status 503 --delay 300"]);
+        lan.set(&state);
+        let api = Ipv4Addr::new(198, 18, 0, 10);
+        let mut c = Client::open(&mut lan, api, 80);
+        c.send(&mut lan, 0, wire::TCP_ACK | 0x08, b"GET /hello?x=1 HTTP/1.1\r\nHost: api.net1.test\r\n\r\n");
+        let text = String::from_utf8_lossy(&c.received).into_owned();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
+        assert!(text.contains("X-Test: 1\r\n") && text.ends_with("\r\n\r\nhi"), "{text}");
+        // A delayed answer waits for its delay; a path with no route is 404.
+        c.received.clear();
+        c.send(&mut lan, 1_000, wire::TCP_ACK | 0x08, b"GET /slow HTTP/1.1\r\nHost: api\r\n\r\nGET /nope HTTP/1.1\r\nHost: api\r\nConnection: close\r\n\r\n");
+        assert!(c.received.is_empty(), "held for 300 ms");
+        c.read(&mut lan, 301_000);
+        let text = String::from_utf8_lossy(&c.received).into_owned();
+        assert!(text.starts_with("HTTP/1.1 503 Service Unavailable\r\n"), "{text}");
+        assert!(text.contains("HTTP/1.1 404 Not Found\r\n"), "in order, after the 503: {text}");
+        assert_ne!(c.flags_seen & wire::TCP_FIN, 0, "closed as asked");
+        let http = &lan.observed()["http"];
+        assert_eq!(http["recent"][0]["url"], "http://api/hello?x=1");
+        assert_eq!(http["recent"][0]["route"], "http://api/hello");
+        assert_eq!(http["last"], "GET http://api/nope -> 404");
+        assert_eq!(lan.observed()["flows"]["recent"][0]["outcome"], "connected");
+        // A port no route listens on is still refused.
+        let mut other = Client::new(api, 81);
+        other.send(&mut lan, 400_000, wire::TCP_SYN, &[]);
+        assert_ne!(other.flags_seen & wire::TCP_RST, 0);
+    }
+
+    #[test]
+    fn reset_after_breaks_a_connection_partway() {
+        let mut lan = lan(RouteMode::Domain);
+        let body = "x".repeat(5000);
+        let state = with(NetworkState::new(&spec(RouteMode::Domain)), &["host api", &format!("http http://api/big --body {body}"), "flow api:80 reset-after=2000"]);
+        lan.set(&state);
+        let mut c = Client::open(&mut lan, Ipv4Addr::new(198, 18, 0, 10), 80);
+        c.send(&mut lan, 0, wire::TCP_ACK | 0x08, b"GET /big HTTP/1.1\r\nHost: api\r\n\r\n");
+        // Acknowledge what came until the far side resets.
+        for t in 1..20u64 {
+            if c.flags_seen & wire::TCP_RST != 0 {
+                break;
+            }
+            c.send(&mut lan, t * 1000, wire::TCP_ACK, &[]);
+        }
+        assert_eq!(c.flags_seen & wire::TCP_RST, 0, "not before the grace");
+        c.read(&mut lan, 20_000 + RESET_GRACE);
+        assert_ne!(c.flags_seen & wire::TCP_RST, 0, "reset");
+        assert_eq!(c.received.len(), 2000, "exactly the rule's bytes first");
+        assert_eq!(lan.observed()["flows"]["last"], "tcp 198.18.0.10:80 (api) reset");
     }
 
     #[test]

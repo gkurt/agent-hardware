@@ -42,6 +42,17 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 rsa = { version = "0.9", features = ["sha2", "hazmat"] }
 # Display screenshots.
 png = "0.17"
+# A network adapter's far side terminates TCP: the HTTP responder, the captive portal and the
+# NAT. IP medium only (core writes its own Ethernet, ARP and NDP), and no libc, so it builds
+# for wasm32 and musl. Three addresses: the IPv4 gateway, and the IPv6 one and its link-local.
+smoltcp = { version = "0.14", default-features = false, features = [
+  "std",
+  "medium-ip",
+  "proto-ipv4",
+  "proto-ipv6",
+  "socket-tcp",
+  "iface-max-addr-count-3",
+] }
 # The macOS display backend: CoreGraphics' CGVirtualDisplay classes, found at run time.
 objc2 = "0.6"
 block2 = "0.6"

@@ -28,7 +28,8 @@
 
 use crate::descriptors::{self, Identity};
 use crate::escl::{Answer, ScanService};
-use crate::ipp::{self, status, HttpConnection, HttpEvent, HttpRequest, Request, Writer};
+use crate::ipp::{self, status, Request, Writer};
+use agent_hardware_core::http::{self, HttpConnection, HttpEvent, HttpRequest};
 use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{count_pages, sniff, JobState, PrintChannel, PrintJob, Printer, PrinterState, ScannerState, OCTET_STREAM, PDF, PWG_RASTER, URF};
 use serde_json::{json, Value};
@@ -273,16 +274,16 @@ impl PrintService {
         let host = req.header("host").filter(|h| !h.is_empty()).unwrap_or("localhost").to_string();
         if req.method == "POST" && req.header("content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("application/ipp")) {
             let Some((ipp_req, data)) = Request::parse(&req.body) else {
-                return ipp::http_response(400, "Bad Request", "text/plain", b"not an IPP request\n");
+                return http::response(400, "Bad Request", "text/plain", b"not an IPP request\n");
             };
             // The document is the rest of the body: keep it in place rather than copy it.
             let attributes = req.body.len() - data.len();
             req.body.drain(..attributes);
-            return ipp::http_response(200, "OK", "application/ipp", &self.ipp(&ipp_req, req.body, req.truncated, &host));
+            return http::response(200, "OK", "application/ipp", &self.ipp(&ipp_req, req.body, req.truncated, &host));
         }
         match (req.method.as_str(), req.path.as_str()) {
-            ("GET", "/") => ipp::http_response(200, "OK", "text/html; charset=utf-8", self.status_page().as_bytes()),
-            _ => ipp::http_response(404, "Not Found", "text/plain", b"not found\n"),
+            ("GET", "/") => http::response(200, "OK", "text/html; charset=utf-8", self.status_page().as_bytes()),
+            _ => http::response(404, "Not Found", "text/plain", b"not found\n"),
         }
     }
 
@@ -807,7 +808,7 @@ impl PrinterServices {
     /// A service the device lacks answers 404, as IPP-USB devices do for what they don't
     /// offer (ipp-usb then leaves that service out). A scanned page may be left to render.
     pub fn answer(&self, req: HttpRequest) -> Answer {
-        let not_found = || ipp::http_response(404, "Not Found", "text/plain", b"not found\n");
+        let not_found = || http::response(404, "Not Found", "text/plain", b"not found\n");
         if req.path.starts_with("/eSCL/") {
             return self.scanner.as_ref().map_or_else(|| Answer::Now(not_found()), |s| s.answer(&req));
         }
@@ -819,7 +820,7 @@ impl PrinterServices {
                     escape(&scanner.make_and_model()),
                     escape(&scanner.status_line())
                 );
-                ipp::http_response(200, "OK", "text/html; charset=utf-8", page.as_bytes())
+                http::response(200, "OK", "text/html; charset=utf-8", page.as_bytes())
             }
             _ => not_found(),
         })
@@ -931,7 +932,7 @@ impl UsbPrinter {
             let answer = match event {
                 HttpEvent::Continue => Answer::Now(b"HTTP/1.1 100 Continue\r\n\r\n".to_vec()),
                 HttpEvent::Request(req) => self.services.answer(req),
-                HttpEvent::Malformed => Answer::Now(ipp::http_response(400, "Bad Request", "text/plain", b"malformed request\n")),
+                HttpEvent::Malformed => Answer::Now(http::response(400, "Bad Request", "text/plain", b"malformed request\n")),
             };
             let bytes = match answer {
                 Answer::Now(bytes) => bytes,
@@ -1139,7 +1140,7 @@ mod tests {
         p.unpoll_in(ep, first);
         assert_eq!(p.poll_in(ep, 512).unwrap(), b"HTTP/1.1 200 OK\r\n");
     }
-    use crate::ipp::{HttpConnection, HttpEvent};
+    use agent_hardware_core::http::{HttpConnection, HttpEvent};
 
     fn identity() -> Identity {
         Identity {

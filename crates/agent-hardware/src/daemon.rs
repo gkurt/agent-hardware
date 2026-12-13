@@ -1037,7 +1037,8 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
                 let State::Network(now) = current(&slot) else { return Err(wrong_kind(&slot, "network takes a network adapter")) };
-                report(&slot, State::Network(now.with(&words)?))?;
+                let read = |path: &str| std::fs::read(path).map_err(|e| Error::invalid(format!("{path}: {e}")));
+                report(&slot, State::Network(now.with_files(&words, &read)?))?;
                 Ok(describe(&slot))
             }
             Request::Scanner { device, conditions } => {

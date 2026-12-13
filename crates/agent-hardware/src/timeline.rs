@@ -53,8 +53,9 @@ const LEFT_OUT: &[&str] = &[
     "recent",
     "line_coding",
     "requests",
-    // A network adapter's frame and byte counts.
+    // A network adapter's frame and byte counts, and the connections open at the moment.
     "traffic",
+    "connections",
 ];
 
 pub struct Timeline {

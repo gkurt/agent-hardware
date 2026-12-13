@@ -544,18 +544,21 @@ function reset() {
   showMouse();
 }
 
-// A request as a web app makes one, to http://<host>:<port>/: `answered` (any response at
-// all), `failed` (the browser's network error, as for a reset or an unreachable host) or
-// `timeout` (nothing came back).
+// A request as a web app makes one, to http://<host>:<port><path>: `answered` (any response
+// at all), `failed` (the browser's network error, as for a reset or an unreachable host) or
+// `timeout` (nothing came back). With `read`, it is a CORS request, whose status and body
+// the page can read: the server must allow it (Access-Control-Allow-Origin).
 async function fetchUrl(cmd) {
   const start = performance.now();
   try {
-    await fetch(`http://${cmd.host}:${cmd.port ?? 80}/`, {
-      mode: 'no-cors',
+    const response = await fetch(`http://${cmd.host}:${cmd.port ?? 80}${cmd.path ?? '/'}`, {
+      mode: cmd.read ? 'cors' : 'no-cors',
       cache: 'no-store',
       signal: AbortSignal.timeout(cmd.timeout_ms ?? 8000),
     });
-    return { outcome: 'answered', ms: Math.round(performance.now() - start) };
+    const ms = Math.round(performance.now() - start);
+    if (!cmd.read) return { outcome: 'answered', ms };
+    return { outcome: 'answered', ms, status: response.status, body: await response.text() };
   } catch (e) {
     const outcome = e.name === 'TimeoutError' ? 'timeout' : 'failed';
     return { outcome, error: String(e), ms: Math.round(performance.now() - start) };

@@ -600,12 +600,19 @@ The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases st
 
 - `host api [ips]`: a name the DNS answers, also as `api.net1.test`.
 - `dns name <ips|nxdomain|servfail|timeout>`: overrides an answer. `timeout` never answers.
-- `flow <any|name|ip|cidr>[:port] <allow|refuse|drop>`: the newest matching rule wins. Drop
-  answers nothing. Refuse answers with a TCP reset or ICMP port unreachable. Allow refuses
-  too for now, because nothing listens yet. Without a rule, the gateway and fake hosts refuse,
-  off-network addresses are unreachable, and unknown addresses on the subnet get no ARP
-  answer.
-- `clear [hosts|dns|flows]`.
+- `http http://<host>[:port]/<path> [--status <n>] [--body <text> | --body-file <file>]
+  [--type <mime>] [--header <name>:<value>] [--delay <ms>]`: the fake host answers plain HTTP
+  there. The host is a fake host's name or address. A path ending in `*` matches by prefix.
+  Anything else on that host and port gets 404. No HTTPS: a fake host has no certificate.
+  For a page's `fetch` to read the answer, add `--header Access-Control-Allow-Origin:*`.
+- `flow <any|name|ip|cidr>[:port] <allow|refuse|drop|reset-after=<bytes>>`: the newest
+  matching rule wins. Drop answers nothing. Refuse answers with a TCP reset or ICMP port
+  unreachable. Allow reaches an HTTP route, and is refused where none listens.
+  `reset-after` lets the host take that many bytes, then resets the connection a quarter
+  second later. Without a rule, an HTTP route's port connects, the gateway's and fake hosts'
+  other ports refuse, off-network addresses are unreachable, and unknown addresses on the
+  subnet get no ARP answer.
+- `clear [hosts|dns|flows|http]`.
 - Conditions, each way: `latency=<ms>`, `jitter=<ms>`, `loss=<percent>`,
   `rate=<bits>[k|m|g]bit`, `down` and `up`. `ready` clears them. A round trip pays latency
   twice. Loss hits ARP and neighbour discovery too, so a lossy link loses more than its share
@@ -619,8 +626,11 @@ The subnet is a free /24 of 198.18.0.0/15 unless `--subnet` gives one. Leases st
   joined.
 - `observed.dns.last` and `recent`: queries with their answer and where it came from (`host`,
   `rule` or `none`). An answer is the addresses, `nxdomain`, `servfail`, `timeout`, or
-  `refused` for a name outside the network that it does not own. `observed.flows.last` and `recent`: connections with their outcome
-  (`answered`, `refused`, `dropped`, `unreachable`) and the rule that decided it.
+  `refused` for a name outside the network that it does not own.
+- `observed.flows.last` and `recent`: connections with their outcome (`connected`,
+  `answered`, `refused`, `dropped`, `unreachable`, `reset`) and the rule that decided it.
+- `observed.http.last` and `recent`: requests with the URL asked for, the status, and the
+  route that answered (none for a 404). `observed.connections`: TCP connections open now.
 - `observed.traffic`: frames and bytes both ways, and those lost to `loss` or to the cable
   being down.
 - `observed.data_interface`: `active` once the host's driver selected the data interface. It

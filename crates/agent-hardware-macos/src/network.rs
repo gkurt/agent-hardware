@@ -23,7 +23,7 @@
 //!   announced, and `get` says why there is no queue.
 
 use agent_hardware_core::{Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Printer, Result, Scanner, State, Via};
-use agent_hardware_usb::ipp::{self, HttpConnection, HttpEvent};
+use agent_hardware_core::http::{self, HttpConnection, HttpEvent};
 use agent_hardware_usb::printer::MAX_DOCUMENT;
 use agent_hardware_usb::PrinterServices;
 use serde_json::{json, Value};
@@ -463,7 +463,7 @@ fn serve(mut stream: TcpStream, services: &PrinterServices) {
                     let close = req.header("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
                     (services.answer(req).now(), close)
                 }
-                HttpEvent::Malformed => (ipp::http_response(400, "Bad Request", "text/plain", b"malformed request\n"), true),
+                HttpEvent::Malformed => (http::response(400, "Bad Request", "text/plain", b"malformed request\n"), true),
             };
             if stream.write_all(&reply).is_err() || close {
                 let _ = stream.shutdown(Shutdown::Both);

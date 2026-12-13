@@ -505,8 +505,11 @@ pub enum Command {
     /// Set what a network adapter's network does. Its hosts: `host <name> [ip...]` adds a
     /// name the network's DNS answers, with addresses on its subnet when none are given.
     /// Its DNS: `dns <name> <ip...|nxdomain|servfail|timeout>` overrides an answer. Its flows:
-    /// `flow <name|ip|cidr|any>[:port] <allow|refuse|drop>`, the newest that matches wins.
-    /// `clear [hosts|dns|flows]` forgets them. Its link: down, up, latency=<ms>,
+    /// `flow <name|ip|cidr|any>[:port] <allow|refuse|drop|reset-after=<bytes>>`, the newest
+    /// that matches wins. Its web: `http http://<host>[:port]/<path> [--status <n>] [--body
+    /// <text> | --body-file <file>] [--type <mime>] [--header <name>:<value>] [--delay <ms>]`
+    /// makes a fake host answer plain HTTP there (a path ending in * matches by prefix).
+    /// `clear [hosts|dns|flows|http]` forgets them. Its link: down, up, latency=<ms>,
     /// jitter=<ms>, loss=<percent>, rate=<bits>[k|m|g][bit] (each off to clear), ready
     /// clears them all.
     Network {
@@ -1049,7 +1052,7 @@ impl Command {
             Command::Printer { device, conditions } => Request::Printer { device: device.clone(), conditions: conditions.clone() },
             Command::Jobs { device, out, job } => Request::Jobs { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Scanner { device, conditions } => Request::Scanner { device: device.clone(), conditions: conditions.clone() },
-            Command::Network { device, words } => Request::Network { device: device.clone(), words: words.clone() },
+            Command::Network { device, words } => Request::Network { device: device.clone(), words: absolute_body_files(words) },
             Command::Load { device, sources, adf } => Request::Load { device: device.clone(), sources: sources.iter().map(|s| absolute_paper(s)).collect(), adf: *adf },
             Command::Scans { device, out, job } => Request::Scans { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Vm { action } => match action {
@@ -1201,6 +1204,16 @@ fn absolute_source(source: &str) -> String {
         return source.to_string();
     }
     std::path::absolute(source).map(|p| p.display().to_string()).unwrap_or_else(|_| source.to_string())
+}
+
+/// A network rule's words, with the file after each `--body-file` made absolute.
+fn absolute_body_files(words: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    for word in words {
+        let file = out.last().is_some_and(|w| w == "--body-file");
+        out.push(if file { absolute(word) } else { word.clone() });
+    }
+    out
 }
 
 /// A scanner's paper: `test-page` and `blank` pass through; a path is made absolute.

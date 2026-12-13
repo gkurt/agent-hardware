@@ -12,6 +12,8 @@ mod dhcp;
 mod dns;
 mod lan;
 mod pcap;
+mod responder;
+mod tcp;
 mod wire;
 
 pub use lan::Lan;
@@ -57,13 +59,16 @@ impl IpMode {
 
 named_enum!(
     /// What happens to a connection a flow rule matches. `allow` lets it through to whatever
-    /// listens there; nothing listens on the far side yet, so an allowed flow is refused as an
-    /// unanswered port would be. `refuse` refuses it at once: a TCP reset, or ICMP port
-    /// unreachable for UDP. `drop` sends nothing back, so the app waits until it gives up.
+    /// listens there (an HTTP route), and is refused as a closed port is where nothing does.
+    /// `refuse` refuses it at once: a TCP reset, or ICMP port unreachable for UDP. `drop`
+    /// sends nothing back, so the app waits until it gives up. `reset-after` lets a TCP
+    /// connection work until the host has received the rule's number of bytes, then resets
+    /// it, as a connection that breaks partway through.
     FlowAction, "flow action" {
     Allow => "allow",
     Refuse => "refuse",
     Drop => "drop",
+    ResetAfter => "reset-after",
 });
 
 named_enum!(
@@ -368,12 +373,14 @@ impl fmt::Display for FlowTarget {
     }
 }
 
-/// One flow rule: where, which port (any when none), and what happens.
+/// One flow rule: where, which port (any when none), and what happens. `bytes` is
+/// `reset-after`'s count.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlowRule {
     pub target: FlowTarget,
     pub port: Option<u16>,
     pub action: FlowAction,
+    pub bytes: Option<u64>,
 }
 
 impl Serialize for FlowRule {
@@ -381,6 +388,60 @@ impl Serialize for FlowRule {
         let mut v = json!({ "to": self.target.to_string(), "action": self.action });
         if let Some(port) = self.port {
             v["port"] = json!(port);
+        }
+        if let Some(bytes) = self.bytes {
+            v["bytes"] = json!(bytes);
+        }
+        v.serialize(s)
+    }
+}
+
+/// The largest body an HTTP route serves: it is held in memory, in the daemon.
+const MAX_BODY: usize = 16 << 20;
+
+/// What a fake host answers over plain HTTP for one URL: `http://<host>[:port]<path>`. A path
+/// ending in `*` matches every path that starts with what comes before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpRoute {
+    /// A fake host's name, or an address of one.
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub status: u16,
+    /// Headers besides Content-Length, Content-Type and Connection, which the responder sets.
+    pub headers: Vec<(String, String)>,
+    pub content_type: String,
+    pub body: Vec<u8>,
+    /// How long the responder waits before it answers.
+    pub delay_ms: u32,
+}
+
+impl HttpRoute {
+    pub fn url(&self) -> String {
+        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        match self.port {
+            80 => format!("http://{host}{}", self.path),
+            port => format!("http://{host}:{port}{}", self.path),
+        }
+    }
+
+    /// Whether the route answers `path` (its query string left off).
+    pub fn matches(&self, path: &str) -> bool {
+        match self.path.strip_suffix('*') {
+            Some(prefix) => path.starts_with(prefix),
+            None => path == self.path,
+        }
+    }
+}
+
+impl Serialize for HttpRoute {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut v = json!({ "url": self.url(), "status": self.status, "content_type": self.content_type, "body_bytes": self.body.len() });
+        if !self.headers.is_empty() {
+            v["headers"] = self.headers.iter().map(|(k, val)| format!("{k}: {val}")).collect();
+        }
+        if self.delay_ms > 0 {
+            v["delay_ms"] = json!(self.delay_ms);
         }
         v.serialize(s)
     }
@@ -410,12 +471,14 @@ pub struct NetworkState {
     pub dns: BTreeMap<String, DnsAnswer>,
     /// Flow rules, oldest first; the newest that matches decides.
     pub flows: Vec<FlowRule>,
+    /// What fake hosts answer over plain HTTP, one route per host, port and path.
+    pub http: Vec<HttpRoute>,
     /// A recording of the cable is running (`record`).
     pub recording: bool,
 }
 
 /// What clears, for `network <id> clear`.
-const CLEARABLE: &[&str] = &["hosts", "dns", "flows"];
+const CLEARABLE: &[&str] = &["hosts", "dns", "flows", "http"];
 const CONDITION_WORDS: &[&str] = &["up", "down", "ready", "latency=<ms>", "jitter=<ms>", "loss=<percent>", "rate=<bits/s>"];
 
 impl NetworkState {
@@ -430,21 +493,30 @@ impl NetworkState {
             hosts: BTreeMap::new(),
             dns: BTreeMap::new(),
             flows: Vec::new(),
+            http: Vec::new(),
             recording: false,
         }
     }
 
     /// This state with the `network` command's words applied: conditions (`down`,
-    /// `latency=200 loss=1`, `ready`), or a rule (`host`, `dns`, `flow`), or `clear`.
+    /// `latency=200 loss=1`, `ready`), or a rule (`host`, `dns`, `flow`, `http`), or `clear`.
+    /// An `http` route's `--body-file` cannot be read here; see [`NetworkState::with_files`].
     pub fn with(&self, words: &[String]) -> Result<NetworkState> {
+        self.with_files(words, &|path| Err(Error::invalid(format!("cannot read {path} here"))))
+    }
+
+    /// [`NetworkState::with`], reading an `http` route's `--body-file` with `read`: core
+    /// reads no files itself, so it builds for wasm.
+    pub fn with_files(&self, words: &[String], read: &dyn Fn(&str) -> Result<Vec<u8>>) -> Result<NetworkState> {
         let mut next = self.clone();
         let Some(first) = words.first() else {
-            return Err(Error::invalid("say what to set: a condition (down, latency=200), host, dns, flow or clear"));
+            return Err(Error::invalid("say what to set: a condition (down, latency=200), host, dns, flow, http or clear"));
         };
         match first.to_ascii_lowercase().as_str() {
             "host" => next.add_host(&words[1..])?,
             "dns" => next.add_dns(&words[1..])?,
             "flow" => next.add_flow(&words[1..])?,
+            "http" => next.add_http(&words[1..], read)?,
             "clear" => {
                 let what: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
                 if let Some(bad) = what.iter().find(|w| !CLEARABLE.contains(&w.as_str())) {
@@ -460,6 +532,9 @@ impl NetworkState {
                 }
                 if has("flows") {
                     next.flows.clear();
+                }
+                if has("http") {
+                    next.http.clear();
                 }
             }
             _ => {
@@ -503,12 +578,92 @@ impl NetworkState {
 
     fn add_flow(&mut self, words: &[String]) -> Result<()> {
         let [target, action] = words else {
-            return Err(Error::invalid("network <id> flow <name|address|cidr|*>[:port] allow|refuse|drop"));
+            return Err(Error::invalid("network <id> flow <name|address|cidr|*>[:port] allow|refuse|drop|reset-after=<bytes>"));
         };
         let (target, port) = flow_target(target)?;
-        let action = FlowAction::parse(action)?;
+        let (action, bytes) = match action.split_once('=') {
+            Some((name, n)) => {
+                let action = FlowAction::parse(name)?;
+                if action != FlowAction::ResetAfter {
+                    return Err(Error::invalid(format!("{action} takes no value")));
+                }
+                let bytes = n.parse::<u64>().map_err(|_| Error::invalid(format!("'{n}' is not a number of bytes")))?;
+                (action, Some(bytes))
+            }
+            None => {
+                let action = FlowAction::parse(action)?;
+                if action == FlowAction::ResetAfter {
+                    return Err(Error::invalid("reset-after takes the bytes the host receives first: reset-after=<bytes>"));
+                }
+                (action, None)
+            }
+        };
         self.flows.retain(|r| !(r.target == target && r.port == port));
-        self.flows.push(FlowRule { target, port, action });
+        self.flows.push(FlowRule { target, port, action, bytes });
+        Ok(())
+    }
+
+    /// `http <url> [--status <n>] [--body <text> | --body-file <path>] [--type <mime>]
+    /// [--header <name>:<value>]... [--delay <ms>]`. The URL's host is a fake host, by name or
+    /// address. A route for the same host, port and path replaces the old one.
+    fn add_http(&mut self, words: &[String], read: &dyn Fn(&str) -> Result<Vec<u8>>) -> Result<()> {
+        const USAGE: &str = "network <id> http http://<host>[:port]/<path> [--status <n>] [--body <text> | --body-file <file>] [--type <mime>] [--header <name>:<value>] [--delay <ms>]";
+        let Some((url, flags)) = words.split_first() else { return Err(Error::invalid(USAGE)) };
+        let (host, port, path) = http_url(url)?;
+        let known = match host.parse::<IpAddr>() {
+            Ok(ip) => self.hosts.values().flatten().any(|a| *a == ip),
+            Err(_) => self.hosts.contains_key(&host),
+        };
+        if !known {
+            return Err(Error::invalid(format!("{host} is not a fake host of this network")).with_fix(format!("add it first: network <id> host {host}")));
+        }
+        let mut route = HttpRoute { host, port, path, status: 200, headers: Vec::new(), content_type: String::new(), body: Vec::new(), delay_ms: 0 };
+        let mut content_type = None;
+        let mut file_type = None;
+        let mut flags = flags.iter();
+        while let Some(flag) = flags.next() {
+            let mut value = || flags.next().ok_or_else(|| Error::invalid(format!("{flag} takes a value")).with_fix(USAGE));
+            match flag.as_str() {
+                "--status" => {
+                    let v = value()?;
+                    route.status = v.parse().ok().filter(|s| (100..=599).contains(s)).ok_or_else(|| Error::invalid(format!("'{v}' is not an HTTP status (100 to 599)")))?;
+                }
+                "--body" => route.body = value()?.as_bytes().to_vec(),
+                "--body-file" => {
+                    let path = value()?;
+                    route.body = read(path)?;
+                    file_type = Some(type_of(path));
+                }
+                "--type" => content_type = Some(value()?.clone()),
+                "--header" => {
+                    let v = value()?;
+                    let (name, val) = v.split_once(':').ok_or_else(|| Error::invalid(format!("'{v}' is not a header: <name>:<value>")))?;
+                    let name = name.trim();
+                    let reserved = ["content-length", "content-type", "connection", "transfer-encoding"];
+                    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)) {
+                        return Err(Error::invalid(format!("'{name}' is not a header name")));
+                    }
+                    if reserved.contains(&name.to_ascii_lowercase().as_str()) {
+                        return Err(Error::invalid(format!("the responder sets {name} itself")).with_fix("give a content type with --type"));
+                    }
+                    if val.contains(['\r', '\n']) {
+                        return Err(Error::invalid("a header value is one line"));
+                    }
+                    route.headers.push((name.to_string(), val.trim().to_string()));
+                }
+                "--delay" => {
+                    let v = value()?;
+                    route.delay_ms = v.parse().ok().filter(|d| *d <= 600_000).ok_or_else(|| Error::invalid(format!("'{v}' is not a delay of 0 to 600000 ms")))?;
+                }
+                other => return Err(Error::invalid(format!("unknown http flag '{other}'")).with_fix(USAGE)),
+            }
+        }
+        if route.body.len() > MAX_BODY {
+            return Err(Error::invalid(format!("the body is {} bytes; a route serves at most {MAX_BODY}", route.body.len())));
+        }
+        route.content_type = content_type.or(file_type.map(String::from)).unwrap_or_else(|| "text/plain; charset=utf-8".into());
+        self.http.retain(|r| !(r.host == route.host && r.port == route.port && r.path == route.path));
+        self.http.push(route);
         Ok(())
     }
 
@@ -570,7 +725,7 @@ fn apply_condition(mut c: Conditions, word: &str) -> Result<Conditions> {
         _ => {
             return Err(Error::invalid(format!("unknown network condition '{word}'")).with_details(json!({
                 "valid": CONDITION_WORDS,
-                "rules": ["host <name> [<address>...]", "dns <name> <address...|nxdomain|servfail|timeout>", "flow <target>[:port] allow|refuse|drop", "clear [hosts|dns|flows]"],
+                "rules": ["host <name> [<address>...]", "dns <name> <address...|nxdomain|servfail|timeout>", "flow <target>[:port] allow|refuse|drop|reset-after=<bytes>", "http http://<host>[:port]/<path> [--status <n>] [--body <text>|--body-file <file>] [--type <mime>] [--header <k>:<v>] [--delay <ms>]", "clear [hosts|dns|flows|http]"],
             })))
         }
     }
@@ -591,6 +746,58 @@ fn parse_rate(v: &str) -> Result<u64> {
         return Err(Error::invalid("rate is 8kbit to 10gbit"));
     }
     Ok(bits as u64)
+}
+
+/// An `http://` URL's host (a DNS name, or an address without brackets), port and path.
+fn http_url(url: &str) -> Result<(String, u16, String)> {
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return Err(Error::invalid("a fake host answers plain HTTP only: it has no certificate it could honestly present, so port 443 is refused"));
+    }
+    let rest = lower.strip_prefix("http://").ok_or_else(|| Error::invalid(format!("'{url}' is not an http:// URL")))?;
+    let at = rest.find('/').unwrap_or(rest.len());
+    // The path keeps the case it was given: paths are case-sensitive.
+    let path = if at == rest.len() { "/".to_string() } else { url["http://".len() + at..].split(['?', '#']).next().unwrap_or("/").to_string() };
+    let authority = &rest[..at];
+    let (host, port) = if let Some(inside) = authority.strip_prefix('[') {
+        let (host, after) = inside.split_once(']').ok_or_else(|| Error::invalid(format!("'{url}' has no closing ]")))?;
+        (host.to_string(), after.strip_prefix(':'))
+    } else {
+        match authority.split_once(':') {
+            Some((h, p)) => (h.to_string(), Some(p)),
+            None => (authority.to_string(), None),
+        }
+    };
+    let port = match port {
+        Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| Error::invalid(format!("'{p}' is not a port")))?,
+        None => 80,
+    };
+    let host = match host.parse::<IpAddr>() {
+        Ok(ip) => ip.to_string(),
+        Err(_) => dns_name(&host)?,
+    };
+    Ok((host, port, path))
+}
+
+/// A body file's content type, by its extension.
+fn type_of(path: &str) -> &'static str {
+    let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
+        "json" => "application/json",
+        "js" | "mjs" => "text/javascript",
+        "css" => "text/css",
+        "xml" => "application/xml",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    }
 }
 
 /// A DNS name the agent gave, lower case and without a trailing dot.
@@ -711,6 +918,34 @@ mod tests {
         let s = state().with(&words("flow x:443 drop")).unwrap().with(&words("flow x:443 refuse")).unwrap();
         assert_eq!(s.flows.len(), 1);
         assert_eq!(s.flows[0].action, FlowAction::Refuse);
+    }
+
+    #[test]
+    fn http_routes_parse() {
+        let s = state().with(&words("host api")).unwrap();
+        let s = s.with(&words("http http://api/v1/* --status 503 --body busy --header Retry-After:5 --delay 250")).unwrap();
+        let r = &s.http[0];
+        assert_eq!((r.host.as_str(), r.port, r.path.as_str(), r.status, r.delay_ms), ("api", 80, "/v1/*", 503, 250));
+        assert_eq!(r.headers, [("Retry-After".to_string(), "5".to_string())]);
+        assert_eq!(r.content_type, "text/plain; charset=utf-8");
+        assert!(r.matches("/v1/users") && !r.matches("/v2"));
+        // By address, on another port, with the path's case kept; a file's type from its name.
+        let read = |p: &str| -> Result<Vec<u8>> { Ok(format!("<p>{p}</p>").into_bytes()) };
+        let s = s.with_files(&words("http http://198.18.0.10:8080/Index.HTML?x=1 --body-file page.html"), &read).unwrap();
+        assert_eq!(s.http[1].url(), "http://198.18.0.10:8080/Index.HTML");
+        assert_eq!(s.http[1].content_type, "text/html; charset=utf-8");
+        // The same URL replaces the old route.
+        let s = s.with(&words("http http://api/v1/* --status 200")).unwrap();
+        assert_eq!(s.http.len(), 2);
+        assert!(state().with(&words("http http://nobody/")).is_err(), "not a fake host");
+        assert!(s.with(&words("http https://api/")).is_err(), "no certificate");
+        assert!(s.with(&words("http http://api/ --header Content-Length:3")).is_err());
+        assert!(s.with(&words("http http://api/ --body-file x")).is_err(), "no files here");
+        assert!(s.with(&words("clear http")).unwrap().http.is_empty());
+        let s = s.with(&words("flow api:80 reset-after=1000")).unwrap();
+        assert_eq!((s.flows[0].action, s.flows[0].bytes), (FlowAction::ResetAfter, Some(1000)));
+        assert!(s.with(&words("flow api reset-after")).is_err());
+        assert!(s.with(&words("flow api drop=3")).is_err());
     }
 
     #[test]

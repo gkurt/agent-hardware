@@ -11,3 +11,4 @@ repository.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+smoltcp.workspace = true

@@ -1,8 +1,9 @@
 # Design spec: the network adapter
 
-Status: phases 1 and 2 are built (see [Phases](#phases)): the Linux and Windows `usb`
-backends and `vm`, the far side without TCP termination, the `network` verb, `record`, and
-the probe's scenario. The rest is still a proposal.
+Status: phases 1 and 2 are built, and phase 3 in part (see [Phases](#phases)): the Linux
+and Windows `usb` backends and `vm`, the far side with smoltcp ending TCP for the HTTP
+responder, the `network` verb, `record`, and the probe's scenario. The rest is still a
+proposal.
 API.md, DESIGN.md and the agent guide describe what is built. When every phase is built,
 the rest of this text moves into them, and this file goes.
 
@@ -152,8 +153,12 @@ builds for wasm. It would terminate TCP for the HTTP responder and for the NAT. 
 protocols that are small and that the agent controls are core's own code, as the printer's
 IPP is: DHCPv4, DNS, the router advertisement and the rules.
 
-Phase 1 has no TCP to terminate: a flow is answered with a reset, an ICMP error or nothing.
-So it writes its few packets itself (`network/wire.rs`), and smoltcp comes with phase 3.
+Phase 1 had no TCP to terminate: a flow was answered with a reset, an ICMP error or nothing,
+in packets it writes itself (`network/wire.rs`). smoltcp came with phase 3. It runs on the IP
+medium, behind core's own Ethernet, ARP and NDP, with AnyIP set, so it takes a connection to
+any address. `Lan` decides each new connection by the rules first, and hands smoltcp only
+those it takes, putting a socket in listen on the connection's far end just before its SYN
+goes in (`network/tcp.rs`).
 
 ### Addresses
 
@@ -219,12 +224,17 @@ With no matching rule, a flow is allowed if it has somewhere to go. Otherwise it
 
 ### The HTTP responder
 
-A fake host answers plain HTTP on port 80 from the agent's routes. A route sets a status, a
-body (from a file or as text), headers and a delay. Port 443 on a fake host is refused,
-because there is no certificate it could honestly present.
+A fake host answers plain HTTP from the agent's routes, on the port each route's URL names (80
+by default). A route sets a status, a body (from a file or as text), a content type, headers
+and a delay. A request no route matches gets 404. Port 443 on a fake host is refused, because
+there is no certificate it could honestly present.
 
-The HTTP parsing reuses the printer's HTTP code in `ipp.rs`, if that code fits. Otherwise
-the code they share moves out of `ipp.rs`.
+The HTTP parsing is the printer's, which moved out of `ipp.rs` into core
+(`agent_hardware_core::http`), since core cannot depend on the USB crate.
+
+`reset-after` counts the bytes the host acknowledged, then waits a quarter second before the
+reset. Windows throws away what an app has not read yet when a reset comes, so without the
+wait curl saw 14 KB of a 50 KB rule; with it, exactly 50 KB.
 
 ### Captive portals
 
@@ -320,7 +330,7 @@ network <id> down | up | latency=<ms> | jitter=<ms> | loss=<pct> | rate=<bits/s>
 network <id> host <name> [<ip>...]          # a fake host; no ip: the next free one
 network <id> dns <name> <answer|nxdomain|servfail|timeout> [--type a|aaaa|...]
 network <id> flow <host|cidr>[:<port>] allow|refuse|drop|reset-after=<bytes>
-network <id> http <http://host/path> [--status <n>] [--body <file|text>] [--header k:v] [--delay <ms>]
+network <id> http <http://host[:port]/path> [--status <n>] [--body <text> | --body-file <file>] [--type <mime>] [--header k:v] [--delay <ms>]
 network <id> portal open|closed
 network <id> clear [hosts|dns|flows|http]   # remove rules; nothing given: all of them
 record <id> [--stop [--out <file>.pcapng]]
@@ -524,7 +534,10 @@ scenarios to mention before running gains it.
    and the probe's network scenario passes (getaddrinfo, TCP, and fetch in Chrome). It
    passes on CI's Linux runner too, where systemd-networkd is given a file through `sudo -n`.
 3. The HTTP responder, the captive portal, `--internet nat`, `--route default`, and the
-   socket pinning.
+   socket pinning. Built so far: smoltcp ending TCP, the HTTP responder and `reset-after`.
+   On Windows 11, curl gets each route's status, headers, delay and body, a 300 KB body
+   arrives intact under 40 ms of latency and 2% loss, and `reset-after=50000` gives curl
+   exactly 50,000 bytes and a reset. The probe's scenario has Chrome read a route over CORS.
 4. The macOS `tunnel`.
 5. Linux `tap`, `--metered` across the OSes, and DNS beyond A and AAAA.
 
