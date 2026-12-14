@@ -1,21 +1,20 @@
 ---
-// The gamepads video, 1920 × 1080 and about 10 seconds. One shot, with nothing moving the view: the app icon, and four
-// `plug gamepad`s, each a different controller, with a cord out to each. gamepads.ts plays it; models.ts says what each
-// model is, and Pads.astro draws them.
+// The gamepads video, 1920 × 1080 and about 11 seconds, in one shot with nothing moving the view. A DualSense plugs in
+// and fills the right of the frame, then moves up to its row while three more plug in, one after another. Some of them
+// become other models, so that every model shows. Then all four play a race on the computer's screen. gamepads.ts
+// plays it; models.ts says what each model is, and Pads.astro draws them.
 //
 // Only the dev server has this page, at /video/gamepads (astro.config.ts). page.ts says how it plays in a browser, and
 // scripts/video.ts renders it: `bun run --cwd site video gamepads`.
-import { icon } from './icon.ts';
+import Computer from '#components/demo/Computer.astro';
+import { computer } from '#devices/layout.ts';
 import '#styles/global.css';
 import Pads from './Pads.astro';
-import { models, rows } from './models.ts';
+import { AT, LANES, ROWS, SCALE } from './models.ts';
 import './shot.css';
 import './video.css';
 
-const shown = models.map((m, i) => {
-  const y = rows[i]!;
-  return { ...m, n: i + 1, y, cord: `M520 600 C780 600 760 ${y} 1010 ${y}` };
-});
+const viewBox = [computer.at[0] - AT[0] / SCALE, computer.at[1] - AT[1] / SCALE, 1920 / SCALE, 1080 / SCALE].join(' ');
 ---
 
 <!doctype html>
@@ -31,35 +30,87 @@ const shown = models.map((m, i) => {
 
       <svg class="wires" viewBox="0 0 1920 1080">
         {
-          shown.map((p) => (
-            <g class="cord" data-n={p.n} style={`--cord: var(--${p.tone})`}>
-              <path class="cord-edge" d={p.cord} />
-              <path class="cord-fill" d={p.cord} />
+          ROWS.map((_, i) => (
+            <g class="cord" data-n={i + 1}>
+              <path class="cord-edge" />
+              <path class="cord-fill" />
             </g>
           ))
         }
       </svg>
 
-      <div class="host">
-        <div class="icon"><Fragment set:html={icon} /></div>
-        <p class="name">agent<span>-</span>hardware</p>
-      </div>
+      <!-- The computer, in the scene's own units, so that face.ts can turn its eyes. Its screen shows a prompt, then the race. -->
+      <svg id="scene" class="buddy" viewBox={viewBox}>
+        <g transform={`translate(${computer.at[0]} ${computer.at[1]})`}>
+          <Computer>
+            <svg x="38" y="36" width="400" height="250" viewBox="0 0 400 250">
+              <rect class="glass" width="400" height="250" rx="12"></rect>
+              <line class="rule" x1="0" y1="22" x2="400" y2="22"></line>
+              <circle class="dot" cx="14" cy="11" r="4.5"></circle>
+              <text class="txt mute" x="26" y="16">Files Edit View</text>
+              <text class="txt" x="388" y="16" text-anchor="end">09:41</text>
+              <g id="idle">
+                <path class="prompt-mark" d="M150 106 L180 130 L150 154"></path>
+                <rect class="prompt-bar" x="194" y="144" width="52" height="12" rx="3"></rect>
+              </g>
+              <g id="race" class="race">
+                <text class="txt title" x="200" y="44" text-anchor="middle">RACE</text>
+                <path class="finish" d="M362 56 V238"></path>
+                {
+                  LANES.map((y, i) => (
+                    <g>
+                      <line class="lane" x1="14" y1={y + 22} x2="386" y2={y + 22} />
+                      <text class="txt mute" x="20" y={y + 15}>
+                        {i + 1}
+                      </text>
+                      <g class="car" data-n={i + 1}>
+                        <rect x="0" y={y} width="40" height="20" rx="7" />
+                        <circle cx="10" cy={y + 21} r="4" />
+                        <circle cx="30" cy={y + 21} r="4" />
+                      </g>
+                    </g>
+                  ))
+                }
+                <text id="winner" class="txt winner" x="200" y="150" text-anchor="middle"></text>
+              </g>
+            </svg>
+          </Computer>
+        </g>
+      </svg>
+      <p class="mark-under">agent<span>-</span>hardware</p>
 
       {
-        shown.map((p) => (
-          <div class="slot" data-n={p.n} style={`top: ${p.y - 95}px; --tone: var(--${p.tone})`}>
-            <svg viewBox="-10 -10 320 220">
-              <use href={`#pad-${p.id}`} />
+        ROWS.map((y, i) => (
+          <div class="slot" data-n={i + 1} style={`top: ${y - 95}px`}>
+            <svg class="pad" viewBox="-10 -10 320 220">
+              <use />
+            </svg>
+            <svg class="badge" viewBox="0 0 100 100">
+              <use />
             </svg>
             <p>
-              <b>{p.name}</b>
-              <span>
-                pad{p.n} · {p.driver}
-              </span>
+              <b />
+              <span />
             </p>
           </div>
         ))
       }
+
+      <!-- the first pad as it plugs in, large, before it moves into its row -->
+      <div id="hero" class="hero">
+        <svg class="pad" viewBox="-10 -10 320 220">
+          <use href="#pad-dualsense"></use>
+        </svg>
+        <div class="hero-name">
+          <svg class="badge" viewBox="0 0 100 100">
+            <use href="#pad-badge-playstation"></use>
+          </svg>
+          <p>
+            <b>DualSense</b>
+            <span>pad1 · PlayStation</span>
+          </p>
+        </div>
+      </div>
 
       <p id="now" class="now">
         <span class="prompt">$</span><span id="nowLine" class="line"></span><span class="caret"></span>
@@ -78,36 +129,163 @@ const shown = models.map((m, i) => {
 </script>
 
 <style>
-  .wires {
+  .wires,
+  #scene {
     position: absolute;
     inset: 0;
     width: 1920px;
     height: 1080px;
+    overflow: visible;
   }
   .cord {
     opacity: 0;
   }
-  .slot {
+  .mark-under {
     position: absolute;
-    left: 1000px;
-    display: flex;
-    align-items: center;
-    gap: 40px;
+    left: 90px;
+    width: 619px;
+    top: 840px;
+    text-align: center;
+    font: 700 46px/1 var(--mono);
+    letter-spacing: -0.04em;
+  }
+  .mark-under span {
+    color: var(--coral);
+  }
+
+  /* the screen */
+  .glass {
+    fill: var(--glass);
+  }
+  .rule {
+    stroke: var(--glass-line);
+    stroke-width: 1.6;
+  }
+  .dot {
+    fill: var(--coral);
+  }
+  .txt {
+    font: 600 12.5px var(--mono);
+    fill: var(--glass-ink);
+  }
+  .txt.mute {
+    fill: var(--glass-mute);
+  }
+  .prompt-mark {
+    fill: none;
+    stroke: var(--glass-ink);
+    stroke-width: 9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .prompt-bar {
+    fill: var(--sun);
+  }
+  .race {
     opacity: 0;
   }
-  .slot svg {
+  .title {
+    font-size: 15px;
+    letter-spacing: 0.2em;
+    fill: var(--sun);
+  }
+  .finish {
+    stroke: var(--glass-ink);
+    stroke-width: 6;
+    stroke-dasharray: 6 6;
+  }
+  .lane {
+    stroke: var(--glass-line);
+    stroke-width: 1.5;
+  }
+  .car rect {
+    fill: var(--tone);
+    stroke: #0d0b14;
+    stroke-width: 2.5;
+  }
+  .car circle {
+    fill: #0d0b14;
+  }
+  .winner {
+    font-size: 30px;
+    font-weight: 800;
+    fill: var(--sun);
+    paint-order: stroke;
+    stroke: var(--glass);
+    stroke-width: 8px;
+  }
+
+  /* the first pad, large, in the middle of the frame's right side */
+  .hero {
+    position: absolute;
+    left: 790px;
+    top: 230px;
+    width: 1040px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 34px;
+    opacity: 0;
+    --tone: var(--sky);
+  }
+  .hero .pad {
+    width: 700px;
+    height: 482px;
+  }
+  .hero .badge {
+    width: 120px;
+    height: 120px;
+  }
+  .hero-name {
+    display: flex;
+    align-items: center;
+    gap: 30px;
+    transition: opacity 0.25s;
+  }
+  .hero-name p {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .hero-name b {
+    font: 800 72px/1 var(--sans);
+    letter-spacing: -0.02em;
+  }
+  .hero-name span {
+    font: 600 34px/1 var(--mono);
+    color: var(--mute);
+  }
+
+  /* a pad, its badge and its name */
+  .slot {
+    position: absolute;
+    left: 990px;
+    display: flex;
+    align-items: center;
+    gap: 30px;
+    opacity: 0;
+  }
+  .pad {
     width: 276px;
     height: 190px;
     overflow: visible;
     filter: drop-shadow(0 7px 0 var(--cast));
   }
+  .badge {
+    flex: none;
+    width: 86px;
+    height: 86px;
+    overflow: visible;
+    filter: drop-shadow(0 5px 0 var(--cast));
+  }
   .slot p {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    white-space: nowrap;
   }
   .slot b {
-    font: 800 50px/1 var(--sans);
+    font: 800 48px/1 var(--sans);
     letter-spacing: -0.02em;
   }
   .slot span {

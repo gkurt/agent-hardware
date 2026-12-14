@@ -2,10 +2,14 @@
 // The gamepads the gamepads video plugs in, each drawn in a 300 × 200 box in the demo's style: the generic HID pad,
 // and the shapes of the controllers `--model` speaks as. They are drawings of the kind of controller, not of a product:
 // an Xbox-style pad has its left stick up and the d-pad down, a PlayStation-style pad its sticks side by side under a
-// touchpad, and the Switch Pro-style pad is laid out as the Xbox one is, with + and − at the top.
+// touchpad, and the Switch Pro-style pad is laid out as the Xbox ones are, with + and − at the top.
 //
-// Each pad is a <symbol>, which the page draws with <use>. A pad takes its colour from --tone, set on the <use>'s
-// <svg>.
+// Each family also has a badge, 100 × 100: its face buttons as that family marks them. They stand for the vendor
+// without its logo, which is a trademark.
+//
+// Each is a <symbol>, which the page draws with <use>. A pad takes its colour from --tone, and its bottom face button
+// (.a) from --a while it is pressed, both set on the <use>'s <svg>.
+import type { Family } from './models.ts';
 
 interface Props {
   /** The id each symbol's own id starts with. */
@@ -14,7 +18,7 @@ interface Props {
 const { prefix } = Astro.props;
 
 /** Four face buttons in a diamond around (x, y): top, right, bottom, left, with their labels. */
-const diamond = (x: number, y: number, labels: string[], r = 11, gap = 21) =>
+const diamond = (x: number, y: number, labels: readonly string[], r = 11, gap = 21) =>
   (
     [
       [x, y - gap],
@@ -22,89 +26,89 @@ const diamond = (x: number, y: number, labels: string[], r = 11, gap = 21) =>
       [x, y + gap],
       [x - gap, y],
     ] as const
-  ).map(([cx, cy], i) => ({ cx, cy, r, label: labels[i] ?? '' }));
+  ).map(([cx, cy], i) => ({ cx, cy, r, label: labels[i] ?? '', bottom: i === 2 }));
 
 /** A d-pad around (x, y). */
 const dpad = (x: number, y: number, s = 9) =>
   `M${x - s} ${y - 3 * s} h${2 * s} v${2 * s} h${2 * s} v${2 * s} h${-2 * s} v${2 * s} h${-2 * s} v${-2 * s} h${-2 * s} v${-2 * s} h${2 * s} Z`;
 
+/** Each family's face buttons: top, right, bottom, left. */
+const marks: Record<Family, readonly string[]> = {
+  hid: ['', '', '', ''],
+  xbox: ['Y', 'B', 'A', 'X'],
+  nintendo: ['X', 'A', 'B', 'Y'],
+  playstation: ['△', '○', '✕', '□'],
+};
+
 const xbox = 'M70 32 Q92 18 122 22 H178 Q208 18 230 32 C272 58 294 122 290 162 C287 194 256 200 238 180 L208 148 H92 L62 180 C44 200 13 194 10 162 C6 122 28 58 70 32 Z';
 const ps = 'M64 36 Q78 24 104 26 H196 Q222 24 236 36 C270 60 296 132 290 172 C286 198 256 200 242 182 L214 142 H86 L58 182 C44 200 14 198 10 172 C4 132 30 60 64 36 Z';
 const generic = 'M64 32 Q84 16 120 20 H180 Q216 16 236 32 C276 60 300 124 296 164 C294 196 260 204 240 180 L208 140 H92 L60 180 C40 204 6 196 4 164 C0 124 24 60 64 32 Z';
 
+/** The sticks, d-pad and face buttons of each layout. */
+const offset = { sticks: [[88, 70], [184, 118]], dpad: [118, 118], face: [214, 70] } as const;
+const sideBySide = { sticks: [[116, 122], [184, 122]], dpad: [74, 76], face: [226, 76] } as const;
+
 const pads = [
-  {
-    id: 'generic',
-    body: generic,
-    sticks: [
-      [88, 68],
-      [180, 110],
-    ],
-    dpad: [128, 110],
-    face: diamond(220, 66, ['', '', '', '']),
-  },
-  {
-    id: 'xbox-series',
-    body: xbox,
-    sticks: [
-      [88, 70],
-      [184, 118],
-    ],
-    dpad: [118, 118],
-    face: diamond(214, 70, ['Y', 'B', 'A', 'X']),
-    guide: 'dot',
-    share: true,
-  },
-  {
-    id: 'switch-pro',
-    body: xbox,
-    sticks: [
-      [88, 70],
-      [184, 118],
-    ],
-    dpad: [118, 118],
-    face: diamond(214, 70, ['X', 'A', 'B', 'Y']),
-    plusMinus: true,
-  },
-  {
-    id: 'dualsense',
-    body: ps,
-    sticks: [
-      [116, 122],
-      [184, 122],
-    ],
-    dpad: [74, 76],
-    face: diamond(226, 76, ['△', '○', '✕', '□']),
-    touchpad: true,
-    bar: 'sides',
-  },
-];
+  { id: 'generic', body: generic, family: 'hid', sticks: [[88, 68], [180, 110]], dpad: [128, 110], face: [220, 66] },
+  { id: 'xbox360', body: xbox, family: 'xbox', ...offset, guide: 'ring' },
+  { id: 'xbox-series', body: xbox, family: 'xbox', ...offset, guide: 'dot', share: true },
+  { id: 'xbox-elite2', body: xbox, family: 'xbox', ...offset, guide: 'dot', paddles: true },
+  { id: 'switch-pro', body: xbox, family: 'nintendo', ...offset, plusMinus: true },
+  { id: 'dualshock4', body: ps, family: 'playstation', ...sideBySide, touchpad: true, bar: 'top' },
+  { id: 'dualsense', body: ps, family: 'playstation', ...sideBySide, touchpad: true, bar: 'sides' },
+] as const satisfies {
+  id: string;
+  body: string;
+  family: Family;
+  sticks: readonly (readonly [number, number])[];
+  dpad: readonly [number, number];
+  face: readonly [number, number];
+  guide?: 'ring' | 'dot';
+  share?: boolean;
+  paddles?: boolean;
+  plusMinus?: boolean;
+  touchpad?: boolean;
+  bar?: 'top' | 'sides';
+}[];
+
+const drawn = pads.map((p) => ({ guide: undefined, share: false, paddles: false, plusMinus: false, touchpad: false, bar: undefined, ...p }));
 ---
 
 <svg width="0" height="0" style="position: absolute">
   {
-    pads.map((p) => (
+    drawn.map((p) => (
       <symbol id={`${prefix}-${p.id}`} viewBox="-10 -10 320 220" overflow="visible">
+        {p.paddles && (
+          <g>
+            <rect class="tn" x="98" y="134" width="13" height="30" rx="6" />
+            <rect class="tn" x="118" y="132" width="13" height="30" rx="6" />
+            <rect class="tn" x="169" y="132" width="13" height="30" rx="6" />
+            <rect class="tn" x="189" y="134" width="13" height="30" rx="6" />
+          </g>
+        )}
         <path class="ln bumper" d="M70 26 Q90 10 118 14" />
         <path class="ln bumper" d="M182 14 Q210 10 230 26" />
-        <path class="sh body" d={p.body} />
-        {p.touchpad && <rect class="pad" x="116" y="36" width="68" height="46" rx="9" />}
+        <path class="sh" d={p.body} />
+        {p.bar === 'top' && <path class="bar" d="M108 30 H192" />}
+        {p.touchpad && <rect class="touch" x="116" y="36" width="68" height="46" rx="9" />}
         {p.bar === 'sides' && <path class="bar" d="M111 42 V76 M189 42 V76" />}
-        <path class="dk thin" d={dpad(p.dpad[0]!, p.dpad[1]!)} />
+        <path class="dk thin" d={dpad(p.dpad[0], p.dpad[1])} />
         {p.sticks.map(([x, y]) => (
           <g>
             <circle class="dk" cx={x} cy={y} r="21" />
             <circle class="tn thin" cx={x} cy={y} r="12" />
           </g>
         ))}
-        {p.face.map((b) => (
+        {diamond(p.face[0], p.face[1], marks[p.family]).map((b) => (
           <g>
-            <circle class="tn thin" cx={b.cx} cy={b.cy} r={b.r} />
+            <circle class={b.bottom ? 'tn thin a' : 'tn thin'} cx={b.cx} cy={b.cy} r={b.r} />
             <text class="glyph" x={b.cx} y={b.cy + 4.5} text-anchor="middle">
               {b.label}
             </text>
           </g>
         ))}
+        {p.guide === 'ring' && <circle class="dk" cx="150" cy="56" r="15" />}
+        {p.guide === 'ring' && <circle class="tn thin" cx="150" cy="56" r="8" />}
         {p.guide === 'dot' && <circle class="dk" cx="150" cy="52" r="12" />}
         {p.share && <rect class="dk ns" x="144" y="80" width="12" height="7" rx="3" />}
         {(p.guide !== undefined || p.id === 'generic') && (
@@ -131,13 +135,28 @@ const pads = [
       </symbol>
     ))
   }
+  {
+    (Object.keys(marks) as Family[]).map((family) => (
+      <symbol id={`${prefix}-badge-${family}`} viewBox="0 0 100 100" overflow="visible">
+        <rect class="sh" x="4" y="4" width="92" height="92" rx="24" />
+        {diamond(50, 50, marks[family], 12.5, 22).map((b) => (
+          <g>
+            <circle class="tn thin" cx={b.cx} cy={b.cy} r={b.r} />
+            <text class="glyph badge-glyph" x={b.cx} y={b.cy + 5} text-anchor="middle">
+              {b.label}
+            </text>
+          </g>
+        ))}
+      </symbol>
+    ))
+  }
 </svg>
 
 <style is:global>
   /*
    The pads' parts, in the demo's outline style: .sh the shell, .tn the tone, .dk a dark part, .ln a line. The rules name
    no ancestor, because a <use>'s copy of a symbol is matched in a tree of its own, where the page's elements are not
-   its ancestors. Only the gamepads page has these classes. --tone is set on the <use>'s <svg>.
+   its ancestors. Only the gamepads page has these classes.
   */
   .sh {
     fill: var(--shell);
@@ -173,7 +192,10 @@ const pads = [
     fill: var(--stroke);
     pointer-events: none;
   }
-  .pad {
+  .badge-glyph {
+    font-size: 15px;
+  }
+  .touch {
     fill: var(--soft);
     stroke: var(--stroke);
     stroke-width: 3.5;
@@ -183,5 +205,8 @@ const pads = [
     stroke: var(--ghost-deep);
     stroke-width: 6;
     stroke-linecap: round;
+  }
+  .a {
+    fill: var(--a, var(--tone, var(--sun)));
   }
 </style>
