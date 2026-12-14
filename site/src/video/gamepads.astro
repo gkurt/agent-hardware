@@ -1,0 +1,263 @@
+---
+// The gamepads video, 1920 × 1080: `plug gamepad --model`. It starts on the name over every pad it can be, plugs a
+// DualSense in and plays it, shows what the host sent back, then goes through the other models, and ends on every pad
+// and the install command. gamepads.ts plays it, and models.ts says what each model is.
+//
+// Only the dev server has this page, at /video/gamepads (astro.config.ts). page.ts says how it plays in a browser, and
+// scripts/video.ts renders it: `bun run --cwd site video gamepads`.
+import '#styles/global.css';
+import Pads from './Pads.astro';
+import { models } from './models.ts';
+import './video.css';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1920" />
+    <title>agent-hardware: the gamepads video</title>
+  </head>
+  <body>
+    <main id="video" class="video">
+      <Pads prefix="pad" />
+
+      <!-- every pad, in a row: under the title at the start, and under the install command at the end -->
+      <ul id="grid" class="grid on">
+        {
+          models.map((m) => (
+            <li style={`--tone: var(--${m.tone})`}>
+              <svg viewBox="-10 -10 320 220">
+                <use href={`#pad-${m.id}`} />
+              </svg>
+              <b>{m.name}</b>
+              <span>{m.driver}</span>
+            </li>
+          ))
+        }
+      </ul>
+
+      <!-- the pad being played, large, and what it is -->
+      <div id="stage" class="stage">
+        <svg id="big" class="big" viewBox="-10 -10 320 220">
+          <use id="bigPad" href="#pad-dualsense"></use>
+        </svg>
+      </div>
+      <section id="info" class="info">
+        <h2 id="name">DualSense</h2>
+        <p id="flag" class="flag">--model dualsense</p>
+        <p class="drv">Linux binds <b id="driver">hid-playstation</b></p>
+        <ul id="has" class="has"></ul>
+        <div id="seen" class="seen">
+          <p class="head">get pad1 · what the game sent</p>
+          <p><span>rumble</span><b>0.8 · 0.4</b></p>
+          <p><span>lightbar</span><b class="blue">#3d7bff</b></p>
+          <p><span>player_leds</span><b>1</b></p>
+        </div>
+      </section>
+
+      <p id="cap" class="cap"></p>
+
+      <p id="mark" class="mark small">agent<span>-</span>hardware</p>
+      <p id="now" class="now">
+        <span class="prompt">$</span><span id="nowLine" class="line"></span><span class="caret"></span>
+        <span class="reply">ok</span>
+      </p>
+      <p id="where" class="where">gkurt.com/agent-hardware</p>
+
+      <div id="title" class="title">
+        <p class="mark">agent<span>-</span>hardware</p>
+        <p class="lede">One gamepad, as the controller a game expects.</p>
+      </div>
+    </main>
+  </body>
+</html>
+
+<script>
+  import { startVideo } from './page.ts';
+
+  startVideo(() => import('./gamepads.ts'));
+</script>
+
+<style>
+  /* every pad, in a row */
+  .grid {
+    position: absolute;
+    left: 60px;
+    right: 60px;
+    top: 500px;
+    display: flex;
+    justify-content: space-between;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .grid li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 250px;
+    opacity: 0;
+    transform: translateY(40px);
+    transition:
+      opacity 0.35s,
+      transform 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+  .grid:global(.on) li {
+    opacity: 1;
+    transform: none;
+  }
+  .grid svg {
+    width: 250px;
+    filter: drop-shadow(0 6px 0 var(--cast));
+  }
+  .grid b {
+    margin-top: 22px;
+    font: 700 30px/1.1 var(--sans);
+  }
+  .grid span {
+    margin-top: 10px;
+    font: 600 21px/1 var(--mono);
+    color: var(--mute);
+  }
+
+  /* the pad being played */
+  .stage {
+    position: absolute;
+    left: 110px;
+    top: 220px;
+    width: 960px;
+    height: 680px;
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  .stage:global(.on) {
+    opacity: 1;
+  }
+  .big {
+    width: 960px;
+    height: 660px;
+    overflow: visible;
+    filter: drop-shadow(0 12px 0 var(--cast));
+    transform-origin: 50% 50%;
+  }
+
+  /* what the pad is */
+  .info {
+    position: absolute;
+    left: 1150px;
+    top: 210px;
+    width: 680px;
+    opacity: 0;
+    transform: translateX(50px);
+    transition:
+      opacity 0.35s,
+      transform 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+  .info:global(.on) {
+    opacity: 1;
+    transform: none;
+  }
+  .info h2 {
+    margin: 0;
+    text-align: left;
+    font: 800 96px/1.05 var(--sans);
+    letter-spacing: -0.03em;
+  }
+  .flag {
+    margin-top: 14px !important;
+    font: 700 34px/1 var(--mono);
+    color: var(--mute);
+  }
+  .drv {
+    margin-top: 34px !important;
+    font: 500 34px/1.2 var(--sans);
+  }
+  .drv b {
+    padding: 2px 14px 4px;
+    border: 3px solid var(--edge);
+    border-radius: 12px;
+    background: var(--surface);
+    font: 700 31px var(--mono);
+  }
+  .has {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin: 30px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .has :global(li) {
+    padding: 10px 22px 12px;
+    border: 3.5px solid var(--edge);
+    border-radius: 99px;
+    background: var(--tone);
+    color: #1f1b2e;
+    box-shadow: 4px 5px 0 var(--drop);
+    font: 700 28px/1 var(--sans);
+    animation: chip 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+  }
+  @keyframes chip {
+    from {
+      opacity: 0;
+      transform: scale(0.7);
+    }
+  }
+
+  /* what the host sent the pad, as `get` reports it */
+  .seen {
+    margin-top: 40px;
+    padding: 24px 30px;
+    border: 4px solid var(--edge);
+    border-radius: 24px;
+    background: var(--glass);
+    color: var(--glass-ink);
+    box-shadow: 6px 8px 0 var(--drop);
+    font: 600 30px/1.6 var(--mono);
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+      opacity 0.35s,
+      transform 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+  .seen:global(.on) {
+    opacity: 1;
+    transform: none;
+  }
+  .seen p {
+    display: flex;
+    justify-content: space-between;
+  }
+  .seen .head {
+    margin-bottom: 8px !important;
+    font-size: 23px;
+    color: var(--glass-mute);
+  }
+  .seen span {
+    color: var(--glass-mute);
+  }
+  .seen .blue {
+    color: #3d7bff;
+  }
+
+  /* what each step shows, under the scene */
+  .cap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 968px;
+    text-align: center;
+    font: 700 42px/1.2 var(--sans);
+    letter-spacing: -0.01em;
+    opacity: 0;
+    transform: translateY(14px);
+    transition:
+      opacity 0.3s,
+      transform 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+  .cap:global(.on) {
+    opacity: 1;
+    transform: none;
+  }
+</style>

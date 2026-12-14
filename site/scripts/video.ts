@@ -1,7 +1,8 @@
-// Renders the intro video: `bun run --cwd site video` writes video/intro.mp4, and public/intro.webp, which the README
-// shows. `bun run --cwd site video full` or `... video readme` renders one of them.
+// Renders the videos: `bun run --cwd site video` writes video/intro.mp4, public/intro.webp, which the README shows, and
+// the announcements video/network.mp4 and video/gamepads.mp4. `bun run --cwd site video readme` (or full, network,
+// gamepads) renders one of them.
 //
-// The video is a page that only the dev server has (src/video/intro.astro), and the page holds its own clock
+// Each video is a page that only the dev server has (src/video/*.astro), and the page holds its own clock
 // (src/video/clock.ts). This starts a dev server and opens the page in a headless Chrome, Chromium or Edge at
 // 1920 × 1080. For each frame it moves the page's clock on by one frame's time and saves what the browser shows.
 // ffmpeg, which must be on the PATH, makes the file from the frames. So each frame shows the page at exactly that
@@ -19,6 +20,8 @@ const HEIGHT = 1080;
 const site = path.resolve(import.meta.dirname, '..');
 
 interface Cut {
+  /** The page it is a picture of, under the site's base, and the cut it asks that page for. */
+  page: string;
   /** The frames a second that are rendered. */
   fps: number;
   /** The file it is written to, from the site's folder. */
@@ -27,23 +30,25 @@ interface Cut {
   encode: string;
 }
 
+// H.264 as every player and site takes it: 4:2:0, tagged BT.709, and with its index at the front so that it can start
+// playing before it has all arrived. These are for posting, so they go to video/, which is not committed.
+const H264 =
+  '-vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 ' +
+  '-c:v libx264 -preset slow -crf 17 -movflags +faststart -an';
+
 const cuts: Record<string, Cut> = {
-  // H.264 as every player and site takes it: 4:2:0, tagged BT.709, and with its index at the front so that it can
-  // start playing before it has all arrived. It is for posting, so it goes to video/, which is not committed.
-  full: {
-    fps: 60,
-    file: 'video/intro.mp4',
-    encode:
-      '-vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 ' +
-      '-c:v libx264 -preset slow -crf 17 -movflags +faststart -an',
-  },
+  full: { page: 'video?cut=full', fps: 60, file: 'video/intro.mp4', encode: H264 },
   // GitHub shows a video file from the repository as a link, but plays an animated picture. So the README's is a
   // WebP that loops, at half the size. It is committed, among the site's own files, and the README links to it.
   readme: {
+    page: 'video?cut=readme',
     fps: 20,
     file: 'public/intro.webp',
     encode: `-vf scale=${WIDTH / 2}:${HEIGHT / 2}:flags=lanczos -c:v libwebp_anim -lossless 0 -q:v 72 -compression_level 6 -loop 0 -an`,
   },
+  // the announcements: v0.5.0's network adapter, and the gamepad models
+  network: { page: 'video/network', fps: 60, file: 'video/network.mp4', encode: H264 },
+  gamepads: { page: 'video/gamepads', fps: 60, file: 'video/gamepads.mp4', encode: H264 },
 };
 
 /** Runs an expression in the page, waits for what it promises, and gives the value. */
@@ -55,8 +60,8 @@ async function evaluate(send: Send, expression: string): Promise<unknown> {
   return typeof result === 'object' && result !== null && 'value' in result ? result.value : undefined;
 }
 
-/** Renders one cut of the page at `url` into its file. */
-async function render(browser: string, url: string, name: string, cut: Cut) {
+/** Renders one cut into its file. `base` is the site's address on the dev server. */
+async function render(browser: string, base: string, cut: Cut) {
   const file = path.join(site, cut.file);
   await mkdir(path.dirname(file), { recursive: true });
   const reading = ['-f', 'image2pipe', '-framerate', String(cut.fps), '-c:v', 'png', '-i', '-'];
@@ -73,7 +78,9 @@ async function render(browser: string, url: string, name: string, cut: Cut) {
 
   const { send, close } = await openPage(browser, WIDTH, HEIGHT);
   try {
-    await send('Page.navigate', { url: `${url}?render&cut=${name}` });
+    const url = new URL(cut.page, base);
+    url.searchParams.set('render', '');
+    await send('Page.navigate', { url: url.href });
     const loaded = `new Promise((done) => (document.readyState === 'complete' ? done() : addEventListener('load', done)))`;
     await evaluate(send, `${loaded}.then(() => ready)`);
     const step = 1000 / cut.fps;
@@ -109,10 +116,13 @@ if (!browser) {
 // Hot reloading is off, so that saving a file while this runs does not reload the page in the middle of the video.
 const server = await dev({ root: site, logLevel: 'warn', devToolbar: { enabled: false }, vite: { server: { hmr: false } } });
 try {
-  const url = `http://localhost:${server.address.port}/agent-hardware/video`;
-  const page = await fetch(url);
-  if (!page.ok) throw new Error(`${url} answered ${page.status}`);
-  for (const [name, cut] of Object.entries(cuts)) if (asked.length === 0 || asked.includes(name)) await render(browser, url, name, cut);
+  const base = `http://localhost:${server.address.port}/agent-hardware/`;
+  for (const [name, cut] of Object.entries(cuts)) {
+    if (asked.length > 0 && !asked.includes(name)) continue;
+    const page = await fetch(new URL(cut.page, base));
+    if (!page.ok) throw new Error(`${page.url} answered ${page.status}`);
+    await render(browser, base, cut);
+  }
 } finally {
   await server.stop();
 }

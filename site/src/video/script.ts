@@ -10,12 +10,10 @@ import { startStage } from '#demo/stage.ts';
 import type { Device } from '#demo/types.ts';
 import { devices } from '#devices/index.ts';
 import { computer, type Point } from '#devices/layout.ts';
+import { command, show, type } from './line.ts';
 
 /** Which video: the whole one, or the short one that loops at the top of the README. */
 export type Cut = 'full' | 'readme';
-
-/** How long each character of a command takes to type, in ms. */
-const KEY = 18;
 
 /**
  * A part of the scene to look at, in scene units: its middle and its width. The stage is 1920 × 950, which sets the
@@ -94,31 +92,6 @@ function move(to: View, ms: number) {
     const e = ease(k);
     look({ x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e, w: from.w * (to.w / from.w) ** e });
   });
-}
-
-/* ---------- the command line ---------- */
-
-const show = (id: string, on = true) => $<HTMLElement>(id).classList.toggle('on', on);
-
-/** Types a line on the command line, a character at a time. */
-async function type(line: string) {
-  const now = $<HTMLElement>('#now');
-  const text = $<HTMLElement>('#nowLine');
-  now.classList.remove('done');
-  now.classList.add('on');
-  for (let i = 0; i <= line.length; i++) {
-    text.textContent = line.slice(0, i);
-    await sleep(KEY);
-  }
-}
-
-/** The agent types a command, the scene does what it says, and the reply comes back. Then a rest of `rest` ms. */
-async function command(line: string, run: () => Promise<unknown>, rest: number) {
-  await type(`agent-hardware ${line}`);
-  await sleep(140);
-  await run();
-  $('#now').classList.add('done');
-  await sleep(rest);
 }
 
 /** Plugs a device in and runs its first command, while the view moves to it. */

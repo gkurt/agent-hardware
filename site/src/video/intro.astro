@@ -4,10 +4,11 @@
 // install command.
 //
 // Only the dev server has this page, at /video (astro.config.ts). Opened in a browser it plays as a page does, scaled
-// to the window: `?cut=readme` plays the short cut, and `?at=12` starts 12 seconds in. scripts/video.ts opens it with
+// to the window: `?cut=readme` plays the short cut, and `?at=12` starts 12 seconds in (page.ts). scripts/video.ts opens it with
 // `?render` and steps it a frame at a time into the video files: `bun run --cwd site video`.
 import Scene from '#components/demo/Scene.astro';
 import '#styles/global.css';
+import './video.css';
 ---
 
 <!doctype html>
@@ -39,72 +40,15 @@ import '#styles/global.css';
 </html>
 
 <script>
-  import { advance, run, settle, takeOver, time } from './clock.ts';
+  import { startVideo } from './page.ts';
 
-  /** One frame of the page's own clock, for running ahead to `?at`. */
-  const FRAME = 1000 / 60;
-
-  async function start() {
-    takeOver();
-    // The script loads after the clocks are taken over, because some of the demo's code reads one as it loads.
+  startVideo(async () => {
     const { play } = await import('./script.ts');
-    const asked = new URLSearchParams(location.search);
-    /** How the script's run has gone: whether it has ended, and what it threw if it failed. */
-    const played: { over: boolean; failed?: unknown } = { over: false };
-    await document.fonts.ready;
-    play(asked.get('cut') === 'readme' ? 'readme' : 'full').then(
-      () => (played.over = true),
-      (e: unknown) => (played.failed = e),
-    );
-    // the clock takes hold of the animations the page began with, so that the first frame is the video at 0
-    await advance(0);
-
-    if (asked.has('render')) {
-      // scripts/video.ts moves the clock a frame at a time, and takes a picture after each. `step` answers whether the
-      // video is over.
-      const step = async (ms: number) => {
-        await advance(ms);
-        if (played.failed !== undefined) throw played.failed;
-        await settle();
-        return played.over;
-      };
-      Object.assign(window, { video: { step } });
-      await settle();
-      return;
-    }
-
-    // In a browser: fit the window, run ahead to where `?at` says, then play.
-    const frame = document.querySelector<HTMLElement>('#video');
-    const fit = () => frame?.style.setProperty('zoom', String(Math.min(innerWidth / 1920, innerHeight / 1080)));
-    fit();
-    addEventListener('resize', fit);
-    const at = Number(asked.get('at') ?? 0) * 1000;
-    while (time() < at && !played.over) await advance(FRAME);
-    // `?hold` stays on that frame
-    if (asked.has('hold')) await settle();
-    else run();
-  }
-  // scripts/video.ts waits for this before its first step
-  Object.assign(window, { ready: start() });
+    return { play: (cut) => play(cut === 'readme' ? 'readme' : 'full') };
+  });
 </script>
 
 <style>
-  :global(body) {
-    overflow: hidden;
-    background: #111;
-  }
-  .video {
-    position: relative;
-    width: 1920px;
-    height: 1080px;
-    overflow: hidden;
-    background: var(--bg);
-    color: var(--ink);
-  }
-  .video p {
-    margin: 0;
-  }
-
   /* the scene fills the picture under the strip, and what goes up under the strip fades out */
   .stage {
     position: absolute;
@@ -126,142 +70,5 @@ import '#styles/global.css';
     width: 1920px;
     height: 950px;
     overflow: hidden;
-  }
-
-  /* the name: large on the title, smaller over the scene at the end */
-  .mark {
-    font: 700 132px/1.1 var(--mono);
-    letter-spacing: -0.04em;
-    white-space: nowrap;
-  }
-  .mark span {
-    color: var(--coral);
-  }
-  /* the title is over the scene, in the room that the first view leaves above it */
-  .title {
-    position: absolute;
-    inset: 50px 0 auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    transition:
-      opacity 0.4s,
-      transform 0.5s cubic-bezier(0.5, 0, 0.8, 0.4);
-  }
-  .title:global(.off) {
-    opacity: 0;
-    transform: translateY(-50px);
-  }
-  .lede {
-    margin-top: 28px;
-    font-size: 46px;
-    color: var(--mute);
-  }
-  .mark.small {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 34px;
-    text-align: center;
-    font-size: 86px;
-  }
-
-  /* what comes and goes over the scene */
-  .mark.small,
-  .say,
-  .where {
-    opacity: 0;
-    transform: translateY(14px);
-    transition:
-      opacity 0.4s,
-      transform 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2);
-  }
-  .mark.small:global(.on),
-  .say:global(.on),
-  .where:global(.on) {
-    opacity: 1;
-    transform: none;
-  }
-  .say {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 30px;
-    text-align: center;
-    font: 700 46px/70px var(--sans);
-    letter-spacing: -0.01em;
-  }
-  .where {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 262px;
-    text-align: center;
-    font: 600 28px/1 var(--mono);
-    color: var(--mute);
-  }
-
-  /* the command line the agent types on; at the end it moves down under the name, for the install command */
-  .now {
-    position: absolute;
-    left: 360px;
-    top: 27px;
-    width: 1200px;
-    height: 76px;
-    display: flex;
-    align-items: center;
-    padding: 0 18px 0 32px;
-    border: 4px solid var(--edge);
-    border-radius: 99px;
-    background: var(--glass);
-    color: var(--glass-ink);
-    font: 600 32px/1 var(--mono);
-    white-space: nowrap;
-    box-shadow: 6px 8px 0 var(--drop);
-    opacity: 0;
-    transition: opacity 0.3s;
-  }
-  .now:global(.on) {
-    opacity: 1;
-  }
-  .now:global(.low) {
-    left: 560px;
-    top: 152px;
-    width: 800px;
-  }
-  .prompt {
-    color: var(--glass-mute);
-    margin-right: 1ch;
-  }
-  .caret {
-    flex: none;
-    width: 0.55em;
-    height: 1.15em;
-    margin-left: 4px;
-    background: var(--coral);
-    animation: caret 1.1s steps(1) infinite;
-  }
-  @keyframes caret {
-    50% {
-      opacity: 0;
-    }
-  }
-  .reply {
-    flex: none;
-    margin-left: auto;
-    padding: 9px 18px;
-    border-radius: 99px;
-    background: var(--mint);
-    color: #1f1b2e;
-    font-weight: 700;
-    font-size: 28px;
-    opacity: 0;
-    transition: opacity 0.2s;
-  }
-  .now:global(.done) .reply {
-    opacity: 1;
-  }
-  .now:global(.done) .caret {
-    display: none;
   }
 </style>

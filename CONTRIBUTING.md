@@ -260,7 +260,7 @@ site/src/
 │                            # the screen, the timeline, the tour, the computer's cords (arms.ts)
 │                            # and its face (face.ts)
 ├── og/card.astro            # the card a link to the site shows where it is shared
-├── video/                   # the intro video: its page, its script, and the clock a render steps
+├── video/                   # the videos: their pages, their scripts, and the clock a render steps
 └── devices/<kind>/          # one folder per device
     ├── Graphic.astro        # how it looks, in its own coordinates
     ├── App.astro            # the app it opens on the computer's screen, if any
@@ -324,12 +324,12 @@ a page does. Add `?cut=readme` for the short cut, `?at=12` to start 12 seconds i
 to stay on that frame. To render it:
 
 ```bash
-bun run --cwd site video          # both cuts
-bun run --cwd site video readme   # one of them: full or readme
+bun run --cwd site video          # every cut
+bun run --cwd site video readme   # one of them: full, readme, network or gamepads
 ```
 
 This runs `site/scripts/video.ts` in Node (24+). It needs `ffmpeg` on the PATH, and the same
-browser as the card. It writes two files:
+browser as the card. It writes these files:
 
 - `site/video/intro.mp4` is the whole video: 1920 × 1080, 60 frames a second, H.264. It is for
   posting, and it is not committed.
@@ -338,7 +338,16 @@ browser as the card. It writes two files:
   video file from the repository. It has no title, and it keeps one view of the whole scene,
   so that nothing jumps when it starts again.
 
-`intro.webp` is committed. After changing what the short cut shows, render it again and commit
+- `site/video/network.mp4` and `site/video/gamepads.mp4` are announcements, at the same size
+  as `intro.mp4`, and not committed either. `network` is v0.5.0's network adapter: the agent's
+  commands change the network, and its log fills in. `gamepads` plays a DualSense, then goes
+  through the other `--model`s. Their pages are `video/network.astro` and
+  `video/gamepads.astro`, at `/video/network` and `/video/gamepads`, and their scripts are
+  `network.ts` and `gamepads.ts`. `models.ts` says what each gamepad model has, from
+  `references/devices.md`, and `Pads.astro` draws them.
+
+`video/page.ts` starts every video page, and `video/line.ts` and `video/video.css` are the
+command line and the title they share. `intro.webp` is committed. After changing what the short cut shows, render it again and commit
 it. As with `og.png`, two renders differ by the shade of a pixel here and there, so a changed
 `intro.webp` alone does not mean that the video changed.
 
