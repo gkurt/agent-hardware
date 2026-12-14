@@ -1715,7 +1715,7 @@ user, except for one step of `setup`.
     extension activated and enabled.
   - Verified on a Mac from a development-signed build: the addresses, ping and fake hosts
     over IPv4 and IPv6, a supplemental resolver for `<id>.test` under `--route domain`, `down`
-    and `up`, the tunnel going within half a second of the daemon, and the probe's network
+    and `up` (ten quick cycles, each one's connection kept), the tunnel going within half a second of the daemon, and the probe's network
     scenarios. Not tried: `--route default`, and a Developer ID build. The daemon's end is also tested without macOS: a
     loopback connection with the token gets the far side's answers as bare packets, and one
     without it is refused.
