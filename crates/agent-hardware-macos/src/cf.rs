@@ -252,10 +252,11 @@ pub fn hid_event_service_open(serial: &str) -> bool {
     }
 }
 
-/// The BSD name (`en7`) of the DriverKit Ethernet interface whose MAC address is `mac`: its
-/// `IOUserNetworkEthernet` service's `IOInterfaceName`. The I/O Registry, not getifaddrs, since
-/// macOS hands an ordinary process 02:00:00:00:00:00 for every link-layer address there.
-pub fn user_ethernet_named(mac: &[u8; 6]) -> Option<String> {
+/// The DriverKit Ethernet interface whose MAC address is `mac`, if there is one, with its BSD
+/// name (`en7`), its `IOUserNetworkEthernet` service's `IOInterfaceName`, once macOS has named
+/// it. The I/O Registry, not getifaddrs, since macOS hands an ordinary process
+/// 02:00:00:00:00:00 for every link-layer address there.
+pub fn user_ethernet(mac: &[u8; 6]) -> Option<Option<String>> {
     let matching = Owned::dictionary(&[
         ("IOProviderClass", &Owned::string("IOUserNetworkEthernet")),
         ("IOPropertyMatch", &Owned::dictionary(&[("IOMACAddress", &Owned::data(mac))])),
@@ -272,7 +273,7 @@ pub fn user_ethernet_named(mac: &[u8; 6]) -> Option<String> {
         let k = Owned::string("IOInterfaceName");
         let found = IORegistryEntrySearchCFProperty(service, c"IOService".as_ptr(), k.as_ptr(), std::ptr::null(), 0);
         IOObjectRelease(service);
-        Owned::from_create(found).and_then(|n| n.to_string())
+        Some(Owned::from_create(found).and_then(|n| n.to_string()))
     }
 }
 

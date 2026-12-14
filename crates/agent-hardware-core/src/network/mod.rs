@@ -234,6 +234,14 @@ impl Mac {
         Ok(Mac(mac))
     }
 
+    /// The `n`th of a few addresses a backend reuses, whatever the device's id, where the OS
+    /// keeps something for each address it sees: macOS a network service and an `enN` name
+    /// for each new Ethernet interface, kept after unplug. `0xEE` is not a gateway's fourth
+    /// octet, which is the subnet's second (198.18.0.0/15: 0x12 or 0x13).
+    pub fn of_slot(n: u8) -> Mac {
+        Mac([Self::OURS[0], Self::OURS[1], Self::OURS[2], 0xEE, 0x00, n])
+    }
+
     /// The host's adapter, from the device's serial.
     pub fn of_adapter(serial: &str) -> Mac {
         let h = fnv(serial.as_bytes()).to_be_bytes();

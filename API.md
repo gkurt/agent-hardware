@@ -526,15 +526,17 @@ router advertisement, so `--mac` and `--metered` work and several can run at onc
 
 - Its entitlements (DriverKit, DriverKit Family Networking, Allow Any UserClient) are
   development-only, so a Developer ID build, as releases are, has no Ethernet driver.
-- macOS lists it in System Settings > Network as a new service, "Ethernet Adapter (enN)",
-  and keeps it after unplug. The same id gives the same MAC address and the same service.
+- macOS lists it in System Settings > Network as a service, "Ethernet Adapter (enN)", and
+  keeps it after unplug. Without `--mac`, an adapter takes the first free one of a few MAC
+  addresses (`02:41:48:ee:00:00`, `…:01`, …), whatever its id or session, so macOS keeps one
+  service for each adapter plugged at once, not one for each session.
 - `down` makes the link inactive, as a cable pulled out does.
 - Under `--route domain`, macOS keeps the network's DNS server but uses it for no lookup,
   since the network has no router. Names resolve only when asked of the gateway itself.
 - A new build of the driver replaces a running one at the next restart; `status` says so.
 - While the Mac's screen is locked, macOS names no network interface it has not seen before.
   So an adapter with a new MAC address plugs only on an unlocked Mac (`PERMISSION_DENIED`
-  says so); one plugged before, with the same id or `--mac`, plugs either way.
+  says so); one macOS has seen, such as a slot used before, plugs either way.
 - When the daemon goes, the adapter goes with it.
 
 Otherwise it is a packet tunnel (`tunnel`) of agent-hardware's network extension, which

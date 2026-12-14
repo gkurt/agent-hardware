@@ -18,8 +18,9 @@
 //! What it is, honestly:
 //! - It is an Ethernet adapter to macOS, which lists it in System Settings > Network as a new
 //!   service ("Ethernet Adapter (enN)"), first in the service order, as it lists a USB adapter
-//!   it has not seen before, and keeps it there after unplug. The MAC address is the adapter's
-//!   id's, so plugging the same id again finds the same service.
+//!   it has not seen before, and keeps it there after unplug. So an adapter takes the first
+//!   free one of a few MAC addresses ([`Mac::of_slot`]), whatever its id or session, and
+//!   macOS keeps one service for each adapter plugged at once rather than one a session.
 //! - `down` reports the link inactive, as a cable pulled out does, and macOS lets the lease go.
 //! - Under `--route domain`, DHCP gives the DNS server, and macOS keeps it but makes no
 //!   resolver of it, not even a scoped one: it does so only for a network with a router, and a
@@ -75,6 +76,8 @@ const SELECT_LINK: u32 = 2;
 
 /// The driver's service, by its class's name in the I/O Registry.
 const SERVICE: &CStr = c"AgentHardwareEthernetDriver";
+/// How many adapters take a slot's MAC address ([`Mac::of_slot`]) at once, from every session.
+const MAX_ADAPTERS: u8 = 32;
 /// How long the interface may take to appear once the driver made the adapter.
 const APPEAR_WAIT: Duration = Duration::from_secs(10);
 /// The longest wait between kicks while frames wait in the rx ring and the driver takes none.
@@ -409,12 +412,41 @@ fn tick(shared: &Shared) {
     }
 }
 
-/// The interface whose MAC address is `mac`, by the I/O Registry ([`crate::cf::user_ethernet_named`]),
-/// and its IP addresses.
+/// The interface whose MAC address is `mac`, by the I/O Registry ([`crate::cf::user_ethernet`]),
+/// and its IP addresses, once macOS has named it.
 fn interface_of(mac: Mac) -> Option<(String, Vec<IpAddr>)> {
-    let name = crate::cf::user_ethernet_named(&mac.0)?;
+    let name = crate::cf::user_ethernet(&mac.0)??;
     let addresses = addresses_of(&name);
     Some((name, addresses))
+}
+
+/// Held while a plug picks its MAC address and until its interface is there, so that two
+/// daemons (two sessions, or two users) never take the same slot ([`Mac::of_slot`]).
+struct SlotLock(#[allow(dead_code, reason = "held for its descriptor's lock, released on drop")] std::fs::File);
+
+impl SlotLock {
+    fn take() -> Result<SlotLock> {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+        // In /tmp, not the user's temporary folder, since every user's daemon makes adapters
+        // on the one Mac. A lock taken by another user leaves the file theirs: opened to read,
+        // it locks all the same.
+        let path = "/tmp/agent-hardware-dext.lock";
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o666)
+            .open(path)
+            .or_else(|_| std::fs::File::open(path))
+            .map_err(|e| Error::from_io(&format!("opening {path}"), &e))?;
+        // SAFETY: a descriptor the file owns, for as long as it does.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(Error::from_io(&format!("locking {path}"), &std::io::Error::last_os_error()));
+        }
+        Ok(SlotLock(file))
+    }
 }
 
 /// The IPv4 and IPv6 addresses of the interface `name`.
@@ -475,8 +507,8 @@ impl Backend for DextBackend {
 
     fn caveat(&self, _kind: DeviceKind) -> Option<String> {
         Some(
-            "macOS lists this adapter in System Settings > Network as a new Ethernet service, as it does a USB adapter it has not seen \
-             before, and keeps the service there after unplug; under --route domain it keeps the network's DNS server but uses it for no \
+            "macOS lists this adapter in System Settings > Network as an Ethernet service, as it does a USB adapter, and keeps the service \
+             after unplug, for the next adapter that takes the same slot's MAC address; under --route domain it keeps the network's DNS server but uses it for no \
              lookup (macOS makes resolvers only for a network with a router), so names resolve only when asked of the gateway itself"
                 .into(),
         )
@@ -489,16 +521,26 @@ impl Backend for DextBackend {
         if sysext::replaced_until_restart(&id) {
             return Err(Error::new(ErrorCode::BackendUnavailable, REPLACED).with_fix(FIX_REPLACED));
         }
-        let mac = spec.network.mac.unwrap_or_else(|| Mac::of_adapter(&spec.serial));
-        if let Some((name, _)) = interface_of(mac) {
-            // The address given is taken: an argument to change. The address of this id is
-            // taken by an adapter of the same id, most often one still going away.
-            return Err(match spec.network.mac {
-                Some(_) => Error::invalid(format!("--mac {mac}: {name} already has it")).with_fix("plug with another --mac"),
-                None => Error::new(ErrorCode::BackendUnavailable, format!("{name} already has this adapter's MAC address {mac}: an adapter of the same id, in this session or another, still has it"))
-                    .with_fix("unplug that adapter, or plug with another --id or --mac"),
-            });
-        }
+        // Held until the interface is there (to the end of plug).
+        let _slot = SlotLock::take()?;
+        // macOS keeps a network service and an enN name for every MAC address it sees, and
+        // names no new one while the screen is locked. So, rather than the id's own address,
+        // which is new to it in every new session, an adapter takes the first of a few
+        // addresses that no adapter holds now: macOS keeps one service for each adapter
+        // plugged at once, and a slot it has seen plugs on a locked Mac too.
+        let mac = match spec.network.mac {
+            Some(mac) => {
+                if let Some(name) = crate::cf::user_ethernet(&mac.0) {
+                    let name = name.unwrap_or_else(|| "an adapter".into());
+                    return Err(Error::invalid(format!("--mac {mac}: {name} already has it")).with_fix("plug with another --mac"));
+                }
+                mac
+            }
+            None => (0..MAX_ADAPTERS).map(Mac::of_slot).find(|m| crate::cf::user_ethernet(&m.0).is_none()).ok_or_else(|| {
+                Error::new(ErrorCode::BackendUnavailable, format!("{MAX_ADAPTERS} agent-hardware Ethernet adapters are plugged already, the most the driver's slots allow"))
+                    .with_fix("unplug one, or plug with --mac")
+            })?,
+        };
         let connection = Connection::open()?;
         connection.create(mac)?;
         let shared = Arc::new(Shared {
@@ -525,7 +567,7 @@ impl Backend for DextBackend {
                         ErrorCode::PermissionDenied,
                         format!("macOS names no network interface it has not seen before while the screen is locked, and this adapter's ({mac}) is new to it"),
                     )
-                    .with_fix("unlock the Mac and plug again; once macOS has named it, the same id or --mac plugs while locked too"));
+                    .with_fix("unlock the Mac and plug again: once macOS has named an adapter's address, it plugs while locked too"));
                 }
                 return Err(Error::new(
                     ErrorCode::BackendUnavailable,

@@ -1748,10 +1748,13 @@ user, except for one step of `setup`.
     stopped, so a new build takes over at the next restart, and `status` says so until then.
     And a network with no router gets no resolver from its DNS server, not even a scoped
     one, so names do not resolve under `--route domain`.
-  - macOS adds a network service for each new interface, as it does for a USB adapter, and
-    keeps it after unplug. While the screen is locked, configd names no interface it has not
-    seen before ("Console locked, network interface[new] ignored"), so a new MAC address
-    plugs only on an unlocked Mac, and `plug` says so; one it knows plugs either way.
+  - macOS adds a network service and an `enN` name for each new interface, as it does for a
+    USB adapter, and keeps them after unplug. While the screen is locked, configd names no
+    interface it has not seen before ("Console locked, network interface[new] ignored"). So,
+    without `--mac`, an adapter takes the first of a few MAC addresses that no adapter holds
+    (`Mac::of_slot`), whatever its id or session, under a lock in /tmp that two daemons
+    share. macOS then keeps one service for each adapter plugged at once, and a slot it has
+    seen plugs on a locked Mac too. A new one there is PERMISSION_DENIED, and says why.
   - Verified on a Mac from a development-signed build: the lease and the router
     advertisement, ping and fake hosts over IPv4 and IPv6, `down` and `up`, the medium
     following `rate=`, two adapters at once, `record`, the interface going with unplug, stop
