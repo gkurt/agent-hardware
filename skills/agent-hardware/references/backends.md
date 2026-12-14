@@ -271,7 +271,8 @@ It works only once the extension is active. That needs three things:
 2. Its `sudo ... setup` run, which copies the app to /Applications.
 3. The extension allowed in System Settings.
 
-`status` says which is missing.
+`status` says which is missing. When `setup` replaced an earlier version, the new extension
+starts at the next restart, and `status` says to restart the Mac.
 
 - Apps pick 640x480, 1280x720 or 1920x1080, at 30 fps. Frames are fitted to that size.
 - `observed.format` and `observed.viewers` show what apps chose.
@@ -363,6 +364,9 @@ It works only once the extension is active, as for `cmio`:
 - `down` disconnects the VPN, and `up` connects it again. Apps see a VPN go away, not a cable.
 - One tunnel runs at a time on the Mac, from any session. A second plug is
   `BACKEND_UNAVAILABLE`.
+- macOS lets only the build that saved the VPN configuration start it. After switching
+  between a development build and a release, `plug` replaces the configuration, and macOS
+  asks again to allow it.
 - When the daemon exits, even when killed, the tunnel goes.
 
 ### `coremidi`

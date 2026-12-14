@@ -70,9 +70,25 @@ const FRAME_MAGIC: &[u8; 4] = b"AHF1";
 
 const NOT_ACTIVE: &str = "agent-hardware's camera extension is not active, so macOS has no agent-hardware cameras: macOS activates a \
      camera extension only for an app signed with a provisioning profile that grants System Extensions";
-const FIX_ACTIVATE: &str = "build AgentHardware.app with packaging/macos/build-app.sh (a signing identity, and a provisioning profile \
+const FIX_BUILD: &str = "build AgentHardware.app with packaging/macos/build-app.sh (a signing identity, and a provisioning profile \
      granting System Extensions), run its `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup` (which copies it to /Applications), \
      and allow the extension in System Settings > General > Login Items & Extensions";
+const FIX_SETUP: &str = "run `sudo agent-hardware setup`, and allow the extension in System Settings > General > Login Items & Extensions";
+const NOT_STARTED: &str = "agent-hardware's camera extension is activated, but macOS has not started it, so there are no agent-hardware \
+     cameras yet: macOS starts an extension that replaced an earlier version at the next restart";
+const FIX_START: &str = "restart the Mac, or run setup again from a newer build of AgentHardware.app (an upgrade of an extension that is not \
+     running starts it)";
+
+/// Why there are no agent-hardware cameras, and the fix, once the extension has none to offer:
+/// activated but not started (as after `setup` replaced an earlier version), not activated by
+/// this app's `setup`, or not in this app at all.
+fn not_active() -> (&'static str, &'static str) {
+    match crate::sysext::embedded(crate::sysext::Extension::Camera) {
+        Some(id) if crate::sysext::active(&id) => (NOT_STARTED, FIX_START),
+        Some(_) => (NOT_ACTIVE, FIX_SETUP),
+        None => (NOT_ACTIVE, FIX_BUILD),
+    }
+}
 
 // MARK: - CoreMediaIO, CoreMedia and CoreVideo
 
@@ -708,7 +724,10 @@ impl Backend for CmioBackend {
     fn status(&self) -> BackendStatus {
         let (available, reason, fix) = match probe() {
             Ok(p) if p.slots.iter().any(|s| s.sink) => (true, None, None),
-            Ok(_) => (false, Some(NOT_ACTIVE.to_string()), Some(FIX_ACTIVATE.to_string())),
+            Ok(_) => {
+                let (reason, fix) = not_active();
+                (false, Some(reason.to_string()), Some(fix.to_string()))
+            }
             Err(e) => (false, Some(e), None),
         };
         BackendStatus { via: Via::Cmio, available, kinds: self.kinds().to_vec(), reason, fix }
@@ -849,10 +868,11 @@ impl Helper {
         };
         match rx.recv_timeout(CLAIM_TIMEOUT) {
             Ok(Report { slot: Some(_), .. }) => Ok(Helper { child, stdin }),
-            Ok(Report { error: Some(e), .. }) => {
-                let fix = if e == NOT_ACTIVE { FIX_ACTIVATE } else { "unplug another camera" };
-                refused(&mut child, Error::new(ErrorCode::BackendUnavailable, e).with_fix(fix))
+            Ok(Report { error: Some(e), .. }) if e == NOT_ACTIVE => {
+                let (reason, fix) = not_active();
+                refused(&mut child, Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix))
             }
+            Ok(Report { error: Some(e), .. }) => refused(&mut child, Error::new(ErrorCode::BackendUnavailable, e).with_fix("unplug another camera")),
             Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => refused(&mut child, Error::internal("the camera helper ended without claiming a camera")),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 refused(&mut child, Error::new(ErrorCode::Timeout, format!("the camera helper claimed no camera within {}s", CLAIM_TIMEOUT.as_secs())))

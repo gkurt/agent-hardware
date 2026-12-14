@@ -56,6 +56,9 @@ const LOAD_WAIT: Duration = Duration::from_secs(15);
 const SAVE_WAIT: Duration = Duration::from_secs(120);
 /// How long the tunnel may take to come up: the first start launches the extension.
 const CONNECT_WAIT: Duration = Duration::from_secs(30);
+/// How long after a start a tunnel never seen connecting is asked why it is down: a start
+/// macOS refuses outright goes to connecting and back within milliseconds, between two looks.
+const REFUSED_AFTER: Duration = Duration::from_secs(2);
 /// How long unplug waits for the tunnel to go, so its routes are gone when it returns, and
 /// plug for one that is going.
 const DISCONNECT_WAIT: Duration = Duration::from_secs(5);
@@ -72,6 +75,11 @@ const FIX_BUILD: &str = "build AgentHardware.app with packaging/macos/build-app.
 const NOT_ACTIVE: &str = "agent-hardware's network extension is not active: macOS activates it from `setup`, and the user allows it once";
 const FIX_ACTIVATE: &str = "run `sudo /Applications/AgentHardware.app/Contents/MacOS/agent-hardware setup`, and allow the extension in System \
      Settings > General > Login Items & Extensions > Network Extensions";
+/// `NEVPNConnectionErrorDomain` and its `NEVPNConnectionErrorPluginDisabled` ("The VPN app used
+/// by the VPN configuration is not installed"), which is also what a start gets when the
+/// configuration was saved by an app of another signature.
+const CONNECTION_ERROR_DOMAIN: &str = "NEVPNConnectionErrorDomain";
+const PLUGIN_DISABLED: isize = 14;
 
 #[link(name = "NetworkExtension", kind = "framework")]
 extern "C" {
@@ -166,21 +174,49 @@ impl Manager {
         if let Some(e) = error {
             return Err(refused("loading agent-hardware's VPN configuration", &e));
         }
-        let existing = managers.and_then(|list| crate::sys::on_main(|| find(&list, id)));
-        let (manager, fresh) = match existing {
-            Some(m) => (m, false),
-            None => (crate::sys::on_main(|| create(id)), true),
+        let Some(existing) = managers.and_then(|list| crate::sys::on_main(|| find(&list, id))) else {
+            return Manager::create(id);
         };
-        let manager = Manager(Obj(manager));
+        let manager = Manager(Obj(existing));
         // SAFETY: NEVPNManager's enabled property.
         let enabled: bool = crate::sys::on_main(|| unsafe { msg_send![&*manager.0 .0, isEnabled] });
-        if fresh || !enabled {
-            crate::sys::on_main(|| unsafe {
-                let _: () = msg_send![&*manager.0 .0, setEnabled: true];
-            });
-            manager.save()?;
+        if !enabled {
+            manager.enable()?;
         }
         Ok(manager)
+    }
+
+    /// A new configuration for the extension `id`, enabled and saved, which asks the user to
+    /// allow it.
+    fn create(id: &str) -> Result<Manager> {
+        let manager = Manager(Obj(crate::sys::on_main(|| create(id))));
+        manager.enable()?;
+        Ok(manager)
+    }
+
+    fn enable(&self) -> Result<()> {
+        // SAFETY: NEVPNManager's enabled property.
+        crate::sys::on_main(|| unsafe {
+            let _: () = msg_send![&*self.0 .0, setEnabled: true];
+        });
+        self.save()
+    }
+
+    /// Remove the configuration from the preferences, and so from System Settings > VPN.
+    fn remove(&self) -> Result<()> {
+        let (tx, rx) = mpsc::channel();
+        let removed = RcBlock::new(move |error: *mut AnyObject| {
+            let _ = tx.send(take(error));
+        });
+        // SAFETY: the documented method, with a block of its signature.
+        crate::sys::on_main(|| unsafe {
+            let _: () = msg_send![&*self.0 .0, removeFromPreferencesWithCompletionHandler: &*removed];
+        });
+        match wait(&rx, SAVE_WAIT, "removing agent-hardware's VPN configuration")? {
+            Some(e) => Err(refused("removing agent-hardware's VPN configuration", &e)
+                .with_fix(format!("remove \"{DESCRIPTION}\" in System Settings > VPN, then plug again"))),
+            None => Ok(()),
+        }
     }
 
     /// Save the configuration, then read it back: a session started from a configuration
@@ -253,7 +289,7 @@ impl Manager {
 
     /// Why the tunnel last stopped, where macOS says (macOS 13 and later): the extension's own
     /// error, when it refused to start.
-    fn last_error(&self) -> Option<String> {
+    fn last_error(&self) -> Option<Obj> {
         let connection = self.connection();
         // SAFETY: NSObject's respondsToSelector.
         let has: bool = crate::sys::on_main(|| unsafe { msg_send![&*connection.0, respondsToSelector: sel!(fetchLastDisconnectErrorWithCompletionHandler:)] });
@@ -268,7 +304,7 @@ impl Manager {
         crate::sys::on_main(|| unsafe {
             let _: () = msg_send![&*connection.0, fetchLastDisconnectErrorWithCompletionHandler: &*fetched];
         });
-        rx.recv_timeout(Duration::from_secs(2)).ok().flatten().map(|e| sysext::describe(&e.0))
+        rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
     }
 }
 
@@ -533,11 +569,38 @@ impl Backend for TunnelBackend {
             let shared = shared.clone();
             std::thread::Builder::new().name(format!("tunnel {} tick", spec.id)).spawn(move || tick(&shared)).map_err(|e| Error::from_io("starting the tunnel's thread", &e))?;
         }
-        let device = TunnelDevice { shared, manager, extension: id, port, token, up: AtomicBool::new(true), stopped: AtomicBool::new(false) };
+        let mut device = TunnelDevice { shared, manager, extension: id, port, token, up: AtomicBool::new(true), stopped: AtomicBool::new(false) };
         // Dropped on failure, which stops the threads and the tunnel.
-        device.start()?;
+        if device.try_start()? == Start::Stale {
+            // macOS ties a VPN configuration to the signature of the app that saved it, and
+            // refuses a start of it by any other: a development build's, left when a release
+            // is installed, and the other way round. Replace it with this app's, which the
+            // user allows once, as the first.
+            device.manager.remove()?;
+            device.manager = Manager::create(&device.extension)?;
+            device.start()?;
+        }
         Ok(Box::new(device))
     }
+}
+
+/// How a start ended, where it did not fail.
+#[derive(PartialEq)]
+enum Start {
+    /// The tunnel runs and the extension has connected.
+    Up,
+    /// macOS refused the configuration, saved by an app of another signature.
+    Stale,
+}
+
+/// Whether `error` is `NEVPNConnectionErrorPluginDisabled`.
+fn plugin_disabled(error: &Obj) -> bool {
+    // SAFETY: NSError's domain (an NSString, never nil) and code.
+    crate::sys::on_main(|| unsafe {
+        let domain: Retained<AnyObject> = msg_send![&*error.0, domain];
+        let code: isize = msg_send![&*error.0, code];
+        code == PLUGIN_DISABLED && rust_string(&domain) == CONNECTION_ERROR_DOMAIN
+    })
 }
 
 pub struct TunnelDevice {
@@ -559,21 +622,45 @@ impl TunnelDevice {
 
     /// Start the tunnel, and wait until it runs and the extension has connected.
     fn start(&self) -> Result<()> {
+        match self.try_start()? {
+            Start::Up => Ok(()),
+            Start::Stale => Err(Error::new(ErrorCode::BackendUnavailable, format!("macOS refused \"{DESCRIPTION}\": it was saved by another build of AgentHardware.app"))
+                .with_fix("unplug the adapter and plug it again, which replaces the configuration")),
+        }
+    }
+
+    /// Start the tunnel as [`start`](Self::start) does, but report a configuration saved by
+    /// another build rather than fail.
+    fn try_start(&self) -> Result<Start> {
         let before = self.shared.connections.load(Ordering::Relaxed);
         self.manager.start(&self.config())?;
-        let deadline = Instant::now() + CONNECT_WAIT;
+        let started = Instant::now();
+        let deadline = started + CONNECT_WAIT;
         let mut seen_connecting = false;
+        let mut asked = false;
         loop {
             let status = self.manager.status();
             let connected = self.shared.connections.load(Ordering::Relaxed) > before && self.shared.link().is_some();
             if status == CONNECTED && connected {
-                return Ok(());
+                return Ok(Start::Up);
             }
             seen_connecting |= status != DISCONNECTED && status != INVALID;
             // It went down again after trying: the extension refused, or macOS stopped it.
             if seen_connecting && (status == DISCONNECTED || status == INVALID) {
-                let why = self.manager.last_error().unwrap_or_else(|| "macOS gave no reason".into());
+                let error = self.manager.last_error();
+                if error.as_ref().is_some_and(plugin_disabled) {
+                    return Ok(Start::Stale);
+                }
+                let why = error.map(|e| sysext::describe(&e.0)).unwrap_or_else(|| "macOS gave no reason".into());
                 return Err(Error::new(ErrorCode::BackendUnavailable, format!("agent-hardware's tunnel stopped as it started: {why}")).with_fix(FIX_ACTIVATE));
+            }
+            // Down all along: refused before it was seen going, if its last error says so. The
+            // error may be an earlier start's, but a configuration refused stays refused.
+            if !seen_connecting && !asked && started.elapsed() >= REFUSED_AFTER {
+                asked = true;
+                if self.manager.last_error().as_ref().is_some_and(plugin_disabled) {
+                    return Ok(Start::Stale);
+                }
             }
             if Instant::now() >= deadline {
                 self.manager.stop();

@@ -1674,7 +1674,8 @@ user, except for one step of `setup`.
     it. launchd refuses the new job while the old one's is still stopping ("Submit job
     failed ... 37: Operation already in progress"). Nothing retries until a restart. So
     `setup` looks for the cameras after activating (`camera_extension.cameras`). Without
-    them, it says to restart, or to run setup from a newer build. Upgrading an extension
+    them, it says to restart, or to run setup from a newer build, and so does `status`: an
+    extension activated with no cameras is one waiting for the restart. Upgrading an extension
     that is not running has no old job to wait for, so the upgrade starts it (verified).
   - Verified activated, signed with a development profile. `setup` copied the app to
     /Applications and activated the extension, after the user allowed it. `status` lists
@@ -1701,6 +1702,12 @@ user, except for one step of `setup`.
   - `down` stops the tunnel, which apps see as the VPN going away, and `up` starts it again.
     The configuration is one per app, so one tunnel runs at a time on the Mac. The first plug
     saves it, and macOS asks the user once to allow that.
+  - macOS ties the configuration to the signature of the app that saved it, and refuses a
+    start by an app of another, such as a release after a development build: the session
+    goes to connecting and back within milliseconds, with `NEVPNConnectionErrorPluginDisabled`
+    ("the VPN app ... is not installed"). `plug` then removes the configuration and saves
+    this app's, which the user allows again. Developer ID builds match by team, so one release
+    takes over another's.
   - `--metered` and `--mac` are UNSUPPORTED: a tunnel's settings have no metered flag, and it
     carries no Ethernet. macOS runs no captive-portal check on a VPN, so `--portal` only
     redirects plain HTTP.
@@ -1716,7 +1723,8 @@ user, except for one step of `setup`.
   - Verified on a Mac from a development-signed build: the addresses, ping and fake hosts
     over IPv4 and IPv6, a supplemental resolver for `<id>.test` under `--route domain`, `down`
     and `up` (ten quick cycles, each one's connection kept), the tunnel going within half a second of the daemon, and the probe's network
-    scenarios. Not tried: `--route default`, and a Developer ID build. The daemon's end is also tested without macOS: a
+    scenarios. The same from the notarized v0.5.0 release, a Developer ID build, once the
+    configuration a development build had saved was replaced. Not tried: `--route default`. The daemon's end is also tested without macOS: a
     loopback connection with the token gets the far side's answers as bare packets, and one
     without it is refused.
 
