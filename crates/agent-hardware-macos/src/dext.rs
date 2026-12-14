@@ -675,8 +675,8 @@ impl NetworkPort for DextDevice {
         self.shared.lan().set_uplink(uplink);
     }
 
-    fn events(&self) -> Vec<NetEvent> {
-        self.shared.lan().events()
+    fn events(&self, since: u64) -> Vec<NetEvent> {
+        self.shared.lan().events(since)
     }
 
     fn consume_events(&self, seq: u64) {

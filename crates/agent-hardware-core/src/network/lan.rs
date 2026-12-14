@@ -569,8 +569,10 @@ impl Lan {
     }
 
     /// The events `expect` has not consumed, oldest first.
-    pub fn events(&self) -> Vec<NetEvent> {
-        self.events.iter().cloned().collect()
+    pub fn events(&self, since: u64) -> Vec<NetEvent> {
+        // In sequence order, so those from `since` on are a tail.
+        let skip = self.events.partition_point(|e| e.seq < since);
+        self.events.range(skip..).cloned().collect()
     }
 
     /// Consume the events up to and including `seq`.
@@ -1898,13 +1900,15 @@ mod tests {
 
         // Each answer is an event for `expect`, a repeat too, until consumed.
         ask(&mut lan, "api.net1.test").unwrap();
-        let events = lan.events();
+        let events = lan.events(0);
         let lines: Vec<&str> = events.iter().map(|e| e.line.as_str()).collect();
         assert_eq!(lines[0], "dns A api.net1.test -> 198.18.0.10");
         assert_eq!((lines.len(), lines[4], events[4].seq), (5, "dns A api.net1.test -> 198.18.0.10", 4));
         assert_eq!((events[2].json["kind"].as_str(), events[2].json["answer"].as_str(), events[2].json.get("count")), (Some("dns"), Some("refused"), None));
         lan.consume_events(2);
-        assert_eq!(lan.events().iter().map(|e| e.seq).collect::<Vec<_>>(), [3, 4]);
+        assert_eq!(lan.events(0).iter().map(|e| e.seq).collect::<Vec<_>>(), [3, 4]);
+        assert_eq!(lan.events(4).iter().map(|e| e.seq).collect::<Vec<_>>(), [4], "only from the one asked for");
+        assert!(lan.events(5).is_empty());
         assert_eq!(lan.observed()["events"], json!({ "unread": 2, "total": 5 }));
     }
 
@@ -1934,7 +1938,7 @@ mod tests {
         // A name with records but none of the type asked has no data, which is not NXDOMAIN.
         let aaaa = ask(&mut lan, "mail.example.com", dns::TYPE_AAAA);
         assert_eq!((aaaa[3] & 0x0F, u16::from_be_bytes([aaaa[6], aaaa[7]])), (dns::NOERROR, 0));
-        let lines: Vec<String> = lan.events().into_iter().map(|e| e.line).collect();
+        let lines: Vec<String> = lan.events(0).into_iter().map(|e| e.line).collect();
         assert_eq!(lines[0], "dns A www.example.com -> cname api.net1.test 198.18.0.10");
         assert_eq!(lines[1], "dns MX mail.example.com -> mx 10 mx1.example.com");
         assert_eq!(lines[3], "dns AAAA mail.example.com -> no records");

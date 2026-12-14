@@ -424,8 +424,8 @@ impl NetworkPort for UsbNcm {
         self.lan().set_uplink(uplink);
     }
 
-    fn events(&self) -> Vec<NetEvent> {
-        self.lan().events()
+    fn events(&self, since: u64) -> Vec<NetEvent> {
+        self.lan().events(since)
     }
 
     fn consume_events(&self, seq: u64) {

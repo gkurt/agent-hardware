@@ -25,11 +25,14 @@ pub async fn expect(port: &dyn NetworkPort, pattern: &str, regex: bool, timeout_
     let line = |e: &NetEvent| if regex { e.line.clone() } else { e.line.to_ascii_lowercase() };
     let started = Instant::now();
     let deadline = started + Duration::from_millis(timeout_ms);
-    // The first event not searched yet: each is searched once.
-    let mut next: u64 = 0;
+    // The unread events fetched so far. Each poll fetches only those after them, and each is
+    // searched once.
+    let mut events: Vec<NetEvent> = Vec::new();
     loop {
-        let events = port.events();
-        let found = events.iter().filter(|e| e.seq >= next).find_map(|e| matcher.find(line(e).as_bytes()).map(|(_, _, groups)| (e, groups)));
+        let next = events.last().map_or(0, |e| e.seq + 1);
+        let searched = events.len();
+        events.extend(port.events(next));
+        let found = events[searched..].iter().find_map(|e| matcher.find(line(e).as_bytes()).map(|(_, _, groups)| (e, groups)));
         if let Some((matched, groups)) = found {
             port.consume_events(matched.seq);
             let before: Vec<&Value> = events.iter().take_while(|e| e.seq < matched.seq).map(|e| &e.json).collect();
@@ -45,7 +48,6 @@ pub async fn expect(port: &dyn NetworkPort, pattern: &str, regex: bool, timeout_
             }
             return Ok(v);
         }
-        next = events.last().map_or(next, |e| e.seq + 1);
         if Instant::now() >= deadline {
             let tail: Vec<&str> = events.iter().rev().take(TAIL).rev().map(|e| e.line.as_str()).collect();
             return Err(Error::new(ErrorCode::Timeout, format!("the host did nothing matching '{pattern}' on the network within {timeout_ms} ms"))
@@ -61,8 +63,9 @@ mod tests {
     use agent_hardware_core::{Capture, Uplink};
     use std::sync::Mutex;
 
+    /// Events, and how many it has handed out, copies included.
     #[derive(Default)]
-    struct Events(Mutex<Vec<NetEvent>>);
+    struct Events(Mutex<Vec<NetEvent>>, std::sync::atomic::AtomicUsize);
 
     impl Events {
         fn push(&self, line: &str) {
@@ -78,8 +81,10 @@ mod tests {
             None
         }
         fn set_uplink(&self, _: Box<dyn Uplink>) {}
-        fn events(&self) -> Vec<NetEvent> {
-            self.0.lock().unwrap().clone()
+        fn events(&self, since: u64) -> Vec<NetEvent> {
+            let events: Vec<NetEvent> = self.0.lock().unwrap().iter().filter(|e| e.seq >= since).cloned().collect();
+            self.1.fetch_add(events.len(), std::sync::atomic::Ordering::Relaxed);
+            events
         }
         fn consume_events(&self, seq: u64) {
             self.0.lock().unwrap().retain(|e| e.seq > seq);
@@ -96,12 +101,14 @@ mod tests {
         assert_eq!((v["before"].as_array().map(Vec::len), v["remaining"].as_u64()), (Some(1), Some(1)));
         let v = expect(&port, r"^http (\w+) \S+ -> (\d+)", true, 0).await.unwrap();
         assert_eq!(v["groups"], json!(["GET", "200"]));
-        assert!(port.events().is_empty());
+        assert!(port.events(0).is_empty());
 
         port.push("dns AAAA api.net1.test -> fd00::a");
+        let handed = port.1.load(std::sync::atomic::Ordering::Relaxed);
         let e = expect(&port, "flow udp", false, 30).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Timeout);
         assert_eq!(e.details.unwrap()["unread"][0], "dns AAAA api.net1.test -> fd00::a");
-        assert_eq!(port.events().len(), 1, "a timed-out expect consumes nothing");
+        assert_eq!(port.1.load(std::sync::atomic::Ordering::Relaxed) - handed, 1, "each poll fetches only what is new: the one event once");
+        assert_eq!(port.events(0).len(), 1, "a timed-out expect consumes nothing");
     }
 }
