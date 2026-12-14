@@ -57,8 +57,8 @@ function show(n: number, id: string, pad: string) {
   s.querySelector('b')!.textContent = m.name;
   s.querySelector('span')!.textContent = `${pad} · ${m.vendor}`;
   for (const e of [s, $(`.cord[data-n="${n}"]`), $(`.car[data-n="${n}"]`)]) {
-    (e as HTMLElement).style.setProperty('--tone', `var(--${m.tone})`);
-    (e as HTMLElement).style.setProperty('--cord', `var(--${m.tone})`);
+    e.style.setProperty('--tone', `var(--${m.tone})`);
+    e.style.setProperty('--cord', `var(--${m.tone})`);
   }
 }
 
