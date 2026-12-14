@@ -338,13 +338,14 @@ browser as the card. It writes these files:
   video file from the repository. It has no title, and it keeps one view of the whole scene,
   so that nothing jumps when it starts again.
 
-- `site/video/network.mp4` and `site/video/gamepads.mp4` are announcements, at the same size
-  as `intro.mp4`, and not committed either. `network` is v0.5.0's network adapter: the agent's
-  commands change the network, and its log fills in. `gamepads` plays a DualSense, then goes
-  through the other `--model`s. Their pages are `video/network.astro` and
-  `video/gamepads.astro`, at `/video/network` and `/video/gamepads`, and their scripts are
-  `network.ts` and `gamepads.ts`. `models.ts` says what each gamepad model has, from
-  `references/devices.md`, and `Pads.astro` draws them.
+- `site/video/network.mp4` and `site/video/gamepads.mp4` are announcements of about 10
+  seconds each, at the same size as `intro.mp4`, and not committed either. Each is one shot,
+  with nothing moving the view: the app icon on the left, and a cord out to what is plugged
+  in. `network` plugs in v0.5.0's network adapter. `gamepads` plugs in four pads, each a
+  different controller. Their pages are `video/network.astro` and `video/gamepads.astro`, at
+  `/video/network` and `/video/gamepads`, and their scripts are `network.ts` and
+  `gamepads.ts`. `shot.css` is the layout they share. `models.ts` says what each gamepad
+  model is, from `references/devices.md`, and `Pads.astro` draws them.
 
 `video/page.ts` starts every video page, and `video/line.ts` and `video/video.css` are the
 command line and the title they share. `intro.webp` is committed. After changing what the short cut shows, render it again and commit

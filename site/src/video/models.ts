@@ -1,5 +1,5 @@
-// The gamepads the gamepads video shows: the generic pad, and each `--model`. What each has is in
-// skills/agent-hardware/references/devices.md, under "Gamepad".
+// The gamepads the gamepads video plugs in, in order: the generic pad, then a model of each kind. What each model is
+// comes from skills/agent-hardware/references/devices.md, under "Gamepad".
 
 export interface Model {
   /** The `--model` value, or `generic` for a plain `plug gamepad`; also its drawing's id in Pads.astro. */
@@ -7,29 +7,15 @@ export interface Model {
   name: string;
   /** What binds it: the Linux driver, or for the generic pad, every OS's own HID driver. */
   driver: string;
-  /** What it has beyond the basic buttons. */
-  has: string[];
   tone: 'sun' | 'sky' | 'mint' | 'lilac';
 }
 
 export const models: Model[] = [
-  { id: 'generic', name: 'Gamepad', driver: 'HID', has: ['every OS reads it', 'buttons 17 and up'], tone: 'sun' },
-  { id: 'xbox360', name: 'Xbox 360', driver: 'xpad', has: ['XInput on Windows'], tone: 'mint' },
-  { id: 'xbox-series', name: 'Xbox Series', driver: 'xpad', has: ['GIP', 'share'], tone: 'mint' },
-  { id: 'xbox-elite2', name: 'Xbox Elite 2', driver: 'xpad', has: ['GIP', 'paddles p1 to p4'], tone: 'mint' },
-  { id: 'switch-pro', name: 'Switch Pro', driver: 'hid-nintendo', has: ['Capture', 'motion', 'battery'], tone: 'lilac' },
-  {
-    id: 'dualshock4',
-    name: 'DualShock 4',
-    driver: 'hid-playstation',
-    has: ['touchpad', 'motion', 'lightbar', 'battery'],
-    tone: 'sky',
-  },
-  {
-    id: 'dualsense',
-    name: 'DualSense',
-    driver: 'hid-playstation',
-    has: ['touchpad', 'motion', 'lightbar', 'adaptive triggers', 'battery'],
-    tone: 'sky',
-  },
+  { id: 'generic', name: 'Gamepad', driver: 'HID', tone: 'sun' },
+  { id: 'dualsense', name: 'DualSense', driver: 'hid-playstation', tone: 'sky' },
+  { id: 'xbox-series', name: 'Xbox Series', driver: 'xpad', tone: 'mint' },
+  { id: 'switch-pro', name: 'Switch Pro', driver: 'hid-nintendo', tone: 'lilac' },
 ];
+
+/** The middle of each pad's row, in the frame's pixels. */
+export const rows = [262, 447, 632, 817];

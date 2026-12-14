@@ -1,29 +1,15 @@
 ---
-// The network video, 1920 × 1080: v0.5.0's network adapter. The computer plugs a USB Ethernet adapter in, and its
-// cable leads to the network the agent runs, whose log fills in as the agent's commands change it. It ends on what
-// else the network does, and the install command. network.ts plays it.
+// The network video, 1920 × 1080 and about 10 seconds: v0.5.0's network adapter. One shot, with nothing moving the
+// view: the app icon, `plug network`, and a cable out to a network that answers. network.ts plays it.
 //
 // Only the dev server has this page, at /video/network (astro.config.ts). page.ts says how it plays in a browser, and
 // scripts/video.ts renders it: `bun run --cwd site video network`.
-import Computer from '#components/demo/Computer.astro';
-import { computer } from '#devices/layout.ts';
+import { icon } from './icon.ts';
 import '#styles/global.css';
+import './shot.css';
 import './video.css';
 
-/** The computer is drawn 1.25 times its size, with its top left at (130, 330) of the frame. */
-const SCALE = 1.25;
-const at = [130, 330] as const;
-const viewBox = [computer.at[0] - at[0] / SCALE, computer.at[1] - at[1] / SCALE, 1920 / SCALE, 1080 / SCALE].join(' ');
-const features = [
-  'DHCP and IPv6',
-  'DNS: A, CNAME, MX, TXT, SRV',
-  'Fake HTTP hosts',
-  'A captive portal',
-  'The internet, through NAT',
-  'Metered networks',
-  'Capture as pcapng',
-  'Linux and Windows',
-];
+const answers = ['DHCP', 'DNS', 'IPv6', 'HTTP'];
 ---
 
 <!doctype html>
@@ -35,78 +21,35 @@ const features = [
   </head>
   <body>
     <main id="video" class="video">
-      <div id="world" class="world alone">
-        <!-- The computer, in the scene's own units, so that face.ts can turn its eyes. -->
-        <svg id="scene" class="buddy" viewBox={viewBox}>
-          <g transform={`translate(${computer.at[0]} ${computer.at[1]})`}>
-            <Computer>
-              <svg x="38" y="36" width="400" height="250" viewBox="0 0 400 250">
-                <rect class="glass" width="400" height="250" rx="12"></rect>
-                <line class="rule" x1="0" y1="22" x2="400" y2="22"></line>
-                <circle class="dot" cx="14" cy="11" r="4.5"></circle>
-                <text class="txt mute" x="26" y="16">Files Edit View</text>
-                <g id="tray" class="tray">
-                  <rect x="300" y="5" width="16" height="12" rx="2"></rect>
-                  <path d="M303 17 v3 M308 17 v3 M313 17 v3"></path>
-                </g>
-                <text class="txt" x="388" y="16" text-anchor="end">09:41</text>
-                <text id="toast" class="txt toast" x="200" y="60" text-anchor="middle"></text>
-                <text id="t1" class="txt term" x="20" y="110"></text>
-                <text id="t2" class="txt term out" x="20" y="140"></text>
-                <text id="t3" class="txt term out" x="20" y="170"></text>
-              </svg>
-            </Computer>
-          </g>
-        </svg>
+      <svg id="wires" class="wires" viewBox="0 0 1920 1080">
+        <path id="cableEdge" class="cord-edge" d="M520 600 C800 600 860 690 980 690 C1120 690 1200 580 1360 580"></path>
+        <path id="cable" class="cord-fill" d="M520 600 C800 600 860 690 980 690 C1120 690 1200 580 1360 580"></path>
+        <g id="packets"></g>
+      </svg>
 
-        <!-- The adapter and its cables, in the frame's own pixels. -->
-        <svg id="wires" class="wires" viewBox="0 0 1920 1080">
-          <path id="usb" class="cord" d="M718 640 C742 640 750 640 772 640"></path>
-          <g id="dongle" class="dongle">
-            <rect x="772" y="610" width="128" height="60" rx="14"></rect>
-            <rect class="port" x="884" y="624" width="26" height="32" rx="4"></rect>
-            <circle id="led" class="led" cx="800" cy="640" r="8"></circle>
-            <text x="846" y="650" text-anchor="middle">net1</text>
-          </g>
-          <path id="cableEdge" class="cable-edge" d="M910 640 C990 640 1000 720 1040 720 C1080 720 1060 640 1100 640"></path>
-          <path id="cable" class="cable" d="M910 640 C990 640 1000 720 1040 720 C1080 720 1060 640 1100 640"></path>
-          <g id="packets"></g>
-        </svg>
-
-        <section id="lan" class="lan">
-          <header>
-            <svg viewBox="0 0 48 40" class="router">
-              <rect x="3" y="16" width="42" height="20" rx="6"></rect>
-              <path d="M12 16 V6 M36 16 V6"></path>
-              <circle cx="14" cy="26" r="3"></circle>
-              <circle cx="24" cy="26" r="3"></circle>
-            </svg>
-            <b>net1</b>
-            <span>198.18.0.0/24</span>
-          </header>
-          <p class="gw">gateway 198.18.0.1 · DHCP · DNS · IPv6</p>
-          <ol id="log"></ol>
-        </section>
+      <div class="host">
+        <div class="icon"><Fragment set:html={icon} /></div>
+        <p class="name">agent<span>-</span>hardware <i class="ver">v0.5.0</i></p>
       </div>
 
-      <p id="cap" class="cap"></p>
+      <div id="net" class="net">
+        <svg viewBox="0 0 120 100" class="router">
+          <path class="ant" d="M32 40 V12 M88 40 V12"></path>
+          <rect class="box" x="6" y="40" width="108" height="50" rx="16"></rect>
+          <circle id="led1" class="led" cx="34" cy="65" r="8"></circle>
+          <circle id="led2" class="led" cx="60" cy="65" r="8"></circle>
+          <circle id="led3" class="led" cx="86" cy="65" r="8"></circle>
+        </svg>
+        <p class="lease" id="lease">198.18.0.100</p>
+        <ul class="answers">{answers.map((a) => <li>{a}</li>)}</ul>
+      </div>
 
-      <section id="features" class="features">
-        <p class="head">One command. A whole network the agent runs.</p>
-        <ul>{features.map((f) => <li>{f}</li>)}</ul>
-      </section>
-
-      <p id="mark" class="mark small">agent<span>-</span>hardware <i class="ver">v0.5.0</i></p>
       <p id="now" class="now">
         <span class="prompt">$</span><span id="nowLine" class="line"></span><span class="caret"></span>
         <span class="reply">ok</span>
       </p>
-      <p id="where" class="where">gkurt.com/agent-hardware</p>
 
-      <div id="title" class="title">
-        <p class="mark">agent<span>-</span>hardware</p>
-        <p class="lede"><i class="ver">v0.5.0</i> Network adapters, on a network the agent runs.</p>
-      </div>
+      <p class="foot">Network adapters, on Linux, Windows and macOS.</p>
     </main>
   </body>
 </html>
@@ -118,135 +61,84 @@ const features = [
 </script>
 
 <style>
-  /* this video's commands are longer than the intro's, so its command line is wider */
-  :global(.now:not(.low)) {
-    left: 210px;
-    width: 1500px;
-  }
-
-  /* everything that plays out under the command line; it slides to the middle for the title and the end */
-  .world {
-    position: absolute;
-    inset: 0;
-    transition: transform 0.9s cubic-bezier(0.65, 0, 0.35, 1);
-  }
-  .world:global(.alone) {
-    transform: translateX(575px) translateY(80px);
-  }
-  .world:global(.gone) {
-    transform: translateY(1100px);
-  }
-  #scene,
   .wires {
     position: absolute;
     inset: 0;
     width: 1920px;
     height: 1080px;
+  }
+  #cableEdge,
+  #cable {
+    opacity: 0;
+  }
+
+  /* the network: a router, the address it gave, and what it answers */
+  .net {
+    position: absolute;
+    left: 1290px;
+    top: 380px;
+    width: 440px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .router {
+    width: 360px;
     overflow: visible;
+    filter: drop-shadow(0 10px 0 var(--cast));
   }
-
-  /* the screen */
-  .glass {
-    fill: var(--glass);
-  }
-  .rule {
-    stroke: var(--glass-line);
-    stroke-width: 1.6;
-  }
-  .dot {
-    fill: var(--coral);
-  }
-  .txt {
-    font: 600 12.5px var(--mono);
-    fill: var(--glass-ink);
-  }
-  .txt.mute {
-    fill: var(--glass-mute);
-  }
-  .term {
-    font-size: 19px;
-    white-space: pre;
-  }
-  .term.out {
-    fill: var(--glass-mute);
-  }
-  .term:global(.good) {
-    fill: var(--mint);
-  }
-  .term:global(.bad) {
-    fill: var(--coral);
-  }
-  .toast {
-    font-size: 17px;
-    fill: var(--mint);
-  }
-  :global(.toast.bad) {
-    fill: var(--coral);
-  }
-  .tray {
-    fill: none;
-    stroke: var(--glass-mute);
-    stroke-width: 1.8;
-    transition: stroke 0.2s;
-  }
-  .tray:global(.on) {
-    stroke: var(--mint);
-  }
-
-  /* the adapter: a dongle, and a cable in the sky tone with dots along it for the packets */
-  .cord {
-    fill: none;
-    stroke-linecap: round;
-  }
-  .cord {
-    stroke: var(--stroke);
-    stroke-width: 12;
-  }
-  .cable-edge,
-  .cable {
-    fill: none;
-    stroke-linecap: round;
-  }
-  /* the cable is a tube with an outline, as the demo's cords are: its edge, then its fill over it */
-  .cable-edge {
-    stroke: var(--stroke);
-    stroke-width: 22;
-    filter: drop-shadow(0 5px 0 var(--cast));
-  }
-  .cable {
-    stroke: var(--sky);
-    stroke-width: 14;
-    transition: stroke 0.3s;
-  }
-  .cable:global(.down) {
-    stroke: var(--ghost-deep);
-  }
-  .dongle rect {
+  .router .box {
     fill: var(--shell);
     stroke: var(--stroke);
     stroke-width: 4;
   }
-  .dongle .port {
-    fill: var(--sky);
+  .router .ant {
+    fill: none;
+    stroke: var(--stroke);
+    stroke-width: 7;
+    stroke-linecap: round;
   }
-  .dongle text {
-    font: 700 22px var(--mono);
-    fill: var(--stroke);
-  }
-  .led {
+  .router .led {
     fill: var(--ghost-deep);
     stroke: var(--stroke);
     stroke-width: 3;
-    transition: fill 0.15s;
   }
-  .led:global(.on) {
+  .router .led:global(.on) {
     fill: var(--mint);
   }
-  #usb,
-  #dongle,
-  #cableEdge,
-  #cable {
+  .lease {
+    margin-top: 30px !important;
+    font: 700 44px/1 var(--mono);
     opacity: 0;
+    transition: opacity 0.3s;
+  }
+  .lease:global(.on) {
+    opacity: 1;
+  }
+  .answers {
+    display: flex;
+    gap: 14px;
+    margin: 30px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .answers li {
+    padding: 10px 22px 12px;
+    border: 3.5px solid var(--edge);
+    border-radius: 99px;
+    background: var(--sky);
+    color: #1f1b2e;
+    box-shadow: 4px 5px 0 var(--drop);
+    font: 700 30px/1 var(--sans);
+    opacity: 0;
+    transform: scale(0.6);
+    transition:
+      opacity 0.25s,
+      transform 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.5);
+  }
+  .answers li:global(.on) {
+    opacity: 1;
+    transform: none;
   }
   :global(.packet) {
     fill: var(--shell);
@@ -255,217 +147,5 @@ const features = [
   }
   :global(.packet.back) {
     fill: var(--sun);
-  }
-  :global(.packet.lost) {
-    fill: var(--coral);
-  }
-
-  /* the network: its gateway, and a log of what happened on it */
-  .lan {
-    position: absolute;
-    left: 1100px;
-    top: 196px;
-    width: 700px;
-    height: 720px;
-    padding: 30px 36px;
-    border: 4px solid var(--edge);
-    border-radius: 30px;
-    background: var(--glass);
-    color: var(--glass-ink);
-    box-shadow: 8px 10px 0 var(--drop);
-    font: 600 26px/1.3 var(--mono);
-    opacity: 0;
-    transform: translateX(60px);
-    transition:
-      opacity 0.4s,
-      transform 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.2);
-  }
-  .lan:global(.on) {
-    opacity: 1;
-    transform: none;
-  }
-  .lan header {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    font-size: 40px;
-  }
-  .lan header span {
-    margin-left: auto;
-    font-size: 26px;
-    color: var(--glass-mute);
-  }
-  .router {
-    width: 58px;
-    fill: none;
-    stroke: var(--sky);
-    stroke-width: 3.5;
-    stroke-linecap: round;
-  }
-  .gw {
-    margin: 14px 0 22px !important;
-    padding-bottom: 22px;
-    border-bottom: 2px solid var(--glass-line);
-    color: var(--glass-mute);
-    font-size: 22px;
-  }
-  #log {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  #log :global(li) {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    height: 66px;
-    animation: row 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
-  }
-  @keyframes row {
-    from {
-      opacity: 0;
-      transform: translateX(-24px);
-    }
-  }
-  #log :global(.tag) {
-    flex: none;
-    width: 96px;
-    padding: 6px 0;
-    border-radius: 99px;
-    text-align: center;
-    font-size: 21px;
-    color: #1f1b2e;
-  }
-  #log :global(.tag.dhcp) {
-    background: var(--mint);
-  }
-  #log :global(.tag.dns) {
-    background: var(--sky);
-  }
-  #log :global(.tag.http) {
-    background: var(--sun);
-  }
-  #log :global(.tag.link) {
-    background: var(--lilac);
-  }
-  #log :global(.tag.flow) {
-    background: var(--coral);
-  }
-  #log :global(.arrow) {
-    color: var(--glass-mute);
-  }
-
-  /* what each step shows, under the scene */
-  .cap {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 968px;
-    text-align: center;
-    font: 700 42px/1.2 var(--sans);
-    letter-spacing: -0.01em;
-    opacity: 0;
-    transform: translateY(14px);
-    transition:
-      opacity 0.3s,
-      transform 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2);
-  }
-  .cap:global(.on) {
-    opacity: 1;
-    transform: none;
-  }
-
-  /* what else the network does */
-  .features {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 64px;
-    pointer-events: none;
-  }
-  .features .head {
-    font: 700 64px/1.1 var(--sans);
-    letter-spacing: -0.015em;
-    opacity: 0;
-    transform: translateY(20px);
-    transition:
-      opacity 0.4s,
-      transform 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2);
-  }
-  .features ul {
-    display: grid;
-    grid-template-columns: repeat(4, 400px);
-    gap: 28px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .features li {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 136px;
-    padding: 0 24px;
-    border: 4px solid var(--edge);
-    border-radius: 24px;
-    background: var(--surface);
-    box-shadow: 6px 8px 0 var(--drop);
-    text-align: center;
-    font: 700 34px/1.2 var(--sans);
-    opacity: 0;
-    transform: scale(0.8) translateY(20px);
-    transition:
-      opacity 0.3s,
-      transform 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.4);
-  }
-  .features li:nth-child(4n + 1) {
-    background: var(--mint);
-  }
-  .features li:nth-child(4n + 2) {
-    background: var(--sky);
-  }
-  .features li:nth-child(4n + 3) {
-    background: var(--sun);
-  }
-  .features li:nth-child(4n + 4) {
-    background: var(--lilac);
-  }
-  .features li {
-    color: #1f1b2e;
-  }
-  .features:global(.on) .head,
-  .features :global(li.on) {
-    opacity: 1;
-    transform: none;
-  }
-  .features:global(.off) {
-    opacity: 0;
-    transition: opacity 0.4s;
-  }
-
-  /* the version, beside the name and before the lede */
-  .ver {
-    display: inline-block;
-    padding: 6px 22px 8px;
-    border: 4px solid var(--edge);
-    border-radius: 99px;
-    background: var(--mint);
-    color: #1f1b2e;
-    box-shadow: 4px 5px 0 var(--drop);
-    font: 700 40px/1 var(--mono);
-    font-style: normal;
-    letter-spacing: 0;
-    vertical-align: middle;
-  }
-  .lede .ver {
-    margin-right: 18px;
-    font-size: 36px;
-  }
-  .mark .ver {
-    margin-left: 20px;
-    font-size: 36px;
   }
 </style>
