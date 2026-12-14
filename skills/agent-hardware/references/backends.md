@@ -333,7 +333,7 @@ until the Mac restarts.
 - Without `--mac`, an adapter takes the first free one of a few MAC addresses
   (`02:41:48:ee:00:NN`), whatever its id or session. macOS lists each in System Settings >
   Network ("Ethernet Adapter (enN)") and keeps it after unplug, for the next adapter in that
-  slot.
+  slot. `teardown` forgets them.
 - While the screen is locked, macOS names no interface it has not seen before: a new
   `--mac`, or a slot never used, is PERMISSION_DENIED then.
 - Under `--route domain`, macOS keeps the network's DNS server but uses it for no lookup:
@@ -457,6 +457,9 @@ recorded.
   group and the libccid entry.
 - On Windows it removes the broker, the com0com pairs setup added, the `mf` registration, and
   the display driver with its test certificate.
+- On macOS it removes the audio plug-in and the reader driver, deactivates the app's
+  extensions and Ethernet driver, and forgets the network services macOS kept for the
+  Ethernet adapters (`ethernet_services`).
 - Packages stay installed, and test signing stays as it is.
 
 Run `stop` first, so no device is plugged while its backend is removed.

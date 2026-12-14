@@ -505,8 +505,17 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
     done
 }
 
+/// What macOS kept of the Ethernet adapters that are gone (their network services and
+/// interface records), forgotten after the driver is deactivated, or with `apply` false, only
+/// named. A failure is reported, not fatal: the rest of teardown has run.
+#[cfg(target_os = "macos")]
+fn ethernet_services(apply: bool) -> serde_json::Value {
+    agent_hardware_macos::netprefs::forget_ethernet(apply).unwrap_or_else(|e| json!({ "failed": e }))
+}
+
 /// macOS: remove the audio plug-in and the reader driver, and restart their services without
-/// them; deactivate the camera and network extensions and the Ethernet driver.
+/// them; deactivate the camera and network extensions and the Ethernet driver, and forget the
+/// network services of the Ethernet adapters.
 #[cfg(target_os = "macos")]
 pub fn teardown(print_only: bool) -> Envelope {
     use agent_hardware_macos::setup;
@@ -520,6 +529,7 @@ pub fn teardown(print_only: bool) -> Envelope {
                 data[key] = value;
             }
         }
+        data["ethernet_services"] = ethernet_services(root && !print_only);
         if found.is_empty() {
             data["note"] = json!("setup left nothing here");
         } else if !root && !print_only {
@@ -551,6 +561,7 @@ pub fn teardown(print_only: bool) -> Envelope {
                     data[key] = value;
                 }
             }
+            data["ethernet_services"] = ethernet_services(true);
             Envelope::ok("teardown", data)
         }
         Ok(s) => Envelope::err(

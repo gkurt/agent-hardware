@@ -1755,6 +1755,10 @@ user, except for one step of `setup`.
     (`Mac::of_slot`), whatever its id or session, under a lock in /tmp that two daemons
     share. macOS then keeps one service for each adapter plugged at once, and a slot it has
     seen plugs on a locked Mac too. A new one there is PERMISSION_DENIED, and says why.
+    `teardown` forgets the services and the interface records of adapters that are gone
+    (`netprefs.rs`), through SystemConfiguration's preferences, since `networksetup` will not
+    remove an interface's last service. Without its record, an interface is new again, so a
+    later install gets a service from configd as the first did.
   - Verified on a Mac from a development-signed build: the lease and the router
     advertisement, ping and fake hosts over IPv4 and IPv6, `down` and `up`, the medium
     following `rate=`, two adapters at once, `record`, the interface going with unplug, stop

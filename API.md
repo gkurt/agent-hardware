@@ -529,7 +529,8 @@ router advertisement, so `--mac` and `--metered` work and several can run at onc
 - macOS lists it in System Settings > Network as a service, "Ethernet Adapter (enN)", and
   keeps it after unplug. Without `--mac`, an adapter takes the first free one of a few MAC
   addresses (`02:41:48:ee:00:00`, `…:01`, …), whatever its id or session, so macOS keeps one
-  service for each adapter plugged at once, not one for each session.
+  service for each adapter plugged at once, not one for each session. `teardown` removes
+  them, or alone, `sudo agent-hardware __forget-ethernet`, for adapters not plugged now.
 - `down` makes the link inactive, as a cable pulled out does.
 - Under `--route domain`, macOS keeps the network's DNS server but uses it for no lookup,
   since the network has no router. Names resolve only when asked of the gateway itself.
@@ -834,7 +835,8 @@ Rerun `setup` after upgrading, so that the service runs the new build.
 
 - It copies `AgentHardware.app` to /Applications.
 - It activates the app's camera extension, and its network extension and Ethernet driver
-  where the app has them. Its envelope reports each (`camera_extension`,
+  where the app has them. `teardown` deactivates them, and forgets the network services and
+  interface records macOS kept for the Ethernet adapters (`ethernet_services`). Its envelope reports each (`camera_extension`,
   `network_extension`, `ethernet_driver`). A new build of the Ethernet driver takes over
   from a running one at the next restart.
 - It installs the audio plug-in and the smart card reader driver.

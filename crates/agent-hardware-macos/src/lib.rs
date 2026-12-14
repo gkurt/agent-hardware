@@ -42,6 +42,7 @@ mod hal;
 mod host;
 mod ifd;
 mod iohid;
+pub mod netprefs;
 mod network;
 mod pty;
 pub mod setup;
