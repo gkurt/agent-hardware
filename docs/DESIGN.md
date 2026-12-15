@@ -949,7 +949,7 @@ device, so `expect` and `read` work unchanged. `signal` becomes an MSC (DCD, DSR
 or an RLS for a framing or parity error.
 
 A headset plugged `--via bluetooth` is a Classic device too, whose services are earbuds'
-(`earbuds.rs`): an A2DP sink and AVRCP. The peripheral's L2CAP channels have a kind, so one
+(`earbuds.rs`): an A2DP sink, AVRCP, and a hands-free unit. The peripheral's L2CAP channels have a kind, so one
 device routes SDP, RFCOMM, AVDTP signaling, AVDTP media and AVCTP to what it has, and refuses
 the rest. The sink (`avdtp.rs`) is one stream endpoint, SEID 1, with SBC. It takes 48 kHz
 only, the rate every recording here is in, so nothing is resampled; every source supports
@@ -969,6 +969,22 @@ the volume SetAbsoluteVolume gives them. Where the host keeps volume there, the 
 buttons step it themselves and send the CHANGED notification the host waits for, as
 headphones with absolute volume do.
 
+The hands-free unit (`hfp.rs`) is HFP 1.8 over the earbuds' own RFCOMM channel. When the host
+opens it, the earbuds run the service level connection's AT commands one at a time, each
+after the last one's OK: features, the host's indicators, event reporting, and HF indicators
+where both sides have them. Then they follow the host's `+CIEV` indicators, so the hook knows
+whether to answer, hang up or redial. They have no codec negotiation, so voice is CVSD: the
+controller reports SCO, eSCO and CVSD in its LMP features, and SCO buffers in Read Buffer
+Size. Setup Synchronous Connection makes a voice link on the earbuds' ACL link
+(`hci/sco.rs`). Since the controller is both ends, there is no air to code CVSD for: the host's
+16-bit linear samples go to the earbuds as they are. The USB adapter carries them on interface
+1's isochronous endpoints, in the alternate setting the host picks for the link (btusb takes
+2, 17 bytes a millisecond for one 16-bit link), as a byte stream that each side cuts into SCO
+packets by their headers. The earbuds' 8 kHz voice is resampled by six to and from the 48 kHz
+of `feed` and `record`: the microphone averages six samples, and the speaker interpolates.
+The battery goes to the host as the Battery Level HF indicator, or as Apple's accessory
+command where the host has no HF indicators.
+
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
 scan and a 5.12 s inquiry by turns, and each inquiry ends on time. `bluetoothctl scan le`
@@ -983,7 +999,10 @@ bytes at a time under credit-based flow control.
 Bluetooth earbuds are verified in WSL with PipeWire 1.0 as the source: it chooses joint
 stereo SBC at 48 kHz with bitpool 53, a tone played with `pw-play` is recorded at the level it
 was played, PipeWire's volume reaches the earbuds while it plays, and their volume buttons
-move PipeWire's. BlueZ makes an AVRCP input device and accepts the play button.
+move PipeWire's. BlueZ makes an AVRCP input device and accepts the play button. In
+PipeWire's `headset-head-unit` profile, a tone fed to the microphone reaches `pw-record` at
+1 kHz, a tone played to the sink is recorded at its level, and BlueZ shows the battery and
+its changes.
 
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend
@@ -1970,7 +1989,7 @@ command's words. So the CLI and the MCP tools cannot drift apart.
   the request, and what it unblocks. A display uses 1d50:614d, the id gud binds. That id is
   OpenMoko's, for the protocol's reference device.
 - **Bluetooth on Windows.** Whether BthUSB and the Windows stack take the adapter as they
-  find it is untried: a 4.2 dual-mode controller with no voice and no LE features. It needs a
+  find it is untried: a 4.2 dual-mode controller with CVSD voice and few LE features. It needs a
   Windows guest, since a Windows host with a radio refuses it.
 - **XInput on a Windows guest.** The Xbox 360 controller is verified with Linux's xpad. It
   is also verified on a Windows host over usbip-win2: xusb22 binds it, XInputGetState reads

@@ -4,13 +4,15 @@
 //!
 //! Interface 0 carries HCI (§2.1.1): commands come as class requests on the control endpoint,
 //! events go to the host on an interrupt IN endpoint, and ACL data both ways on bulk endpoints.
-//! Interface 1 carries voice (SCO) on isochronous endpoints. It has only alternate setting 0,
-//! where both endpoints have no bandwidth (§2.1.1, table 2.1), as the adapter carries no voice.
+//! Interface 1 carries voice (SCO) on isochronous endpoints. Its alternate settings 0 to 5 give
+//! them more bandwidth each (§2.1.1, table 2.1), and a host picks one when it opens a voice
+//! link: btusb takes 2 for one 16-bit link, 17 bytes a millisecond. SCO packets go as a byte
+//! stream across the frames, which each side joins by the packets' headers.
 //! btusb and BthUSB both claim it, as on every real adapter.
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{address_text, BleCommand, ClassicPeripheral, HciController, HeadsetButton, LineEvent, ModemLines, Peripheral, Radio, Result};
+use agent_hardware_core::{address_text, BleCommand, ClassicPeripheral, HciController, HeadsetButton, LineEvent, ModemLines, Peripheral, PeripheralBattery, Radio, Result};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
@@ -23,8 +25,14 @@ const CLASS: [u8; 3] = [0xE0, 0x01, 0x01];
 const EVENT_EP: u8 = 1;
 /// Bulk IN and OUT: ACL data.
 const ACL_EP: u8 = 2;
-/// Isochronous IN and OUT: SCO data, unused.
+/// Isochronous IN and OUT: SCO data.
 const SCO_EP: u8 = 3;
+/// The isochronous endpoints' packet size in each of interface 1's alternate settings
+/// (§2.1.1, table 2.1).
+const SCO_PACKETS: [u16; 6] = [0, 9, 17, 25, 33, 49];
+/// SCO bytes waiting for the host, at most: 64 ms of one link. More means the host stopped
+/// reading, and the oldest go.
+const SCO_BACKLOG: usize = 1088;
 /// 16 bytes an interrupt packet, as §2.1.1 suggests for full speed.
 const EVENT_PACKET: u16 = 16;
 /// Bulk endpoints at full speed have at most 64-byte packets (USB 2.0 §5.8.3).
@@ -46,9 +54,11 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     body.extend(endpoint(0x80 | EVENT_EP, 0x03, EVENT_PACKET, 1));
     body.extend(endpoint(0x80 | ACL_EP, 0x02, ACL_PACKET, 0));
     body.extend(endpoint(ACL_EP, 0x02, ACL_PACKET, 0));
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 1, 0, 2, class, subclass, protocol, 0]);
-    body.extend(endpoint(0x80 | SCO_EP, 0x01, 0, 1));
-    body.extend(endpoint(SCO_EP, 0x01, 0, 1));
+    for (alt, size) in SCO_PACKETS.into_iter().enumerate() {
+        body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 1, alt as u8, 2, class, subclass, protocol, 0]);
+        body.extend(endpoint(0x80 | SCO_EP, 0x01, size, 1));
+        body.extend(endpoint(SCO_EP, 0x01, size, 1));
+    }
     let total = (9 + body.len()) as u16;
     let mut configuration = vec![9, descriptors::DT_CONFIGURATION];
     configuration.extend_from_slice(&total.to_le_bytes());
@@ -104,6 +114,12 @@ struct Link {
     /// ACL data from the host not yet a whole packet: a host may split a packet across
     /// transfers, and joins none (§2.1.1).
     acl_in: Vec<u8>,
+    /// SCO data from the host not yet a whole packet, and SCO data for it not yet sent: both
+    /// cross frame boundaries.
+    sco_in: Vec<u8>,
+    sco_out: std::collections::VecDeque<u8>,
+    /// Interface 1's alternate setting.
+    voice_alt: u16,
 }
 
 pub struct UsbBluetooth {
@@ -125,7 +141,16 @@ impl UsbBluetooth {
             device_descriptor,
             configuration,
             plugged: Instant::now(),
-            link: Mutex::new(Link { configured: false, controller, events: Sending::default(), acl: Sending::default(), acl_in: Vec::new() }),
+            link: Mutex::new(Link {
+                configured: false,
+                controller,
+                events: Sending::default(),
+                acl: Sending::default(),
+                acl_in: Vec::new(),
+                sco_in: Vec::new(),
+                sco_out: Default::default(),
+                voice_alt: 0,
+            }),
             ready: Notify::new(),
         })
     }
@@ -211,6 +236,12 @@ impl Radio for UsbBluetooth {
         self.ready.notify_one();
         done
     }
+
+    fn headset_battery(&self, id: &str, battery: PeripheralBattery) -> Result<()> {
+        let done = self.lock().controller.headset_battery(id, battery);
+        self.ready.notify_one();
+        done
+    }
 }
 
 impl Function for UsbBluetooth {
@@ -222,8 +253,14 @@ impl Function for UsbBluetooth {
                 self.lock().configured = setup.value == 1;
                 ControlReply::Ack
             }
-            // Both interfaces have only alternate setting 0.
-            (0, 1, SET_INTERFACE) if setup.index <= 1 && setup.value == 0 => ControlReply::Ack,
+            (0, 1, SET_INTERFACE) if setup.index == 0 && setup.value == 0 => ControlReply::Ack,
+            (0, 1, SET_INTERFACE) if setup.index == 1 && usize::from(setup.value) < SCO_PACKETS.len() => {
+                let mut link = self.lock();
+                link.voice_alt = setup.value;
+                link.sco_in.clear();
+                link.sco_out.clear();
+                ControlReply::Ack
+            }
             // An HCI command: a class request, host to device, bRequest 0 (§2.1.1, table 2.2).
             // The spec addresses it to the device; some hosts address it to interface 0.
             (1, 0 | 1, 0) if setup.request_type & 0x80 == 0 => {
@@ -296,6 +333,46 @@ impl Function for UsbBluetooth {
         Some(TICK)
     }
 
+    fn has_iso_in(&self, ep: u32) -> bool {
+        ep == SCO_EP as u32
+    }
+
+    /// Voice for the host: a millisecond of each link's microphone a frame, as SCO packets
+    /// cut to the frames' lengths.
+    fn iso_in(&self, _ep: u32, lengths: &[u32]) -> Vec<Vec<u8>> {
+        let mut link = self.lock();
+        let Link { controller, sco_out, voice_alt, .. } = &mut *link;
+        if *voice_alt == 0 {
+            return lengths.iter().map(|_| Vec::new()).collect();
+        }
+        sco_out.extend(controller.sco_take(lengths.len()).concat());
+        let over = sco_out.len().saturating_sub(SCO_BACKLOG);
+        sco_out.drain(..over);
+        lengths.iter().map(|&n| sco_out.drain(..sco_out.len().min(n as usize)).collect()).collect()
+    }
+
+    fn has_iso_out(&self, ep: u32) -> bool {
+        ep == SCO_EP as u32
+    }
+
+    /// Voice from the host: each whole SCO packet (a 3-byte header, then as many bytes as it
+    /// says, Vol 4 Part E §5.4.3) goes to the controller.
+    fn iso_out(&self, _ep: u32, packets: &[&[u8]]) {
+        let mut link = self.lock();
+        let Link { controller, sco_in, .. } = &mut *link;
+        for p in packets {
+            sco_in.extend_from_slice(p);
+        }
+        while let Some(&[_, _, len]) = sco_in.first_chunk::<3>() {
+            let end = 3 + usize::from(len);
+            if sco_in.len() < end {
+                break;
+            }
+            let packet: Vec<u8> = sco_in.drain(..end).collect();
+            controller.sco(&packet);
+        }
+    }
+
     fn tick(&self) {
         let now = self.now();
         let mut link = self.lock();
@@ -339,6 +416,26 @@ mod tests {
         let second = 9 + 9 + 3 * 7;
         assert_eq!(c[second + 2], 1);
         assert_eq!(&c[second + 5..second + 8], &CLASS);
+        // Alternate settings 0 to 5, each an interface descriptor and its two endpoints.
+        for (alt, size) in SCO_PACKETS.into_iter().enumerate() {
+            let at = second + alt * (9 + 2 * 7);
+            assert_eq!((c[at + 2], c[at + 3]), (1, alt as u8));
+            assert_eq!(u16::from_le_bytes([c[at + 9 + 4], c[at + 9 + 5]]), size);
+        }
+        assert_eq!(second + 6 * (9 + 2 * 7), c.len());
+    }
+
+    #[test]
+    fn the_voice_interface_takes_its_alternate_settings() {
+        let a = adapter();
+        let set = |alt: u16| a.control(Setup { request_type: 0x01, request: 0x0B, value: alt, index: 1, length: 0 }, &[]);
+        assert_eq!(set(2), ControlReply::Ack);
+        assert_eq!(set(6), ControlReply::Stall);
+        // No voice link: the frames go empty.
+        assert_eq!(a.iso_in(SCO_EP as u32, &[17, 17]), [Vec::<u8>::new(), Vec::new()]);
+        // A packet split across frames, for no link, is dropped whole.
+        a.iso_out(SCO_EP as u32, &[&[1, 0, 4, 9], &[9, 9, 9]]);
+        assert!(a.lock().sco_in.is_empty());
     }
 
     #[test]

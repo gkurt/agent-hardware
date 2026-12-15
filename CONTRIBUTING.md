@@ -118,7 +118,12 @@ For earbuds, `plug headset --via bluetooth`, pair it, and `bluetoothctl connect 
 PipeWire then has a `bluez_output.<address>` sink (`wpctl status`; `pactl` in WSL reaches
 WSLg's PulseAudio, not PipeWire). `record hs1`, `pw-play --target <node id> <wav>`, and `record
 hs1 --stop` should give the file's level. `wpctl set-volume <node id> 0.4` during playback shows
-in `observed.avrcp.volume`, and `press hs1 volume-down` moves `wpctl get-volume`.
+in `observed.avrcp.volume`, and `press hs1 volume-down` moves `wpctl get-volume`. For calls,
+plug them with `--battery` and check `bluetoothctl info <address>` shows the Battery
+Percentage. Switch the card to `headset-head-unit` with `wpctl set-profile <card id> <index>`
+(the profile's index is in `pw-dump <card id>`). Then `feed hs1 tone:1000` and `pw-record
+--target bluez_input.<address>.0 --rate 8000 --channels 1 <wav>` should give 1 kHz, and
+`record hs1` should get what `pw-play` plays to `bluez_output.<address>.1`.
 `agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API. `btmon`
 decodes every HCI packet, but it needs root, which `vm exec` has in a guest. To check the
 adapter in a Linux guest, use the persisted copy with `linux-modules-extra` described below

@@ -157,7 +157,7 @@ ble                              # a BLE peripheral in range of an adapter; host
   ble ble1 passkey 012345        # confirm yes|no, pair, forget; observed.pairing says what it waits for
   plug keyboard --via bluetooth  # a BLE keyboard (HID over GATT), mouse too; type once the host pairs
   plug serial --via bluetooth    # a Classic serial port (SPP over RFCOMM); send, read, expect, signal
-  plug headset --via bluetooth   # earbuds (A2DP sink, AVRCP); record what the host plays, press play-pause
+  plug headset --via bluetooth   # earbuds (A2DP, AVRCP, HFP); record what the host plays, feed the call's microphone, press hook
 
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd

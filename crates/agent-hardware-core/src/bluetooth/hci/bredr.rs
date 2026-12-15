@@ -42,12 +42,14 @@ enum Asker {
 pub(super) struct ClassicLink {
     pub(super) handle: u16,
     pub(super) peer: String,
-    address: [u8; 6],
+    pub(super) address: [u8; 6],
     rx: Vec<u8>,
     key: Option<LinkKey>,
     pub(super) encrypted: bool,
     authenticating: Option<Asker>,
     link_policy: u16,
+    /// Its voice link, during a call.
+    pub(super) sco: Option<super::sco::Sco>,
 }
 
 impl HciController {
@@ -122,7 +124,8 @@ impl HciController {
     /// A free connection handle, LE or BR/EDR.
     pub(super) fn new_handle(&mut self) -> u16 {
         let mut handle = self.next_handle;
-        while self.links.iter().any(|l| l.handle == handle) || self.classic_links.iter().any(|l| l.handle == handle) {
+        let taken = |c: &Self, h: u16| c.links.iter().any(|l| l.handle == h) || c.classic_links.iter().any(|l| l.handle == h || l.sco.as_ref().is_some_and(|s| s.handle == h));
+        while taken(self, handle) {
             handle = handle % MAX_HANDLE + 1;
         }
         self.next_handle = handle % MAX_HANDLE + 1;
@@ -151,13 +154,15 @@ impl HciController {
         self.classic_links.iter().position(|l| l.handle == handle)
     }
 
-    fn peer(&mut self, link: usize) -> Option<&mut ClassicPeripheral> {
+    pub(super) fn peer(&mut self, link: usize) -> Option<&mut ClassicPeripheral> {
         let id = &self.classic_links[link].peer;
         self.classic_air.iter_mut().find(|p| &p.id == id).map(|p| &mut p.peripheral)
     }
 
     /// End BR/EDR connection `index`, for `reason`.
     pub(super) fn classic_disconnect(&mut self, index: usize, reason: u8) {
+        // Its voice link goes first, as a host expects (§7.7.5).
+        self.sco_disconnect(index, reason);
         let link = self.classic_links.remove(index);
         if let Some(p) = self.classic_air.iter_mut().find(|p| p.id == link.peer) {
             p.peripheral.disconnected();
@@ -231,6 +236,17 @@ impl HciController {
             self.send_classic(h, payloads);
         }
         Ok(done)
+    }
+
+    /// Earbuds' battery changed: they tell the host, if one has them connected.
+    pub fn headset_battery(&mut self, id: &str, battery: crate::PeripheralBattery) -> Result<()> {
+        let handle = self.classic_links.iter().find(|l| l.peer == id).map(|l| l.handle);
+        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else { return Err(Error::invalid(format!("{id} is not in range of this adapter"))) };
+        let payloads = p.peripheral.set_battery(battery)?;
+        if let Some(h) = handle {
+            self.send_classic(h, payloads);
+        }
+        Ok(())
     }
 
     fn random(&mut self) -> u64 {
@@ -323,7 +339,7 @@ impl HciController {
                 let i = self.classic_by_address(a).expect("found");
                 let handle = self.new_handle();
                 let peer = self.classic_air[i].id.clone();
-                self.classic_links.push(ClassicLink { handle, peer, address: a, rx: Vec::new(), key: None, encrypted: false, authenticating: None, link_policy: 0 });
+                self.classic_links.push(ClassicLink { handle, peer, address: a, rx: Vec::new(), key: None, encrypted: false, authenticating: None, link_policy: 0, sco: None });
                 self.connection_complete(SUCCESS, handle, a);
                 Reply::Status(SUCCESS)
             }
@@ -504,6 +520,9 @@ impl HciController {
                 self.set_encryption(i, p[2] == 1);
                 Reply::Status(SUCCESS)
             }
+            // The ACL handle, the bandwidths, the latency, the voice setting, the retransmission
+            // effort and the packet types (§7.1.26).
+            SETUP_SYNCHRONOUS_CONNECTION if sized(17) => self.setup_sco(p),
             _ => return None,
         })
     }
@@ -756,5 +775,67 @@ mod tests {
         let e = events(&mut c);
         assert_eq!(codes(&e), [EV_SIMPLE_PAIRING_COMPLETE, EV_LINK_KEY_NOTIFICATION, EV_AUTHENTICATION_COMPLETE]);
         assert_eq!(e[1].1[22], 0x05, "an authenticated key");
+    }
+
+    /// Setup Synchronous Connection's parameters on `handle`: 8 kHz bandwidths, a 16 ms
+    /// latency, the 16-bit CVSD voice setting, power-saving retransmission, and every packet
+    /// type allowed, as BlueZ sends them for CVSD.
+    fn setup_sco(c: &mut HciController, handle: u16) -> Vec<(u8, Vec<u8>)> {
+        let mut p = handle.to_le_bytes().to_vec();
+        p.extend(8000u32.to_le_bytes());
+        p.extend(8000u32.to_le_bytes());
+        p.extend(16u16.to_le_bytes());
+        p.extend(0x0060u16.to_le_bytes());
+        p.push(1);
+        p.extend(0x003Fu16.to_le_bytes());
+        command(c, SETUP_SYNCHRONOUS_CONNECTION, &p);
+        events(c)
+    }
+
+    #[test]
+    fn a_serial_port_turns_down_a_voice_link() {
+        let (mut c, _, address) = setup(Io::NoInputNoOutput);
+        let handle = connect_and_pair(&mut c, address);
+        let e = setup_sco(&mut c, handle);
+        assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_SYNCHRONOUS_CONNECTION_COMPLETE]);
+        assert_eq!(e[1].1[0], 0x0D, "limited resources");
+    }
+
+    #[test]
+    fn earbuds_carry_a_calls_voice_both_ways() {
+        let mut c = HciController::new("agent-hardware Bluetooth", "AH0001-bt1");
+        let tape = Arc::new(Mutex::new(crate::Tape::default()));
+        let microphone = Arc::new(Mutex::new(crate::Player::new(crate::Sound::Tone { hz: 1000.0 })));
+        let device = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape.clone(), microphone, None);
+        let address = device.address();
+        c.add_classic("hs1", device);
+        command(&mut c, SET_EVENT_MASK, &[0xFF; 8]);
+        command(&mut c, WRITE_SIMPLE_PAIRING_MODE, &[1]);
+        events(&mut c);
+        let handle = connect_and_pair(&mut c, address);
+        let e = setup_sco(&mut c, handle);
+        assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_SYNCHRONOUS_CONNECTION_COMPLETE]);
+        let done = &e[1].1;
+        assert_eq!((done[0], &done[3..9], done[9]), (SUCCESS, &reversed(address)[..], 0x02), "an eSCO link");
+        let sco = u16::from_le_bytes([done[1], done[2]]);
+        assert_ne!(sco, handle);
+        // 6 ms of microphone: two packets of 24 samples.
+        let packets = c.sco_take(6);
+        assert_eq!(packets.len(), 2);
+        assert_eq!((u16::from_le_bytes([packets[0][0], packets[0][1]]), packets[0][2], packets[0].len()), (sco, 48, 51));
+        // The host's voice goes onto the tape at 48 kHz.
+        tape.lock().unwrap().start(2);
+        let mut packet = sco.to_le_bytes().to_vec();
+        packet.push(48);
+        packet.extend([0u8; 48]);
+        c.sco(&packet);
+        assert_eq!(tape.lock().unwrap().stop().unwrap().samples.len(), 24 * 6 * 2);
+        // Ending the ACL link ends the voice link first.
+        let [lo, hi] = handle.to_le_bytes();
+        command(&mut c, DISCONNECT, &[lo, hi, 0x13]);
+        let e = events(&mut c);
+        assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_DISCONNECTION_COMPLETE, EV_DISCONNECTION_COMPLETE]);
+        assert_eq!(e[1].1[1..3], sco.to_le_bytes());
+        assert!(c.sco_take(6).is_empty());
     }
 }

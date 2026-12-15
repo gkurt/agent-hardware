@@ -786,7 +786,7 @@ an HC-05 module is. `send`, `read`, `expect` and `signal` work as on any serial 
 ## Bluetooth earbuds
 
 `plug headset --via bluetooth` is a pair of Bluetooth earbuds: an A2DP sink with AVRCP, which
-a host connects as headphones and plays music to.
+a host connects as headphones and plays music to, and a hands-free unit (HFP) for calls.
 
 - It needs an adapter and takes `--adapter` and `--io`. The host must pair, then connect it
   (`bluetoothctl connect <address>`). BlueZ alone plays nothing: an audio server, PipeWire or
@@ -800,8 +800,16 @@ a host connects as headphones and plays music to.
   acquired. `observed.avrcp.volume` shows it.
 - In WSL, `pactl` talks to WSLg's PulseAudio, not PipeWire. Use `wpctl` and `pw-play`, and find
   the earbuds' sink as `bluez_output.<address>` in `pw-dump` or `wpctl status`.
-- They have no microphone or call buttons yet, and no battery: `feed`, `hook`, `mute`,
-  `flash` and `--battery` are refused.
+- Calls go over HFP. The host connects it with the rest; `observed.hfp.state` is `connected`
+  once its AT exchange is done. A call's audio needs the host's hands-free profile: in
+  PipeWire, switch the card to `headset-head-unit` (`wpctl set-profile <card> <index>`, the
+  index from `pw-dump`). Its source `bluez_input.<address>` is the earbuds' microphone, which
+  hears what `feed` gives it, and `record` gets what its sink plays. Call audio is 8 kHz.
+- `press hs1 hook` answers a ringing call and hangs up an active one on its release. PipeWire
+  alone has no telephony, so it answers hook with ERROR (`observed.hfp.refused`); with
+  ModemManager or oFono behind it, it places and ends calls.
+- With `--battery`, the host shows their charge: BlueZ as the device's Battery Percentage,
+  from HFP's battery indicator. `battery hs1 <percent>` changes it while connected.
 
 ## Display
 

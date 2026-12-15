@@ -31,6 +31,7 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 
 mod bredr;
+mod sco;
 use bredr::{ClassicInRange, ClassicLink};
 
 /// HCI and LMP version 4.2 (Assigned Numbers §2.1).
@@ -71,6 +72,7 @@ const EV_PACKET_TYPE_CHANGED: u8 = 0x1D;
 const EV_INQUIRY_RESULT_RSSI: u8 = 0x22;
 const EV_REMOTE_EXTENDED_FEATURES: u8 = 0x23;
 const EV_EXTENDED_INQUIRY_RESULT: u8 = 0x2F;
+const EV_SYNCHRONOUS_CONNECTION_COMPLETE: u8 = 0x2C;
 const EV_IO_CAPABILITY_REQUEST: u8 = 0x31;
 const EV_IO_CAPABILITY_RESPONSE: u8 = 0x32;
 const EV_USER_CONFIRMATION_REQUEST: u8 = 0x33;
@@ -127,6 +129,7 @@ const READ_REMOTE_FEATURES: u16 = op(0x01, 0x001B);
 const READ_REMOTE_EXTENDED_FEATURES: u16 = op(0x01, 0x001C);
 const READ_REMOTE_VERSION: u16 = op(0x01, 0x001D);
 const READ_CLOCK_OFFSET: u16 = op(0x01, 0x001F);
+const SETUP_SYNCHRONOUS_CONNECTION: u16 = op(0x01, 0x0028);
 const IO_CAPABILITY_REQUEST_REPLY: u16 = op(0x01, 0x002B);
 const USER_CONFIRMATION_REQUEST_REPLY: u16 = op(0x01, 0x002C);
 const USER_CONFIRMATION_REQUEST_NEGATIVE_REPLY: u16 = op(0x01, 0x002D);
@@ -282,6 +285,7 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (WRITE_EXTENDED_INQUIRY_RESPONSE, 17, 1),
     (READ_SIMPLE_PAIRING_MODE, 17, 5),
     (WRITE_SIMPLE_PAIRING_MODE, 17, 6),
+    (SETUP_SYNCHRONOUS_CONNECTION, 16, 3),
     (READ_INQUIRY_RESPONSE_TX_POWER, 18, 0),
     (IO_CAPABILITY_REQUEST_REPLY, 18, 7),
     (USER_CONFIRMATION_REQUEST_REPLY, 19, 0),
@@ -317,11 +321,13 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (LE_READ_SUPPORTED_STATES, 28, 3),
 ];
 
-/// LMP features, page 0 (Vol 2 Part C §3.3), bit by bit: encryption (bit 2), LE Supported
-/// (HciController) (bit 38), Extended Inquiry Response (bit 48), Secure Simple Pairing (bit 51)
-/// and Extended features (bit 63, so a host reads page 1). The rest (multi-slot packets,
-/// sniff, role switch, eSCO) describe a radio link there is none of.
-const FEATURES: [u8; 8] = [0x04, 0x00, 0x00, 0x00, 0x40, 0x00, 0x09, 0x80];
+/// LMP features, page 0 (Vol 2 Part C §3.3), bit by bit: encryption (bit 2), SCO links with
+/// HV2 and HV3 packets (bits 11 to 13), CVSD (bit 16), eSCO links (bit 31), LE Supported
+/// (Controller) (bit 38), Extended Inquiry Response (bit 48), Secure Simple Pairing (bit 51)
+/// and Extended features (bit 63, so a host reads page 1). The voice features let a host set
+/// up a call's audio. The rest (multi-slot packets, sniff, role switch) describe a radio link
+/// there is none of.
+const FEATURES: [u8; 8] = [0x04, 0x38, 0x01, 0x80, 0x40, 0x00, 0x09, 0x80];
 /// The last extended features page: page 1, the host's features.
 const MAX_FEATURES_PAGE: u8 = 1;
 /// LE features (Vol 6 Part B §4.6): LE Encryption (bit 0), which pairing needs. The
@@ -330,10 +336,12 @@ const LE_FEATURES: [u8; 8] = [0x01, 0, 0, 0, 0, 0, 0, 0];
 /// The LE states the controller can be in at once (§7.8.27), as 4.2 controllers commonly report
 /// them: every combination of the 4.1 states.
 const LE_STATES: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x03, 0x00, 0x00];
-/// Largest ACL data packet the controller takes from the host, and how many it buffers: the
-/// common values for USB controllers. No SCO buffers: the adapter carries no voice.
+/// Largest ACL data packet the controller takes from the host, and how many it buffers; the
+/// same for SCO data: the common values for USB controllers.
 const ACL_MTU: u16 = 1021;
 const ACL_PACKETS: u16 = 8;
+const SCO_MTU: u8 = 64;
+const SCO_PACKETS: u16 = 8;
 /// LE ACL buffers of their own (§7.8.2), each the longest LE data PDU payload.
 const LE_ACL_MTU: u16 = 251;
 const LE_ACL_PACKETS: u8 = 8;
@@ -1192,9 +1200,9 @@ impl HciController {
             },
             READ_BUFFER_SIZE if sized(0) => {
                 let mut r = ACL_MTU.to_le_bytes().to_vec();
-                r.push(0);
+                r.push(SCO_MTU);
                 r.extend_from_slice(&ACL_PACKETS.to_le_bytes());
-                r.extend_from_slice(&0u16.to_le_bytes());
+                r.extend_from_slice(&SCO_PACKETS.to_le_bytes());
                 ok(&r)
             }
             // HCI carries an address least significant octet first (§5.2).
@@ -1330,6 +1338,10 @@ impl HciController {
                 ok(&[])
             }
             DISCONNECT if sized(3) => {
+                if let Some(i) = self.sco_link(p) {
+                    self.sco_disconnect(i, LOCAL_HOST_TERMINATED);
+                    return Reply::Status(SUCCESS);
+                }
                 if let Some(i) = self.classic_link(p) {
                     self.classic_disconnect(i, LOCAL_HOST_TERMINATED);
                     return Reply::Status(SUCCESS);

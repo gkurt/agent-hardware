@@ -660,15 +660,18 @@ agent-hardware plug headset --via bluetooth     # -> hs1, earbuds in range of bt
 agent-hardware record hs1                       # once a host has connected them...
 agent-hardware record hs1 --stop --out ./played.wav
 agent-hardware press hs1 play-pause             # or volume-up, volume-down
+agent-hardware feed hs1 tone:1000               # what the microphone hears in a call
+agent-hardware press hs1 hook                   # answer, or hang up
+agent-hardware battery hs1 40                   # plugged with --battery
 ```
 
 A headset plugged `--via bluetooth` is a pair of wireless earbuds: a Bluetooth Classic device
-with the Advanced Audio Distribution Profile (A2DP), as a sink, and AVRCP for its buttons and
-volume. A host pairs with it and connects it as it would any Bluetooth headphones, and plays
-to it.
+with the Advanced Audio Distribution Profile (A2DP), as a sink, AVRCP for its buttons and
+volume, and the Hands-Free Profile (HFP) for calls. A host pairs with it and connects it as it
+would any Bluetooth earbuds, plays to it, and makes calls through it.
 
 - An inquiry finds it with its name, the class of a wearable headset, and its Audio Sink and
-  remote control services. It pairs as a serial port `--via bluetooth` does, and takes
+  remote control and Handsfree services. It pairs as a serial port `--via bluetooth` does, and takes
   `--adapter` and `--io`.
 - It takes SBC, the codec every A2DP device has, at 48 kHz, in any channel mode, with a
   bitpool up to 53. `record` gets what the host plays, decoded, at 48 kHz in stereo, as a USB
@@ -679,8 +682,22 @@ to it.
   when the host keeps it there (absolute volume), and tell the host, whose volume follows.
   Otherwise they ask the host to change its volume. `observed.avrcp.volume` is the volume the
   host set, in percent. Buttons fail with NOT_CONNECTED until a host has connected AVRCP.
-- They carry music, not calls: `hook`, `mute` and `flash` are refused, and `feed` has no
-  microphone to play into. `--battery` is refused too.
+- As a hands-free unit, they set up HFP's service level connection when the host opens it, as
+  earbuds do. `observed.hfp` shows its `state`, the host's call `indicators`, the speaker and
+  microphone gains the host set, `rings`, and the `caller` of an incoming call. In a call, the
+  host's voice link carries 8 kHz voice (CVSD) both ways: `record` gets the call's audio,
+  resampled to 48 kHz, and the microphone hears what `feed` gives it, as a USB headset's does.
+  `observed.hfp.voice` shows whether the link is up.
+- `press hs1 hook` answers an incoming call; in a call, its release hangs up, and with no
+  call, it redials. `hold hs1 hook` keeps the call going until `release`. `mute` mutes the
+  microphone, and `flash` swaps an active and a held call. In a call, `volume-up` and
+  `volume-down` step the call's speaker gain. These fail with NOT_CONNECTED until the host has
+  connected HFP. `get` shows the `leds`: off hook in a call, ring while a call comes in, mute.
+  A host with no telephony behind it answers hook and flash with ERROR, which
+  `observed.hfp.refused` shows.
+- With `--battery`, they report their charge to the host over HFP: by the Battery Level HF
+  indicator where the host has HF indicators, as BlueZ does, and else by Apple's
+  `AT+IPHONEACCEV`. `battery hs1 <percent>` changes it.
 - `ble hs1` changes what the host hears of them, as for a serial port.
 
 ## Backends

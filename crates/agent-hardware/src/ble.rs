@@ -4,7 +4,7 @@
 //! bluetooth` is one with the HID service, whose input reports are the USB device's.
 
 use agent_hardware_core::{
-    BleCommand, ClassicPeripheral, Device, DeviceKind, Error, ErrorCode, GattSpec, HidProfile, HidRole, Inbox, InputEvent, LineEvent, ModemLines, Peripheral, PlugSpec, Radio, Recording, Result, SerialPort, State, Tape, PRESETS, SPEAKER_CHANNELS,
+    AudioSink, BleCommand, ClassicPeripheral, Device, DeviceKind, Error, ErrorCode, GattSpec, HidProfile, HidRole, Inbox, InputEvent, LineEvent, ModemLines, Peripheral, PeripheralBattery, Player, PlugSpec, Radio, Recording, Result, SerialPort, Sound, State, Tape, PRESETS, SPEAKER_CHANNELS,
 };
 use agent_hardware_usb::hid;
 use serde_json::{json, Value};
@@ -153,24 +153,28 @@ impl SerialPort for ClassicSerial {
     }
 }
 
-/// A headset plugged `--via bluetooth`: Classic earbuds, an A2DP sink with AVRCP. What the
-/// host plays is decoded onto the tape, under the adapter's lock.
+/// A headset plugged `--via bluetooth`: Classic earbuds, an A2DP sink with AVRCP and a
+/// hands-free unit. What the host plays, and a call's voice, go onto the tape, and a call
+/// hears the microphone's sound, both under the adapter's lock.
 pub struct Earbuds {
     id: String,
     radio: Arc<dyn Radio>,
     tape: Arc<Mutex<Tape>>,
+    microphone: Arc<Mutex<Player>>,
     details: Value,
 }
 
 impl Earbuds {
-    /// Put earbuds named `name` in range of `radio`, the radio of adapter `adapter`.
-    pub fn plug(id: &str, name: &str, serial: &str, io: agent_hardware_core::Io, adapter: &str, radio: Arc<dyn Radio>) -> Result<Self> {
+    /// Put earbuds named `name` in range of `radio`, the radio of adapter `adapter`, with this
+    /// battery if they have one.
+    pub fn plug(id: &str, name: &str, serial: &str, io: agent_hardware_core::Io, battery: Option<PeripheralBattery>, adapter: &str, radio: Arc<dyn Radio>) -> Result<Self> {
         let tape = Arc::new(Mutex::new(Tape::default()));
-        let peripheral = ClassicPeripheral::earbuds(name, serial, io, tape.clone());
+        let microphone = Arc::new(Mutex::new(Player::default()));
+        let peripheral = ClassicPeripheral::earbuds(name, serial, io, tape.clone(), microphone.clone(), battery);
         let mut details = peripheral.details();
         details["adapter"] = json!(adapter);
         radio.add_classic(id, peripheral)?;
-        Ok(Earbuds { id: id.to_string(), radio, tape, details })
+        Ok(Earbuds { id: id.to_string(), radio, tape, microphone, details })
     }
 
     fn tape(&self) -> MutexGuard<'_, Tape> {
@@ -200,6 +204,16 @@ impl Device for Earbuds {
         Some(self)
     }
 
+    fn audio(&self) -> Option<&dyn AudioSink> {
+        Some(self)
+    }
+
+    /// The battery changed: the hands-free unit tells the host.
+    fn report(&self, state: &State) -> Result<()> {
+        let Some(battery) = state.battery() else { return Err(Error::new(ErrorCode::WrongKind, "these earbuds have no battery: plug them with --battery")) };
+        self.radio.headset_battery(&self.id, battery)
+    }
+
     fn ble(&self, command: &BleCommand) -> Result<Value> {
         self.radio.command(&self.id, command)
     }
@@ -207,6 +221,13 @@ impl Device for Earbuds {
     fn unplug(&self) -> Result<()> {
         self.radio.remove(&self.id);
         Ok(())
+    }
+}
+
+/// The microphone a call hears.
+impl AudioSink for Earbuds {
+    fn play(&self, sound: Sound) {
+        self.microphone.lock().unwrap_or_else(|e| e.into_inner()).play(sound);
     }
 }
 

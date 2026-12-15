@@ -1386,9 +1386,6 @@ impl Hub {
                 if gatt.is_some() || legacy {
                     return Err(Error::invalid("Bluetooth earbuds are a Classic device: --gatt and --legacy are for BLE peripherals"));
                 }
-                if battery {
-                    return Err(Error::invalid("Bluetooth earbuds report no battery yet: plug them without --battery"));
-                }
                 if vm.is_some() {
                     return Err(Error::invalid("Bluetooth earbuds reach a guest through an adapter: plug bluetooth --vm, then plug headset --via bluetooth"));
                 }
@@ -1612,7 +1609,7 @@ impl Hub {
             if kind == DeviceKind::Serial {
                 Box::new(ble::ClassicSerial::plug(&id, &spec.name, &spec.serial, pairing.io, &adapter.id, radio)?)
             } else {
-                Box::new(ble::Earbuds::plug(&id, &spec.name, &spec.serial, pairing.io, &adapter.id, radio)?)
+                Box::new(ble::Earbuds::plug(&id, &spec.name, &spec.serial, pairing.io, rest.battery(), &adapter.id, radio)?)
             }
         } else if let Some(adapter) = &air {
             let gatt = match &gatt {

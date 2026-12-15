@@ -10,13 +10,13 @@
 //! two devices' input and output choose (Vol 3 Part C §5.2.2.6), what each side's user is
 //! asked, and the link key both ends end up with.
 
-use super::earbuds::Earbuds;
+use super::earbuds::{Earbuds, Out};
 use super::rfcomm::Rfcomm;
 use super::sdp::{Record, SdpServer};
 use super::smp::Io;
 use super::{address_text, bluetooth_address};
-use crate::audio::Tape;
-use crate::{Error, ErrorCode, HeadsetButton, Inbox, LineEvent, ModemLines, Result};
+use crate::audio::{Player, Tape};
+use crate::{Error, ErrorCode, HeadsetButton, Inbox, LineEvent, ModemLines, PeripheralBattery, Result};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -77,7 +77,7 @@ pub type Payloads = Vec<(u16, Vec<u8>)>;
 
 /// What an L2CAP channel carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Sdp,
     Rfcomm,
     /// AVDTP's first channel, its signaling; and the one opened for the stream's media.
@@ -224,10 +224,11 @@ impl ClassicPeripheral {
         Self::new(name, serial, io, SERIAL_CLASS, sdp, Services::Serial { rfcomm: Rfcomm::new(SERIAL_CHANNEL), inbox })
     }
 
-    /// Earbuds named `name`: what the host plays goes onto `tape`.
-    pub fn earbuds(name: &str, serial: &str, io: Io, tape: Arc<Mutex<Tape>>) -> Self {
+    /// Earbuds named `name`: what the host plays, and a call's voice, go onto `tape`; the
+    /// microphone hears `microphone`.
+    pub fn earbuds(name: &str, serial: &str, io: Io, tape: Arc<Mutex<Tape>>, microphone: Arc<Mutex<Player>>, battery: Option<PeripheralBattery>) -> Self {
         let sdp = SdpServer::new(Earbuds::records(name));
-        Self::new(name, serial, io, EARBUDS_CLASS, sdp, Services::Earbuds(Box::new(Earbuds::new(tape))))
+        Self::new(name, serial, io, EARBUDS_CLASS, sdp, Services::Earbuds(Box::new(Earbuds::new(tape, microphone, battery))))
     }
 
     fn new(name: &str, serial: &str, io: Io, class: u32, sdp: SdpServer, services: Services) -> Self {
@@ -302,7 +303,7 @@ impl ClassicPeripheral {
             "services": self.services(),
             "rfcomm_channel": match &self.services {
                 Services::Serial { rfcomm, .. } => Some(rfcomm.channel()),
-                Services::Earbuds(_) => None,
+                Services::Earbuds(e) => Some(e.hfp.channel()),
             },
             "io": self.io.name(),
         })
@@ -324,8 +325,9 @@ impl ClassicPeripheral {
                 Vec::new()
             }
             (Kind::Avctp, Services::Earbuds(e)) => e.avrcp.receive(payload).into_iter().collect(),
+            (Kind::Rfcomm, Services::Earbuds(e)) => e.hfp.receive(payload),
             // Channels are opened only to what the device has.
-            (Kind::Rfcomm, Services::Earbuds(_)) | (Kind::AvdtpSignaling | Kind::AvdtpMedia | Kind::Avctp, Services::Serial { .. }) => Vec::new(),
+            (Kind::AvdtpSignaling | Kind::AvdtpMedia | Kind::Avctp, Services::Serial { .. }) => Vec::new(),
         };
         answers.into_iter().map(|a| (c.remote, a)).collect()
     }
@@ -340,7 +342,8 @@ impl ClassicPeripheral {
         // (Vol 3 Part C §5.2.2.8).
         let has = |kind| self.channels.iter().any(|c| c.kind == kind);
         let kind = match (psm, &self.services) {
-            (PSM_RFCOMM, Services::Serial { .. }) => Kind::Rfcomm,
+            (PSM_RFCOMM, Services::Serial { .. } | Services::Earbuds(_)) if !has(Kind::Rfcomm) => Kind::Rfcomm,
+            (PSM_RFCOMM, _) => return Err(NO_RESOURCES),
             // A source opens AVDTP's signaling channel first, then the media channel once the
             // stream is open (AVDTP §5.4.6).
             (PSM_AVDTP, Services::Earbuds(_)) if !has(Kind::AvdtpSignaling) => Kind::AvdtpSignaling,
@@ -362,8 +365,9 @@ impl ClassicPeripheral {
             (Kind::Rfcomm, Services::Serial { rfcomm, .. }) => rfcomm.closed(),
             (Kind::AvdtpSignaling, Services::Earbuds(e)) => e.avdtp.closed(),
             (Kind::Avctp, Services::Earbuds(e)) => e.avrcp.closed(),
+            (Kind::Rfcomm, Services::Earbuds(e)) => e.hfp.closed(),
             // The media channel closes after CLOSE, which already ended the stream.
-            (Kind::Sdp | Kind::AvdtpMedia, _) | (Kind::Rfcomm, Services::Earbuds(_)) | (Kind::AvdtpSignaling | Kind::Avctp, Services::Serial { .. }) => {}
+            (Kind::Sdp | Kind::AvdtpMedia, _) | (Kind::AvdtpSignaling | Kind::Avctp, Services::Serial { .. }) => {}
         }
     }
 
@@ -491,8 +495,46 @@ impl ClassicPeripheral {
     pub fn headset_button(&mut self, button: HeadsetButton, down: bool) -> Result<(Value, Payloads)> {
         let avctp = self.channels.iter().any(|c| c.kind == Kind::Avctp && c.open());
         let Services::Earbuds(e) = &mut self.services else { return Err(Error::new(ErrorCode::WrongKind, "a serial port has no buttons")) };
-        let (done, packets) = e.button(button, down, avctp)?;
-        Ok((done, self.on(Kind::Avctp, packets)))
+        let (done, out) = e.button(button, down, avctp)?;
+        Ok((done, self.route(out)))
+    }
+
+    /// Each payload on the open channel of its kind.
+    fn route(&self, out: Out) -> Payloads {
+        out.into_iter().flat_map(|(kind, p)| self.on(kind, vec![p])).collect()
+    }
+
+    /// The earbuds' battery changed: the payloads for the host.
+    pub fn set_battery(&mut self, battery: PeripheralBattery) -> Result<Payloads> {
+        let Services::Earbuds(e) = &mut self.services else { return Err(Error::new(ErrorCode::WrongKind, "a serial port has no battery")) };
+        let out = e.set_battery(battery);
+        Ok(self.route(out))
+    }
+
+    /// Whether a call's voice link may open: earbuds with a Service Level Connection take one.
+    pub fn sco_open(&mut self) -> bool {
+        let Services::Earbuds(e) = &mut self.services else { return false };
+        e.set_voice(true);
+        true
+    }
+
+    pub fn sco_closed(&mut self) {
+        if let Services::Earbuds(e) = &mut self.services {
+            e.set_voice(false);
+        }
+    }
+
+    /// `n` samples of the microphone, at 8 kHz, for the call.
+    pub fn voice_in(&mut self, n: usize) -> Vec<i16> {
+        let Services::Earbuds(e) = &mut self.services else { return Vec::new() };
+        e.voice_in(n)
+    }
+
+    /// The call's voice, at 8 kHz, for the speaker.
+    pub fn voice_out(&mut self, samples: &[i16]) {
+        if let Services::Earbuds(e) = &mut self.services {
+            e.voice_out(samples);
+        }
     }
 
     /// The link was encrypted, or not.
@@ -675,6 +717,8 @@ impl ClassicPeripheral {
                 let e = e.observed();
                 o["a2dp"] = e["a2dp"].clone();
                 o["avrcp"] = e["avrcp"].clone();
+                o["hfp"] = e["hfp"].clone();
+                o["leds"] = e["leds"].clone();
             }
         }
         o
@@ -797,13 +841,13 @@ mod tests {
     #[test]
     fn earbuds_open_avdtp_signaling_then_media_once_the_stream_is_open() {
         let tape = Arc::new(Mutex::new(Tape::default()));
-        let mut d = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape);
+        let mut d = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape, Default::default(), None);
         let refused = |d: &mut ClassicPeripheral, psm: u16| {
             let out = d.l2cap(SIGNALING, &signal(CONNECTION_REQUEST, 1, &[&psm.to_le_bytes()[..], &[0x42, 0]].concat()));
             u16::from_le_bytes([out[0].1[8], out[0].1[9]])
         };
         assert_eq!(refused(&mut d, PSM_AVDTP), SECURITY_BLOCK);
-        assert_eq!(refused(&mut d, PSM_RFCOMM), PSM_NOT_SUPPORTED, "no serial port, and no hands-free yet");
+        assert_eq!(refused(&mut d, PSM_RFCOMM), SECURITY_BLOCK);
         d.set_encrypted(true);
         let signaling = open(&mut d, PSM_AVDTP);
         assert_eq!(refused(&mut d, PSM_AVDTP), NO_RESOURCES, "no stream to carry yet");
@@ -819,7 +863,7 @@ mod tests {
         let (done, out) = d.headset_button(HeadsetButton::PlayPause, true).unwrap();
         assert_eq!(done["sent"], "play");
         assert_eq!(out[0].1[6], 0x44);
-        assert!(d.headset_button(HeadsetButton::Hook, true).is_err());
+        assert_eq!(d.headset_button(HeadsetButton::Hook, true).unwrap_err().code, ErrorCode::NotConnected, "no hands-free connection");
     }
 
     #[test]

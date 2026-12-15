@@ -15,6 +15,7 @@ mod command;
 mod earbuds;
 pub mod crypto;
 mod gatt;
+mod hfp;
 mod hci;
 mod hog;
 mod l2cap;
@@ -56,6 +57,8 @@ pub trait Radio: Send + Sync {
     fn serial_signal(&self, id: &str, lines: crate::ModemLines, events: &[crate::LineEvent]);
     /// A button pressed or released on Classic earbuds: what it sent the host.
     fn headset_button(&self, id: &str, button: crate::HeadsetButton, down: bool) -> Result<Value>;
+    /// Classic earbuds' battery changed: they tell a connected host.
+    fn headset_battery(&self, id: &str, battery: crate::PeripheralBattery) -> Result<()>;
 }
 
 /// A Bluetooth address made from a device's serial: the same device gets the same address each

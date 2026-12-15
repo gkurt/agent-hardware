@@ -46,6 +46,8 @@ pub const AUDIO_SINK: u16 = 0x110B;
 pub const ADVANCED_AUDIO: u16 = 0x110D;
 pub const AV_REMOTE: u16 = 0x110E;
 pub const AV_REMOTE_CONTROLLER: u16 = 0x110F;
+pub const HANDSFREE: u16 = 0x111E;
+pub const GENERIC_AUDIO: u16 = 0x1203;
 /// The PSMs these protocols are reached at (Assigned Numbers §2.4).
 const PSM_AVCTP: u16 = 0x0017;
 const PSM_AVDTP: u16 = 0x0019;
@@ -258,6 +260,20 @@ impl Record {
             (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID), U16(PSM_AVCTP)]), Sequence(vec![Uuid16(AVCTP_UUID), U16(0x0104)])])),
             (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
             (PROFILES, Sequence(vec![Sequence(vec![Uuid16(AV_REMOTE), U16(0x0105)])])),
+            (SUPPORTED_FEATURES, U16(features)),
+        ])
+    }
+
+    /// The Hands-Free unit's record (HFP 1.8 §6.3.2): reached over RFCOMM `channel`, HFP 1.8,
+    /// with these features.
+    pub fn handsfree(channel: u8, features: u16) -> Self {
+        use Element::*;
+        Record::new(vec![
+            (SERVICE_CLASSES, Sequence(vec![Uuid16(HANDSFREE), Uuid16(GENERIC_AUDIO)])),
+            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID)]), Sequence(vec![Uuid16(RFCOMM_UUID), U8(channel)])])),
+            (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
+            (PROFILES, Sequence(vec![Sequence(vec![Uuid16(HANDSFREE), U16(0x0108)])])),
+            (SERVICE_NAME, Text("Hands-Free unit".to_string())),
             (SUPPORTED_FEATURES, U16(features)),
         ])
     }
