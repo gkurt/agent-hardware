@@ -2334,7 +2334,14 @@ mod ble {
     fn info(state: &State, address: u64) -> Value {
         let Some(d) = device(state, address) else { return json!({ "known": false }) };
         let connected = d.ConnectionStatus().ok() == Some(BluetoothConnectionStatus::Connected);
-        let paired = d.DeviceInformation().and_then(|i| i.Pairing()).and_then(|p| p.IsPaired()).ok();
+        // A device object's DeviceInformation is of when it was made, so a new object says
+        // whether it is paired now.
+        let paired = BluetoothLEDevice::FromBluetoothAddressAsync(address)
+            .and_then(|d| d.get())
+            .and_then(|d| d.DeviceInformation())
+            .and_then(|i| i.Pairing())
+            .and_then(|p| p.IsPaired())
+            .ok();
         json!({
             "known": true,
             "connected": connected,
@@ -2412,13 +2419,18 @@ mod ble {
     fn connect(cmd: &Value, state: &mut State, timeout: Duration) -> Result<Value, String> {
         let target = address(cmd)?;
         let device = BluetoothLEDevice::FromBluetoothAddressAsync(target).map_err(err("FromBluetoothAddressAsync"))?.get().map_err(err("FromBluetoothAddressAsync"))?;
-        let services = wait(timeout, || {
-            let result = device.GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached).ok()?.get().ok()?;
-            (result.Status().ok()? == GattCommunicationStatus::Success).then(|| result.Services().ok()).flatten()
-        })
-        .ok_or("Windows found no GATT services on it")?;
-        state.devices.insert(target, Connected { device, services: services.into_iter().collect() });
+        let services = wait(timeout, || services(&device)).ok_or("Windows found no GATT services on it")?;
+        state.devices.insert(target, Connected { device, services });
         Ok(info(state, target))
+    }
+
+    /// The device's services, uncached, or None until Windows has some. While it is still
+    /// discovering them it can give none and say it succeeded. Every device has some: Generic
+    /// Access is mandatory (Vol 3 Part C §12).
+    fn services(device: &BluetoothLEDevice) -> Option<Vec<GattDeviceService>> {
+        let result = device.GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached).ok()?.get().ok()?;
+        let services: Vec<GattDeviceService> = result.Services().ok()?.into_iter().collect();
+        (result.Status().ok()? == GattCommunicationStatus::Success && !services.is_empty()).then_some(services)
     }
 
     /// Pair as an app does with custom pairing, accepting Just Works.
@@ -2444,7 +2456,7 @@ mod ble {
     }
 
     /// The characteristic with this UUID, or `<service>/<uuid>`, of a connected device.
-    fn characteristic(cmd: &Value, state: &State) -> Result<GattCharacteristic, String> {
+    fn characteristic(cmd: &Value, state: &State, timeout: Duration) -> Result<GattCharacteristic, String> {
         let target = address(cmd)?;
         let name = super::text(cmd, "uuid")?;
         let (service, uuid) = match name.split_once('/') {
@@ -2452,13 +2464,17 @@ mod ble {
             None => (None, guid(name)?),
         };
         let connected = state.devices.get(&target).ok_or("the device is not connected: a ble-connect step comes first")?;
-        for s in connected.services.iter().filter(|s| service.is_none_or(|g| s.Uuid().ok() == Some(g))) {
-            let Ok(result) = s.GetCharacteristicsForUuidWithCacheModeAsync(uuid, BluetoothCacheMode::Uncached).and_then(|r| r.get()) else { continue };
-            if let Some(c) = result.Characteristics().ok().and_then(|cs| cs.into_iter().next()) {
-                return Ok(c);
-            }
-        }
-        Err(format!("Windows has no characteristic {name} on the device"))
+        let find = |services: &[GattDeviceService]| {
+            services.iter().filter(|s| service.is_none_or(|g| s.Uuid().ok() == Some(g))).find_map(|s| {
+                let result = s.GetCharacteristicsForUuidWithCacheModeAsync(uuid, BluetoothCacheMode::Uncached).ok()?.get().ok()?;
+                result.Characteristics().ok()?.into_iter().next()
+            })
+        };
+        // Windows discovers a new device's services more than once, and those listed before it
+        // was done no longer answer: ask for them again.
+        find(&connected.services)
+            .or_else(|| wait(timeout, || find(&services(&connected.device)?)))
+            .ok_or_else(|| format!("Windows has no characteristic {name} on the device"))
     }
 
     fn subscribe(c: GattCharacteristic) -> Result<Subscription, String> {
@@ -2506,7 +2522,7 @@ mod ble {
                 Ok(info(state, target))
             }
             "ble-read" => {
-                let c = characteristic(cmd, state)?;
+                let c = characteristic(cmd, state, timeout)?;
                 let result = c.ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached).map_err(err("ReadValue"))?.get().map_err(err("ReadValue"))?;
                 Ok(match result.Status().map_err(err("ReadValue"))? {
                     GattCommunicationStatus::Success => json!({ "value": hex(&bytes(&result.Value().map_err(err("ReadValue"))?)?) }),
@@ -2514,7 +2530,7 @@ mod ble {
                 })
             }
             "ble-write" => {
-                let c = characteristic(cmd, state)?;
+                let c = characteristic(cmd, state, timeout)?;
                 let value = super::text(cmd, "value")?;
                 let data: Vec<u8> = (0..value.len() / 2).map(|i| u8::from_str_radix(&value[i * 2..i * 2 + 2], 16)).collect::<Result<_, _>>().map_err(|e| format!("value {value}: {e}"))?;
                 let writer = DataWriter::new().map_err(err("DataWriter"))?;
@@ -2529,7 +2545,7 @@ mod ble {
             }
             "ble-subscribe" => {
                 let key = format!("{:012x}/{}", address(cmd)?, super::text(cmd, "uuid")?);
-                let subscription = subscribe(characteristic(cmd, state)?)?;
+                let subscription = subscribe(characteristic(cmd, state, timeout)?)?;
                 state.subscriptions.insert(key.clone(), subscription);
                 Ok(json!({ "notifying": true, "path": key }))
             }

@@ -1,6 +1,6 @@
 {
   "name": "ble",
-  "about": "An app finds BLE peripherals through the OS's Bluetooth stack and uses them while the agent changes them: BlueZ's D-Bus API, as Linux apps use it. A heart-rate monitor and a thermometer are in range of one adapter. The app scans and finds the monitor by its name, service and signal strength, and hears the new strength the agent sets. It connects, reads a characteristic, reads the value the agent sets, and is refused while the agent makes it fail. It pairs with the monitor, by Just Works, and reads over the encrypted link. It subscribes to the heart rate and receives each value the agent notifies. The agent disconnects it. Then the app subscribes to the thermometer's indications, receives one, and confirms it. Last, it writes to a UART peripheral (Nordic's UART Service), with and without a response, is refused while the agent makes writes fail, and receives what the peripheral sends back.",
+  "about": "An app finds BLE peripherals through the OS's Bluetooth stack and uses them while the agent changes them: BlueZ's D-Bus API on Linux, WinRT on Windows. A heart-rate monitor and a thermometer are in range of one adapter. The app scans and finds the monitor by its name, service and signal strength, and hears the new strength the agent sets. It connects, reads a characteristic, reads the value the agent sets, and is refused while the agent makes it fail. It pairs with the monitor, by Just Works, and reads over the encrypted link. It subscribes to the heart rate and receives each value the agent notifies. The agent disconnects it. Then the app subscribes to the thermometer's indications, receives one, and confirms it. Last, it writes to a UART peripheral (Nordic's UART Service), with and without a response, is refused while the agent makes writes fail, and receives what the peripheral sends back.",
   "kind": "bluetooth",
   "steps": [
     { "plug": "bluetooth", "as": "bt" },
@@ -117,7 +117,8 @@
     {
       "run": ["get", "$th"],
       "check": { "observed": { "subscribed": { "2a1c": "indicate" }, "indications_confirmed": 1 } },
-      "hint": "BlueZ confirms each indication with a Handle Value Confirmation"
+      "tries": 10,
+      "hint": "the OS confirms each indication with a Handle Value Confirmation, which can come after the app has the value"
     },
     {
       "native": { "do": "ble-scan", "controller": "$bt.os.controllers.0", "address": "$uart.os.address" },

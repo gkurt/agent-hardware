@@ -13,6 +13,9 @@ use crate::bluetooth::classic::{ClassicPeripheral, HostAsk, LinkKey, Outcome};
 const INQUIRY_ANSWER_US: u64 = 100_000;
 /// One baseband slot, the unit of the page timeout (§7.3.16).
 const SLOT_US: u64 = 625;
+/// Mode Change's modes (§7.7.20).
+const ACTIVE: u8 = 0;
+const SNIFF: u8 = 2;
 
 /// A Classic peripheral in range.
 #[derive(Debug)]
@@ -48,6 +51,10 @@ pub(super) struct ClassicLink {
     pub(super) encrypted: bool,
     authenticating: Option<Asker>,
     link_policy: u16,
+    /// The host's role, central until it or the peripheral switches.
+    role: u8,
+    /// Whether the link is in sniff mode.
+    sniff: bool,
     /// Its voice link, during a call.
     pub(super) sco: Option<super::sco::Sco>,
 }
@@ -164,6 +171,7 @@ impl HciController {
         // Its voice link goes first, as a host expects (§7.7.5).
         self.sco_disconnect(index, reason);
         let link = self.classic_links.remove(index);
+        self.host_holds.retain(|(h, _)| *h != link.handle);
         if let Some(p) = self.classic_air.iter_mut().find(|p| p.id == link.peer) {
             p.peripheral.disconnected();
         }
@@ -349,8 +357,10 @@ impl HciController {
                 }
                 let i = self.classic_by_address(a).expect("found");
                 let handle = self.new_handle();
+                // A new connection takes the default policy (§7.2.12).
+                let link_policy = self.settings.link_policy;
                 let peer = self.classic_air[i].id.clone();
-                self.classic_links.push(ClassicLink { handle, peer, address: a, rx: Vec::new(), key: None, encrypted: false, authenticating: None, link_policy: 0, sco: None });
+                self.classic_links.push(ClassicLink { handle, peer, address: a, rx: Vec::new(), key: None, encrypted: false, authenticating: None, link_policy, role: CENTRAL, sniff: false, sco: None });
                 self.connection_complete(SUCCESS, handle, a);
                 Reply::Status(SUCCESS)
             }
@@ -429,11 +439,43 @@ impl HciController {
                 Some(_) => complete(SUCCESS, &p[..2]),
                 None => complete(UNKNOWN_CONNECTION, &p[..2]),
             },
-            // The host is the central of every link it made (§7.2.7).
             ROLE_DISCOVERY if sized(2) => match self.classic_link(p) {
-                Some(_) => complete(SUCCESS, &[p[0], p[1], CENTRAL]),
+                Some(i) => complete(SUCCESS, &[p[0], p[1], self.classic_links[i].role]),
                 None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0]),
             },
+            // The device's address and the host's new role (§7.2.8). The peripheral agrees. The
+            // host hears of a switch only if its role changed (§7.7.18).
+            SWITCH_ROLE if sized(7) && p[6] <= 1 => {
+                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(Reply::Status(UNKNOWN_CONNECTION)) };
+                if self.classic_links[i].role != p[6] {
+                    self.classic_links[i].role = p[6];
+                    self.event(EV_ROLE_CHANGE, &[&[SUCCESS][..], p].concat());
+                }
+                Reply::Status(SUCCESS)
+            }
+            // A handle, the longest and shortest interval, an attempt and a timeout (§7.2.2).
+            // Intervals are even, and the link takes the longest. Data still goes at once.
+            SNIFF_MODE if sized(10) => {
+                let Some(i) = self.classic_link(p) else { return Some(Reply::Status(UNKNOWN_CONNECTION)) };
+                let (max, min) = (u16::from_le_bytes([p[2], p[3]]), u16::from_le_bytes([p[4], p[5]]));
+                if min < 2 || min > max || min % 2 == 1 || max % 2 == 1 {
+                    return Some(Reply::Status(INVALID_PARAMETERS));
+                }
+                if self.classic_links[i].sniff {
+                    return Some(Reply::Status(DISALLOWED));
+                }
+                self.classic_links[i].sniff = true;
+                self.event(EV_MODE_CHANGE, &[SUCCESS, p[0], p[1], SNIFF, p[2], p[3]]);
+                Reply::Status(SUCCESS)
+            }
+            EXIT_SNIFF_MODE if sized(2) => {
+                let Some(i) = self.classic_link(p) else { return Some(Reply::Status(UNKNOWN_CONNECTION)) };
+                if !std::mem::take(&mut self.classic_links[i].sniff) {
+                    return Some(Reply::Status(DISALLOWED));
+                }
+                self.event(EV_MODE_CHANGE, &[SUCCESS, p[0], p[1], ACTIVE, 0, 0]);
+                Reply::Status(SUCCESS)
+            }
             READ_LINK_POLICY if sized(2) => match self.classic_link(p) {
                 Some(i) => complete(SUCCESS, &[&p[..2], &self.classic_links[i].link_policy.to_le_bytes()[..]].concat()),
                 None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0, 0]),
@@ -742,6 +784,54 @@ mod tests {
         assert_eq!(u16::from_le_bytes([p[6], p[7]]), 0x40);
         assert!(p.ends_with(&[b'o', b'k', super::super::super::rfcomm_check(&[0x09, 0xEF])]));
         assert_eq!(c.peripheral_observed("serial1").unwrap()["rfcomm"]["connected"], true);
+    }
+
+    #[test]
+    fn the_host_switches_roles_and_sniffs() {
+        let (mut c, _, address) = setup(Io::NoInputNoOutput);
+        let [lo, hi] = connect_and_pair(&mut c, address).to_le_bytes();
+        let a = reversed(address);
+        command(&mut c, SWITCH_ROLE, &[&a[..], &[1]].concat());
+        assert_eq!(events(&mut c)[1], (EV_ROLE_CHANGE, [&[SUCCESS][..], &a, &[1]].concat()));
+        command(&mut c, ROLE_DISCOVERY, &[lo, hi]);
+        assert_eq!(events(&mut c)[0].1[3..], [SUCCESS, lo, hi, 1]);
+        // Asking for the role it has changes nothing.
+        command(&mut c, SWITCH_ROLE, &[&a[..], &[1]].concat());
+        assert_eq!(codes(&events(&mut c)), [EV_COMMAND_STATUS]);
+
+        command(&mut c, EXIT_SNIFF_MODE, &[lo, hi]);
+        assert_eq!(events(&mut c)[0].1[0], DISALLOWED);
+        let sniff = [lo, hi, 0x20, 0x03, 0x90, 0x01, 4, 0, 1, 0];
+        command(&mut c, SNIFF_MODE, &sniff);
+        assert_eq!(events(&mut c)[1], (EV_MODE_CHANGE, vec![SUCCESS, lo, hi, SNIFF, 0x20, 0x03]));
+        command(&mut c, SNIFF_MODE, &sniff);
+        assert_eq!(events(&mut c)[0].1[0], DISALLOWED);
+        command(&mut c, EXIT_SNIFF_MODE, &[lo, hi]);
+        assert_eq!(events(&mut c)[1], (EV_MODE_CHANGE, vec![SUCCESS, lo, hi, ACTIVE, 0, 0]));
+    }
+
+    #[test]
+    fn data_waits_for_room_in_the_hosts_buffers() {
+        let (mut c, _, address) = setup(Io::NoInputNoOutput);
+        command(&mut c, HOST_BUFFER_SIZE, &[0xFC, 0x0F, 0xFF, 1, 0, 0, 0]);
+        command(&mut c, SET_CONTROLLER_TO_HOST_FLOW_CONTROL, &[1]);
+        events(&mut c);
+        let handle = connect_and_pair(&mut c, address);
+        c.send_classic(handle, vec![(1, vec![1]), (1, vec![2])]);
+        assert_eq!(c.take_acl().expect("the first")[8..], [1]);
+        assert!(c.take_acl().is_none(), "the host holds one, all it has room for");
+        let [lo, hi] = handle.to_le_bytes();
+        command(&mut c, HOST_NUMBER_OF_COMPLETED_PACKETS, &[1, lo, hi, 1, 0]);
+        assert!(events(&mut c).is_empty(), "it has no event of its own");
+        assert_eq!(c.take_acl().expect("the second")[8..], [2]);
+        // It changes only with nothing connected, and a connection that ends frees its room.
+        command(&mut c, SET_CONTROLLER_TO_HOST_FLOW_CONTROL, &[0]);
+        assert_eq!(events(&mut c)[0].1[3], DISALLOWED);
+        command(&mut c, DISCONNECT, &[lo, hi, 0x13]);
+        events(&mut c);
+        let handle = connect_and_pair(&mut c, address);
+        c.send_classic(handle, vec![(1, vec![3])]);
+        assert_eq!(c.take_acl().expect("the third")[8..], [3]);
     }
 
     #[test]

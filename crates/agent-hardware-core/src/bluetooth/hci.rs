@@ -70,6 +70,8 @@ const EV_LINK_KEY_NOTIFICATION: u8 = 0x18;
 const EV_CLOCK_OFFSET: u8 = 0x1C;
 const EV_PACKET_TYPE_CHANGED: u8 = 0x1D;
 const EV_INQUIRY_RESULT_RSSI: u8 = 0x22;
+const EV_ROLE_CHANGE: u8 = 0x12;
+const EV_MODE_CHANGE: u8 = 0x14;
 const EV_REMOTE_EXTENDED_FEATURES: u8 = 0x23;
 const EV_EXTENDED_INQUIRY_RESULT: u8 = 0x2F;
 const EV_SYNCHRONOUS_CONNECTION_COMPLETE: u8 = 0x2C;
@@ -137,7 +139,10 @@ const USER_PASSKEY_REQUEST_REPLY: u16 = op(0x01, 0x002E);
 const USER_PASSKEY_REQUEST_NEGATIVE_REPLY: u16 = op(0x01, 0x002F);
 const IO_CAPABILITY_REQUEST_NEGATIVE_REPLY: u16 = op(0x01, 0x0034);
 
+const SNIFF_MODE: u16 = op(0x02, 0x0003);
+const EXIT_SNIFF_MODE: u16 = op(0x02, 0x0004);
 const ROLE_DISCOVERY: u16 = op(0x02, 0x0009);
+const SWITCH_ROLE: u16 = op(0x02, 0x000B);
 const READ_LINK_POLICY: u16 = op(0x02, 0x000C);
 const WRITE_LINK_POLICY: u16 = op(0x02, 0x000D);
 // Link Policy (§7.2).
@@ -178,6 +183,9 @@ const READ_PAGE_SCAN_TYPE: u16 = op(0x03, 0x0046);
 const WRITE_PAGE_SCAN_TYPE: u16 = op(0x03, 0x0047);
 const READ_EXTENDED_INQUIRY_RESPONSE: u16 = op(0x03, 0x0051);
 const WRITE_EXTENDED_INQUIRY_RESPONSE: u16 = op(0x03, 0x0052);
+const SET_CONTROLLER_TO_HOST_FLOW_CONTROL: u16 = op(0x03, 0x0031);
+const HOST_BUFFER_SIZE: u16 = op(0x03, 0x0033);
+const HOST_NUMBER_OF_COMPLETED_PACKETS: u16 = op(0x03, 0x0035);
 const WRITE_LINK_SUPERVISION_TIMEOUT: u16 = op(0x03, 0x0037);
 const READ_SIMPLE_PAIRING_MODE: u16 = op(0x03, 0x0055);
 const WRITE_SIMPLE_PAIRING_MODE: u16 = op(0x03, 0x0056);
@@ -212,6 +220,8 @@ const LE_CREATE_CONNECTION_CANCEL: u16 = op(0x08, 0x000E);
 const LE_ADD_TO_ACCEPT_LIST: u16 = op(0x08, 0x0011);
 const LE_REMOVE_FROM_ACCEPT_LIST: u16 = op(0x08, 0x0012);
 const LE_CONNECTION_UPDATE: u16 = op(0x08, 0x0013);
+const LE_SET_HOST_CHANNEL_CLASSIFICATION: u16 = op(0x08, 0x0014);
+const LE_READ_CHANNEL_MAP: u16 = op(0x08, 0x0015);
 const LE_READ_REMOTE_FEATURES: u16 = op(0x08, 0x0016);
 const LE_ENCRYPT: u16 = op(0x08, 0x0017);
 const LE_RAND: u16 = op(0x08, 0x0018);
@@ -238,7 +248,10 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (READ_REMOTE_EXTENDED_FEATURES, 2, 6),
     (READ_REMOTE_VERSION, 2, 7),
     (READ_CLOCK_OFFSET, 3, 0),
+    (SNIFF_MODE, 4, 2),
+    (EXIT_SNIFF_MODE, 4, 3),
     (ROLE_DISCOVERY, 4, 7),
+    (SWITCH_ROLE, 5, 0),
     (READ_LINK_POLICY, 5, 1),
     (WRITE_LINK_POLICY, 5, 2),
     (READ_DEFAULT_LINK_POLICY, 5, 3),
@@ -266,6 +279,9 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (WRITE_CLASS_OF_DEVICE, 9, 1),
     (READ_VOICE_SETTING, 9, 2),
     (WRITE_VOICE_SETTING, 9, 3),
+    (SET_CONTROLLER_TO_HOST_FLOW_CONTROL, 10, 5),
+    (HOST_BUFFER_SIZE, 10, 6),
+    (HOST_NUMBER_OF_COMPLETED_PACKETS, 10, 7),
     (WRITE_LINK_SUPERVISION_TIMEOUT, 11, 1),
     (READ_NUMBER_OF_SUPPORTED_IAC, 11, 2),
     (READ_CURRENT_IAC_LAP, 11, 3),
@@ -314,6 +330,8 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (LE_ADD_TO_ACCEPT_LIST, 27, 0),
     (LE_REMOVE_FROM_ACCEPT_LIST, 27, 1),
     (LE_CONNECTION_UPDATE, 27, 2),
+    (LE_SET_HOST_CHANNEL_CLASSIFICATION, 27, 3),
+    (LE_READ_CHANNEL_MAP, 27, 4),
     (LE_READ_REMOTE_FEATURES, 27, 5),
     (LE_ENCRYPT, 27, 6),
     (LE_RAND, 27, 7),
@@ -321,13 +339,16 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (LE_READ_SUPPORTED_STATES, 28, 3),
 ];
 
-/// LMP features, page 0 (Vol 2 Part C §3.3), bit by bit: encryption (bit 2), SCO links with
-/// HV2 and HV3 packets (bits 11 to 13), CVSD (bit 16), eSCO links (bit 31), LE Supported
-/// (Controller) (bit 38), Extended Inquiry Response (bit 48), Secure Simple Pairing (bit 51)
-/// and Extended features (bit 63, so a host reads page 1). The voice features let a host set
-/// up a call's audio. The rest (multi-slot packets, sniff, role switch) describe a radio link
+/// LMP features, page 0 (Vol 2 Part C §3.3), bit by bit: encryption (bit 2), role switch
+/// (bit 5), sniff mode (bit 7), SCO links with HV2 and HV3 packets (bits 11 to 13), CVSD
+/// (bit 16), eSCO links (bit 31), LE Supported (Controller) (bit 38), Extended Inquiry Response
+/// (bit 48), LE and BR/EDR at once (bit 49), Secure Simple Pairing (bit 51) and Extended
+/// features (bit 63, so a host reads page 1). The voice features let a host set up a call's
+/// audio. Windows 11 unloads its driver from an adapter without role switch or sniff mode ("A
+/// required feature (LMP) is not supported"), and leaves LE off without bit 49. It needs no
+/// other bit that is not here. The rest, such as multi-slot packets, describe a radio link
 /// there is none of.
-const FEATURES: [u8; 8] = [0x04, 0x38, 0x01, 0x80, 0x40, 0x00, 0x09, 0x80];
+const FEATURES: [u8; 8] = [0xA4, 0x38, 0x01, 0x80, 0x40, 0x00, 0x0B, 0x80];
 /// The last extended features page: page 1, the host's features.
 const MAX_FEATURES_PAGE: u8 = 1;
 /// LE features (Vol 6 Part B §4.6): LE Encryption (bit 0), which pairing needs. The
@@ -345,6 +366,8 @@ const SCO_PACKETS: u16 = 8;
 /// LE ACL buffers of their own (§7.8.2), each the longest LE data PDU payload.
 const LE_ACL_MTU: u16 = 251;
 const LE_ACL_PACKETS: u8 = 8;
+/// Every LE data channel, 0 to 36 (§7.8.19).
+const ALL_LE_CHANNELS: [u8; 5] = [0xFF, 0xFF, 0xFF, 0xFF, 0x1F];
 /// Entries the LE Filter Accept List holds (§7.8.14).
 const ACCEPT_LIST_SIZE: usize = 8;
 /// The IAC LAPs the controller can listen for at once: the general and the limited one, as
@@ -369,6 +392,8 @@ enum Reply {
     Complete(Vec<u8>),
     /// A Command Status event: the command started, and events of its own follow.
     Status(u8),
+    /// No event: Host Number Of Completed Packets has none unless it is wrong (§7.3.40).
+    Nothing,
 }
 
 /// What a host can set, and what `Reset` puts back.
@@ -393,7 +418,13 @@ struct Settings {
     eir: (u8, Vec<u8>),
     simple_pairing: bool,
     le_host: bool,
+    /// Whether ACL data for the host waits for room in the host's buffers, and how many
+    /// packets those hold (§7.3.38, §7.3.39).
+    host_flow_control: bool,
+    host_acl_packets: u16,
     le_event_mask: u64,
+    /// The LE data channels the host has not ruled out, a bit for each of the 37.
+    le_channels: [u8; 5],
     random_address: Option<[u8; 6]>,
     advertising_parameters: Vec<u8>,
     advertising: bool,
@@ -497,7 +528,10 @@ impl Settings {
             eir: (0, vec![0; EIR_LEN]),
             simple_pairing: false,
             le_host: false,
+            host_flow_control: false,
+            host_acl_packets: 0,
             le_event_mask: 0x1F,
+            le_channels: ALL_LE_CHANNELS,
             random_address: None,
             advertising_parameters: Vec::new(),
             advertising: false,
@@ -533,6 +567,8 @@ pub struct HciController {
     next_handle: u16,
     /// ACL data packets for the host, in order.
     acl_out: VecDeque<Vec<u8>>,
+    /// ACL packets in the host's buffers, by connection handle, under host flow control.
+    host_holds: Vec<(u16, u16)>,
     /// The Classic peripherals in range, and the BR/EDR connections to them.
     classic_air: Vec<ClassicInRange>,
     classic_links: Vec<ClassicLink>,
@@ -577,6 +613,7 @@ impl HciController {
             links: Vec::new(),
             next_handle: 1,
             acl_out: VecDeque::new(),
+            host_holds: Vec::new(),
             classic_air: Vec::new(),
             classic_links: Vec::new(),
             paging: None,
@@ -609,6 +646,7 @@ impl HciController {
                 e.extend_from_slice(&opcode.to_le_bytes());
                 e
             }
+            Reply::Nothing => return,
         };
         self.events.insert(before, e);
     }
@@ -700,6 +738,7 @@ impl HciController {
     /// once.
     fn disconnect(&mut self, index: usize, reason: u8) {
         let link = self.links.remove(index);
+        self.host_holds.retain(|(h, _)| *h != link.handle);
         if let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) {
             let (gatt, smp) = p.peripheral.servers();
             smp.disconnected();
@@ -803,7 +842,21 @@ impl HciController {
 
     /// The next ACL data packet for the host (§5.4.2), with its header.
     pub fn take_acl(&mut self) -> Option<Vec<u8>> {
-        self.acl_out.pop_front()
+        let s = &self.settings;
+        if !s.host_flow_control || s.host_acl_packets == 0 {
+            return self.acl_out.pop_front();
+        }
+        // The host's buffers are full: the data waits until it says it has processed some.
+        if self.host_holds.iter().map(|&(_, n)| u32::from(n)).sum::<u32>() >= u32::from(s.host_acl_packets) {
+            return None;
+        }
+        let packet = self.acl_out.pop_front()?;
+        let handle = u16::from_le_bytes([packet[0], packet[1]]) & 0x0FFF;
+        match self.host_holds.iter_mut().find(|(h, _)| *h == handle) {
+            Some((_, n)) => *n += 1,
+            None => self.host_holds.push((handle, 1)),
+        }
+        Some(packet)
     }
 
     /// What `ble <id> <words>` asks of a peripheral. Returns what came of it.
@@ -1073,6 +1126,7 @@ impl HciController {
                 }
                 self.paging = None;
                 self.acl_out.clear();
+                self.host_holds.clear();
                 ok(&[])
             }
             // A filter type, a condition type and a condition of at most seven octets (§7.3.3).
@@ -1129,6 +1183,31 @@ impl HciController {
             WRITE_VOICE_SETTING if sized(2) => {
                 s.voice = u16::from_le_bytes([p[0], p[1]]);
                 ok(&[])
+            }
+            // Off, ACL, SCO or both. It may change only while there are no connections (§7.3.38).
+            SET_CONTROLLER_TO_HOST_FLOW_CONTROL if sized(1) && p[0] <= 3 => {
+                if !self.links.is_empty() || !self.classic_links.is_empty() {
+                    return fail(DISALLOWED);
+                }
+                s.host_flow_control = p[0] & 1 == 1;
+                ok(&[])
+            }
+            // The longest ACL and SCO data packet the host takes, then how many of each
+            // (§7.3.39). The controller's own packets are never longer than a host's buffers,
+            // which hold an L2CAP frame.
+            HOST_BUFFER_SIZE if sized(7) => {
+                s.host_acl_packets = u16::from_le_bytes([p[3], p[4]]);
+                ok(&[])
+            }
+            // A count of handles, then each with how many of its packets the host is done with.
+            HOST_NUMBER_OF_COMPLETED_PACKETS if p.first().is_some_and(|&n| sized(1 + 4 * usize::from(n))) => {
+                for c in p[1..].chunks_exact(4) {
+                    let handle = u16::from_le_bytes([c[0], c[1]]) & 0x0FFF;
+                    if let Some((_, held)) = self.host_holds.iter_mut().find(|(h, _)| *h == handle) {
+                        *held = held.saturating_sub(u16::from_le_bytes([c[2], c[3]]));
+                    }
+                }
+                Reply::Nothing
             }
             READ_NUMBER_OF_SUPPORTED_IAC if sized(0) => ok(&[SUPPORTED_IAC]),
             READ_CURRENT_IAC_LAP if sized(0) => {
@@ -1216,7 +1295,6 @@ impl HciController {
                 r.push(LE_ACL_PACKETS);
                 ok(&r)
             }
-            // No LE features yet: no encryption, no data length extension, no privacy.
             LE_READ_LOCAL_FEATURES if sized(0) => ok(&LE_FEATURES),
             // A new random address while advertising or scanning is disallowed (§7.8.4).
             LE_SET_RANDOM_ADDRESS if sized(6) => {
@@ -1361,6 +1439,20 @@ impl HciController {
                 self.event(EV_REMOTE_VERSION, &e);
                 Reply::Status(SUCCESS)
             }
+            // The host must leave at least two channels, and bits 37 to 39 are reserved (§7.8.19).
+            LE_SET_HOST_CHANNEL_CLASSIFICATION if sized(5) && p[4] & 0xE0 == 0 && p.iter().map(|b| b.count_ones()).sum::<u32>() >= 2 => {
+                s.le_channels.copy_from_slice(p);
+                ok(&[])
+            }
+            // A connection uses every channel the host has not ruled out: there is no
+            // interference to avoid (§7.8.20). Windows reads it before it uses a connection.
+            LE_READ_CHANNEL_MAP if sized(2) => {
+                let channels = s.le_channels;
+                match self.link(p) {
+                    Some(_) => ok(&[&p[..2], &channels].concat()),
+                    None => Reply::Complete(vec![UNKNOWN_CONNECTION, p[0], p[1], 0, 0, 0, 0, 0]),
+                }
+            }
             // The peripheral's LE features are the adapter's.
             LE_READ_REMOTE_FEATURES if sized(2) => {
                 if self.link(p).is_none() {
@@ -1414,6 +1506,7 @@ fn reversed(mut a: [u8; 6]) -> [u8; 6] {
     a.reverse();
     a
 }
+
 
 #[cfg(test)]
 mod tests {
