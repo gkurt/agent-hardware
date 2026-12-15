@@ -726,12 +726,23 @@ backend makes it.
   `observed.connected`, `subscribed` and `written` show what it did. `os.services` lists the
   handles.
 - It stops advertising while connected, as a peripheral with one connection does.
-- It does not pair: pairing fails, and BlueZ then disconnects. A characteristic that needs
-  encryption cannot be offered yet.
+- A host pairs with it and bonds. `--io` decides how: `none` (Just Works, the default),
+  `display` (it shows `observed.pairing.passkey` for the host's user to type), `yes-no`
+  (numeric comparison: check `observed.pairing.number`, then `ble ble1 confirm yes`),
+  `keyboard` (type the host's passkey with `ble ble1 passkey 012345`) or `keyboard-display`.
+  `--legacy` pairs without LE Secure Connections. Watch `observed.pairing.state`: it says
+  when it waits for a passkey or a confirmation, and `failure` says why one failed.
+- A characteristic with `"security": "encryption"` or `"authentication"` in the file makes the
+  host pair before it reads it, as a real device does. `authentication` needs an `--io` other
+  than `none`.
+- The bond lasts until it is unplugged or `ble ble1 forget`. After `forget`, a host that still
+  has its key cannot encrypt: remove the device on the host (`bluetoothctl remove`) and pair
+  again. `ble ble1 pair` asks the host to pair.
 - `ble ble1 notify <uuid> [hex]` sends a value to a subscribed host. Check `result.sent`: it
   is null when no host is connected or subscribed, and `result.why` says which.
-- `ble ble1 fail <uuid> insufficient-authentication` (or `-encryption`) makes BlueZ try to
-  pair, which fails, so it disconnects. Use `read-not-permitted` to test a plain failure.
+- `ble ble1 fail <uuid> insufficient-authentication` (or `-encryption`) makes BlueZ pair, but
+  the read still fails. Use `read-not-permitted` to test a plain failure, and `security` in the
+  file to test pairing.
 - `ble ble1 range out` drops the connection as walking away does. `disconnect` ends it from
   the peripheral's side.
 - Unplugging a connected peripheral times the connection out on the host.

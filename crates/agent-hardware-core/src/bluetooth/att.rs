@@ -7,7 +7,7 @@
 //! handles. A host that remembers them finds them unchanged.
 
 use super::command::{att_error_name, CharacteristicName};
-use super::gatt::{GattSpec, Property, Uuid};
+use super::gatt::{self, GattSpec, Property, Security, Uuid};
 use crate::{Error, Result, VERSION};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -63,9 +63,11 @@ const INVALID_HANDLE: u8 = 0x01;
 const READ_NOT_PERMITTED: u8 = 0x02;
 const WRITE_NOT_PERMITTED: u8 = 0x03;
 const INVALID_PDU: u8 = 0x04;
+const INSUFFICIENT_AUTHENTICATION: u8 = 0x05;
 const REQUEST_NOT_SUPPORTED: u8 = 0x06;
 const INVALID_OFFSET: u8 = 0x07;
 const ATTRIBUTE_NOT_FOUND: u8 = 0x0A;
+const INSUFFICIENT_ENCRYPTION: u8 = 0x0F;
 const INVALID_VALUE_LENGTH: u8 = 0x0D;
 const UNSUPPORTED_GROUP_TYPE: u8 = 0x10;
 
@@ -82,6 +84,17 @@ struct Attribute {
     /// A service declaration's last handle, which Read By Group Type and Find By Type Value
     /// report.
     group_end: Option<u16>,
+    /// What the link must be for it to be read or written.
+    security: Security,
+}
+
+/// What the link to the host is now: whether it is encrypted, with a key had against a man in
+/// the middle, and whether the peripheral holds a bond with the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LinkSecurity {
+    pub encrypted: bool,
+    pub authenticated: bool,
+    pub bonded: bool,
 }
 
 /// A characteristic, as `get` shows it and as writes and subscriptions are noted by.
@@ -110,6 +123,7 @@ pub struct Database {
     awaiting_confirmation: bool,
     notifications: u64,
     confirmations: u64,
+    link: LinkSecurity,
 }
 
 /// Properties as the characteristic declaration carries them (Vol 3 Part G §3.3.1.1).
@@ -128,47 +142,47 @@ fn property_bits(properties: &[Property]) -> u8 {
 impl Database {
     /// The database of a peripheral called `name`, made from `spec`.
     pub fn new(spec: &GattSpec, name: &str) -> Self {
-        let mut db = Database { attributes: Vec::new(), characteristics: Vec::new(), failing: BTreeMap::new(), awaiting_confirmation: false, notifications: 0, confirmations: 0 };
+        let mut db = Database { attributes: Vec::new(), characteristics: Vec::new(), failing: BTreeMap::new(), awaiting_confirmation: false, notifications: 0, confirmations: 0, link: LinkSecurity::default() };
+        let plain = |uuid: u16, properties: &[Property], value: Vec<u8>| gatt::Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value, security: Security::None };
         let read = [Property::Read];
-        db.service(Uuid::from_u16(GENERIC_ACCESS), &[
-            (Uuid::from_u16(DEVICE_NAME), &read, name.as_bytes().to_vec()),
-            (Uuid::from_u16(APPEARANCE), &read, spec.appearance.to_le_bytes().to_vec()),
-        ]);
+        db.service(Uuid::from_u16(GENERIC_ACCESS), &[plain(DEVICE_NAME, &read, name.as_bytes().to_vec()), plain(APPEARANCE, &read, spec.appearance.to_le_bytes().to_vec())]);
         // Service Changed: the whole range, though it never changes while plugged (Vol 3 Part
         // G §7.1). A host that subscribes knows to keep its cache.
-        db.service(Uuid::from_u16(GENERIC_ATTRIBUTE), &[(Uuid::from_u16(SERVICE_CHANGED), &[Property::Indicate], vec![0x01, 0x00, 0xFF, 0xFF])]);
+        db.service(Uuid::from_u16(GENERIC_ATTRIBUTE), &[plain(SERVICE_CHANGED, &[Property::Indicate], vec![0x01, 0x00, 0xFF, 0xFF])]);
         if !spec.services.iter().any(|s| s.uuid == Uuid::from_u16(DEVICE_INFORMATION)) {
-            db.service(Uuid::from_u16(DEVICE_INFORMATION), &[
-                (Uuid::from_u16(MANUFACTURER_NAME), &read, b"agent-hardware".to_vec()),
-                (Uuid::from_u16(FIRMWARE_REVISION), &read, VERSION.as_bytes().to_vec()),
-            ]);
+            db.service(Uuid::from_u16(DEVICE_INFORMATION), &[plain(MANUFACTURER_NAME, &read, b"agent-hardware".to_vec()), plain(FIRMWARE_REVISION, &read, VERSION.as_bytes().to_vec())]);
         }
         for s in &spec.services {
-            let characteristics: Vec<(Uuid, &[Property], Vec<u8>)> = s.characteristics.iter().map(|c| (c.uuid, c.properties.as_slice(), c.value.clone())).collect();
-            db.service(s.uuid, &characteristics);
+            db.service(s.uuid, &s.characteristics);
         }
         db
     }
 
     fn push(&mut self, kind: Uuid, value: Vec<u8>, read: bool, write: bool, write_command: bool) -> u16 {
-        self.attributes.push(Attribute { kind, value, read, write, write_command, group_end: None });
+        self.attributes.push(Attribute { kind, value, read, write, write_command, group_end: None, security: Security::None });
         self.attributes.len() as u16
     }
 
     /// A primary service and its characteristics (Vol 3 Part G §3.1, §3.3).
-    fn service(&mut self, uuid: Uuid, characteristics: &[(Uuid, &[Property], Vec<u8>)]) {
+    fn service(&mut self, uuid: Uuid, characteristics: &[gatt::Characteristic]) {
         let start = self.push(Uuid::from_u16(PRIMARY_SERVICE), uuid.att_bytes(), true, false, false);
-        for (c, properties, value) in characteristics {
-            let has = |p: Property| properties.contains(&p);
+        for c in characteristics {
+            let has = |p: Property| c.properties.contains(&p);
             let value_handle = self.attributes.len() as u16 + 2;
-            let mut declaration = vec![property_bits(properties)];
+            let mut declaration = vec![property_bits(&c.properties)];
             declaration.extend_from_slice(&value_handle.to_le_bytes());
-            declaration.extend(c.att_bytes());
+            declaration.extend(c.uuid.att_bytes());
             self.push(Uuid::from_u16(CHARACTERISTIC), declaration, true, false, false);
-            self.push(*c, value.clone(), has(Property::Read), has(Property::Write), has(Property::WriteWithoutResponse));
-            let configuration = (has(Property::Notify) || has(Property::Indicate))
-                .then(|| self.push(Uuid::from_u16(CLIENT_CONFIGURATION), vec![0, 0], true, true, false));
-            self.characteristics.push(Characteristic { service: uuid, uuid: *c, properties: properties.to_vec(), value_handle, configuration, written: false });
+            self.push(c.uuid, c.value.clone(), has(Property::Read), has(Property::Write), has(Property::WriteWithoutResponse));
+            // The declaration is anyone's to read; the value and its configuration are as
+            // secure as the characteristic asks.
+            self.attributes[value_handle as usize - 1].security = c.security;
+            let configuration = (has(Property::Notify) || has(Property::Indicate)).then(|| {
+                let h = self.push(Uuid::from_u16(CLIENT_CONFIGURATION), vec![0, 0], true, true, false);
+                self.attributes[h as usize - 1].security = c.security;
+                h
+            });
+            self.characteristics.push(Characteristic { service: uuid, uuid: c.uuid, properties: c.properties.clone(), value_handle, configuration, written: false });
         }
         let end = self.attributes.len() as u16;
         self.attributes[start as usize - 1].group_end = Some(end);
@@ -184,10 +198,14 @@ impl Database {
         (start..=last).filter_map(|h| self.get(h).map(|a| (h, a)))
     }
 
-    /// A new connection starts with no subscriptions: the peripheral does not bond, so it
-    /// keeps no host's configuration (Vol 3 Part G §3.3.3.3).
-    pub fn disconnected(&mut self) {
+    /// The connection ended. A bonded host's subscriptions are kept for its next connection;
+    /// anyone else's are not (Vol 3 Part G §3.3.3.3).
+    pub fn disconnected(&mut self, bonded: bool) {
         self.awaiting_confirmation = false;
+        self.link = LinkSecurity::default();
+        if bonded {
+            return;
+        }
         for c in &self.characteristics {
             if let Some(h) = c.configuration {
                 self.attributes[h as usize - 1].value = vec![0, 0];
@@ -206,7 +224,14 @@ impl Database {
                 .characteristics
                 .iter()
                 .filter(|c| (start..=end).contains(&c.value_handle))
-                .map(|c| json!({ "uuid": c.uuid.to_string(), "handle": c.value_handle, "properties": c.properties.iter().map(|p| p.name()).collect::<Vec<_>>() }))
+                .map(|c| {
+                    let mut o = json!({ "uuid": c.uuid.to_string(), "handle": c.value_handle, "properties": c.properties.iter().map(|p| p.name()).collect::<Vec<_>>() });
+                    let security = self.attributes[c.value_handle as usize - 1].security;
+                    if security != Security::None {
+                        o["security"] = json!(security.name());
+                    }
+                    o
+                })
                 .collect();
             services.push(json!({ "uuid": uuid, "handles": [start, end], "characteristics": characteristics }));
         }
@@ -248,6 +273,30 @@ impl Database {
             "notifications_sent": self.notifications,
             "indications_confirmed": self.confirmations,
         })
+    }
+
+    /// The link is now as `link` says.
+    pub fn set_link(&mut self, link: LinkSecurity) {
+        self.link = link;
+    }
+
+    /// The ATT error a read or write of `handle` gets, if it is failing on purpose or the link
+    /// is not as secure as it asks (Vol 3 Part C §10.3.1): unencrypted, a host with no bond
+    /// must pair (Insufficient Authentication), and a bonded one encrypt (Insufficient
+    /// Encryption); encrypted without protection against a man in the middle, it must pair
+    /// again with it.
+    fn refusal(&self, handle: u16) -> Option<u8> {
+        self.failing.get(&handle).copied().or_else(|| self.security_refusal(handle))
+    }
+
+    fn security_refusal(&self, handle: u16) -> Option<u8> {
+        let link = self.link;
+        match self.get(handle)?.security {
+            Security::None => None,
+            _ if !link.encrypted => Some(if link.bonded { INSUFFICIENT_ENCRYPTION } else { INSUFFICIENT_AUTHENTICATION }),
+            Security::Authentication if !link.authenticated => Some(INSUFFICIENT_AUTHENTICATION),
+            Security::Encryption | Security::Authentication => None,
+        }
     }
 
     /// How `observed` and the commands name a characteristic: its UUID, with its service's
@@ -302,6 +351,11 @@ impl Database {
             self.attributes[c.value_handle as usize - 1].value = v.to_vec();
         }
         let Some(mtu) = mtu else { return Ok(Err("no host is connected".into())) };
+        // A protected value goes only over a link as secure as it asks (Vol 3 Part C §10.3.1).
+        if self.security_refusal(c.value_handle).is_some() {
+            let security = self.attributes[c.value_handle as usize - 1].security.name();
+            return Ok(Err(format!("{name} asks for {security}, and the link has not got it")));
+        }
         let bits = self.attributes[configuration as usize - 1].value.first().copied().unwrap_or(0);
         let (op, kind) = match (notify && bits & 1 != 0, indicate && bits & 2 != 0) {
             (true, _) => (HANDLE_VALUE_NOTIFICATION, "notification"),
@@ -397,7 +451,7 @@ impl Database {
                 // (§3.4.4.2).
                 let mut r = vec![READ_BY_TYPE_RSP, 0];
                 for (h, a) in self.range(start, end).filter(|(_, a)| a.kind == kind) {
-                    let refused = if a.read { self.failing.get(&h).copied() } else { Some(READ_NOT_PERMITTED) };
+                    let refused = if a.read { self.refusal(h) } else { Some(READ_NOT_PERMITTED) };
                     if let Some(code) = refused {
                         if r[1] == 0 {
                             return error(h, code);
@@ -425,7 +479,7 @@ impl Database {
                 if !a.read {
                     return error(handle, READ_NOT_PERMITTED);
                 }
-                if let Some(&code) = self.failing.get(&handle) {
+                if let Some(code) = self.refusal(handle) {
                     return error(handle, code);
                 }
                 let mut r = vec![READ_RSP];
@@ -438,7 +492,7 @@ impl Database {
                 if !a.read {
                     return error(handle, READ_NOT_PERMITTED);
                 }
-                if let Some(&code) = self.failing.get(&handle) {
+                if let Some(code) = self.refusal(handle) {
                     return error(handle, code);
                 }
                 if offset > a.value.len() {
@@ -509,7 +563,7 @@ impl Database {
         if !allowed {
             return Err(WRITE_NOT_PERMITTED);
         }
-        if let Some(&code) = self.failing.get(&handle) {
+        if let Some(code) = self.refusal(handle) {
             return Err(code);
         }
         // A configuration is two octets (Vol 3 Part G §3.3.3.3).
@@ -614,7 +668,7 @@ mod tests {
         assert_eq!(db.observed()["subscribed"], json!({ "2a37": "notify" }));
         assert_eq!(ask(&mut db, &[WRITE_REQ, 18, 0, 0x01]), [ERROR_RSP, WRITE_REQ, 18, 0, INVALID_VALUE_LENGTH]);
         assert_eq!(ask(&mut db, &[WRITE_REQ, 20, 0, 0x02]), [ERROR_RSP, WRITE_REQ, 20, 0, WRITE_NOT_PERMITTED]);
-        db.disconnected();
+        db.disconnected(false);
         assert_eq!(db.observed()["subscribed"], json!({}));
     }
 
@@ -694,5 +748,36 @@ mod tests {
         assert_eq!(ask(&mut db, &[READ_REQ, 3]), [ERROR_RSP, READ_REQ, 0, 0, INVALID_PDU]);
         let mut mtu = DEFAULT_MTU;
         assert_eq!(db.request(&[0xD2, 3, 0], &mut mtu), None);
+    }
+
+    #[test]
+    fn a_protected_characteristic_asks_for_a_secure_link() {
+        let json = r#"{ "services": [ { "uuid": "aaaa", "characteristics": [
+            { "uuid": "bbbb", "properties": ["read", "notify"], "value": "01", "security": "encryption" },
+            { "uuid": "cccc", "properties": ["read"], "value": "02", "security": "authentication" }
+        ] } ] }"#;
+        let mut db = Database::new(&GattSpec::parse(json, "secure.json").unwrap(), "s");
+        let service = &db.layout()[3]["characteristics"];
+        assert_eq!(service[0]["security"], "encryption");
+        let (enc, auth) = (service[0]["handle"].as_u64().unwrap() as u8, service[1]["handle"].as_u64().unwrap() as u8);
+        let read = |db: &mut Database, h: u8| ask(db, &[READ_REQ, h, 0]);
+        let refused = |h: u8, code: u8| vec![ERROR_RSP, READ_REQ, h, 0, code];
+        // Unencrypted, with no bond: pair.
+        assert_eq!(read(&mut db, enc), refused(enc, INSUFFICIENT_AUTHENTICATION));
+        // Unencrypted, with a bond: encrypt with it.
+        db.set_link(LinkSecurity { encrypted: false, authenticated: false, bonded: true });
+        assert_eq!(read(&mut db, enc), refused(enc, INSUFFICIENT_ENCRYPTION));
+        // Its configuration is as protected as its value.
+        assert_eq!(ask(&mut db, &[WRITE_REQ, enc + 1, 0, 1, 0]), [ERROR_RSP, WRITE_REQ, enc + 1, 0, INSUFFICIENT_ENCRYPTION]);
+        assert!(db.notification(named(0xBBBB), None, Some(DEFAULT_MTU)).unwrap().unwrap_err().contains("asks for encryption"));
+        // Encrypted by Just Works: enough for one, not the other.
+        db.set_link(LinkSecurity { encrypted: true, authenticated: false, bonded: true });
+        assert_eq!(read(&mut db, enc), [READ_RSP, 1]);
+        assert_eq!(read(&mut db, auth), refused(auth, INSUFFICIENT_AUTHENTICATION));
+        db.set_link(LinkSecurity { encrypted: true, authenticated: true, bonded: true });
+        assert_eq!(read(&mut db, auth), [READ_RSP, 2]);
+        // A new connection starts unencrypted.
+        db.disconnected(true);
+        assert_eq!(read(&mut db, auth), refused(auth, INSUFFICIENT_AUTHENTICATION));
     }
 }

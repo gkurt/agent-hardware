@@ -6,7 +6,7 @@ use crate::gesture::{self, FRAME};
 use crate::{ble, capture, disk, feed, host, midi, net, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, BleCommand, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, Peripheral, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, Io, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PairingConfig, Peripheral, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     PrinterState, Result, ScannerState, Sensor, Internet, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -1335,7 +1335,7 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, network, default, role, placement, gatt, adapter } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, network, default, role, placement, gatt, adapter, io, legacy } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1353,13 +1353,14 @@ impl Hub {
                 }
                 Some(self.adapter(adapter.as_deref())?)
             }
-            _ if gatt.is_some() || adapter.is_some() => return Err(Error::invalid("--gatt and --adapter are for BLE peripherals")),
+            _ if gatt.is_some() || adapter.is_some() || io.is_some() || legacy => return Err(Error::invalid("--gatt, --adapter, --io and --legacy are for BLE peripherals")),
             _ => None,
         };
         let gatt = match air {
             Some(_) => Some(ble::gatt(gatt).await?),
             None => None,
         };
+        let pairing = PairingConfig { io: io.as_deref().map_or(Ok(Io::NoInputNoOutput), Io::parse)?, secure_connections: !legacy };
         if !placement.is_empty() {
             if kind != DeviceKind::Display {
                 return Err(Error::invalid("--mode, --position, --scale, --rotate and --primary are for a display"));
@@ -1560,7 +1561,7 @@ impl Hub {
         let way_out = (spec.network.internet == Internet::Nat).then(|| crate::nat::WayOut::of_host(target_vm.is_none() && spec.network.route == RouteMode::Default));
         // Backends block while the OS enumerates the device.
         let plugged: Box<dyn Device> = if let (Some(adapter), Some(gatt)) = (&air, &gatt) {
-            let peripheral = Peripheral::new(gatt, &spec.name, &spec.serial)?;
+            let peripheral = Peripheral::new(gatt, &spec.name, &spec.serial, pairing)?;
             let radio = adapter.device.radio().ok_or_else(|| {
                 Error::new(ErrorCode::Unsupported, format!("the {} backend gives no way onto {}'s radio", adapter.via.name(), adapter.id))
             })?;

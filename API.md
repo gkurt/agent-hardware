@@ -48,7 +48,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `midi` | `midi1` | a USB MIDI interface. Apps see a MIDI port both ways: `midi` and `play` send to them, and `read` and `expect` take what they send |
 | `network` | `net1` | a USB Ethernet adapter. Its cable leads to a small network the agent controls: DHCP, DNS, fake hosts, flow rules and link conditions. `record` captures it as pcapng. Linux and Windows |
 | `bluetooth` | `bt1` | a USB Bluetooth adapter, Bluetooth 4.2, which the OS's own Bluetooth stack drives. `get` shows what the host set it to. BLE peripherals plugged with `plug ble` are in range of it. Linux, and Windows without a radio of its own |
-| `ble` | `ble1` | a BLE peripheral, in range of one of the session's Bluetooth adapters. It advertises the GATT services of a preset or a JSON file, and the host's scans find it. A host connects, discovers its services, reads and writes them and subscribes. It does not pair |
+| `ble` | `ble1` | a BLE peripheral, in range of one of the session's Bluetooth adapters. It advertises the GATT services of a preset or a JSON file, and the host's scans find it. A host connects, discovers its services, reads and writes them, subscribes, and pairs and bonds with it |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
 ## Commands
@@ -453,7 +453,8 @@ A GATT file names the services:
       { "uuid": "2a1c", "properties": ["indicate"], "value": "00 6e 01 00 ff" }
     ] },
     { "uuid": "12345678-1234-5678-9abc-def012345678", "characteristics": [
-      { "uuid": "12345679-1234-5678-9abc-def012345678", "properties": ["read", "write"], "value": "00" }
+      { "uuid": "12345679-1234-5678-9abc-def012345678", "properties": ["read", "write"], "value": "00",
+        "security": "encryption" }
     ] }
   ]
 }
@@ -462,6 +463,11 @@ A GATT file names the services:
 - Every field is optional. UUIDs are 16-bit (`180d`), 32-bit or 128-bit.
 - Properties are `read`, `write`, `write-without-response`, `notify` and `indicate`. A value is
   hex, at most 512 bytes.
+- `security` is what the link must be for the host to read or write the value, or to
+  subscribe: `none` (the default), `encryption`, or `authentication`, an encrypted link whose
+  key was had by passkey entry or numeric comparison, not Just Works. A peripheral whose
+  characteristics need `authentication` needs an `--io` other than `none`, and is refused
+  without one.
 - `advertise.services` defaults to every service, and `advertise.manufacturer` to company
   0xFFFF (testing) with the bytes `AH`.
 - Generic Access (`1800`) and Generic Attribute (`1801`) are added for it, so a file may not
@@ -481,12 +487,46 @@ While connected, `observed` also shows `connected`, the `mtu`, the `interval_ms`
 `supervision_timeout_ms` the host chose, the characteristics the host `subscribed` to (by
 UUID: `notify` or `indicate`), and the last value the host `written` to each. A write needs the
 `write` property, and a write without response `write-without-response`. A value the host
-writes is read back until it is unplugged. Subscriptions end with the connection, since the
-peripheral keeps no bond. The adapter's `observed.connections` lists its connected peripherals.
+writes is read back until it is unplugged. Subscriptions end with the connection, unless the
+peripheral has a bond with the host. The adapter's `observed.connections` lists its connected
+peripherals. Unplugging a connected peripheral ends the connection as a device going out of
+range does: the host sees a connection timeout.
 
-It does not pair. A Pairing Request gets Pairing Failed, "Pairing Not Supported", so
-`bluetoothctl pair` fails and BlueZ disconnects. Unplugging a connected peripheral ends the
-connection as a device going out of range does: the host sees a connection timeout.
+A host pairs with it as `bluetoothctl pair` or an app's pairing request does, by LE Secure
+Connections, or by legacy pairing with `--legacy`. How depends on `--io`, the input and output
+the peripheral has, and on the host's (Core 5.4, Vol 3 Part H, Table 2.8):
+
+| `--io` | The peripheral | With a host that has a keyboard and a display |
+| --- | --- | --- |
+| `none` (default) | has neither | Just Works: no one is asked anything |
+| `display` | shows a passkey | the host's user types the passkey in `observed.pairing.passkey` |
+| `yes-no` | shows a number and takes yes or no | numeric comparison: both show `observed.pairing.number`, and both confirm; legacy pairing has none, so the host types a passkey |
+| `keyboard` | takes a passkey | the host shows a passkey, and the agent types it with `ble <id> passkey` |
+| `keyboard-display` | has both | numeric comparison; legacy, the agent types the host's passkey |
+
+The agent plays the peripheral's user with `ble`. A bonding host keeps the key, and the
+peripheral keeps it until it is unplugged or told to `forget`, so the host encrypts its next
+connections with it. While connected, `observed` shows whether the link is `encrypted`, and
+if so whether it is `authenticated` and its `key_size`. `observed.pairing` shows:
+
+- `io` and `secure_connections`, as plugged;
+- `state`: `none`; `pairing`; `waiting-for-passkey` (type it with `ble <id> passkey`);
+  `waiting-for-confirmation` (answer with `ble <id> confirm`); `waiting-for-encryption`;
+  `waiting-for-keys`; `paired`; or `failed`, with its `failure`, such as
+  `confirm-value-failed` (a wrong passkey) or `disconnected`;
+- while pairing, the `method` (`just-works`, `passkey` or `numeric-comparison`), and the
+  `passkey` or `number` the peripheral shows;
+- `bonded`, and the `bond`: whether it is `authenticated`, by `secure_connections`, its
+  `key_size`, and the `host`'s address;
+- `pairings`, how many it completed.
+
+A characteristic with a `security` it does not have is refused with the ATT error a real
+device gives: Insufficient Authentication on an unencrypted link to a host with no bond, which
+has BlueZ pair; Insufficient Encryption to a bonded host, which has BlueZ encrypt with its key;
+and Insufficient Authentication on a link encrypted by Just Works when it needs
+`authentication`. A host that encrypts with a key the peripheral does not have (after
+`forget`, or a new plug) gets "PIN or Key Missing"; with a different key, the connection ends
+with "MIC Failure", as a real link's does.
 
 `ble` changes a peripheral while a host uses it. Each call is one command, and its envelope has
 the `result` and the `device`:
@@ -501,6 +541,10 @@ agent-hardware ble ble1 advertise off           # or on
 agent-hardware ble ble1 rssi -80                # what scans report, -127 to 20 dBm
 agent-hardware ble ble1 range out               # gone: the connection times out; range in brings it back
 agent-hardware ble ble1 disconnect              # the peripheral ends the connection
+agent-hardware ble ble1 pair                    # ask the host to pair, or to encrypt with its bond
+agent-hardware ble ble1 passkey 012345          # type the passkey the host shows
+agent-hardware ble ble1 confirm yes             # the number matches; no fails the pairing
+agent-hardware ble ble1 forget                  # drop the bond, as a device reset does
 ```
 
 - A characteristic is named by its UUID. Where several services have a characteristic of that
@@ -516,10 +560,13 @@ agent-hardware ble ble1 disconnect              # the peripheral ends the connec
 - `fail` takes `read-not-permitted`, `write-not-permitted`, `insufficient-authentication`,
   `insufficient-authorization`, `insufficient-encryption`, `request-not-supported`,
   `unlikely-error`, `insufficient-resources`, or a code in hex, such as an application error
-  (`80` to `9f`). BlueZ answers an authentication or encryption error by pairing, which fails,
-  and then it disconnects.
+  (`80` to `9f`). BlueZ answers an authentication or encryption error by pairing. To test a
+  characteristic that needs pairing, give it a `security` in the file instead.
 - `disconnect` with no host connected is INVALID_ARGS. The host sees "Remote User Terminated
   Connection".
+- `pair` sends a Security Request. With no host connected, it is INVALID_ARGS. `passkey` and
+  `confirm` are INVALID_ARGS when no pairing waits for them, and the message says what it
+  waits for. `result.forgot` says whether there was a bond.
 - `observed` adds `in_range`, the characteristics that are `failing`, `notifications_sent`
   and `indications_confirmed`.
 

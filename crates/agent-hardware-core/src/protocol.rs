@@ -90,13 +90,20 @@ pub enum Request {
         #[serde(default)]
         network: crate::NetworkArgs,
         /// BLE peripheral: its GATT services, a preset (`heart-rate`, `battery`,
-        /// `thermometer`) or a JSON file (absolute path).
+        /// `thermometer`, `uart`) or a JSON file (absolute path).
         #[serde(default)]
         gatt: Option<String>,
         /// BLE peripheral: the id of the Bluetooth adapter it is in range of. Without it, the
         /// session's only adapter.
         #[serde(default)]
         adapter: Option<String>,
+        /// BLE peripheral: the input and output it pairs with (`none`, the default; `display`;
+        /// `yes-no`; `keyboard`; `keyboard-display`).
+        #[serde(default)]
+        io: Option<String>,
+        /// BLE peripheral: pair by legacy pairing only, without LE Secure Connections.
+        #[serde(default)]
+        legacy: bool,
     },
     Unplug {
         device: Option<String>,

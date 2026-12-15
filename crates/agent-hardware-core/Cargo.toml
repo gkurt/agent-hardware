@@ -12,3 +12,8 @@ repository.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 smoltcp.workspace = true
+# Bluetooth pairing's crypto (Core 5.4, Vol 3 Part H §2.2): AES-128, and P-256 for LE
+# Secure Connections' key agreement.
+aes.workspace = true
+p256.workspace = true
+rand_core.workspace = true

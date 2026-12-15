@@ -1,6 +1,6 @@
 {
   "name": "ble",
-  "about": "An app finds BLE peripherals through the OS's Bluetooth stack and uses them while the agent changes them: BlueZ's D-Bus API, as Linux apps use it. A heart-rate monitor and a thermometer are in range of one adapter. The app scans and finds the monitor by its name, service and signal strength, and hears the new strength the agent sets. It connects, reads a characteristic, reads the value the agent sets, and is refused while the agent makes it fail. It subscribes to the heart rate and receives each value the agent notifies. The agent disconnects it. Then the app subscribes to the thermometer's indications, receives one, and confirms it. Last, it writes to a UART peripheral (Nordic's UART Service), with and without a response, is refused while the agent makes writes fail, and receives what the peripheral sends back.",
+  "about": "An app finds BLE peripherals through the OS's Bluetooth stack and uses them while the agent changes them: BlueZ's D-Bus API, as Linux apps use it. A heart-rate monitor and a thermometer are in range of one adapter. The app scans and finds the monitor by its name, service and signal strength, and hears the new strength the agent sets. It connects, reads a characteristic, reads the value the agent sets, and is refused while the agent makes it fail. It pairs with the monitor, by Just Works, and reads over the encrypted link. It subscribes to the heart rate and receives each value the agent notifies. The agent disconnects it. Then the app subscribes to the thermometer's indications, receives one, and confirms it. Last, it writes to a UART peripheral (Nordic's UART Service), with and without a response, is refused while the agent makes writes fail, and receives what the peripheral sends back.",
   "kind": "bluetooth",
   "steps": [
     { "plug": "bluetooth", "as": "bt" },
@@ -40,6 +40,25 @@
     },
     { "run": ["ble", "$hr", "fail", "2a38", "off"] },
     {
+      "native": { "do": "ble-pair", "controller": "$bt.os.controllers.0", "address": "$hr.os.address" },
+      "check": { "paired": true },
+      "hint": "BlueZ pairs by LE Secure Connections over SMP, then encrypts the link with LE Enable Encryption"
+    },
+    {
+      "run": ["get", "$hr"],
+      "check": {
+        "observed": {
+          "encrypted": true,
+          "key_size": 16,
+          "pairing": { "state": "paired", "bonded": true, "bond": { "secure_connections": true, "authenticated": false } }
+        }
+      }
+    },
+    {
+      "native": { "do": "ble-read", "controller": "$bt.os.controllers.0", "address": "$hr.os.address", "uuid": "2a38" },
+      "check": { "value": "02" }
+    },
+    {
       "native": { "do": "ble-subscribe", "controller": "$bt.os.controllers.0", "address": "$hr.os.address", "uuid": "2a37" },
       "check": { "notifying": true },
       "hint": "BlueZ writes the characteristic's Client Characteristic Configuration descriptor"
@@ -59,6 +78,10 @@
     },
     { "run": ["get", "$hr"], "check": { "observed": { "subscribed": { "2a37": "notify" }, "notifications_sent": 2 } } },
     { "run": ["ble", "$hr", "disconnect"], "check": { "result": { "disconnected": true } } },
+    {
+      "run": ["ble", "$hr", "forget"],
+      "check": { "result": { "forgot": true }, "device": { "observed": { "pairing": { "bonded": false } } } }
+    },
     {
       "native": { "do": "ble-info", "controller": "$bt.os.controllers.0", "address": "$hr.os.address" },
       "check": { "connected": false },

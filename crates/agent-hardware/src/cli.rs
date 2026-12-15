@@ -153,13 +153,22 @@ pub enum Command {
         #[command(flatten)]
         network: NetworkFlags,
         /// BLE peripheral: its GATT services and what it advertises. A preset (heart-rate,
-        /// the default; battery; thermometer) or a JSON file.
+        /// the default; battery; thermometer; uart) or a JSON file.
         #[arg(long)]
         gatt: Option<String>,
         /// BLE peripheral: the Bluetooth adapter it is in range of (an id, as bt1). Without
         /// it, the session's only adapter.
         #[arg(long)]
         adapter: Option<String>,
+        /// BLE peripheral: the input and output it pairs with, which decide how a host pairs
+        /// with it. none (the default: Just Works), display (it shows a passkey), yes-no (it
+        /// confirms a number), keyboard (a passkey is typed into it), keyboard-display.
+        #[arg(long)]
+        io: Option<String>,
+        /// BLE peripheral: pair by legacy pairing only, as a Bluetooth 4.0 or 4.1 device does,
+        /// not LE Secure Connections.
+        #[arg(long)]
+        legacy: bool,
     },
 
     /// Unplug a device, or every device in the session.
@@ -1020,6 +1029,8 @@ impl Command {
                 network,
                 gatt,
                 adapter,
+                io,
+                legacy,
             } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
@@ -1051,6 +1062,8 @@ impl Command {
                 network: network.args(),
                 gatt: gatt.as_deref().map(absolute_gatt),
                 adapter: adapter.clone(),
+                io: io.clone(),
+                legacy: *legacy,
             },
             Command::Configure { device, default, role, reset, placement } => Request::Configure {
                 device: device.clone(),

@@ -90,6 +90,7 @@ step finds a COM port on Windows and a tty on Linux:
 | `connect` (`address`, `port`, `timeout_ms`) | Opens a TCP connection. `outcome` is `connected`, `refused`, `timeout` or `unreachable`, and `ms` how long it took. |
 | `http` (`address`, `port`, `host`, `method`, `path`, `timeout_ms`) | Sends one plain-HTTP request, as an app with its own HTTP code does. `address` is an IP address or a name the OS resolves, and `host` the Host header. Returns the `status`, the `location` header and the `body`. |
 | `ble-scan`, `ble-connect`, `ble-info`, `ble-disconnect` (`controller`, `address`, `timeout_ms`) | Finds and connects to a BLE peripheral through BlueZ's D-Bus API, as a Linux app does. `controller` is the adapter's `os.controllers.0` and `address` the peripheral's `os.address`. `ble-scan` waits for the controller to be powered, runs discovery on it until BlueZ hears the peripheral, and returns `found`, its `rssi`, `name` and `services` (16-bit UUIDs in their short form). `ble-connect` waits for the services to be resolved. They and `ble-info` return `connected`, `services_resolved`, `paired` and `name`. Linux only for now. |
+| `ble-pair` (`controller`, `address`) | Pairs with a connected peripheral as an app asks BlueZ to, through a `bluetoothctl` agent with no input or output, so the pairing is Just Works. Waits for BlueZ to say it is paired, and returns what `ble-info` does. `ble-scan` first removes a device BlueZ has paired with before, so a bond from an earlier run does not carry over. |
 | `ble-read`, `ble-write` (`value` in hex, `command` for a write without response), `ble-subscribe`, `ble-notifications` (`count`) (with `controller`, `address` and `uuid`) | Uses a characteristic of a connected peripheral, named by its UUID or `<service>/<uuid>`. A read returns `value` in hex, and a refused read or write returns BlueZ's `error`. `ble-subscribe` starts notifications or indications, held by a `bluetoothctl` until the run ends, and `ble-notifications` waits for `count` values and returns them all, in hex, as `gdbus monitor` saw BlueZ's signals for them. |
 | `x-input` (`name`) | Asks the X server about the input device named `name`, with `xinput`. It returns `listed`, `enabled` (X reads its events only from then on) and `tool`, whether X has made a tool device for it. xf86-input-libinput makes a pen's tool device when the pen first comes into proximity. |
 
@@ -108,8 +109,14 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
 ## What it found (2026-12-15, WSL2 Ubuntu 24.04 and an Ubuntu 24.04 guest)
 
 - ble (usb) passes in WSL, with BlueZ 5.72: scans, connections, reads, a failing read,
-  notifications, a disconnect from the peripheral's side, a confirmed indication, and writes
-  to the `uart` preset with and without a response, and refused.
+  pairing by Just Works and a read over the encrypted link, notifications, a disconnect from
+  the peripheral's side, a confirmed indication, and writes to the `uart` preset with and
+  without a response, and refused.
+- Pairing's other methods were checked by hand in WSL, with a BlueZ agent on D-Bus as the
+  host's user: Secure Connections passkey entry (the peripheral displays, the host types),
+  numeric comparison, legacy passkey entry (the host displays, the agent types), a read of a
+  protected characteristic that has BlueZ pair on its own, a Security Request from the
+  peripheral, and a reconnection that encrypts with the bond.
 - In a QEMU guest, the adapter failed to start: Linux's Read Local Extended Features timed
   out. Its reply is exactly 16 bytes, one full packet of the event endpoint, and QEMU's
   usb-redir joins interrupt packets until a short one, so it waited for more. The adapter now

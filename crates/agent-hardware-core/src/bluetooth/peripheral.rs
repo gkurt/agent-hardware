@@ -1,9 +1,10 @@
 //! A BLE peripheral as the air carries it: its address and what it advertises (Core 5.4,
 //! Vol 6 Part B §2.3.1, and the Core Specification Supplement, Part A, for the data's
-//! structures).
+//! structures), with its GATT server and Security Manager.
 
 use super::att::Database;
-use super::gatt::{GattSpec, Uuid};
+use super::smp::{Io, PairingConfig, Smp};
+use super::gatt::{GattSpec, Security, Uuid};
 use super::{address_text, bluetooth_address};
 use crate::{Error, Result};
 use serde_json::{json, Value};
@@ -27,25 +28,35 @@ const AD_MANUFACTURER: u8 = 0xFF;
 const FLAGS: u8 = 0x06;
 
 /// A peripheral in range of an adapter.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Peripheral {
     address: [u8; 6],
     advertising_data: Vec<u8>,
     scan_response: Vec<u8>,
     rssi: i8,
     gatt: Database,
+    smp: Smp,
 }
 
 impl Peripheral {
     /// The peripheral `spec` describes, called `name`, its address made from its `serial`.
     /// Refused when what it advertises does not fit.
-    pub fn new(spec: &GattSpec, name: &str, serial: &str) -> Result<Self> {
+    pub fn new(spec: &GattSpec, name: &str, serial: &str, pairing: PairingConfig) -> Result<Self> {
         let mut address = bluetooth_address(serial);
         // A static random address: its two most significant bits are 1 (Vol 6 Part B
         // §1.3.2.1). The rest come from the serial, so it is the same each plug.
         address[0] |= 0xC0;
         let advertising_data = advertising_data(spec)?;
-        Ok(Peripheral { address, advertising_data, scan_response: scan_response(name), rssi: DEFAULT_RSSI, gatt: Database::new(spec, name) })
+        // Just Works gives no protection against a man in the middle, and it is all a device
+        // with no input or output can pair by (Vol 3 Part H §2.3.5.1).
+        let authenticated = spec.services.iter().flat_map(|s| &s.characteristics).find(|c| c.security == Security::Authentication);
+        if let (Io::NoInputNoOutput, Some(c)) = (pairing.io, authenticated) {
+            return Err(Error::invalid(format!(
+                "{}: characteristic {} asks for authentication, which a peripheral with no input or output cannot give, as it pairs by Just Works: plug it with --io display, yes-no, keyboard or keyboard-display",
+                spec.source, c.uuid
+            )));
+        }
+        Ok(Peripheral { address, advertising_data, scan_response: scan_response(name), rssi: DEFAULT_RSSI, gatt: Database::new(spec, name), smp: Smp::new(pairing) })
     }
 
     /// Its address, most significant octet first. It is a static random address.
@@ -74,6 +85,21 @@ impl Peripheral {
         &mut self.gatt
     }
 
+    /// Its Security Manager, which pairs with a host and keeps the bond.
+    pub fn smp(&mut self) -> &mut Smp {
+        &mut self.smp
+    }
+
+    /// Both, for a frame that may go to either.
+    pub fn servers(&mut self) -> (&mut Database, &mut Smp) {
+        (&mut self.gatt, &mut self.smp)
+    }
+
+    /// How it pairs, and its bond, for `get`.
+    pub fn pairing_observed(&self) -> Value {
+        self.smp.observed()
+    }
+
     /// What the host has done with its GATT server.
     pub fn gatt_observed(&self) -> Value {
         self.gatt.observed()
@@ -87,6 +113,8 @@ impl Peripheral {
             "advertising_data": hex(&self.advertising_data),
             "scan_response": hex(&self.scan_response),
             "services": self.gatt.layout(),
+            "io": self.smp.config().io.name(),
+            "secure_connections": self.smp.config().secure_connections,
         })
     }
 }
@@ -150,7 +178,7 @@ mod tests {
     #[test]
     fn a_heart_rate_sensor_advertises_its_service() {
         let spec = GattSpec::preset("heart-rate").unwrap();
-        let p = Peripheral::new(&spec, "agent-hardware Heart Rate", "AH0001-ble1").unwrap();
+        let p = Peripheral::new(&spec, "agent-hardware Heart Rate", "AH0001-ble1", PairingConfig::default()).unwrap();
         // Flags; 180d; appearance 0x0340; company ffff, "AH".
         assert_eq!(p.advertising_data(), [2, 0x01, 0x06, 3, 0x03, 0x0D, 0x18, 3, 0x19, 0x40, 0x03, 5, 0xFF, 0xFF, 0xFF, b'A', b'H']);
         assert_eq!(&p.scan_response()[..2], &[26, AD_NAME_COMPLETE]);
@@ -159,9 +187,18 @@ mod tests {
     }
 
     #[test]
+    fn authentication_needs_a_way_to_pair_with_it() {
+        let json = r#"{ "services": [ { "uuid": "aaaa", "characteristics": [ { "uuid": "cccc", "properties": ["read"], "security": "authentication" } ] } ] }"#;
+        let spec = GattSpec::parse(json, "auth.json").unwrap();
+        let e = Peripheral::new(&spec, "x", "s", PairingConfig::default()).unwrap_err();
+        assert!(e.message.contains("--io display"), "{}", e.message);
+        Peripheral::new(&spec, "x", "s", PairingConfig { io: Io::DisplayOnly, secure_connections: true }).unwrap();
+    }
+
+    #[test]
     fn a_long_name_is_shortened() {
         let spec = GattSpec::preset("battery").unwrap();
-        let p = Peripheral::new(&spec, "agent-hardware Battery With A Very Long Name", "s").unwrap();
+        let p = Peripheral::new(&spec, "agent-hardware Battery With A Very Long Name", "s", PairingConfig::default()).unwrap();
         assert_eq!(p.scan_response().len(), MAX_DATA);
         assert_eq!(p.scan_response()[1], AD_NAME_SHORT);
     }
@@ -173,7 +210,7 @@ mod tests {
             { "uuid": "12345678-1234-5678-9abc-def012345679" }
         ] }"#;
         let spec = GattSpec::parse(json, "big.json").unwrap();
-        let e = Peripheral::new(&spec, "x", "s").unwrap_err();
+        let e = Peripheral::new(&spec, "x", "s", PairingConfig::default()).unwrap_err();
         assert!(e.message.contains("advertising holds 31"), "{}", e.message);
     }
 }

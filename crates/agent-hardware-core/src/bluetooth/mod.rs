@@ -9,15 +9,18 @@
 
 mod att;
 mod command;
+pub mod crypto;
 mod gatt;
 mod hci;
 mod l2cap;
 mod peripheral;
+mod smp;
 
 pub use command::{att_error_name, BleCommand, CharacteristicName, ATT_ERRORS};
-pub use gatt::{Characteristic, GattSpec, Property, Service, Uuid, PRESETS};
+pub use gatt::{Characteristic, GattSpec, Property, Security, Service, Uuid, PRESETS};
 pub use hci::HciController;
 pub use peripheral::Peripheral;
+pub use smp::{Io, PairingConfig};
 
 use crate::Result;
 use serde_json::Value;

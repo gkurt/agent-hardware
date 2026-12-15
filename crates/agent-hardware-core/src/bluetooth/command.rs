@@ -64,9 +64,17 @@ pub enum BleCommand {
     Range(bool),
     /// End the connection from the peripheral's side.
     Disconnect,
+    /// Ask the host to pair, or to encrypt with the bond it has (an SMP Security Request).
+    Pair,
+    /// Type the passkey the host shows, as the peripheral's user.
+    Passkey(u32),
+    /// Answer a numeric comparison, as the peripheral's user.
+    Confirm(bool),
+    /// Forget the bond, as a device reset does.
+    Forget,
 }
 
-const USAGE: &str = "set <uuid> <hex> | notify <uuid> [hex] | fail <uuid> <error|off> | advertise on|off | rssi <dBm> | range out|in | disconnect, where <uuid> is a characteristic's, or <service>/<characteristic>";
+const USAGE: &str = "set <uuid> <hex> | notify <uuid> [hex] | fail <uuid> <error|off> | advertise on|off | rssi <dBm> | range out|in | disconnect | pair | passkey <6 digits> | confirm yes|no | forget, where <uuid> is a characteristic's, or <service>/<characteristic>";
 
 impl BleCommand {
     pub fn parse(words: &[String]) -> Result<Self> {
@@ -106,6 +114,13 @@ impl BleCommand {
             }
             ["range", w] => BleCommand::Range(on_off(w, "in", "out")?),
             ["disconnect"] => BleCommand::Disconnect,
+            ["pair"] => BleCommand::Pair,
+            ["passkey", digits] => {
+                let ok = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit());
+                BleCommand::Passkey(if ok { digits.parse().expect("six digits") } else { return Err(Error::invalid(format!("'{digits}' is not a passkey: six digits, as 012345"))) })
+            }
+            ["confirm", w] => BleCommand::Confirm(on_off(w, "yes", "no")?),
+            ["forget"] => BleCommand::Forget,
             _ => return Err(Error::invalid(format!("'{}' is not a ble command: {USAGE}", words.join(" ")))),
         })
     }
@@ -135,6 +150,9 @@ mod tests {
         assert_eq!(parse("rssi -70").unwrap(), BleCommand::Rssi(-70));
         assert_eq!(parse("range out").unwrap(), BleCommand::Range(false));
         assert_eq!(parse("disconnect").unwrap(), BleCommand::Disconnect);
+        assert_eq!(parse("passkey 012345").unwrap(), BleCommand::Passkey(12345));
+        assert!(parse("passkey 12345").is_err());
+        assert_eq!(parse("confirm no").unwrap(), BleCommand::Confirm(false));
     }
 
     #[test]

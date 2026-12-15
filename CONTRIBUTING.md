@@ -100,7 +100,14 @@ shows its UUIDs, appearance and manufacturer data, and its RSSI while a scan run
 to `select-attribute` a characteristic, `read` it, `write` it and turn `notify on`; `get`
 shows `connected`, `subscribed` and `written`. With `notify on` still running in that
 `bluetoothctl`, `ble ble1 notify 2a37 0050` shows up there as a value change; `ble ble1 fail`
-makes a `read` fail, and `ble ble1 disconnect` and `range out` disconnect it.
+makes a `read` fail, and `ble ble1 disconnect` and `range out` disconnect it. For pairing, plug
+a peripheral with `--io display` and a GATT file whose characteristic has `"security":
+"authentication"`. Then `bluetoothctl` with `agent KeyboardDisplay` pairs with it (`pair
+<address>`), asking for the passkey in `observed.pairing.passkey`. Or a plain `read` of that
+characteristic makes BlueZ pair. `--io yes-no` asks the host to confirm a number, and the
+agent confirms it with `ble ble1 confirm yes`. `--io keyboard` has the host show a passkey,
+which the agent types with `ble ble1 passkey`. Check `get`'s `encrypted` and
+`observed.pairing`, and remove the device in BlueZ between plugs.
 `agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API. `btmon`
 decodes every HCI packet, but it needs root, which `vm exec` has in a guest. To check the
 adapter in a Linux guest, use the persisted copy with `linux-modules-extra` described below

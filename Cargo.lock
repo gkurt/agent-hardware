@@ -56,6 +56,9 @@ dependencies = [
 name = "agent-hardware-core"
 version = "0.5.1"
 dependencies = [
+ "aes",
+ "p256",
+ "rand_core",
  "serde",
  "serde_json",
  "smoltcp",

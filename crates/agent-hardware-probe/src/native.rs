@@ -1867,6 +1867,11 @@ mod ble {
             .ok_or_else(|| format!("BlueZ has no powered {adapter}: is bluetoothd running?"))?;
         let address = property(&adapter, "org.bluez.Adapter1", "Address")?;
         let path = device(cmd)?;
+        // A bond from an earlier run would have BlueZ encrypt with a key the new peripheral
+        // lacks: forget it, as a user removes a device.
+        if property(&path, DEVICE, "Paired").ok() == Some(Value::Bool(true)) {
+            busctl(&["call", "org.bluez", &adapter, "org.bluez.Adapter1", "RemoveDevice", "o", &path])?;
+        }
         let _discovery = bluetoothctl(&[format!("select {}", address.as_str().unwrap_or_default()), "scan le".into()])?;
         let Some(rssi) = wait(timeout, || property(&path, DEVICE, "RSSI").ok()) else { return Ok(json!({ "found": false })) };
         // The scan response, with the name, comes just after the advertising.
@@ -1880,6 +1885,22 @@ mod ble {
         let path = device(cmd)?;
         busctl(&[&format!("--timeout={}", timeout.as_secs().max(1)), "call", "org.bluez", &path, DEVICE, "Connect"])?;
         wait(timeout, || (property(&path, DEVICE, "ServicesResolved").ok()? == true).then_some(()));
+        Ok(info(&path))
+    }
+
+    /// Pair as an app asks BlueZ to, with an agent that can neither show nor take a passkey,
+    /// so the pairing is Just Works. BlueZ then encrypts the link with the key.
+    fn pair(cmd: &Value, timeout: Duration) -> Result<Value, String> {
+        let adapter = format!("/org/bluez/{}", super::text(cmd, "controller")?);
+        let address = property(&adapter, "org.bluez.Adapter1", "Address")?;
+        let path = device(cmd)?;
+        let _agent = bluetoothctl(&[
+            format!("select {}", address.as_str().unwrap_or_default()),
+            "agent NoInputNoOutput".into(),
+            "default-agent".into(),
+            format!("pair {}", super::text(cmd, "address")?),
+        ])?;
+        wait(timeout, || (property(&path, DEVICE, "Paired").ok()? == true).then_some(()));
         Ok(info(&path))
     }
 
@@ -1943,6 +1964,7 @@ mod ble {
         match what {
             "ble-scan" => scan(cmd, timeout),
             "ble-connect" => connect(cmd, timeout),
+            "ble-pair" => pair(cmd, timeout),
             "ble-info" => Ok(info(&device(cmd)?)),
             "ble-disconnect" => {
                 let path = device(cmd)?;

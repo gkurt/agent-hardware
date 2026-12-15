@@ -153,6 +153,8 @@ ble                              # a BLE peripheral in range of an adapter; host
   get ble1                       # its services; observed: discovered, connected, subscribed, written
   ble ble1 notify 2a37 0048      # set a value and send it to the subscribed host; result.sent says if it went
   ble ble1 set 2a38 02           # fail <uuid> <error|off>, advertise on|off, rssi -80, range out|in, disconnect
+  plug ble --io display          # how it pairs: none, display, yes-no, keyboard, keyboard-display; --legacy
+  ble ble1 passkey 012345        # confirm yes|no, pair, forget; observed.pairing says what it waits for
 
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd

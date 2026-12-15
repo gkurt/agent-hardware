@@ -126,6 +126,38 @@ pub struct Characteristic {
     pub uuid: Uuid,
     pub properties: Vec<Property>,
     pub value: Vec<u8>,
+    /// What the link must be for its value and configuration to be read or written.
+    pub security: Security,
+}
+
+/// The security a characteristic asks of the link (Vol 3 Part C §10.3): none, an encrypted
+/// link, or one encrypted with a key had by a method that protects against a man in the
+/// middle (passkey or numeric comparison, not Just Works).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Security {
+    #[default]
+    None,
+    Encryption,
+    Authentication,
+}
+
+impl Security {
+    pub fn parse(s: &str) -> Result<Self> {
+        Ok(match s {
+            "none" => Security::None,
+            "encryption" => Security::Encryption,
+            "authentication" => Security::Authentication,
+            _ => return Err(Error::invalid(format!("'{s}' is not a security requirement: none, encryption or authentication"))),
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Security::None => "none",
+            Security::Encryption => "encryption",
+            Security::Authentication => "authentication",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -185,12 +217,13 @@ struct RawCharacteristic {
     properties: Vec<String>,
     #[serde(default)]
     value: String,
+    security: Option<String>,
 }
 
 impl GattSpec {
     /// A preset by name, or `None` if there is none of that name.
     pub fn preset(name: &str) -> Option<Self> {
-        let c = |uuid: u16, properties: &[Property], value: &[u8]| Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value: value.to_vec() };
+        let c = |uuid: u16, properties: &[Property], value: &[u8]| Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value: value.to_vec(), security: Security::None };
         let sig = |uuid: u16, characteristics| (Uuid::from_u16(uuid), characteristics);
         let (title, appearance, services) = match name {
             // Heart Rate Service 1.0: Heart Rate Measurement (flags 0: an 8-bit rate, 72 bpm)
@@ -207,7 +240,7 @@ impl GattSpec {
             // the host writes to RX (with or without a response) and is notified on TX.
             "uart" => {
                 let nus = |n: u128| Uuid(0x6E40_0000_B5A3_F393_E0A9_E50E_24DC_CA9E | n << 96);
-                let characteristic = |uuid, properties: &[Property]| Characteristic { uuid, properties: properties.to_vec(), value: Vec::new() };
+                let characteristic = |uuid, properties: &[Property]| Characteristic { uuid, properties: properties.to_vec(), value: Vec::new(), security: Security::None };
                 let rx = characteristic(nus(2), &[Property::Write, Property::WriteWithoutResponse]);
                 let tx = characteristic(nus(3), &[Property::Notify]);
                 ("UART", 0x0000, vec![(nus(1), vec![rx, tx])])
@@ -246,7 +279,8 @@ impl GattSpec {
                 if value.len() > MAX_VALUE {
                     return Err(at(format!("characteristic {uuid}'s value is {} bytes; at most {MAX_VALUE}", value.len())));
                 }
-                characteristics.push(Characteristic { uuid, properties, value });
+                let security = ch.security.as_deref().map_or(Ok(Security::None), Security::parse).map_err(|e| at(format!("characteristic {uuid}: {}", e.message)))?;
+                characteristics.push(Characteristic { uuid, properties, value, security });
             }
             services.push(Service { uuid, characteristics });
         }
@@ -319,7 +353,7 @@ mod tests {
         assert_eq!(rx.uuid.to_string(), "6e400002-b5a3-f393-e0a9-e50e24dcca9e");
         assert_eq!(tx.uuid.to_string(), "6e400003-b5a3-f393-e0a9-e50e24dcca9e");
         // Its 128-bit service UUID fits in the advertising.
-        super::super::Peripheral::new(&spec, "agent-hardware UART", "s").unwrap();
+        super::super::Peripheral::new(&spec, "agent-hardware UART", "s", Default::default()).unwrap();
     }
 
     #[test]

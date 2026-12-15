@@ -872,17 +872,34 @@ A host connects as the central, with LE Create Connection, directly or through t
 accept list. The controller makes the connection at the peripheral's next advertising event,
 as an initiator answers advertising with a connection request, and the peripheral then stops
 advertising. The controller also answers what hosts send on a new link: Read Remote Version,
-LE Read Remote Features (none), LE Connection Update and Disconnect. Its supported-commands
+LE Read Remote Features (LE Encryption), LE Connection Update and Disconnect. Its supported-commands
 bitmap names them, so a host sends nothing else. ACL data from the host is acknowledged at once
 with Number Of Completed Packets, which no event mask holds back, so the host's LE buffers
 never run out. Fragments are joined into L2CAP frames. ATT goes to the peripheral's GATT server
-(`att.rs`), SMP's Pairing Request gets Pairing Failed, and signaling requests get Command
-Reject (`l2cap.rs`). Answers go back as ACL data in packets of at most 251 bytes.
+(`att.rs`), SMP to its Security Manager (`smp.rs`), and signaling requests get Command Reject
+(`l2cap.rs`). Answers go back as ACL data in packets of at most 251 bytes.
 
 The GATT database is built once from the spec, in a fixed order, so the handles are the same
-each plug: a host that cached them finds them unchanged. The peripheral does not bond, so
-subscriptions reset with each connection. Pairing, which would take SMP's key generation and
-LE encryption in the controller, is left for later.
+each plug: a host that cached them finds them unchanged. Subscriptions reset with each
+connection, unless the peripheral has a bond with the host.
+
+Pairing is the peripheral's side of SMP, as a responder (Vol 3 Part H): legacy pairing and LE
+Secure Connections, by Just Works, passkey entry or numeric comparison, as the two devices'
+IO capabilities choose. Its functions (`crypto.rs`: c1, s1, f4, f5, f6, g2, AES-CMAC) take and
+give values least significant octet first, as SMP's PDUs carry them, and are tested against
+the spec's sample data. P-256 comes from the `p256` crate, AES from `aes`: both are pure Rust,
+so musl and wasm need no C. The agent is the peripheral's user: a pairing that needs a passkey
+typed or a number confirmed waits for `ble`, and `observed.pairing.state` says so. Under
+numeric comparison, the peripheral holds back its DHKey check until the agent confirms.
+
+The controller is both ends of the link, so LE encryption is a lookup, not a cipher. LE Enable
+Encryption gives the peripheral the host's EDIV, Rand and LTK. The peripheral finds its key by
+EDIV and Rand, the pairing's or its bond's. With none, the host gets Encryption Change with
+"PIN or Key Missing"; with another key, the connection ends with "MIC Failure", which is what a
+real link does when the two ends' keys differ. With the same key, the link is encrypted, and
+the GATT server checks each characteristic's `security` against it. Keys are distributed only
+over an encrypted link, so the controller holds them until the Encryption Change event has
+been taken from its queue. The bond is the peripheral's, so it lasts while it is plugged.
 
 `ble <id> <words>` is one `BleCommand`, parsed in core, which the daemon hands to the
 peripheral's device and the device to its adapter's radio, as `Radio::command`. The controller

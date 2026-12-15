@@ -373,7 +373,7 @@ mod tests {
     fn acl_data_goes_both_ways_on_the_bulk_endpoints() {
         let a = adapter();
         let spec = agent_hardware_core::GattSpec::preset("battery").unwrap();
-        let peripheral = Peripheral::new(&spec, "b", "AH0001-ble1").unwrap();
+        let peripheral = Peripheral::new(&spec, "b", "AH0001-ble1", Default::default()).unwrap();
         let mut address = peripheral.address();
         address.reverse();
         Radio::add(a.as_ref(), "ble1", peripheral).unwrap();
