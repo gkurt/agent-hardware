@@ -3,10 +3,12 @@
 //! the host's scans. Unplugging it takes it out of range. A keyboard or mouse plugged `--via
 //! bluetooth` is one with the HID service, whose input reports are the USB device's.
 
-use agent_hardware_core::{BleCommand, Device, DeviceKind, Error, ErrorCode, GattSpec, HidProfile, HidRole, InputEvent, Peripheral, PlugSpec, Radio, Result, State, PRESETS};
+use agent_hardware_core::{
+    BleCommand, ClassicPeripheral, Device, DeviceKind, Error, ErrorCode, GattSpec, HidProfile, HidRole, Inbox, InputEvent, LineEvent, ModemLines, Peripheral, PlugSpec, Radio, Result, SerialPort, State, PRESETS,
+};
 use agent_hardware_usb::hid;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The preset a peripheral gets without `--gatt`.
 pub const DEFAULT_GATT: &str = "heart-rate";
@@ -80,6 +82,73 @@ impl Device for BleDevice {
 
     fn unplug(&self) -> Result<()> {
         self.radio.remove(&self.id);
+        Ok(())
+    }
+}
+
+/// A serial port plugged `--via bluetooth`: a Classic peripheral with the Serial Port Profile.
+/// The host's data lands in its inbox, which the peripheral fills under the adapter's lock.
+pub struct ClassicSerial {
+    id: String,
+    radio: Arc<dyn Radio>,
+    inbox: Arc<Mutex<Inbox>>,
+    details: Value,
+}
+
+impl ClassicSerial {
+    /// Put a serial port named `name` in range of `radio`, the radio of adapter `adapter`.
+    pub fn plug(id: &str, name: &str, serial: &str, io: agent_hardware_core::Io, adapter: &str, radio: Arc<dyn Radio>) -> Result<Self> {
+        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        let peripheral = ClassicPeripheral::serial_port(name, serial, io, inbox.clone());
+        let mut details = peripheral.details();
+        details["adapter"] = json!(adapter);
+        radio.add_classic(id, peripheral)?;
+        Ok(ClassicSerial { id: id.to_string(), radio, inbox, details })
+    }
+}
+
+impl Device for ClassicSerial {
+    fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
+        Err(Error::internal("a serial port takes no input events"))
+    }
+
+    fn details(&self) -> Value {
+        self.details.clone()
+    }
+
+    fn observed(&self) -> Value {
+        let mut o = self.radio.observed(&self.id).unwrap_or(Value::Null);
+        let inbox = self.inbox();
+        o["received"] = json!(inbox.received());
+        o["unread"] = json!(inbox.len());
+        o
+    }
+
+    fn serial(&self) -> Option<&dyn SerialPort> {
+        Some(self)
+    }
+
+    fn ble(&self, command: &BleCommand) -> Result<Value> {
+        self.radio.command(&self.id, command)
+    }
+
+    fn unplug(&self) -> Result<()> {
+        self.radio.remove(&self.id);
+        Ok(())
+    }
+}
+
+impl SerialPort for ClassicSerial {
+    fn send(&self, data: &[u8]) {
+        self.radio.serial_send(&self.id, data);
+    }
+
+    fn inbox(&self) -> MutexGuard<'_, Inbox> {
+        self.inbox.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn signal(&self, lines: ModemLines, events: &[LineEvent]) -> Result<()> {
+        self.radio.serial_signal(&self.id, lines, events);
         Ok(())
     }
 }

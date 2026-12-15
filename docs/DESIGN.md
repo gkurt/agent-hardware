@@ -317,9 +317,9 @@ output report from it comes back as `observed.leds`. macOS has no
 headset backend: its audio plug-in makes separate devices, and iohid has no audio.
 
 A headset is not a default sound device. `plug headset --default` is refused, because the
-default role is one direction and a headset has two. Wireless earbuds, and anything else that
-needs a Bluetooth Classic peripheral (wear detection, a Bluetooth battery), are not offered yet:
-the only peripherals so far are BLE ones, which are GATT servers.
+default role is one direction and a headset has two. Wireless earbuds (wear detection, a
+Bluetooth battery) are not offered yet. The Classic stack they need, BR/EDR links, SDP,
+pairing and RFCOMM for hands-free control, is there for the Bluetooth serial port.
 
 Storage is a USB stick. It uses the mass storage class, with Bulk-Only Transport carrying
 SCSI (SPC-2, SBC-2). Every OS's in-box driver takes it. Its medium is an image file. That is
@@ -922,6 +922,33 @@ The BLE device sends each as a notification of the input Report. It is not queue
 input with no host subscribed fails with NOT_CONNECTED, because a keyboard whose host is gone
 types nothing. A host's write to the output Report is the keyboard's LEDs.
 
+A serial port plugged `--via bluetooth` is a Classic (BR/EDR) device, a `ClassicPeripheral`
+in core (`classic.rs`), and the controller's `bredr` module is its side of the air. An inquiry
+for the general access code gets it back as the result the host's inquiry mode asks for: an
+extended one carries its name and Serial Port UUID. Create Connection pages it, and a page to
+an address nobody answers times out after the host's page timeout. The controller answers
+what hosts ask of a new BR/EDR link: remote features and the host's own (Secure Simple Pairing
+supported), the remote name, the clock offset, the role, link policy and packet types.
+
+Pairing is Secure Simple Pairing, as the host's Authentication Requested starts it. The
+controller asks the host for a link key, then for its IO capability, and the device's own
+`--io` picks the model from Vol 3 Part C Table 5.7, as in LE. It plays both ends, so the link
+key is a random number it gives the host in Link Key Notification. A device that bonds keeps
+it, so the next Authentication Requested succeeds with Link Key Request Reply, and a key the
+device forgot fails with "PIN or Key Missing". Encryption is again a lookup: Set Connection
+Encryption succeeds once the link is authenticated.
+
+The device answers L2CAP's BR/EDR signaling (`classic.rs`): connection, configuration (the
+MTU; ERTM and streaming modes are refused, so channels stay in basic mode), information,
+echo and disconnection. SDP (`sdp.rs`) runs on PSM 1, with a Serial Port record whose
+protocol list names RFCOMM channel 1, and answers the three searches with continuation
+states. RFCOMM (`rfcomm.rs`, TS 07.10 as RFCOMM 1.2 profiles it) runs on PSM 3, which needs an
+encrypted link, as BlueZ's security levels expect. It takes PN, MSC, RPN, RLS and Test, gives
+credits when the host offers credit-based flow control, and sends data only as the host's
+credits allow. The port's inbox is the one a USB serial port has, shared with the CLI's
+device, so `expect` and `read` work unchanged. `signal` becomes an MSC (DCD, DSR, RI, break)
+or an RLS for a framing or parity error.
+
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
 scan and a 5.12 s inquiry by turns, and each inquiry ends on time. `bluetoothctl scan le`
@@ -929,6 +956,10 @@ finds each peripheral with its name, service UUIDs, appearance, manufacturer dat
 A Bluetooth keyboard and mouse are verified in an Ubuntu 24.04 guest, because WSL's kernel has
 no uhid: BlueZ pairs, makes them input devices with bus `0005`, and text typed and a mouse
 moved, clicked and scrolled arrive in evdev as sent.
+A Bluetooth serial port is verified in WSL: BlueZ finds it by inquiry with its class and
+Serial Port UUID, pairs by Just Works, numeric comparison and passkey entry each way, and
+bonds. `sdptool browse` reads its record, and an RFCOMM socket carries data both ways, 5000
+bytes at a time under credit-based flow control.
 
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend

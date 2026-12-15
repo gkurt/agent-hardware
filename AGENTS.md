@@ -53,6 +53,10 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   there; use a Windows guest.
 - WSL's kernel has no uhid, so a keyboard or mouse `--via bluetooth` pairs there but makes no
   input device. Verify those in a VM guest, with `plug bluetooth --vm`.
+- WSL's kernel has RFCOMM, so verify a serial port `--via bluetooth` there: `bluetoothctl scan
+  bredr` and `pair`, `sdptool browse`, and an RFCOMM socket or `rfcomm connect`, which needs
+  root. The Ubuntu minimal guest image has no `rfcomm` module until `linux-modules-extra` is
+  installed.
 - The gamepad models (`--model`) need xpad, `hid-playstation` or `hid-nintendo`. WSL lacks
   them, and so does the Ubuntu minimal image until `linux-modules-extra` is installed in a
   persisted copy. CONTRIBUTING.md says how.

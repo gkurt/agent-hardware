@@ -156,6 +156,7 @@ ble                              # a BLE peripheral in range of an adapter; host
   plug ble --io display          # how it pairs: none, display, yes-no, keyboard, keyboard-display; --legacy
   ble ble1 passkey 012345        # confirm yes|no, pair, forget; observed.pairing says what it waits for
   plug keyboard --via bluetooth  # a BLE keyboard (HID over GATT), mouse too; type once the host pairs
+  plug serial --via bluetooth    # a Classic serial port (SPP over RFCOMM); send, read, expect, signal
 
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd

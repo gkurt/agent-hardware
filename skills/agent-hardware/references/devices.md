@@ -186,8 +186,8 @@ with its earphones. It works over `usb` and `--vm`, and on macOS over `hal`, as 
 - `--default` is refused. Pick the headset in the app, or make it the default in the OS.
 - `--battery` gives it a battery of its own, as on a gamepad (see "A gamepad's own battery").
   `battery hs1 40` sets it.
-- Wireless earbuds are not offered yet. The only Bluetooth peripherals so far are BLE ones
-  that advertise (see "BLE peripheral").
+- Wireless earbuds are not offered yet. The Bluetooth devices so far are BLE peripherals,
+  keyboards and mice, and a Classic serial port.
 
 ## Default audio devices
 
@@ -689,8 +689,8 @@ last 64 MiB.
 A Bluetooth adapter is a USB Bluetooth adapter: Bluetooth 4.2, dual mode. The OS's own
 Bluetooth stack drives it, as it would a dongle.
 
-- The session's BLE peripherals are in range of it, and its scans find them. An inquiry finds
-  nobody, since there are no BR/EDR devices.
+- The session's Bluetooth devices are in range of it. Its scans find the BLE ones, and an
+  inquiry finds the Classic ones, such as a serial port `--via bluetooth`.
 - Unplugging it unplugs its peripherals too.
 - On Linux, `btusb` binds it. `os.controllers` is its name, such as `hci0`. BlueZ powers it on
   and sets its name to the computer's. `bluetoothctl list` and `bluetoothctl show` list it.
@@ -765,6 +765,24 @@ HID service, as a Bluetooth keyboard or mouse is. They send the USB device's rep
 - Its battery is a Battery service at 100%: `ble kbd1 notify 2a19 14` makes it 20%.
   `--battery` is refused.
 - `ble <id>` works on it as on any peripheral: `range out`, `disconnect`, `forget`.
+
+## Bluetooth serial port
+
+`plug serial --via bluetooth` is a Bluetooth Classic device with the Serial Port Profile, as
+an HC-05 module is. `send`, `read`, `expect` and `signal` work as on any serial port.
+
+- It needs an adapter and takes `--adapter` and `--io`. `--legacy` is refused: it pairs by
+  Secure Simple Pairing only.
+- A host finds it by inquiry (`bluetoothctl scan bredr`), pairs, and opens RFCOMM channel 1
+  over an encrypted link. Data waits in the port's buffer until then: check
+  `observed.rfcomm.connected` before `expect`.
+- On Linux, `rfcomm connect /dev/rfcomm0 <address> 1` makes it a TTY, which needs root, or a
+  program opens an RFCOMM socket. WSL's kernel has RFCOMM. The Ubuntu minimal guest image
+  keeps the `rfcomm` module in `linux-modules-extra`.
+- `signal` sets DCD, DSR and RI, and sends breaks, through RFCOMM's modem status. The host's
+  DTR and RTS are in `observed.rfcomm`.
+- `ble <id>` gives `advertise`, `rssi`, `range`, `disconnect`, `pair`, `passkey`, `confirm`
+  and `forget`. `set`, `notify` and `fail` are refused.
 
 ## Display
 

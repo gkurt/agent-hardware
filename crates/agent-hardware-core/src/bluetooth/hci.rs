@@ -11,8 +11,9 @@
 //!
 //! The air holds the BLE peripherals in range ([`HciController::add_peripheral`]). While the
 //! host scans, each one's advertising comes back as LE Advertising Reports at its advertising
-//! interval, and its scan response too when the scan is active. An inquiry finds nobody: there
-//! are no BR/EDR devices.
+//! interval, and its scan response too when the scan is active. It holds the Classic
+//! peripherals too ([`HciController::add_classic`]): an inquiry finds them, and the host pages
+//! them into BR/EDR connections and pairs with them (`bredr`).
 //!
 //! The host connects to a peripheral with LE Create Connection, as the central. The connection
 //! is made at the peripheral's next advertising event, and then it stops advertising, as a
@@ -29,6 +30,9 @@ use super::{address_text, bluetooth_address};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 
+mod bredr;
+use bredr::{ClassicInRange, ClassicLink};
+
 /// HCI and LMP version 4.2 (Assigned Numbers §2.1).
 const VERSION_4_2: u8 = 0x08;
 /// The company identifier the Bluetooth SIG keeps for testing (Assigned Numbers §7): not a
@@ -39,7 +43,10 @@ const COMPANY_TESTING: u16 = 0xFFFF;
 const SUCCESS: u8 = 0x00;
 const UNKNOWN_COMMAND: u8 = 0x01;
 const UNKNOWN_CONNECTION: u8 = 0x02;
+const PAGE_TIMEOUT: u8 = 0x04;
+const AUTHENTICATION_FAILURE: u8 = 0x05;
 const PIN_OR_KEY_MISSING: u8 = 0x06;
+const CONNECTION_ALREADY_EXISTS: u8 = 0x0B;
 const CONNECTION_TIMEOUT: u8 = 0x08;
 const REMOTE_USER_TERMINATED: u8 = 0x13;
 const LOCAL_HOST_TERMINATED: u8 = 0x16;
@@ -50,8 +57,27 @@ const MIC_FAILURE: u8 = 0x3D;
 
 // Events (§7.7).
 const EV_INQUIRY_COMPLETE: u8 = 0x01;
+const EV_INQUIRY_RESULT: u8 = 0x02;
+const EV_CONNECTION_COMPLETE: u8 = 0x03;
 const EV_DISCONNECTION_COMPLETE: u8 = 0x05;
+const EV_AUTHENTICATION_COMPLETE: u8 = 0x06;
+const EV_REMOTE_NAME_COMPLETE: u8 = 0x07;
 const EV_ENCRYPTION_CHANGE: u8 = 0x08;
+const EV_REMOTE_FEATURES: u8 = 0x0B;
+const EV_LINK_KEY_REQUEST: u8 = 0x17;
+const EV_LINK_KEY_NOTIFICATION: u8 = 0x18;
+const EV_CLOCK_OFFSET: u8 = 0x1C;
+const EV_PACKET_TYPE_CHANGED: u8 = 0x1D;
+const EV_INQUIRY_RESULT_RSSI: u8 = 0x22;
+const EV_REMOTE_EXTENDED_FEATURES: u8 = 0x23;
+const EV_EXTENDED_INQUIRY_RESULT: u8 = 0x2F;
+const EV_IO_CAPABILITY_REQUEST: u8 = 0x31;
+const EV_IO_CAPABILITY_RESPONSE: u8 = 0x32;
+const EV_USER_CONFIRMATION_REQUEST: u8 = 0x33;
+const EV_USER_PASSKEY_REQUEST: u8 = 0x34;
+const EV_SIMPLE_PAIRING_COMPLETE: u8 = 0x36;
+const EV_USER_PASSKEY_NOTIFICATION: u8 = 0x3B;
+const EV_REMOTE_HOST_FEATURES: u8 = 0x3D;
 const EV_REMOTE_VERSION: u8 = 0x0C;
 const EV_COMMAND_COMPLETE: u8 = 0x0E;
 const EV_COMMAND_STATUS: u8 = 0x0F;
@@ -87,8 +113,30 @@ const fn op(ogf: u16, ocf: u16) -> u16 {
 // Link Control (§7.1).
 const INQUIRY: u16 = op(0x01, 0x0001);
 const INQUIRY_CANCEL: u16 = op(0x01, 0x0002);
+const CREATE_CONNECTION: u16 = op(0x01, 0x0005);
 const DISCONNECT: u16 = op(0x01, 0x0006);
+const CREATE_CONNECTION_CANCEL: u16 = op(0x01, 0x0008);
+const LINK_KEY_REQUEST_REPLY: u16 = op(0x01, 0x000B);
+const LINK_KEY_REQUEST_NEGATIVE_REPLY: u16 = op(0x01, 0x000C);
+const CHANGE_CONNECTION_PACKET_TYPE: u16 = op(0x01, 0x000F);
+const AUTHENTICATION_REQUESTED: u16 = op(0x01, 0x0011);
+const SET_CONNECTION_ENCRYPTION: u16 = op(0x01, 0x0013);
+const REMOTE_NAME_REQUEST: u16 = op(0x01, 0x0019);
+const REMOTE_NAME_REQUEST_CANCEL: u16 = op(0x01, 0x001A);
+const READ_REMOTE_FEATURES: u16 = op(0x01, 0x001B);
+const READ_REMOTE_EXTENDED_FEATURES: u16 = op(0x01, 0x001C);
 const READ_REMOTE_VERSION: u16 = op(0x01, 0x001D);
+const READ_CLOCK_OFFSET: u16 = op(0x01, 0x001F);
+const IO_CAPABILITY_REQUEST_REPLY: u16 = op(0x01, 0x002B);
+const USER_CONFIRMATION_REQUEST_REPLY: u16 = op(0x01, 0x002C);
+const USER_CONFIRMATION_REQUEST_NEGATIVE_REPLY: u16 = op(0x01, 0x002D);
+const USER_PASSKEY_REQUEST_REPLY: u16 = op(0x01, 0x002E);
+const USER_PASSKEY_REQUEST_NEGATIVE_REPLY: u16 = op(0x01, 0x002F);
+const IO_CAPABILITY_REQUEST_NEGATIVE_REPLY: u16 = op(0x01, 0x0034);
+
+const ROLE_DISCOVERY: u16 = op(0x02, 0x0009);
+const READ_LINK_POLICY: u16 = op(0x02, 0x000C);
+const WRITE_LINK_POLICY: u16 = op(0x02, 0x000D);
 // Link Policy (§7.2).
 const READ_DEFAULT_LINK_POLICY: u16 = op(0x02, 0x000E);
 const WRITE_DEFAULT_LINK_POLICY: u16 = op(0x02, 0x000F);
@@ -127,6 +175,7 @@ const READ_PAGE_SCAN_TYPE: u16 = op(0x03, 0x0046);
 const WRITE_PAGE_SCAN_TYPE: u16 = op(0x03, 0x0047);
 const READ_EXTENDED_INQUIRY_RESPONSE: u16 = op(0x03, 0x0051);
 const WRITE_EXTENDED_INQUIRY_RESPONSE: u16 = op(0x03, 0x0052);
+const WRITE_LINK_SUPERVISION_TIMEOUT: u16 = op(0x03, 0x0037);
 const READ_SIMPLE_PAIRING_MODE: u16 = op(0x03, 0x0055);
 const WRITE_SIMPLE_PAIRING_MODE: u16 = op(0x03, 0x0056);
 const READ_INQUIRY_RESPONSE_TX_POWER: u16 = op(0x03, 0x0058);
@@ -172,8 +221,23 @@ const LE_READ_SUPPORTED_STATES: u16 = op(0x08, 0x001C);
 const COMMANDS: &[(u16, u8, u8)] = &[
     (INQUIRY, 0, 0),
     (INQUIRY_CANCEL, 0, 1),
+    (CREATE_CONNECTION, 0, 4),
     (DISCONNECT, 0, 5),
+    (CREATE_CONNECTION_CANCEL, 0, 7),
+    (LINK_KEY_REQUEST_REPLY, 1, 2),
+    (LINK_KEY_REQUEST_NEGATIVE_REPLY, 1, 3),
+    (CHANGE_CONNECTION_PACKET_TYPE, 1, 6),
+    (AUTHENTICATION_REQUESTED, 1, 7),
+    (SET_CONNECTION_ENCRYPTION, 2, 0),
+    (REMOTE_NAME_REQUEST, 2, 3),
+    (REMOTE_NAME_REQUEST_CANCEL, 2, 4),
+    (READ_REMOTE_FEATURES, 2, 5),
+    (READ_REMOTE_EXTENDED_FEATURES, 2, 6),
     (READ_REMOTE_VERSION, 2, 7),
+    (READ_CLOCK_OFFSET, 3, 0),
+    (ROLE_DISCOVERY, 4, 7),
+    (READ_LINK_POLICY, 5, 1),
+    (WRITE_LINK_POLICY, 5, 2),
     (READ_DEFAULT_LINK_POLICY, 5, 3),
     (WRITE_DEFAULT_LINK_POLICY, 5, 4),
     (SET_EVENT_MASK, 5, 6),
@@ -199,6 +263,7 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (WRITE_CLASS_OF_DEVICE, 9, 1),
     (READ_VOICE_SETTING, 9, 2),
     (WRITE_VOICE_SETTING, 9, 3),
+    (WRITE_LINK_SUPERVISION_TIMEOUT, 11, 1),
     (READ_NUMBER_OF_SUPPORTED_IAC, 11, 2),
     (READ_CURRENT_IAC_LAP, 11, 3),
     (WRITE_CURRENT_IAC_LAP, 11, 4),
@@ -218,6 +283,12 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (READ_SIMPLE_PAIRING_MODE, 17, 5),
     (WRITE_SIMPLE_PAIRING_MODE, 17, 6),
     (READ_INQUIRY_RESPONSE_TX_POWER, 18, 0),
+    (IO_CAPABILITY_REQUEST_REPLY, 18, 7),
+    (USER_CONFIRMATION_REQUEST_REPLY, 19, 0),
+    (USER_CONFIRMATION_REQUEST_NEGATIVE_REPLY, 19, 1),
+    (USER_PASSKEY_REQUEST_REPLY, 19, 2),
+    (USER_PASSKEY_REQUEST_NEGATIVE_REPLY, 19, 3),
+    (IO_CAPABILITY_REQUEST_NEGATIVE_REPLY, 20, 3),
     (READ_ENCRYPTION_KEY_SIZE, 20, 4),
     (READ_LE_HOST_SUPPORT, 24, 5),
     (WRITE_LE_HOST_SUPPORT, 24, 6),
@@ -328,6 +399,9 @@ struct Settings {
     accept_list: Vec<(u8, [u8; 6])>,
     /// When the running inquiry ends, in the caller's microseconds.
     inquiry_until: Option<u64>,
+    /// When it started, and the inquiry access code it asks for.
+    inquiry_started: u64,
+    inquiry_lap: [u8; 3],
     /// The connection LE Create Connection is waiting to make.
     connecting: Option<Connecting>,
 }
@@ -425,6 +499,8 @@ impl Settings {
             filter_duplicates: false,
             accept_list: Vec::new(),
             inquiry_until: None,
+            inquiry_started: 0,
+            inquiry_lap: GIAC,
             connecting: None,
         }
     }
@@ -449,6 +525,11 @@ pub struct HciController {
     next_handle: u16,
     /// ACL data packets for the host, in order.
     acl_out: VecDeque<Vec<u8>>,
+    /// The Classic peripherals in range, and the BR/EDR connections to them.
+    classic_air: Vec<ClassicInRange>,
+    classic_links: Vec<ClassicLink>,
+    /// A page to an address nobody answers, and when it times out.
+    paging: Option<([u8; 6], u64)>,
 }
 
 /// A peripheral in range, and what the host's scans have had of it.
@@ -488,6 +569,9 @@ impl HciController {
             links: Vec::new(),
             next_handle: 1,
             acl_out: VecDeque::new(),
+            classic_air: Vec::new(),
+            classic_links: Vec::new(),
+            paging: None,
         }
     }
 
@@ -533,6 +617,8 @@ impl HciController {
                 }
             }
         }
+        // A device answers an inquiry before it ends.
+        self.bredr_tick(now);
         if self.settings.inquiry_until.is_some_and(|end| now >= end) {
             self.settings.inquiry_until = None;
             self.event(EV_INQUIRY_COMPLETE, &[SUCCESS]);
@@ -589,11 +675,7 @@ impl HciController {
             out
         };
         let addresses = Addresses { initiator: smp_address(own), responder: smp_address((address, RANDOM_ADDRESS)) };
-        let mut handle = self.next_handle;
-        while self.links.iter().any(|l| l.handle == handle) {
-            handle = handle % MAX_HANDLE + 1;
-        }
-        self.next_handle = handle % MAX_HANDLE + 1;
+        let handle = self.new_handle();
         self.links.push(Link { handle, peer: id.to_string(), parameters: c.parameters, mtu: att::DEFAULT_MTU, rx: Vec::new(), addresses, encryption: None, keys_due: Vec::new() });
         let mut e = vec![SUCCESS];
         e.extend_from_slice(&handle.to_le_bytes());
@@ -633,10 +715,18 @@ impl HciController {
             return;
         }
         // Data for a handle that is gone is dropped, as a controller drops it.
-        let Some(i) = self.links.iter().position(|l| l.handle == handle) else { return };
+        let le = self.links.iter().position(|l| l.handle == handle);
+        let classic = self.classic_links.iter().position(|l| l.handle == handle);
+        if le.is_none() && classic.is_none() {
+            return;
+        }
         // On the air at once, so its buffer is free again (§7.7.19).
         let [lo, hi] = handle.to_le_bytes();
         self.push_event(EV_COMPLETED_PACKETS, &[1, lo, hi, 1, 0]);
+        let Some(i) = le else {
+            self.classic_acl(classic.expect("a BR/EDR link"), head, data);
+            return;
+        };
         let link = &mut self.links[i];
         if head >> 12 & 0b11 == PB_CONTINUING {
             link.rx.extend_from_slice(data);
@@ -710,6 +800,9 @@ impl HciController {
 
     /// What `ble <id> <words>` asks of a peripheral. Returns what came of it.
     pub fn peripheral_command(&mut self, id: &str, command: &BleCommand) -> Result<Value> {
+        if let Some(result) = self.classic_command(id, command) {
+            return result;
+        }
         let link = self.links.iter().position(|l| l.peer == id);
         let Some(p) = self.air.iter_mut().find(|p| p.id == id) else { return Err(Error::internal(format!("{id} is not on the air"))) };
         Ok(match command {
@@ -808,11 +901,18 @@ impl HciController {
         if let Some(i) = self.links.iter().position(|l| l.peer == id) {
             self.disconnect(i, CONNECTION_TIMEOUT);
         }
+        if let Some(i) = self.classic_links.iter().position(|l| l.peer == id) {
+            self.classic_disconnect(i, CONNECTION_TIMEOUT);
+        }
         self.air.retain(|p| p.id != id);
+        self.classic_air.retain(|p| p.id != id);
     }
 
     /// What the host has had of a peripheral, for its `get`: its scans, and its connection.
     pub fn peripheral_observed(&self, id: &str) -> Option<Value> {
+        if let Some(o) = self.classic_observed(id) {
+            return Some(o);
+        }
         let p = self.air.iter().find(|p| p.id == id)?;
         let link = self.links.iter().find(|l| l.peer == id);
         let mut o = json!({
@@ -867,7 +967,7 @@ impl HciController {
             "le_scanning": s.scanning,
             "advertising": s.advertising,
             "connecting": s.connecting.is_some(),
-            "connections": self.links.iter().map(|l| &l.peer).collect::<Vec<_>>(),
+            "connections": self.links.iter().map(|l| &l.peer).chain(self.classic_links.iter().map(|l| &l.peer)).collect::<Vec<_>>(),
             "random_address": s.random_address.map(|a| address_text(&a)),
             "unknown_commands": self.unknown.iter().map(|op| format!("0x{op:04x}")).collect::<Vec<_>>(),
         })
@@ -903,6 +1003,9 @@ impl HciController {
     }
 
     fn answer(&mut self, opcode: u16, p: &[u8], now: u64) -> Reply {
+        if let Some(reply) = self.bredr_answer(opcode, p, now) {
+            return reply;
+        }
         let ok = |rest: &[u8]| {
             let mut r = vec![SUCCESS];
             r.extend_from_slice(rest);
@@ -920,7 +1023,12 @@ impl HciController {
                 if s.inquiry_until.is_some() {
                     return Reply::Status(DISALLOWED);
                 }
+                // The LAP, the length, and the most responses, which a device in range or two
+                // never reaches (§7.1.1).
                 s.inquiry_until = Some(now + u64::from(p[3]) * INQUIRY_UNIT_US);
+                s.inquiry_started = now;
+                s.inquiry_lap = [p[0], p[1], p[2]];
+                self.inquiry_started();
                 Reply::Status(SUCCESS)
             }
             INQUIRY_CANCEL if sized(0) => {
@@ -950,6 +1058,12 @@ impl HciController {
                         p.due = 0;
                     }
                 }
+                for link in std::mem::take(&mut self.classic_links) {
+                    if let Some(p) = self.classic_air.iter_mut().find(|p| p.id == link.peer) {
+                        p.peripheral.disconnected();
+                    }
+                }
+                self.paging = None;
                 self.acl_out.clear();
                 ok(&[])
             }
@@ -1185,6 +1299,10 @@ impl HciController {
             }
             // The size of the key the link is encrypted with, in octets (§7.5.7).
             READ_ENCRYPTION_KEY_SIZE if sized(2) => {
+                if let Some(i) = self.classic_link(p) {
+                    // E0 with a full-size key.
+                    return if self.classic_links[i].encrypted { ok(&[p[0], p[1], 16]) } else { Reply::Complete(vec![DISALLOWED, p[0], p[1], 0]) };
+                }
                 let Some(i) = self.link(p) else { return Reply::Complete(vec![UNKNOWN_CONNECTION, p[0], p[1], 0]) };
                 match self.links[i].encryption {
                     Some(k) => ok(&[p[0], p[1], k.size]),
@@ -1212,13 +1330,17 @@ impl HciController {
                 ok(&[])
             }
             DISCONNECT if sized(3) => {
+                if let Some(i) = self.classic_link(p) {
+                    self.classic_disconnect(i, LOCAL_HOST_TERMINATED);
+                    return Reply::Status(SUCCESS);
+                }
                 let Some(i) = self.link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
                 self.disconnect(i, LOCAL_HOST_TERMINATED);
                 Reply::Status(SUCCESS)
             }
             // The peripheral's version: 4.2, from the testing company, as the adapter's.
             READ_REMOTE_VERSION if sized(2) => {
-                if self.link(p).is_none() {
+                if self.link(p).is_none() && self.classic_link(p).is_none() {
                     return Reply::Status(UNKNOWN_CONNECTION);
                 }
                 let mut e = vec![SUCCESS, p[0], p[1], VERSION_4_2];

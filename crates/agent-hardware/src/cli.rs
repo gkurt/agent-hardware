@@ -156,16 +156,16 @@ pub enum Command {
         /// the default; battery; thermometer; uart) or a JSON file.
         #[arg(long)]
         gatt: Option<String>,
-        /// BLE peripheral: the Bluetooth adapter it is in range of (an id, as bt1). Without
-        /// it, the session's only adapter.
+        /// A Bluetooth device (plug ble, or a keyboard, mouse or serial port --via bluetooth):
+        /// the adapter it is in range of (an id, as bt1). Without it, the session's only one.
         #[arg(long)]
         adapter: Option<String>,
-        /// BLE peripheral: the input and output it pairs with, which decide how a host pairs
-        /// with it. none (the default: Just Works), display (it shows a passkey), yes-no (it
+        /// A Bluetooth device: the input and output it pairs with, which decide how a host
+        /// pairs with it. none (the default: Just Works), display (it shows a passkey), yes-no (it
         /// confirms a number), keyboard (a passkey is typed into it), keyboard-display.
         #[arg(long)]
         io: Option<String>,
-        /// BLE peripheral: pair by legacy pairing only, as a Bluetooth 4.0 or 4.1 device does,
+        /// A BLE device: pair by legacy pairing only, as a Bluetooth 4.0 or 4.1 device does,
         /// not LE Secure Connections.
         #[arg(long)]
         legacy: bool,

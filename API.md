@@ -398,8 +398,8 @@ testing. Its public address comes from its serial, so the same id in the same se
 same address each time. `os.address` shows it. On Linux, `btusb` binds it and BlueZ powers it
 on; `os.controllers` is its name, `hci0`. On Windows, BthUSB binds it.
 
-The BLE peripherals the session plugged are in range of it (see below). An inquiry finds
-nobody, since there are no BR/EDR devices. `observed` shows what the host set the controller to: its `name` and
+The Bluetooth devices the session plugged are in range of it (see below). A scan finds the
+BLE ones, and an inquiry finds the Classic ones, such as a serial port. `observed` shows what the host set the controller to: its `name` and
 `class_of_device`, `inquiry_scan` and `page_scan` (discoverable and connectable),
 `simple_pairing`, `le`, whether it is `inquiring`, `le_scanning` or `advertising`, the
 `random_address` it scans from, how many `resets` and `commands` it had, and
@@ -619,6 +619,39 @@ Input waits for a host: until one is connected and subscribed to the input Repor
 the rest fail with NOT_CONNECTED, and nothing is sent. `observed` shows the peripheral's
 `connected`, `encrypted` and `subscribed`. A keyboard's `observed.output_report` is the last
 output report the host wrote, and `observed.leds` reads it as a USB keyboard's `leds` does.
+
+### Bluetooth serial ports
+
+```sh
+agent-hardware plug serial --via bluetooth      # -> serial1, a Classic device in range of bt1
+agent-hardware expect serial1 "AT\r"            # once a host has opened its RFCOMM channel
+agent-hardware send serial1 "OK\r\n"
+```
+
+A serial port plugged `--via bluetooth` is a Bluetooth Classic (BR/EDR) device with the
+Serial Port Profile, as a Bluetooth module such as an HC-05 is. It is a serial port in every
+other way: `send`, `read`, `expect` and `signal` work on it as on a USB one.
+
+- An inquiry finds it, with its name, its class (uncategorised) and the Serial Port service in
+  its extended inquiry response.
+- A host pairs with it by Secure Simple Pairing: Just Works, numeric comparison or passkey
+  entry, as `--io` and the host's own capabilities choose. `ble serial1 passkey`, `confirm`,
+  `pair` and `forget` act as they do on a BLE peripheral, and `observed.pairing` says what it
+  waits for. Legacy PIN pairing is not offered, so `--legacy` is refused.
+- Its SDP server has one record, the Serial Port service on RFCOMM channel 1. So
+  `sdptool browse` and a host's own service search find it.
+- A host opens the channel over an encrypted link, as `rfcomm connect` or an RFCOMM socket
+  does. What the host writes lands in the port's buffer, and `send` goes back as the host's
+  credits allow.
+- `signal serial1 dcd dsr ri` sets the modem lines the host sees, and `signal serial1 break`
+  sends a break. `observed.rfcomm` shows the host's own `dtr` and `rts`, whether the channel is
+  `connected`, and the bytes `pending` for want of credits.
+- `ble serial1 advertise off` makes it undiscoverable, and `rssi`, `range` and `disconnect`
+  work as on a BLE peripheral. `set`, `notify` and `fail` are refused: it has no GATT.
+
+`observed` shows whether it was `discovered`, whether it is `connected`, `encrypted` and
+`authenticated`, its `rssi`, how many `sdp_requests` it answered, and its port's `received`
+and `unread` bytes.
 
 ## Backends
 

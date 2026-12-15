@@ -108,6 +108,12 @@ characteristic makes BlueZ pair. `--io yes-no` asks the host to confirm a number
 agent confirms it with `ble ble1 confirm yes`. `--io keyboard` has the host show a passkey,
 which the agent types with `ble ble1 passkey`. Check `get`'s `encrypted` and
 `observed.pairing`, and remove the device in BlueZ between plugs.
+For a Classic serial port, `plug serial --via bluetooth`, then `bluetoothctl --timeout 10 scan
+bredr` finds it, `pair <address>` pairs it, and `sdptool browse <address>` lists its Serial
+Port record on channel 1. A Python RFCOMM socket (`socket.BTPROTO_RFCOMM`, to `(address, 1)`)
+then carries data both ways with `expect` and `send`, and `get`'s `observed.rfcomm` shows the
+channel. `rfcomm connect /dev/rfcomm0 <address> 1` makes it a TTY whose modem lines follow
+`signal`, but that needs root.
 `agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API. `btmon`
 decodes every HCI packet, but it needs root, which `vm exec` has in a guest. To check the
 adapter in a Linux guest, use the persisted copy with `linux-modules-extra` described below

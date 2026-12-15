@@ -8,6 +8,7 @@
 //! builds for wasm.
 
 mod att;
+mod classic;
 mod command;
 pub mod crypto;
 mod gatt;
@@ -15,12 +16,15 @@ mod hci;
 mod hog;
 mod l2cap;
 mod peripheral;
+mod rfcomm;
+mod sdp;
 mod smp;
 
 pub use command::{att_error_name, BleCommand, CharacteristicName, ATT_ERRORS};
 pub use gatt::{Characteristic, Descriptor, GattSpec, Property, Security, Service, Uuid, PRESETS};
 pub use hog::{HidProfile, HidReports, HidRole};
 pub use hci::HciController;
+pub use classic::ClassicPeripheral;
 pub use peripheral::Peripheral;
 pub use smp::{Io, PairingConfig};
 
@@ -40,6 +44,12 @@ pub trait Radio: Send + Sync {
     /// Send a HID peripheral's input report to the host, as a notification. Returns what
     /// came of it, as `notify` does.
     fn input_report(&self, id: &str, report: &[u8]) -> Result<Value>;
+    /// Put a Classic peripheral in range, under its device id.
+    fn add_classic(&self, id: &str, peripheral: ClassicPeripheral) -> Result<()>;
+    /// Bytes for the host's end of a Classic serial port, sent as the host's credits allow.
+    fn serial_send(&self, id: &str, data: &[u8]);
+    /// A Classic serial port's modem lines and line events, for the host.
+    fn serial_signal(&self, id: &str, lines: crate::ModemLines, events: &[crate::LineEvent]);
 }
 
 /// A Bluetooth address made from a device's serial: the same device gets the same address each
@@ -61,6 +71,12 @@ pub fn bluetooth_address(serial: &str) -> [u8; 6] {
 /// An address as it is printed: `02:1A:...`, most significant octet first.
 pub fn address_text(address: &[u8; 6]) -> String {
     address.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+}
+
+/// RFCOMM's frame check, for the controller's tests.
+#[cfg(test)]
+pub(crate) fn rfcomm_check(data: &[u8]) -> u8 {
+    rfcomm::check(data)
 }
 
 #[cfg(test)]

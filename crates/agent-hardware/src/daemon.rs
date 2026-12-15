@@ -1368,7 +1368,20 @@ impl Hub {
                 }
                 Some(self.adapter(adapter.as_deref())?)
             }
-            _ if gatt.is_some() || adapter.is_some() || io.is_some() || legacy => return Err(Error::invalid("--gatt, --adapter, --io and --legacy are for BLE peripherals, and keyboards and mice --via bluetooth")),
+            // A serial port over Bluetooth is a Classic peripheral with the Serial Port Profile.
+            DeviceKind::Serial if via == Some(Via::Bluetooth) => {
+                if gatt.is_some() {
+                    return Err(Error::invalid("a Bluetooth serial port is a Classic device, with no GATT: --gatt is for plug ble"));
+                }
+                if legacy {
+                    return Err(Error::invalid("a Bluetooth serial port pairs by Secure Simple Pairing: legacy pairing with a PIN is not offered"));
+                }
+                if vm.is_some() {
+                    return Err(Error::invalid("a Bluetooth serial port reaches a guest through an adapter: plug bluetooth --vm, then plug serial --via bluetooth"));
+                }
+                Some(self.adapter(adapter.as_deref())?)
+            }
+            _ if gatt.is_some() || adapter.is_some() || io.is_some() || legacy => return Err(Error::invalid("--gatt, --adapter, --io and --legacy are for Bluetooth devices: BLE peripherals, and keyboards, mice and serial ports --via bluetooth")),
             _ => None,
         };
         // A keyboard or mouse gets its HID service once its ids and name are known, below.
@@ -1576,7 +1589,12 @@ impl Hub {
         // Its sockets are pinned there only when the adapter is to take that route here.
         let way_out = (spec.network.internet == Internet::Nat).then(|| crate::nat::WayOut::of_host(target_vm.is_none() && spec.network.route == RouteMode::Default));
         // Backends block while the OS enumerates the device.
-        let plugged: Box<dyn Device> = if let Some(adapter) = &air {
+        let plugged: Box<dyn Device> = if let (Some(adapter), DeviceKind::Serial) = (&air, kind) {
+            let radio = adapter.device.radio().ok_or_else(|| {
+                Error::new(ErrorCode::Unsupported, format!("the {} backend gives no way onto {}'s radio", adapter.via.name(), adapter.id))
+            })?;
+            Box::new(ble::ClassicSerial::plug(&id, &spec.name, &spec.serial, pairing.io, &adapter.id, radio)?)
+        } else if let Some(adapter) = &air {
             let gatt = match &gatt {
                 Some(g) => g.clone(),
                 None => ble::hid(&spec),
