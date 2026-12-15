@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use windows::core::PCWSTR;
+use windows::core::{GUID, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_Child, CM_Get_DevNode_Registry_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_IDW, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW,
     CM_Get_Sibling, CM_Locate_DevNodeW, CM_DRP_CLASS, CM_DRP_DEVICEDESC, CM_DRP_FRIENDLYNAME, CM_DRP_SERVICE, CM_GETIDLIST_FILTER_ENUMERATOR,
@@ -60,7 +60,6 @@ pub fn whpx() -> bool {
 /// nothing" or the plan cannot be read. A USB battery is the system battery to Windows, so
 /// at that level Windows acts on this computer.
 pub fn critical_battery() -> Option<agent_hardware_core::CriticalPolicy> {
-    use windows::core::GUID;
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::System::Power::{PowerGetActiveScheme, PowerReadDCValueIndex};
     use windows::Win32::System::Registry::HKEY;
@@ -241,13 +240,23 @@ pub fn instances_with_hardware_id(enumerator: &str, hardware_id: &str) -> Vec<St
         .collect()
 }
 
-/// The Bluetooth radios Windows has now: present USB devices that BthUSB drives. A radio on
-/// another bus (UART, on some ARM machines) is not listed.
+/// The Bluetooth radios Windows has now, on any bus. Windows' Bluetooth stack gives each radio it
+/// runs an interface, a UART or PCIe one's included; a USB radio that BthUSB has bound but not
+/// started has none, so those are added.
 pub fn bluetooth_radios() -> Vec<String> {
-    instance_ids("USB")
+    const GUID_BTHPORT_DEVICE_INTERFACE: GUID = GUID::from_u128(0x0850302a_b344_4fda_9be9_90576b8d46f0);
+    let mut radios: Vec<String> = instance_ids("USB")
         .into_iter()
         .filter(|id| reg_string(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Service").is_some_and(|s| s.eq_ignore_ascii_case("BTHUSB")))
-        .collect()
+        .collect();
+    for path in interfaces(&GUID_BTHPORT_DEVICE_INTERFACE, None) {
+        // `\\?\USB#VID_8087&PID_0033#5&...#{guid}`: the instance id, with # for \.
+        let id = path.trim_start_matches(r"\\?\").rsplit_once('#').map_or(path.as_str(), |(id, _)| id).replace('#', r"\");
+        if !radios.iter().any(|r| r.eq_ignore_ascii_case(&id)) {
+            radios.push(id);
+        }
+    }
+    radios
 }
 
 /// Present device instance ids under one enumerator (`USB`, `ROOT`, `SWD`, ...).
@@ -385,24 +394,28 @@ pub fn run(program: &std::path::Path, args: &[&str]) -> std::io::Result<(bool, S
 /// The disk number (`\.\PhysicalDrive<n>`) of a disk device, from its disk interface
 /// (`GUID_DEVINTERFACE_DISK`) and `IOCTL_STORAGE_GET_DEVICE_NUMBER`.
 pub fn disk_number(instance_id: &str) -> Option<u32> {
-    use windows::core::GUID;
-    use windows::Win32::Devices::DeviceAndDriverInstallation::{CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW, CM_GET_DEVICE_INTERFACE_LIST_PRESENT};
     const GUID_DEVINTERFACE_DISK: GUID = GUID::from_u128(0x53f56307_b6bf_11d0_94f2_00a0c91efb8b);
-    let id = wide(instance_id);
+    device_number(&wide(interfaces(&GUID_DEVINTERFACE_DISK, Some(instance_id)).first()?)).map(|(_, n)| n)
+}
+
+/// The paths of the device interfaces of `class` that are present: every device's, or one's.
+fn interfaces(class: &GUID, instance_id: Option<&str>) -> Vec<String> {
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW, CM_GET_DEVICE_INTERFACE_LIST_PRESENT};
+    let id = instance_id.map(wide);
+    let id = id.as_ref().map_or(PCWSTR::null(), |i| PCWSTR(i.as_ptr()));
     let mut len = 0u32;
-    // SAFETY: `id` is NUL-terminated and outlives both calls; `buf` holds `len` characters.
-    let paths = unsafe {
-        if CM_Get_Device_Interface_List_SizeW(&mut len, &GUID_DEVINTERFACE_DISK, PCWSTR(id.as_ptr()), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || len <= 1 {
-            return None;
+    // SAFETY: `id` is null or NUL-terminated and outlives both calls; `buf` holds `len` characters.
+    let buf = unsafe {
+        if CM_Get_Device_Interface_List_SizeW(&mut len, class, id, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || len <= 1 {
+            return Vec::new();
         }
         let mut buf = vec![0u16; len as usize];
-        if CM_Get_Device_Interface_ListW(&GUID_DEVINTERFACE_DISK, PCWSTR(id.as_ptr()), &mut buf, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
-            return None;
+        if CM_Get_Device_Interface_ListW(class, id, &mut buf, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
+            return Vec::new();
         }
         buf
     };
-    let first: Vec<u16> = paths.split(|&c| c == 0).next()?.iter().copied().chain(Some(0)).collect();
-    device_number(&first).map(|(_, n)| n)
+    buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
 }
 
 /// The drive letters (`E:`) of volumes on disk `number`.
@@ -488,5 +501,21 @@ pub fn input_desktop_blocked() -> Option<String> {
         }
         let name = String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(name.len())]);
         (!name.eq_ignore_ascii_case("Default")).then(|| format!("the input desktop is {name}, not the user's (the session is locked or the secure desktop is up)"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bluetooth_radios_are_present_devices_listed_once() {
+        // A radio found both as a USB device and by its interface is one radio.
+        let radios = bluetooth_radios();
+        println!("{radios:?}");
+        for (i, r) in radios.iter().enumerate() {
+            assert!(instance_ids(r.split('\\').next().unwrap()).iter().any(|id| id.eq_ignore_ascii_case(r)), "{r} is no device");
+            assert!(!radios[..i].iter().any(|o| o.eq_ignore_ascii_case(r)), "{r} twice");
+        }
     }
 }

@@ -64,6 +64,9 @@ pub struct Avrcp {
     volume: Option<u8>,
     /// The label of the host's volume notification, while it waits for a change.
     volume_watch: Option<u8>,
+    /// The host has asked for volume changes or set the volume since it connected, so the
+    /// volume is kept here. It asks anew after each change, and is waiting for none until then.
+    absolute: bool,
     /// Commands the host answered, and how many it accepted.
     sent: u32,
     accepted: u32,
@@ -127,11 +130,13 @@ impl Avrcp {
             (GET_CAPABILITIES, STATUS, [EVENTS_SUPPORTED, ..]) => frame(STABLE, pdu, &[EVENTS_SUPPORTED, 1, EVENT_VOLUME_CHANGED]),
             (REGISTER_NOTIFICATION, NOTIFY, [EVENT_VOLUME_CHANGED, ..]) => {
                 self.volume_watch = Some(label);
+                self.absolute = true;
                 frame(INTERIM, pdu, &[EVENT_VOLUME_CHANGED, self.volume.unwrap_or(MAX_VOLUME)])
             }
             (SET_ABSOLUTE_VOLUME, CONTROL, [volume, ..]) => {
                 let volume = volume & MAX_VOLUME;
                 self.volume = Some(volume);
+                self.absolute = true;
                 frame(ACCEPTED, pdu, &[volume])
             }
             (GET_CAPABILITIES | REGISTER_NOTIFICATION | SET_ABSOLUTE_VOLUME, _, _) => frame(REJECTED, pdu, &[INVALID_PARAMETER]),
@@ -147,19 +152,20 @@ impl Avrcp {
         vec![label << 4, PID[0], PID[1], CONTROL, PANEL, PASS_THROUGH, op | state, 0]
     }
 
-    /// Whether the host keeps the volume here (it registered for volume changes), so the
+    /// Whether the host keeps the volume here, so the
     /// volume buttons change it here rather than asking the host.
     pub fn absolute_volume(&self) -> bool {
-        self.volume_watch.is_some()
+        self.absolute
     }
 
     /// A volume button pressed, with absolute volume: the new volume, and the CHANGED
-    /// notification the host waits for. It then registers again for the next one (§6.7.1).
+    /// notification if the host waits for one. It then registers again for the next one
+    /// (§6.7.1), and the answer to that has the volume, with any change made in between.
     pub fn step_volume(&mut self, up: bool) -> Option<Vec<u8>> {
-        let label = self.volume_watch.take()?;
         let now = self.volume.unwrap_or(MAX_VOLUME);
         let volume = if up { now.saturating_add(VOLUME_STEP).min(MAX_VOLUME) } else { now.saturating_sub(VOLUME_STEP) };
         self.volume = Some(volume);
+        let label = self.volume_watch.take()?;
         let mut f = vec![label << 4 | 0b10, PID[0], PID[1], CHANGED, PANEL, VENDOR_DEPENDENT, BT_SIG[0], BT_SIG[1], BT_SIG[2], REGISTER_NOTIFICATION, 0, 0, 2];
         f.extend([EVENT_VOLUME_CHANGED, volume]);
         Some(f)
@@ -167,6 +173,7 @@ impl Avrcp {
 
     pub fn closed(&mut self) {
         self.volume_watch = None;
+        self.absolute = false;
     }
 
     pub fn observed(&self) -> Value {
@@ -211,8 +218,13 @@ mod tests {
         let changed = a.step_volume(true).unwrap();
         assert_eq!((changed[0], changed[3]), (0x52, CHANGED), "on the notification's label");
         assert_eq!(&changed[changed.len() - 2..], [EVENT_VOLUME_CHANGED, 0x48]);
-        assert!(a.step_volume(true).is_none(), "until the host registers again");
-        assert_eq!(a.observed()["volume"], 57);
+        // The next change waits until the host registers again, whose answer has it.
+        assert!(a.step_volume(true).is_none());
+        assert!(a.absolute_volume(), "the volume is still kept here");
+        let interim = command(&mut a, &[NOTIFY, PANEL, VENDOR_DEPENDENT, 0x00, 0x19, 0x58, REGISTER_NOTIFICATION, 0, 0, 5, EVENT_VOLUME_CHANGED, 0, 0, 0, 0]);
+        assert_eq!(interim.last(), Some(&0x50));
+        a.closed();
+        assert!(!a.absolute_volume());
     }
 
     #[test]

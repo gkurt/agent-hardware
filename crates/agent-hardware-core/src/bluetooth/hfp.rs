@@ -106,6 +106,12 @@ impl Hfp {
         self.step == Step::Connected
     }
 
+    /// Connected, for tests of what needs it, without an AG to say its part.
+    #[cfg(test)]
+    pub fn assume_connected(&mut self) {
+        self.step = Step::Connected;
+    }
+
     pub fn muted(&self) -> bool {
         self.muted
     }
@@ -126,7 +132,8 @@ impl Hfp {
             self.queue.push_back(format!("AT+BRSF={HF_FEATURES}"));
         }
         if was_open && !self.rfcomm.connected() {
-            self.closed();
+            // Only the channel closed: the host may open it again on the same multiplexer.
+            self.hang_up();
         }
         while let Some(end) = self.inbox.unread().iter().position(|b| *b == b'\r' || *b == b'\n') {
             let line = String::from_utf8_lossy(&self.inbox.unread()[..end]).trim().to_string();
@@ -142,6 +149,11 @@ impl Hfp {
     /// The RFCOMM channel or the link closed.
     pub fn closed(&mut self) {
         self.rfcomm.closed();
+        self.hang_up();
+    }
+
+    /// The Service Level Connection ended, with what the AG had said over it.
+    fn hang_up(&mut self) {
         self.step = Step::Closed;
         self.waiting = None;
         self.queue.clear();
@@ -449,6 +461,22 @@ mod tests {
         // Mute is the earbuds' own.
         assert_eq!(h.button(HeadsetButton::Mute, true).unwrap().0["muted"], true);
         assert!(h.muted());
+    }
+
+    #[test]
+    fn the_channel_opens_again_on_the_same_multiplexer() {
+        let mut h = Hfp::new(1, None);
+        connect(&mut h);
+        let frame = |control: u8| {
+            let head = [2 << 2 | 0b11, control, 0x01];
+            [&head[..], &[rfcomm_check(&head)]].concat()
+        };
+        // DISC on the channel alone, then SABM on it: UA both times, and the AT commands again.
+        assert_eq!(h.receive(&frame(0x53))[0][1], 0x73);
+        assert!(!h.connected());
+        let opened = h.receive(&frame(0x3F));
+        assert_eq!(opened[0][1], 0x73, "UA, not DM");
+        assert_eq!(commands(opened), ["AT+BRSF=276"]);
     }
 
     #[test]

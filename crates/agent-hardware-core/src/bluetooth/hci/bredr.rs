@@ -177,7 +177,7 @@ impl HciController {
         // Its voice link goes first, as a host expects (§7.7.5).
         self.sco_disconnect(index, reason);
         let link = self.classic_links.remove(index);
-        self.host_holds.retain(|(h, _)| *h != link.handle);
+        self.flush(link.handle);
         if let Some(p) = self.classic_air.iter_mut().find(|p| p.id == link.peer) {
             p.peripheral.disconnected();
         }
@@ -658,6 +658,7 @@ impl HciController {
             },
             BleCommand::Pair => match link {
                 Some(l) if self.classic_links[l].encrypted => Err(Error::invalid(format!("{id}'s link is already encrypted"))),
+                Some(l) if self.classic_links[l].authenticating.is_some() => Err(Error::invalid(format!("{id} is already pairing: see observed.pairing"))),
                 Some(l) => {
                     self.authenticate(l, Asker::Peripheral);
                     Ok(json!({ "requested": true }))
@@ -897,6 +898,25 @@ mod tests {
         let handle = connect_and_pair(&mut c, address);
         c.send_classic(handle, vec![(1, vec![3])]);
         assert_eq!(c.take_acl().expect("the third")[8..], [3]);
+        // What waits when a connection ends goes with it, and takes no room from the next.
+        c.send_classic(handle, vec![(1, vec![4]), (1, vec![5])]);
+        command(&mut c, DISCONNECT, &[handle.to_le_bytes()[0], handle.to_le_bytes()[1], 0x13]);
+        events(&mut c);
+        assert!(c.take_acl().is_none());
+        let handle = connect_and_pair(&mut c, address);
+        c.send_classic(handle, vec![(1, vec![6])]);
+        assert_eq!(c.take_acl().expect("the sixth")[8..], [6]);
+    }
+
+    #[test]
+    fn the_device_does_not_take_over_a_pairing_under_way() {
+        let (mut c, _, address) = setup(Io::NoInputNoOutput);
+        command(&mut c, CREATE_CONNECTION, &[&reversed(address)[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat());
+        let handle = u16::from_le_bytes([events(&mut c)[1].1[1], 0]);
+        command(&mut c, AUTHENTICATION_REQUESTED, &handle.to_le_bytes());
+        events(&mut c);
+        assert!(c.peripheral_command("serial1", &BleCommand::Pair).is_err());
+        assert!(events(&mut c).is_empty());
     }
 
     #[test]
@@ -979,6 +999,8 @@ mod tests {
         command(&mut c, WRITE_SIMPLE_PAIRING_MODE, &[1]);
         events(&mut c);
         let handle = connect_and_pair(&mut c, address);
+        assert_eq!(setup_sco(&mut c, handle)[1].1[0], 0x0D, "no call without hands-free");
+        c.classic_air[0].peripheral.assume_handsfree();
         let e = setup_sco(&mut c, handle);
         assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_SYNCHRONOUS_CONNECTION_COMPLETE]);
         let done = &e[1].1;
@@ -1003,5 +1025,13 @@ mod tests {
         assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_DISCONNECTION_COMPLETE, EV_DISCONNECTION_COMPLETE]);
         assert_eq!(e[1].1[1..3], sco.to_le_bytes());
         assert!(c.sco_take(6).is_empty());
+        // So does a reset, with no event.
+        let voice = |c: &HciController| c.peripheral_observed("hs1").unwrap()["hfp"]["voice"]["connected"].clone();
+        let handle = connect_and_pair(&mut c, address);
+        c.classic_air[0].peripheral.assume_handsfree();
+        setup_sco(&mut c, handle);
+        assert_eq!(voice(&c), true);
+        command(&mut c, RESET, &[]);
+        assert_eq!(voice(&c), false);
     }
 }

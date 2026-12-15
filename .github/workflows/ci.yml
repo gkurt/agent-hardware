@@ -91,7 +91,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The OS-independent crates, and the probe's own (scenario parsing, NMEA, ...).
-      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe
+      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware
       # What releases ship: static, with no dynamic loader named (release.yml checks the same).
       - name: Static musl build
         run: |
@@ -116,7 +116,7 @@ jobs:
       - run: cargo build -p agent-hardware-vcam
       # Tests that need ffmpeg or a virtual audio cable skip, saying so; HKCU registrations
       # are removed.
-      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-windows
+      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware -p agent-hardware-windows
         env:
           AGENT_HARDWARE_VCAM_DLL: ${{ github.workspace }}\target\debug\agent_hardware_vcam.dll
 
@@ -132,7 +132,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo build -p agent-hardware-vcam
-      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-windows
+      - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware -p agent-hardware-windows
         env:
           AGENT_HARDWARE_VCAM_DLL: ${{ github.workspace }}\target\debug\agent_hardware_vcam.dll
 

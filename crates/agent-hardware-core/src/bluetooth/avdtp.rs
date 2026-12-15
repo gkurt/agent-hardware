@@ -118,6 +118,14 @@ impl Avdtp {
         self.config = None;
     }
 
+    /// The media channel closed. After CLOSE the stream had ended already, and the host may
+    /// have configured the next one; without it, the stream ends here.
+    pub fn media_closed(&mut self) {
+        if matches!(self.state, State::Open | State::Streaming) {
+            self.closed();
+        }
+    }
+
     /// One signaling message: the answer. Fragmented messages are not expected, since every
     /// command a source sends fits one packet, and are rejected.
     pub fn signal(&mut self, message: &[u8]) -> Option<Vec<u8>> {

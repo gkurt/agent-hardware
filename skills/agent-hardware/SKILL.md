@@ -233,7 +233,7 @@ Decide what to do from `error.code`, not the message. Retry only when
 | `DEVICE_GONE` | The OS removed the device. Check `list`, then plug a new one. |
 | `DISRUPTIVE` | The host would sleep, hibernate or shut down, because the battery level is critical; or a network adapter would take this computer's default route (`--route default`); or a Bluetooth adapter on a Windows computer that has a radio of its own. Do it in a VM instead. Use `--allow-critical` or `--allow-default-route` only if the user said so. |
 | `NO_ADAPTER` | A BLE peripheral needs a Bluetooth adapter to be in range of, and the session has none. `fix` is `agent-hardware plug bluetooth`. |
-| `NOT_CONNECTED` | A Bluetooth keyboard or mouse has no host to send to: none is connected, or it has not paired and subscribed yet. Nothing was sent. Have the host pair, then retry. |
+| `NOT_CONNECTED` | A Bluetooth keyboard, mouse or pair of earbuds has no host to send to: none is connected, or it has not paired yet. Nothing was sent. Have the host pair, then retry. |
 | `INSTALL_FAILED` | The package manager failed. `details.results` has its output. Run `install` or `uninstall` alone to see what is left before trying again. |
 | `TIMEOUT` | The wait ran out: `expect` saw no match, `approve` had no request, `screenshot` got no picture, or `wait --until` never saw the value. `details` has the last thing seen. |
 | `INTERNAL` | A bug, or an answer from the OS we didn't expect. |

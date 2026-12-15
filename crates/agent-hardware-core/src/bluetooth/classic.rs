@@ -378,8 +378,8 @@ impl ClassicPeripheral {
                     a.closed();
                 }
             }
-            // The media channel closes after CLOSE, which already ended the stream.
-            (Kind::Sdp | Kind::AvdtpMedia, _) | (Kind::AvdtpSignaling | Kind::Avctp | Kind::Aap, Services::Serial { .. }) => {}
+            (Kind::AvdtpMedia, Services::Earbuds(e)) => e.avdtp.media_closed(),
+            (Kind::Sdp, _) | (Kind::AvdtpSignaling | Kind::AvdtpMedia | Kind::Avctp | Kind::Aap, Services::Serial { .. }) => {}
         }
     }
 
@@ -533,8 +533,19 @@ impl ClassicPeripheral {
     /// Whether a call's voice link may open: earbuds with a Service Level Connection take one.
     pub fn sco_open(&mut self) -> bool {
         let Services::Earbuds(e) = &mut self.services else { return false };
+        if !e.hfp.connected() {
+            return false;
+        }
         e.set_voice(true);
         true
+    }
+
+    /// Earbuds whose hands-free profile is connected, for tests of calls.
+    #[cfg(test)]
+    pub fn assume_handsfree(&mut self) {
+        if let Services::Earbuds(e) = &mut self.services {
+            e.hfp.assume_connected();
+        }
     }
 
     pub fn sco_closed(&mut self) {
@@ -563,6 +574,8 @@ impl ClassicPeripheral {
 
     /// The connection ended: its channels close, and a pairing under way fails.
     pub fn disconnected(&mut self) {
+        // A reset ends the voice link with no event of its own.
+        self.sco_closed();
         for c in std::mem::take(&mut self.channels) {
             self.closed(c.kind);
         }
@@ -877,7 +890,7 @@ mod tests {
         let set = [0x10, 0x03, 0x04, 0x04, 0x01, 0x00, 0x07, 0x06, 0x00, 0x00, 0x11, 0x15, 2, 53];
         assert_eq!(d.l2cap(signaling, &set)[0].1, [0x12, 0x03]);
         assert_eq!(d.l2cap(signaling, &[0x20, 0x06, 0x04])[0].1, [0x22, 0x06]);
-        open(&mut d, PSM_AVDTP);
+        let media = open(&mut d, PSM_AVDTP);
         open(&mut d, PSM_AVCTP);
         assert_eq!(d.observed()["channels"], json!(["avdtp", "avdtp-media", "avctp"]));
         assert_eq!(d.observed()["a2dp"]["state"], "open");
@@ -886,6 +899,11 @@ mod tests {
         assert_eq!(done["sent"], "play");
         assert_eq!(out[0].1[6], 0x44);
         assert_eq!(d.headset_button(HeadsetButton::Hook, true).unwrap_err().code, ErrorCode::NotConnected, "no hands-free connection");
+        // The media channel goes with no CLOSE: the stream goes too, and another can be set up.
+        let remote = d.channels.iter().find(|c| c.local == media).unwrap().remote;
+        d.l2cap(SIGNALING, &signal(DISCONNECTION_REQUEST, 9, &[media.to_le_bytes(), remote.to_le_bytes()].concat()));
+        assert_eq!(d.observed()["a2dp"]["state"], "idle");
+        assert_eq!(d.l2cap(signaling, &set)[0].1, [0x12, 0x03]);
     }
 
     #[test]

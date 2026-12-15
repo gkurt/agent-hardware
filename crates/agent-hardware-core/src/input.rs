@@ -429,6 +429,23 @@ pub enum InputEvent {
     Motion(Motion),
 }
 
+impl InputEvent {
+    /// Whether it lets a key or button go.
+    pub fn releases(&self) -> bool {
+        match self {
+            InputEvent::Key { down, .. } | InputEvent::MouseButton { down, .. } | InputEvent::PadButton { down, .. } | InputEvent::HeadsetButton { down, .. } => !down,
+            InputEvent::MouseMove { .. }
+            | InputEvent::MouseMoveTo { .. }
+            | InputEvent::MouseWheel { .. }
+            | InputEvent::Stick { .. }
+            | InputEvent::Trigger { .. }
+            | InputEvent::Touch { .. }
+            | InputEvent::Pen(_)
+            | InputEvent::Motion(_) => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

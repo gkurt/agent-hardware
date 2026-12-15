@@ -851,8 +851,8 @@ A Bluetooth adapter is a USB Bluetooth adapter: the Wireless Controller class (0
 on the device and both interfaces, as Bluetooth Core 5.4, Vol 4 Part B, gives it. Interface 0
 carries HCI. Commands come as class requests on the control endpoint, events go out on an
 interrupt endpoint, one event at most to a transfer, and ACL data uses bulk endpoints.
-Interface 1 is for voice, and has only its zero-bandwidth setting, since the adapter carries
-none. Linux's `btusb` and Windows' BthUSB bind it by its class alone.
+Interface 1 carries voice on isochronous endpoints, with the six alternate settings that the
+specification gives it. Linux's `btusb` and Windows' BthUSB bind it by its class alone.
 
 Its controller is `HciController`, in core. Like `Lan`, it keeps no time of its own: the
 function passes the time in, so an inquiry ends when its length is up. It says it is a 4.2
@@ -1051,10 +1051,21 @@ Lock reaches the keyboard. A serial port becomes a COM port that carries data an
 Earbuds get a music endpoint and a hands-free one: a tone played is recorded at its pitch
 without gaps, the buttons and the volume work, and Windows records the microphone.
 
+These are verified there too:
+
+- Every pairing method, with each `--io`, over LE Secure Connections, LE legacy pairing and
+  Classic. A number the agent refuses fails the pairing.
+- A call placed through Windows' VoIP call API: it rings the earbuds with the caller's number,
+  the hook button answers it and hangs up, and voice passes both ways. The older `CallControl`
+  API does not attach to the earbuds.
+- The GATT presets, a 300-byte value, and a 500-byte one that Windows writes in parts.
+- A keyboard that reconnects after it drops, and after Windows restarts, with one pairing.
+- The battery of the earbuds, the keyboard and the mouse. Windows ignores ear detection.
+
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend
-refuses the adapter (DISRUPTIVE) while BthUSB drives another radio, and a VM is the place to
-plug it. macOS has no USB/IP client, and no way to add a Bluetooth controller.
+refuses the adapter (DISRUPTIVE) while there is another radio, on any bus, and a VM is the
+place to plug it. macOS has no USB/IP client, and no way to add a Bluetooth controller.
 
 ## Host settings
 

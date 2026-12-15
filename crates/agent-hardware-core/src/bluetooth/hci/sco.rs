@@ -25,7 +25,8 @@ const AIR_CVSD: u8 = 0x02;
 const SAMPLES_PER_PACKET: usize = 24;
 /// 8 kHz voice: samples in a millisecond.
 const SAMPLES_PER_MS: usize = 8;
-/// HCI's 'Connection Rejected due to Limited Resources', for a device with no voice.
+/// HCI's 'Connection Rejected due to Limited Resources', for a device with no voice
+/// or no Service Level Connection.
 const LIMITED_RESOURCES: u8 = 0x0D;
 
 /// A voice link on an ACL link.
@@ -38,7 +39,7 @@ pub(super) struct Sco {
 
 impl HciController {
     /// Setup Synchronous Connection (§7.1.26): the host's call audio to earbuds. Earbuds take
-    /// it at once, as a hands-free unit with a Service Level Connection does.
+    /// it at once if they have a Service Level Connection, as a hands-free unit does.
     pub(super) fn setup_sco(&mut self, p: &[u8]) -> Reply {
         let Some(i) = self.classic_link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
         if self.classic_links[i].sco.is_some() {

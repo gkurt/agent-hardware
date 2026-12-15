@@ -563,7 +563,11 @@ pub enum Command {
     /// insufficient-authentication, insufficient-authorization, insufficient-encryption,
     /// request-not-supported, unlikely-error, insufficient-resources, or a code in hex);
     /// `advertise on|off`; `rssi <dBm>`; `range out|in` takes it out of range (the host's
-    /// connection times out) and back; `disconnect` ends the connection from its side.
+    /// connection times out) and back; `disconnect` ends the connection from its side. `pair`
+    /// asks the host to pair; `passkey <digits>` types the passkey the host shows, and
+    /// `confirm yes|no` answers a number comparison; `forget` drops its bond. A keyboard,
+    /// mouse, serial port or headset plugged --via bluetooth takes these too, though a serial
+    /// port and a headset have no characteristics to set, notify or fail.
     Ble {
         device: String,
         #[arg(required = true, allow_hyphen_values = true)]
@@ -1305,7 +1309,6 @@ fn absolute_body_files(words: &[String]) -> Vec<String> {
     out
 }
 
-/// A scanner's paper: `test-page` and `blank` pass through; a path is made absolute.
 /// A GATT preset passes through, and so does a word that names no file, for the daemon to
 /// refuse with the presets' names; a file's path is made absolute.
 fn absolute_gatt(choice: &str) -> String {
@@ -1316,6 +1319,7 @@ fn absolute_gatt(choice: &str) -> String {
     absolute(choice)
 }
 
+/// A scanner's paper: `test-page` and `blank` pass through; a path is made absolute.
 fn absolute_paper(source: &str) -> String {
     match source {
         "test-page" | "test" | "blank" | "white" => source.to_string(),

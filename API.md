@@ -65,6 +65,9 @@ agent-hardware unplug kbd1                  # or --all
 agent-hardware stop                         # unplug everything, end the session's daemon
 ```
 
+`stop` returns once every device is unplugged and every VM is off, so the next command starts
+a new daemon.
+
 Input:
 
 ```sh
@@ -462,7 +465,8 @@ A GATT file names the services:
 
 - Every field is optional. UUIDs are 16-bit (`180d`), 32-bit or 128-bit.
 - Properties are `read`, `write`, `write-without-response`, `notify` and `indicate`. A value is
-  hex, at most 512 bytes.
+  hex, at most 512 bytes. A host writes one longer than a packet in parts, as BlueZ and Windows
+  do by themselves.
 - `security` is what the link must be for the host to read or write the value, or to
   subscribe: `none` (the default), `encryption`, or `authentication`, an encrypted link whose
   key was had by passkey entry or numeric comparison, not Just Works. A peripheral whose
@@ -848,8 +852,9 @@ ipp-usb and sane-airscan's `scanimage`.
   services, appearance, manufacturer data and RSSI. They connect to them, read them and
   receive their notifications, and so does BlueZ in an Ubuntu 24.04 guest.
 - On Windows, the Bluetooth adapter is verified in a Windows 11 LTSC 2024 guest, with BLE
-  peripherals, a keyboard, a mouse, a serial port and earbuds. On a Windows computer itself it
-  is untested, and it is refused where the computer has a radio of its own.
+  peripherals, a keyboard, a mouse, a serial port, and earbuds with music and calls. On a
+  Windows computer itself it is untested, and it is refused where the computer has a radio of
+  its own.
 - QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 
 **macOS**: every device works except these:

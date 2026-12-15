@@ -522,11 +522,15 @@ impl Hub {
         let mut out = serde_json::to_vec(&envelope).unwrap_or_default();
         out.push(b'\n');
         let _ = wr.write_all(&out).await;
+        if stop {
+            // The connection stays open until the daemon has unplugged everything and closed
+            // its socket, which is how the client knows that the next command gets a new one.
+            let _ = wr.flush().await;
+            self.shutdown.notify_one();
+            return std::future::pending().await;
+        }
         let _ = wr.shutdown().await;
         *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
-        if stop {
-            self.shutdown.notify_one();
-        }
     }
 
     async fn handle(self: &Arc<Self>, request: Request) -> Result<Value> {
@@ -1081,9 +1085,9 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 let command = BleCommand::parse(&words)?;
                 let _seq = slot.sequence.lock().await;
-                // A keyboard or mouse over Bluetooth is a BLE peripheral too.
+                // Whatever is plugged over Bluetooth is a peripheral too.
                 if slot.via != Via::Bluetooth {
-                    return Err(wrong_kind(&slot, "ble takes a BLE peripheral, or a keyboard or mouse plugged --via bluetooth"));
+                    return Err(wrong_kind(&slot, "ble takes a BLE peripheral, or a keyboard, mouse, serial port or headset plugged --via bluetooth"));
                 }
                 let mut v = json!({ "result": slot.device.ble(&command)? });
                 v["device"] = describe(&slot);
@@ -2398,17 +2402,24 @@ fn platform() -> Value {
 }
 
 /// Apply one event: validate it against the state, render it, and only then commit the state,
-/// so a backend failure never leaves the reported state ahead of the OS. `true` when it
-/// changed the state (a press of a key already down does not).
+/// so a backend failure never leaves the reported state ahead of the OS. A release that finds
+/// no host is committed all the same: the key is up, and a host that left holds none. `true`
+/// when it changed the state (a press of a key already down does not).
 fn apply(slot: &Slot, event: InputEvent) -> Result<bool> {
-    let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+    send(&slot.state, slot.device.as_ref(), event)
+}
+
+fn send(state: &Mutex<State>, device: &dyn Device, event: InputEvent) -> Result<bool> {
+    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
     let mut next = state.clone();
     if !next.apply(&event)? {
         return Ok(false);
     }
-    slot.device.send(&event, &next)?;
-    *state = next;
-    Ok(true)
+    let sent = device.send(&event, &next);
+    if sent.is_ok() || (event.releases() && sent.as_ref().is_err_and(|e| e.code == ErrorCode::NotConnected)) {
+        *state = next;
+    }
+    sent.map(|_| true)
 }
 
 /// Change what a device tells the host about itself (its battery, where it is worn), and have
@@ -3059,7 +3070,43 @@ async fn pen_path(slot: &Slot, path: &[Point], pressure: f32, hold: Duration) ->
 
 #[cfg(test)]
 mod tests {
-    use super::usb_serial;
+    use super::{send, usb_serial};
+    use agent_hardware_core::{Device, DeviceKind, Error, ErrorCode, InputEvent, Key, Result, State};
+    use serde_json::Value;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    /// A Bluetooth keyboard, whose host comes and goes.
+    struct Wireless(AtomicBool);
+
+    impl Device for Wireless {
+        fn send(&self, _: &InputEvent, _: &State) -> Result<()> {
+            if self.0.load(Ordering::Relaxed) { Ok(()) } else { Err(Error::new(ErrorCode::NotConnected, "no host")) }
+        }
+
+        fn details(&self) -> Value {
+            Value::Null
+        }
+
+        fn unplug(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_key_let_go_while_no_host_is_connected_is_up() {
+        let state = Mutex::new(State::plugged(DeviceKind::Keyboard, false).unwrap());
+        let keyboard = Wireless(AtomicBool::new(true));
+        let shift = |down| send(&state, &keyboard, InputEvent::Key { key: Key::LeftShift, down });
+        let idle = state.lock().unwrap().clone();
+        assert!(shift(true).unwrap());
+        keyboard.0.store(false, Ordering::Relaxed);
+        assert_eq!(shift(false).unwrap_err().code, ErrorCode::NotConnected);
+        assert_eq!(*state.lock().unwrap(), idle);
+        // A press that reached no host is not down.
+        assert_eq!(shift(true).unwrap_err().code, ErrorCode::NotConnected);
+        assert_eq!(*state.lock().unwrap(), idle);
+    }
 
     #[test]
     fn usb_serials_are_stable_per_user_and_session() {

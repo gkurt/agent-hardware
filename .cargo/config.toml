@@ -1,0 +1,4 @@
+[env]
+# The stack of each test's thread. Parsing the CLI's commands takes more than the default 2 MiB in
+# a debug build on Windows; 8 MiB is what the program's own main thread has.
+RUST_MIN_STACK = "8388608"

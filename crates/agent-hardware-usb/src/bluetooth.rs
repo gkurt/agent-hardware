@@ -14,6 +14,7 @@ use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{address_text, BleCommand, ClassicPeripheral, HciController, HeadsetButton, LineEvent, ModemLines, Peripheral, PeripheralBattery, Radio, Result, Wear};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
 use web_time::{Duration, Instant};
@@ -79,11 +80,40 @@ struct Sending {
     /// a short packet before it completes the transfer: QEMU's usb-redir does, so without
     /// it an event of exactly 16 bytes never reaches the guest.
     end_due: bool,
+    /// Transfers given so far, and the last of them, each with its place in the stream.
+    count: u64,
+    given: VecDeque<((u64, usize), Vec<u8>)>,
+    /// Transfers the host discarded, to send again first, in the stream's order.
+    again: BTreeMap<(u64, usize), Vec<u8>>,
 }
+
+/// How many given transfers are remembered: more than a host keeps queued on an endpoint.
+const GIVEN: usize = 64;
 
 impl Sending {
     /// The next part of the packet, taking a new one from `next` once this one is sent.
     fn poll(&mut self, max_len: usize, next: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+        let (place, part) = match self.again.pop_first() {
+            Some(((n, at), mut part)) => {
+                if part.len() > max_len {
+                    self.again.insert((n, at + max_len), part.split_off(max_len));
+                }
+                ((n, at), part)
+            }
+            None => {
+                let part = self.fresh(max_len, next)?;
+                self.count += 1;
+                ((self.count, 0), part)
+            }
+        };
+        if self.given.len() == GIVEN {
+            self.given.pop_front();
+        }
+        self.given.push_back((place, part.clone()));
+        Some(part)
+    }
+
+    fn fresh(&mut self, max_len: usize, next: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
         if self.sent == self.packet.len() {
             if std::mem::take(&mut self.end_due) {
                 return Some(Vec::new());
@@ -98,11 +128,13 @@ impl Sending {
         Some(self.packet[from..to].to_vec())
     }
 
-    fn unpoll(&mut self, len: usize) {
-        // An unsent zero-length packet is due again; an unsent part is sent again, and
-        // decides again whether one follows it.
-        self.end_due = len == 0;
-        self.sent = self.sent.saturating_sub(len);
+    /// The host discarded the transfer that carried `part`, which need not be the last one
+    /// given: a host with several queued cancels them in any order. One given before the
+    /// adapter was configured afresh is not remembered, and is dropped.
+    fn unpoll(&mut self, part: Vec<u8>) {
+        let Some(i) = self.given.iter().position(|(_, p)| *p == part) else { return };
+        let (place, part) = self.given.remove(i).expect("index in range");
+        self.again.insert(place, part);
     }
 }
 
@@ -117,7 +149,7 @@ struct Link {
     /// SCO data from the host not yet a whole packet, and SCO data for it not yet sent: both
     /// cross frame boundaries.
     sco_in: Vec<u8>,
-    sco_out: std::collections::VecDeque<u8>,
+    sco_out: VecDeque<u8>,
     /// Interface 1's alternate setting.
     voice_alt: u16,
 }
@@ -256,7 +288,17 @@ impl Function for UsbBluetooth {
         const SET_INTERFACE: u8 = 0x0B;
         match (setup.kind(), setup.recipient(), setup.request) {
             (0, 0, SET_CONFIGURATION) => {
-                self.lock().configured = setup.value == 1;
+                // Every endpoint starts over (USB 2.0 §9.1.1.5): the rest of a packet sent or
+                // received by halves before, as a guest that reboots leaves it, means nothing to
+                // the driver that starts now.
+                let mut link = self.lock();
+                link.configured = setup.value == 1;
+                link.events = Sending::default();
+                link.acl = Sending::default();
+                link.acl_in.clear();
+                link.sco_in.clear();
+                link.sco_out.clear();
+                link.voice_alt = 0;
                 ControlReply::Ack
             }
             (0, 1, SET_INTERFACE) if setup.index == 0 && setup.value == 0 => ControlReply::Ack,
@@ -295,8 +337,8 @@ impl Function for UsbBluetooth {
     fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
         let mut link = self.lock();
         match ep {
-            e if e == EVENT_EP as u32 => link.events.unpoll(data.len()),
-            e if e == ACL_EP as u32 => link.acl.unpoll(data.len()),
+            e if e == EVENT_EP as u32 => link.events.unpoll(data),
+            e if e == ACL_EP as u32 => link.acl.unpoll(data),
             _ => {}
         }
     }
@@ -532,5 +574,35 @@ mod tests {
         let first = a.poll_in(EVENT_EP as u32, 16).unwrap();
         a.unpoll_in(EVENT_EP as u32, first.clone());
         assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap(), first);
+    }
+
+    #[test]
+    fn unlinked_transfers_are_sent_again_in_the_streams_order() {
+        let a = adapter();
+        let (setup, packet) = hci_command(0x0C14);
+        a.control(setup, &packet);
+        let parts: Vec<_> = (0..3).map(|_| a.poll_in(EVENT_EP as u32, 16).unwrap()).collect();
+        // The host has the third, and drops the first two, the older one first.
+        a.unpoll_in(EVENT_EP as u32, parts[0].clone());
+        a.unpoll_in(EVENT_EP as u32, parts[1].clone());
+        assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap(), parts[0]);
+        assert_eq!(a.poll_in(EVENT_EP as u32, 8).unwrap(), parts[1][..8]);
+        assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap(), parts[1][8..]);
+    }
+
+    #[test]
+    fn a_driver_that_starts_anew_gets_whole_packets() {
+        let a = adapter();
+        let (setup, packet) = hci_command(0x0C14);
+        a.control(setup, &packet);
+        let half = a.poll_in(EVENT_EP as u32, 16).unwrap();
+        a.bulk_out(ACL_EP as u32, &[1, 0, 7, 0, 3]);
+        let configure = Setup { request_type: 0, request: 9, value: 1, index: 0, length: 0 };
+        assert_eq!(a.control(configure, &[]), ControlReply::Ack);
+        a.unpoll_in(EVENT_EP as u32, half);
+        let (setup, packet) = hci_command(0x0C03);
+        a.control(setup, &packet);
+        assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap(), [0x0E, 4, 1, 0x03, 0x0C, 0]);
+        assert!(a.lock().acl_in.is_empty());
     }
 }

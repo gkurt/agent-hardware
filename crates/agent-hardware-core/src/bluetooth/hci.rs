@@ -748,12 +748,20 @@ impl HciController {
         self.le_event(LE_CONNECTION_COMPLETE, &e);
     }
 
+    /// A connection ended: its data not yet sent goes with it, and the host's buffers that held
+    /// its data are free (Vol 4 Part E §7.7.5). Sent later, it would count against buffers that
+    /// the host never says are free again.
+    fn flush(&mut self, handle: u16) {
+        self.host_holds.retain(|(h, _)| *h != handle);
+        self.acl_out.retain(|p| u16::from_le_bytes([p[0], p[1]]) & 0x0FFF != handle);
+    }
+
     /// End connection `index`, for `reason`: a pairing under way is abandoned, the peripheral
     /// forgets the subscriptions of a host it has no bond with, and it advertises again at
     /// once.
     fn disconnect(&mut self, index: usize, reason: u8) {
         let link = self.links.remove(index);
-        self.host_holds.retain(|(h, _)| *h != link.handle);
+        self.flush(link.handle);
         if let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) {
             let (gatt, smp) = p.peripheral.servers();
             smp.disconnected();
@@ -1145,7 +1153,7 @@ impl HciController {
                 ok(&[])
             }
             // A filter type, a condition type and a condition of at most seven octets (§7.3.3).
-            // No inquiry results or connection requests come yet, so there is nothing to filter.
+            // Filters only spare the host events, and it takes the ones it would have filtered.
             SET_EVENT_FILTER if (1..=9).contains(&p.len()) => ok(&[]),
             // The controller keeps no link keys: the host keeps them all.
             READ_STORED_LINK_KEY if sized(7) => ok(&[0, 0, 0, 0]),
@@ -1327,7 +1335,8 @@ impl HciController {
                 ok(&[])
             }
             LE_READ_ADVERTISING_TX_POWER if sized(0) => ok(&[0]),
-            // The data's length, then 31 octets (§7.8.7, §7.8.8). Nobody scans for it yet.
+            // The data's length, then 31 octets (§7.8.7, §7.8.8). No
+            // other central is on the air to scan for it.
             LE_SET_ADVERTISING_DATA | LE_SET_SCAN_RESPONSE_DATA if sized(32) && p[0] <= 31 => ok(&[]),
             LE_SET_ADVERTISING_ENABLE if sized(1) && p[0] <= 1 => {
                 // Advertising from a random address needs one set first (§7.8.9). The own
@@ -1424,6 +1433,10 @@ impl HciController {
                 }
                 let Some(parameters) = Parameters::parse(&p[13..21]) else { return Reply::Status(INVALID_PARAMETERS) };
                 let peer = (p[5], reversed(p[6..12].try_into().expect("6 bytes")));
+                // One connection to a device at a time (§7.8.12). An accept list may name others.
+                if p[4] == 0 && self.links.iter().any(|l| self.air.iter().any(|a| a.id == l.peer && a.peripheral.address() == peer.1)) {
+                    return Reply::Status(CONNECTION_ALREADY_EXISTS);
+                }
                 s.connecting = Some(Connecting { accept_list: p[4] == 1, peer, parameters, own_type: p[12] });
                 Reply::Status(SUCCESS)
             }

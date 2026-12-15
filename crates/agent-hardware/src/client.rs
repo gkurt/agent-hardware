@@ -127,7 +127,13 @@ fn exchange(mut stream: Stream, request: &Request) -> Result<Envelope, Error> {
     line.push(b'\n');
     stream.write_all(&line).map_err(io)?;
     let mut reply = String::new();
-    BufReader::new(Read::by_ref(&mut stream)).read_line(&mut reply).map_err(io)?;
+    let mut reader = BufReader::new(Read::by_ref(&mut stream));
+    reader.read_line(&mut reply).map_err(io)?;
+    if matches!(request, Request::Stop) {
+        // The daemon closes this connection once it is done. A command sent sooner would reach
+        // the daemon that is going, and get no answer. Windows reports the close as an error.
+        let _ = reader.read_to_end(&mut Vec::new());
+    }
     if reply.is_empty() {
         return Err(Error::new(ErrorCode::DaemonUnavailable, "the daemon closed the connection without answering")
             .unsafe_retry());

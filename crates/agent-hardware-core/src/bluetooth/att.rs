@@ -51,6 +51,10 @@ const READ_BY_GROUP_TYPE_REQ: u8 = 0x10;
 const READ_BY_GROUP_TYPE_RSP: u8 = 0x11;
 const WRITE_REQ: u8 = 0x12;
 const WRITE_RSP: u8 = 0x13;
+const PREPARE_WRITE_REQ: u8 = 0x16;
+const PREPARE_WRITE_RSP: u8 = 0x17;
+const EXECUTE_WRITE_REQ: u8 = 0x18;
+const EXECUTE_WRITE_RSP: u8 = 0x19;
 const WRITE_CMD: u8 = 0x52;
 const HANDLE_VALUE_NOTIFICATION: u8 = 0x1B;
 const HANDLE_VALUE_INDICATION: u8 = 0x1D;
@@ -66,6 +70,7 @@ const INVALID_PDU: u8 = 0x04;
 const INSUFFICIENT_AUTHENTICATION: u8 = 0x05;
 const REQUEST_NOT_SUPPORTED: u8 = 0x06;
 const INVALID_OFFSET: u8 = 0x07;
+const PREPARE_QUEUE_FULL: u8 = 0x09;
 const ATTRIBUTE_NOT_FOUND: u8 = 0x0A;
 const INSUFFICIENT_ENCRYPTION: u8 = 0x0F;
 const INVALID_VALUE_LENGTH: u8 = 0x0D;
@@ -73,6 +78,9 @@ const UNSUPPORTED_GROUP_TYPE: u8 = 0x10;
 
 /// The longest attribute value (Vol 3 Part F §3.2.9).
 const MAX_VALUE: usize = 512;
+/// Parts of long writes the server keeps until they are executed: two values of 512 octets in
+/// the 18-octet parts of the smallest MTU.
+const MAX_PREPARED: usize = 58;
 
 #[derive(Debug, Clone, PartialEq)]
 struct Attribute {
@@ -123,6 +131,8 @@ pub struct Database {
     /// An indication is out, and the host has not confirmed it: a server sends one at a time
     /// (Vol 3 Part F §3.4.7.2).
     awaiting_confirmation: bool,
+    /// Parts of long writes, not executed yet: a handle, an offset and the octets.
+    prepared: Vec<(u16, usize, Vec<u8>)>,
     notifications: u64,
     confirmations: u64,
     link: LinkSecurity,
@@ -144,7 +154,7 @@ fn property_bits(properties: &[Property]) -> u8 {
 impl Database {
     /// The database of a peripheral called `name`, made from `spec`.
     pub fn new(spec: &GattSpec, name: &str) -> Self {
-        let mut db = Database { attributes: Vec::new(), characteristics: Vec::new(), failing: BTreeMap::new(), awaiting_confirmation: false, notifications: 0, confirmations: 0, link: LinkSecurity::default() };
+        let mut db = Database { attributes: Vec::new(), characteristics: Vec::new(), failing: BTreeMap::new(), awaiting_confirmation: false, prepared: Vec::new(), notifications: 0, confirmations: 0, link: LinkSecurity::default() };
         let plain = |uuid: u16, properties: &[Property], value: Vec<u8>| gatt::Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value, security: Security::None, descriptors: Vec::new() };
         let read = [Property::Read];
         db.service(Uuid::from_u16(GENERIC_ACCESS), &[plain(DEVICE_NAME, &read, name.as_bytes().to_vec()), plain(APPEARANCE, &read, spec.appearance.to_le_bytes().to_vec())]);
@@ -205,6 +215,7 @@ impl Database {
     /// anyone else's are not (Vol 3 Part G §3.3.3.3).
     pub fn disconnected(&mut self, bonded: bool) {
         self.awaiting_confirmation = false;
+        self.prepared.clear();
         self.link = LinkSecurity::default();
         if bonded {
             return;
@@ -567,37 +578,91 @@ impl Database {
                     (_, Err(code)) => error(handle, code),
                 }
             }
+            // A part of a write too long for one packet: a handle, an offset and the octets, which
+            // the answer repeats (§3.4.6.1). Only the permission is checked now.
+            PREPARE_WRITE_REQ if p.len() >= 4 => {
+                let handle = u16_at(0);
+                if let Err(code) = self.writable(handle, false) {
+                    return error(handle, code);
+                }
+                if self.prepared.len() >= MAX_PREPARED {
+                    return error(handle, PREPARE_QUEUE_FULL);
+                }
+                self.prepared.push((handle, usize::from(u16_at(2)), p[4..].to_vec()));
+                Some([&[PREPARE_WRITE_RSP], p].concat())
+            }
+            // Write the parts (1), or drop them (0) (§3.4.6.3).
+            EXECUTE_WRITE_REQ if p.len() == 1 && p[0] <= 1 => {
+                let parts = std::mem::take(&mut self.prepared);
+                if p[0] == 1 {
+                    if let Err((handle, code)) = self.write_parts(parts) {
+                        return error(handle, code);
+                    }
+                }
+                Some(vec![EXECUTE_WRITE_RSP])
+            }
             // A command the server does not know gets nothing (§3.3.1), nor does a response
             // or a confirmation: the server sends no requests, so none is expected.
             _ if op & COMMAND_FLAG != 0 => None,
-            EXCHANGE_MTU_RSP | FIND_INFORMATION_RSP | FIND_BY_TYPE_VALUE_RSP | READ_BY_TYPE_RSP | READ_RSP | READ_BLOB_RSP | READ_BY_GROUP_TYPE_RSP | WRITE_RSP | ERROR_RSP => None,
+            EXCHANGE_MTU_RSP | FIND_INFORMATION_RSP | FIND_BY_TYPE_VALUE_RSP | READ_BY_TYPE_RSP | READ_RSP | READ_BLOB_RSP | READ_BY_GROUP_TYPE_RSP | WRITE_RSP | PREPARE_WRITE_RSP | EXECUTE_WRITE_RSP | ERROR_RSP => None,
             HANDLE_VALUE_CONFIRMATION => {
                 if std::mem::take(&mut self.awaiting_confirmation) {
                     self.confirmations += 1;
                 }
                 None
             }
-            EXCHANGE_MTU_REQ | FIND_INFORMATION_REQ | FIND_BY_TYPE_VALUE_REQ | READ_BY_TYPE_REQ | READ_REQ | READ_BLOB_REQ | READ_BY_GROUP_TYPE_REQ | WRITE_REQ => error(0, INVALID_PDU),
-            // Read Multiple, Prepare and Execute Write and the rest.
+            EXCHANGE_MTU_REQ | FIND_INFORMATION_REQ | FIND_BY_TYPE_VALUE_REQ | READ_BY_TYPE_REQ | READ_REQ | READ_BLOB_REQ | READ_BY_GROUP_TYPE_REQ | WRITE_REQ | PREPARE_WRITE_REQ | EXECUTE_WRITE_REQ => error(0, INVALID_PDU),
+            // Read Multiple and the rest.
             _ => error(0, REQUEST_NOT_SUPPORTED),
         }
     }
 
-    /// A host's write of `value` to `handle`, with or without a response.
-    fn write(&mut self, handle: u16, value: &[u8], command: bool) -> std::result::Result<(), u8> {
+    /// The whole values that parts of long writes make, each written once. They are checked
+    /// before any is written: an error leaves every value as it was (§3.4.6.3).
+    fn write_parts(&mut self, parts: Vec<(u16, usize, Vec<u8>)>) -> std::result::Result<(), (u16, u8)> {
+        let mut values: Vec<(u16, Vec<u8>)> = Vec::new();
+        for (handle, offset, part) in parts {
+            let i = values.iter().position(|(h, _)| *h == handle).unwrap_or_else(|| {
+                values.push((handle, self.get(handle).map(|a| a.value.clone()).unwrap_or_default()));
+                values.len() - 1
+            });
+            let value = &mut values[i].1;
+            if offset > value.len() {
+                return Err((handle, INVALID_OFFSET));
+            }
+            // The value ends where the last part does.
+            value.truncate(offset);
+            value.extend(part);
+        }
+        for (handle, value) in &values {
+            self.writable(*handle, false).and_then(|_| self.fits(*handle, value)).map_err(|code| (*handle, code))?;
+        }
+        for (handle, value) in values {
+            self.write(handle, &value, false).map_err(|code| (handle, code))?;
+        }
+        Ok(())
+    }
+
+    /// Whether the host may write `handle` now, with or without a response.
+    fn writable(&self, handle: u16, command: bool) -> std::result::Result<(), u8> {
         let Some(a) = self.get(handle) else { return Err(INVALID_HANDLE) };
-        let allowed = if command { a.write_command } else { a.write };
-        if !allowed {
+        if !(if command { a.write_command } else { a.write }) {
             return Err(WRITE_NOT_PERMITTED);
         }
-        if let Some(code) = self.refusal(handle) {
-            return Err(code);
-        }
-        // A configuration is two octets (Vol 3 Part G §3.3.3.3).
-        let configuration = a.kind == Uuid::from_u16(CLIENT_CONFIGURATION);
-        if (configuration && value.len() != 2) || value.len() > MAX_VALUE {
-            return Err(INVALID_VALUE_LENGTH);
-        }
+        self.refusal(handle).map_or(Ok(()), Err)
+    }
+
+    /// Whether `value` is a length that `handle` takes. A configuration is two octets (Vol 3
+    /// Part G §3.3.3.3).
+    fn fits(&self, handle: u16, value: &[u8]) -> std::result::Result<(), u8> {
+        let configuration = self.get(handle).is_some_and(|a| a.kind == Uuid::from_u16(CLIENT_CONFIGURATION));
+        if (configuration && value.len() != 2) || value.len() > MAX_VALUE { Err(INVALID_VALUE_LENGTH) } else { Ok(()) }
+    }
+
+    /// A host's write of `value` to `handle`, with or without a response.
+    fn write(&mut self, handle: u16, value: &[u8], command: bool) -> std::result::Result<(), u8> {
+        self.writable(handle, command)?;
+        self.fits(handle, value)?;
         self.attributes[handle as usize - 1].value = value.to_vec();
         if let Some(c) = self.characteristics.iter_mut().find(|c| c.value_handle == handle) {
             c.written = true;
@@ -712,6 +777,43 @@ mod tests {
     }
 
     #[test]
+    fn a_long_write_comes_in_parts() {
+        let spec = GattSpec::parse(r#"{ "services": [{ "uuid": "ffe0", "characteristics": [{ "uuid": "ffe1", "properties": ["read", "write"], "value": "00" }, { "uuid": "ffe2", "properties": ["read"], "value": "00" }] }] }"#, "f").unwrap();
+        let mut db = Database::new(&spec, "x");
+        let handle = |db: &Database, i: usize| db.layout()[3]["characteristics"][i]["handle"].as_u64().unwrap() as u8;
+        let (h, fixed) = (handle(&db, 0), handle(&db, 1));
+        let value: Vec<u8> = (0..=255).chain(0..=255).collect();
+        let prepare = |h: u8, at: usize, part: &[u8]| [&[PREPARE_WRITE_REQ, h, 0, at as u8, (at >> 8) as u8][..], part].concat();
+        for (n, part) in value.chunks(18).enumerate() {
+            let mut echo = prepare(h, n * 18, part);
+            let answer = ask(&mut db, &echo);
+            echo[0] = PREPARE_WRITE_RSP;
+            assert_eq!(answer, echo);
+        }
+        assert_eq!(ask(&mut db, &[READ_REQ, h, 0]), [READ_RSP, 0], "not written yet");
+        assert_eq!(ask(&mut db, &[EXECUTE_WRITE_REQ, 1]), [EXECUTE_WRITE_RSP]);
+        assert_eq!(db.attributes[h as usize - 1].value, value);
+        // Past 512 octets, and with a gap: refused, and nothing changes.
+        ask(&mut db, &prepare(h, 512, &[1]));
+        assert_eq!(ask(&mut db, &[EXECUTE_WRITE_REQ, 1]), [ERROR_RSP, EXECUTE_WRITE_REQ, h, 0, INVALID_VALUE_LENGTH]);
+        ask(&mut db, &prepare(h, 0, &[1]));
+        ask(&mut db, &prepare(h, 5, &[1]));
+        assert_eq!(ask(&mut db, &[EXECUTE_WRITE_REQ, 1]), [ERROR_RSP, EXECUTE_WRITE_REQ, h, 0, INVALID_OFFSET]);
+        // Dropped, by the host or by the connection's end.
+        ask(&mut db, &prepare(h, 0, &[1]));
+        assert_eq!(ask(&mut db, &[EXECUTE_WRITE_REQ, 0]), [EXECUTE_WRITE_RSP]);
+        ask(&mut db, &prepare(h, 0, &[1]));
+        db.disconnected(true);
+        assert_eq!(ask(&mut db, &[EXECUTE_WRITE_REQ, 1]), [EXECUTE_WRITE_RSP]);
+        assert_eq!(db.attributes[h as usize - 1].value, value);
+        assert_eq!(ask(&mut db, &prepare(fixed, 0, &[1])), [ERROR_RSP, PREPARE_WRITE_REQ, fixed, 0, WRITE_NOT_PERMITTED]);
+        for _ in 0..MAX_PREPARED {
+            ask(&mut db, &prepare(h, 0, &[1]));
+        }
+        assert_eq!(ask(&mut db, &prepare(h, 0, &[1]))[4], PREPARE_QUEUE_FULL);
+    }
+
+    #[test]
     fn a_failing_characteristic_answers_with_its_error() {
         let mut db = heart_rate();
         db.fail(named(0x2A38), Some(0x05)).unwrap();
@@ -771,7 +873,7 @@ mod tests {
     #[test]
     fn unsupported_requests_are_refused_and_commands_ignored() {
         let mut db = heart_rate();
-        assert_eq!(ask(&mut db, &[0x16, 3, 0, 0, 0, 1]), [ERROR_RSP, 0x16, 0, 0, REQUEST_NOT_SUPPORTED]);
+        assert_eq!(ask(&mut db, &[0x0E, 3, 0, 5, 0]), [ERROR_RSP, 0x0E, 0, 0, REQUEST_NOT_SUPPORTED]);
         assert_eq!(ask(&mut db, &[READ_REQ, 3]), [ERROR_RSP, READ_REQ, 0, 0, INVALID_PDU]);
         let mut mtu = DEFAULT_MTU;
         assert_eq!(db.request(&[0xD2, 3, 0], &mut mtu), None);
