@@ -100,9 +100,12 @@ shows its UUIDs, appearance and manufacturer data, and its RSSI while a scan run
 to `select-attribute` a characteristic, `read` it, `write` it and turn `notify on`; `get`
 shows `connected`, `subscribed` and `written`. With `notify on` still running in that
 `bluetoothctl`, `ble ble1 notify 2a37 0050` shows up there as a value change; `ble ble1 fail`
-makes a `read` fail, and `ble ble1 disconnect` and `range out` disconnect it. `btmon` decodes every HCI
-packet, but it needs root. Never plug the adapter on a Windows host with a radio of its own:
-use a Windows guest.
+makes a `read` fail, and `ble ble1 disconnect` and `range out` disconnect it.
+`agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API. `btmon`
+decodes every HCI packet, but it needs root, which `vm exec` has in a guest. To check the
+adapter in a Linux guest, use the persisted copy with `linux-modules-extra` described below
+for the gamepads, and install `bluez` and `libglib2.0-bin` in it. Never plug the adapter on a
+Windows host with a radio of its own: use a Windows guest.
 
 WSL's `cdc_ncm` binds the network adapter and makes `usb0`, but leaves it down, and bringing
 it up takes root. Verify it in a guest instead. There `vm exec` runs as root, so give

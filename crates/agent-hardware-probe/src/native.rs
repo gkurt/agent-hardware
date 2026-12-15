@@ -4,7 +4,8 @@
 //! mode is read from the OS's display settings, a printer is printed to through the spooler
 //! or CUPS, and a scanner is scanned from through WIA or SANE. On X11, an input device is
 //! looked up in the X server, for steps that must wait until X has it. A network adapter is
-//! found by its MAC address, and used through the OS's resolver and TCP. A step names the
+//! found by its MAC address, and used through the OS's resolver and TCP. A BLE peripheral is
+//! scanned for, connected to, read, written and subscribed to through BlueZ. A step names the
 //! device by the `os` object `plug` returned, so one scenario finds a COM port on Windows and
 //! a tty on Linux.
 
@@ -20,6 +21,8 @@ pub struct Native {
     ports: HashMap<String, serial::Port>,
     mounts: Vec<mount::Mounted>,
     networks: Vec<net::Configured>,
+    /// BLE notification sessions, by the characteristic's object.
+    subscriptions: HashMap<String, ble::Subscription>,
 }
 
 fn text<'a>(cmd: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -116,6 +119,7 @@ impl Native {
             "connect" => net::connect(text(cmd, "address")?, cmd["port"].as_u64().unwrap_or(80) as u16, timeout(cmd, 5000)),
             "http" => net::http(cmd, timeout(cmd, 5000)),
             "scan" => scanning::scan(text(cmd, "name")?, cmd["source"].as_str().unwrap_or("platen"), cmd["dpi"].as_u64().unwrap_or(100) as u32, &cmd["at"]),
+            ble if ble.starts_with("ble-") => ble::run(ble, cmd, &mut self.subscriptions),
             other => Err(format!("unknown native command {other:?}")),
         }
     }
@@ -1738,6 +1742,270 @@ mod net {
             },
         };
         Ok(json!({ "outcome": outcome, "ms": start.elapsed().as_millis() as u64 }))
+    }
+}
+
+// ---- Bluetooth LE peripherals ----
+
+/// A BLE peripheral as an app finds and uses it through BlueZ's D-Bus API (BlueZ's
+/// doc/org.bluez.Adapter.rst, org.bluez.Device.rst and org.bluez.GattCharacteristic.rst).
+/// `busctl` makes the calls and reads the properties. A discovery or notification session
+/// belongs to the D-Bus client that started it, and ends when that client leaves the bus. So
+/// a `bluetoothctl` that the run keeps open holds each one, and `gdbus monitor` reads the
+/// values notified, from the PropertiesChanged signals BlueZ sends for them.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod ble {
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    const DEVICE: &str = "org.bluez.Device1";
+    const CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
+
+    /// A process the run keeps until the step that started it is done with it.
+    struct Held(Child);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// A characteristic's notification session, and the values it brought.
+    pub struct Subscription {
+        _monitor: Held,
+        _session: Held,
+        values: Arc<Mutex<Vec<String>>>,
+    }
+
+    /// `busctl --json=short` with these arguments: its `data`, or the error BlueZ gave.
+    fn busctl(args: &[&str]) -> Result<Value, String> {
+        let out = Command::new("busctl").arg("--json=short").args(args).output().map_err(|e| format!("busctl: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("Call failed: ").to_string());
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        match text.trim() {
+            "" => Ok(Value::Null),
+            line => serde_json::from_str::<Value>(line).map(|v| v["data"].clone()).map_err(|e| format!("busctl said {line:?}: {e}")),
+        }
+    }
+
+    fn property(path: &str, interface: &str, name: &str) -> Result<Value, String> {
+        busctl(&["get-property", "org.bluez", path, interface, name])
+    }
+
+    /// The peripheral's object: `/org/bluez/<controller>/dev_<address>`.
+    fn device(cmd: &Value) -> Result<String, String> {
+        Ok(format!("/org/bluez/{}/dev_{}", super::text(cmd, "controller")?, super::text(cmd, "address")?.replace(':', "_")))
+    }
+
+    /// A 16-bit UUID in its short form, as `get` reports services and characteristics.
+    fn short(uuid: &str) -> String {
+        let uuid = uuid.to_ascii_lowercase();
+        match uuid.strip_suffix("-0000-1000-8000-00805f9b34fb").and_then(|u| u.strip_prefix("0000")) {
+            Some(short) => short.to_string(),
+            None => uuid,
+        }
+    }
+
+    fn hex(bytes: &Value) -> String {
+        bytes.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Start a `bluetoothctl` and give it these commands. It reads them as it would from a
+    /// terminal, once it has found the controllers, and keeps its sessions while it runs.
+    fn bluetoothctl(commands: &[String]) -> Result<Held, String> {
+        let mut child = Command::new("bluetoothctl")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("bluetoothctl: {e} (is the bluez package installed?)"))?;
+        let stdin = child.stdin.as_mut().expect("piped");
+        for command in commands {
+            std::thread::sleep(Duration::from_millis(500));
+            writeln!(stdin, "{command}").map_err(|e| format!("bluetoothctl: {e}"))?;
+        }
+        Ok(Held(child))
+    }
+
+    fn wait<T>(timeout: Duration, mut done: impl FnMut() -> Option<T>) -> Option<T> {
+        let start = Instant::now();
+        loop {
+            if let Some(v) = done() {
+                return Some(v);
+            }
+            if start.elapsed() > timeout {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn info(path: &str) -> Value {
+        let Ok(connected) = property(path, DEVICE, "Connected") else { return json!({ "known": false }) };
+        json!({
+            "known": true,
+            "connected": connected,
+            "services_resolved": property(path, DEVICE, "ServicesResolved").unwrap_or(Value::Null),
+            "paired": property(path, DEVICE, "Paired").unwrap_or(Value::Null),
+            "name": property(path, DEVICE, "Name").unwrap_or(Value::Null),
+        })
+    }
+
+    /// Scan as an app does: discovery on the controller, until the peripheral's advertising
+    /// is heard. BlueZ clears a device's RSSI when discovery stops, so the RSSI is this scan's.
+    fn scan(cmd: &Value, timeout: Duration) -> Result<Value, String> {
+        let adapter = format!("/org/bluez/{}", super::text(cmd, "controller")?);
+        // A controller just plugged is BlueZ's once it has set it up and powered it.
+        wait(timeout, || (property(&adapter, "org.bluez.Adapter1", "Powered").ok()? == true).then_some(()))
+            .ok_or_else(|| format!("BlueZ has no powered {adapter}: is bluetoothd running?"))?;
+        let address = property(&adapter, "org.bluez.Adapter1", "Address")?;
+        let path = device(cmd)?;
+        let _discovery = bluetoothctl(&[format!("select {}", address.as_str().unwrap_or_default()), "scan le".into()])?;
+        let Some(rssi) = wait(timeout, || property(&path, DEVICE, "RSSI").ok()) else { return Ok(json!({ "found": false })) };
+        // The scan response, with the name, comes just after the advertising.
+        std::thread::sleep(Duration::from_millis(500));
+        let services: Vec<String> = property(&path, DEVICE, "UUIDs")?.as_array().into_iter().flatten().filter_map(Value::as_str).map(short).collect();
+        Ok(json!({ "found": true, "rssi": rssi, "name": property(&path, DEVICE, "Name").unwrap_or(Value::Null), "services": services }))
+    }
+
+    /// Connect, and wait for BlueZ to have discovered the services.
+    fn connect(cmd: &Value, timeout: Duration) -> Result<Value, String> {
+        let path = device(cmd)?;
+        busctl(&[&format!("--timeout={}", timeout.as_secs().max(1)), "call", "org.bluez", &path, DEVICE, "Connect"])?;
+        wait(timeout, || (property(&path, DEVICE, "ServicesResolved").ok()? == true).then_some(()));
+        Ok(info(&path))
+    }
+
+    /// The object of the peripheral's characteristic with this UUID.
+    fn characteristic(cmd: &Value) -> Result<String, String> {
+        let path = device(cmd)?;
+        let uuid = short(super::text(cmd, "uuid")?);
+        let out = Command::new("busctl").args(["tree", "--list", "org.bluez"]).output().map_err(|e| format!("busctl: {e}"))?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with(&format!("{path}/service")) && l.rsplit('/').next().is_some_and(|last| last.starts_with("char")))
+            .find(|l| property(l, CHARACTERISTIC, "UUID").ok().and_then(|u| u.as_str().map(short)).as_deref() == Some(uuid.as_str()))
+            .map(String::from)
+            .ok_or_else(|| format!("BlueZ has no characteristic {uuid} under {path}: is it connected, with its services resolved?"))
+    }
+
+    /// The values that PropertiesChanged signals give a characteristic, as `gdbus monitor`
+    /// prints them: `{'Value': <[byte 0x00, 0x50]>}`.
+    fn notified(line: &str) -> Option<String> {
+        let rest = &line[line.find("'Value': <")? + 10..];
+        let list = &rest[..rest.find(']')?];
+        Some(list.split(|c: char| !c.is_ascii_alphanumeric()).filter_map(|w| w.strip_prefix("0x")).collect())
+    }
+
+    fn subscribe(path: &str, timeout: Duration) -> Result<Subscription, String> {
+        let mut monitor = Command::new("gdbus")
+            .args(["monitor", "--system", "--dest", "org.bluez", "--object-path", path])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("gdbus: {e} (is the libglib2.0-bin package installed?)"))?;
+        let values = Arc::new(Mutex::new(Vec::new()));
+        let (started, watching) = std::sync::mpsc::channel();
+        let lines = BufReader::new(monitor.stdout.take().expect("piped"));
+        let into = values.clone();
+        std::thread::spawn(move || {
+            for line in lines.lines().map_while(Result::ok) {
+                let _ = started.send(());
+                into.lock().unwrap().extend(notified(&line));
+            }
+        });
+        let monitor = Held(monitor);
+        // gdbus prints what it monitors once its match rule is in, before any signal.
+        watching.recv_timeout(timeout).map_err(|_| "gdbus monitor printed nothing".to_string())?;
+        let session = bluetoothctl(&[format!("gatt.select-attribute {path}"), "gatt.notify on".into()])?;
+        wait(timeout, || (property(path, CHARACTERISTIC, "Notifying").ok()? == true).then_some(()))
+            .ok_or_else(|| format!("{path} is not notifying: the peripheral refused the subscription, or bluetoothctl could not select it"))?;
+        Ok(Subscription { _monitor: monitor, _session: session, values })
+    }
+
+    pub fn run(what: &str, cmd: &Value, subscriptions: &mut HashMap<String, Subscription>) -> Result<Value, String> {
+        let timeout = super::timeout(cmd, 10_000);
+        match what {
+            "ble-scan" => scan(cmd, timeout),
+            "ble-connect" => connect(cmd, timeout),
+            "ble-info" => Ok(info(&device(cmd)?)),
+            "ble-disconnect" => {
+                let path = device(cmd)?;
+                busctl(&["call", "org.bluez", &path, DEVICE, "Disconnect"])?;
+                wait(timeout, || (property(&path, DEVICE, "Connected").ok()? == false).then_some(()));
+                Ok(info(&path))
+            }
+            "ble-read" => {
+                let path = characteristic(cmd)?;
+                Ok(match busctl(&["call", "org.bluez", &path, CHARACTERISTIC, "ReadValue", "a{sv}", "0"]) {
+                    Ok(data) => json!({ "value": hex(&data[0]) }),
+                    Err(e) => json!({ "error": e }),
+                })
+            }
+            "ble-write" => {
+                let path = characteristic(cmd)?;
+                let value = super::text(cmd, "value")?;
+                let bytes: Vec<String> = (0..value.len() / 2).map(|i| u8::from_str_radix(&value[i * 2..i * 2 + 2], 16).map(|b| b.to_string())).collect::<Result<_, _>>().map_err(|e| format!("value {value}: {e}"))?;
+                let mut args: Vec<String> = ["call", "org.bluez", &path, CHARACTERISTIC, "WriteValue", "aya{sv}"].map(String::from).to_vec();
+                args.push(bytes.len().to_string());
+                args.extend(bytes);
+                // A write without response is asked for by the option "type": "command".
+                args.extend(if cmd["command"] == true { ["1", "type", "s", "command"].as_slice() } else { ["0"].as_slice() }.iter().map(|s| s.to_string()));
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                Ok(match busctl(&args) {
+                    Ok(_) => json!({ "written": true }),
+                    Err(e) => json!({ "error": e }),
+                })
+            }
+            "ble-subscribe" => {
+                let path = characteristic(cmd)?;
+                let subscription = subscribe(&path, timeout)?;
+                subscriptions.insert(path.clone(), subscription);
+                Ok(json!({ "notifying": true, "path": path }))
+            }
+            "ble-notifications" => {
+                let path = characteristic(cmd)?;
+                let s = subscriptions.get(&path).ok_or_else(|| format!("{path} has no subscription: a ble-subscribe step comes first"))?;
+                let count = cmd["count"].as_u64().unwrap_or(1) as usize;
+                wait(timeout, || (s.values.lock().unwrap().len() >= count).then_some(()));
+                Ok(json!({ "values": *s.values.lock().unwrap() }))
+            }
+            other => Err(format!("unknown native command {other:?}")),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn names_and_values() {
+            assert_eq!(super::short("0000180D-0000-1000-8000-00805F9B34FB"), "180d");
+            assert_eq!(super::short("6e400001-b5a3-f393-e0a9-e50e24dcca9e"), "6e400001-b5a3-f393-e0a9-e50e24dcca9e");
+            let line = "/org/bluez/hci0/dev_F6/service000f/char0010: org.freedesktop.DBus.Properties.PropertiesChanged ('org.bluez.GattCharacteristic1', {'Value': <[byte 0x00, 0x50]>}, @as [])";
+            assert_eq!(super::notified(line).as_deref(), Some("0050"));
+            assert_eq!(super::notified("... {'Notifying': <true>}, @as [])"), None);
+        }
+    }
+}
+
+/// Elsewhere the BLE steps are not written yet: Windows' would use WinRT's Bluetooth LE API,
+/// and macOS' CoreBluetooth.
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+mod ble {
+    use serde_json::Value;
+    use std::collections::HashMap;
+
+    pub struct Subscription;
+
+    pub fn run(what: &str, _cmd: &Value, _subscriptions: &mut HashMap<String, Subscription>) -> Result<Value, String> {
+        Err(format!("{what} runs on Linux, through BlueZ; it is not written for this OS yet"))
     }
 }
 

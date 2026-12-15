@@ -645,8 +645,9 @@ ipp-usb and sane-airscan's `scanimage`.
   down, and bringing it up takes root.
 - On Linux, the Bluetooth adapter is verified in WSL, whose kernel has `btusb`: BlueZ 5.72
   powers it on and runs discovery on it, and its scans find BLE peripherals with their names,
-  services, appearance, manufacturer data and RSSI. On Windows it is untested, and it is refused where
-  the computer has a radio of its own.
+  services, appearance, manufacturer data and RSSI. They connect to them, read them and
+  receive their notifications, and so does BlueZ in an Ubuntu 24.04 guest. On Windows it is
+  untested, and it is refused where the computer has a radio of its own.
 - QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 
 **macOS**: every device works except these:

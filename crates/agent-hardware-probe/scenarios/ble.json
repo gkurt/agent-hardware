@@ -1,0 +1,99 @@
+{
+  "name": "ble",
+  "about": "An app finds BLE peripherals through the OS's Bluetooth stack and uses them while the agent changes them: BlueZ's D-Bus API, as Linux apps use it. A heart-rate monitor and a thermometer are in range of one adapter. The app scans and finds the monitor by its name, service and signal strength, and hears the new strength the agent sets. It connects, reads a characteristic, reads the value the agent sets, and is refused while the agent makes it fail. It subscribes to the heart rate and receives each value the agent notifies. The agent disconnects it. Then the app subscribes to the thermometer's indications, receives one, and confirms it.",
+  "kind": "bluetooth",
+  "steps": [
+    { "plug": "bluetooth", "as": "bt" },
+    { "plug": "ble", "as": "hr", "args": ["--gatt", "heart-rate"] },
+    { "plug": "ble", "as": "th", "args": ["--gatt", "thermometer"] },
+    {
+      "native": { "do": "ble-scan", "controller": "$bt.os.controllers.0", "address": "$hr.os.address" },
+      "check": { "found": true, "name": "agent-hardware Heart Rate", "services": { "$contains": "180d" }, "rssi": -50 },
+      "hint": "the OS's Bluetooth stack drives the adapter, scans with it, and hears the peripheral's advertising and scan response"
+    },
+    { "run": ["get", "$hr"], "check": { "observed": { "discovered": true } } },
+    { "run": ["ble", "$hr", "rssi", "-80"] },
+    {
+      "native": { "do": "ble-scan", "controller": "$bt.os.controllers.0", "address": "$hr.os.address" },
+      "check": { "found": true, "rssi": -80 }
+    },
+    {
+      "native": { "do": "ble-connect", "controller": "$bt.os.controllers.0", "address": "$hr.os.address" },
+      "check": { "connected": true, "services_resolved": true },
+      "hint": "BlueZ connects with LE Create Connection, then discovers the GATT services over ATT"
+    },
+    { "run": ["get", "$hr"], "check": { "observed": { "connected": true } } },
+    {
+      "native": { "do": "ble-read", "controller": "$bt.os.controllers.0", "address": "$hr.os.address", "uuid": "2a38" },
+      "check": { "value": "01" }
+    },
+    { "run": ["ble", "$hr", "set", "2a38", "02"] },
+    {
+      "native": { "do": "ble-read", "controller": "$bt.os.controllers.0", "address": "$hr.os.address", "uuid": "2a38" },
+      "check": { "value": "02" }
+    },
+    { "run": ["ble", "$hr", "fail", "2a38", "read-not-permitted"] },
+    {
+      "native": { "do": "ble-read", "controller": "$bt.os.controllers.0", "address": "$hr.os.address", "uuid": "2a38" },
+      "check": { "error": { "$contains": "not permitted" } }
+    },
+    { "run": ["ble", "$hr", "fail", "2a38", "off"] },
+    {
+      "native": { "do": "ble-subscribe", "controller": "$bt.os.controllers.0", "address": "$hr.os.address", "uuid": "2a37" },
+      "check": { "notifying": true },
+      "hint": "BlueZ writes the characteristic's Client Characteristic Configuration descriptor"
+    },
+    { "run": ["ble", "$hr", "notify", "2a37", "0048"], "check": { "result": { "sent": "notification" } } },
+    { "run": ["ble", "$hr", "notify", "2a37", "0050"], "check": { "result": { "sent": "notification" } } },
+    {
+      "native": {
+        "do": "ble-notifications",
+        "controller": "$bt.os.controllers.0",
+        "address": "$hr.os.address",
+        "uuid": "2a37",
+        "count": 2
+      },
+      "check": { "values": ["0048", "0050"] },
+      "hint": "each notification goes to the host as ACL data on the bulk endpoint, and BlueZ hands its value to the subscribed app"
+    },
+    { "run": ["get", "$hr"], "check": { "observed": { "subscribed": { "2a37": "notify" }, "notifications_sent": 2 } } },
+    { "run": ["ble", "$hr", "disconnect"], "check": { "result": { "disconnected": true } } },
+    {
+      "native": { "do": "ble-info", "controller": "$bt.os.controllers.0", "address": "$hr.os.address" },
+      "check": { "connected": false },
+      "tries": 20
+    },
+    {
+      "native": { "do": "ble-scan", "controller": "$bt.os.controllers.0", "address": "$th.os.address" },
+      "check": { "found": true, "services": { "$contains": "1809" } }
+    },
+    {
+      "native": { "do": "ble-connect", "controller": "$bt.os.controllers.0", "address": "$th.os.address" },
+      "check": { "connected": true, "services_resolved": true }
+    },
+    {
+      "native": { "do": "ble-subscribe", "controller": "$bt.os.controllers.0", "address": "$th.os.address", "uuid": "2a1c" },
+      "check": { "notifying": true }
+    },
+    { "run": ["ble", "$th", "notify", "2a1c", "006f0100ff"], "check": { "result": { "sent": "indication" } } },
+    {
+      "native": {
+        "do": "ble-notifications",
+        "controller": "$bt.os.controllers.0",
+        "address": "$th.os.address",
+        "uuid": "2a1c",
+        "count": 1
+      },
+      "check": { "values": ["006f0100ff"] }
+    },
+    {
+      "native": { "do": "ble-info", "controller": "$bt.os.controllers.0", "address": "$th.os.address" },
+      "check": { "connected": true }
+    },
+    {
+      "run": ["get", "$th"],
+      "check": { "observed": { "subscribed": { "2a1c": "indicate" }, "indications_confirmed": 1 } },
+      "hint": "BlueZ confirms each indication with a Handle Value Confirmation"
+    }
+  ]
+}

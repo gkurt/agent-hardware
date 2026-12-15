@@ -64,22 +64,34 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
 struct Sending {
     packet: Vec<u8>,
     sent: usize,
+    /// The packet ended on a full-size transfer, so a zero-length one ends it (USB 2.0
+    /// §5.7.3, §5.8.3). A host whose buffer is larger than the endpoint's packets waits for
+    /// a short packet before it completes the transfer: QEMU's usb-redir does, so without
+    /// it an event of exactly 16 bytes never reaches the guest.
+    end_due: bool,
 }
 
 impl Sending {
     /// The next part of the packet, taking a new one from `next` once this one is sent.
     fn poll(&mut self, max_len: usize, next: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
         if self.sent == self.packet.len() {
+            if std::mem::take(&mut self.end_due) {
+                return Some(Vec::new());
+            }
             self.packet = next()?;
             self.sent = 0;
         }
         let from = self.sent;
         let to = self.packet.len().min(from + max_len);
         self.sent = to;
+        self.end_due = to == self.packet.len() && to - from == max_len;
         Some(self.packet[from..to].to_vec())
     }
 
     fn unpoll(&mut self, len: usize) {
+        // An unsent zero-length packet is due again; an unsent part is sent again, and
+        // decides again whether one follows it.
+        self.end_due = len == 0;
         self.sent = self.sent.saturating_sub(len);
     }
 }
@@ -327,6 +339,24 @@ mod tests {
         }
         // Each Reset's Command Complete is 6 bytes; a 16-byte transfer takes one.
         assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap().len(), 6);
+        assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap().len(), 6);
+        assert!(a.poll_in(EVENT_EP as u32, 16).is_none());
+    }
+
+    #[test]
+    fn an_event_that_fills_its_last_packet_is_ended_by_a_zero_length_one() {
+        let a = adapter();
+        // Read Local Extended Features: a 16-byte Command Complete, one full packet.
+        command(&a, 0x1004, &[0]);
+        assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap().len(), 16);
+        let end = a.poll_in(EVENT_EP as u32, 16).unwrap();
+        assert!(end.is_empty());
+        a.unpoll_in(EVENT_EP as u32, end);
+        assert!(a.poll_in(EVENT_EP as u32, 16).unwrap().is_empty(), "an unsent end is due again");
+        assert!(a.poll_in(EVENT_EP as u32, 16).is_none());
+        // A 6-byte event is short already.
+        let (setup, packet) = hci_command(0x0C03);
+        a.control(setup, &packet);
         assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap().len(), 6);
         assert!(a.poll_in(EVENT_EP as u32, 16).is_none());
     }

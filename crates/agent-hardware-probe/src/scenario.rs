@@ -97,6 +97,7 @@ const FILES: &[(&str, &str)] = scenarios![
     "scanner.json",
     "network.json",
     "network-portal.json",
+    "ble.json",
     "display.json",
 ];
 
