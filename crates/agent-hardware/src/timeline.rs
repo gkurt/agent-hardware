@@ -142,6 +142,7 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Position { device, .. }
         | Request::Sensor { device, .. }
         | Request::Battery { device, .. }
+        | Request::Wear { device, .. }
         | Request::Card { device, .. }
         | Request::Printer { device, .. }
         | Request::Midi { device, .. }

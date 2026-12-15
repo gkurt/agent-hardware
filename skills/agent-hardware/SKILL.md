@@ -158,6 +158,7 @@ ble                              # a BLE peripheral in range of an adapter; host
   plug keyboard --via bluetooth  # a BLE keyboard (HID over GATT), mouse too; type once the host pairs
   plug serial --via bluetooth    # a Classic serial port (SPP over RFCOMM); send, read, expect, signal
   plug headset --via bluetooth   # earbuds (A2DP, AVRCP, HFP); record what the host plays, feed the call's microphone, press hook
+  wear hs1 out --side left       # plugged --ear-detection: in, out or case, told as AirPods do
 
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd

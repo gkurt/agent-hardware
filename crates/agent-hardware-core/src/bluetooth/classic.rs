@@ -10,13 +10,14 @@
 //! two devices' input and output choose (Vol 3 Part C §5.2.2.6), what each side's user is
 //! asked, and the link key both ends end up with.
 
-use super::earbuds::{Earbuds, Out};
+use super::aap::PSM_AAP;
+use super::earbuds::{Earbuds, EarbudsSpec, Out};
 use super::rfcomm::Rfcomm;
 use super::sdp::{Record, SdpServer};
 use super::smp::Io;
 use super::{address_text, bluetooth_address};
 use crate::audio::{Player, Tape};
-use crate::{Error, ErrorCode, HeadsetButton, Inbox, LineEvent, ModemLines, PeripheralBattery, Result};
+use crate::{Error, ErrorCode, HeadsetButton, Inbox, LineEvent, ModemLines, PeripheralBattery, Result, Wear};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -84,6 +85,8 @@ pub(super) enum Kind {
     AvdtpSignaling,
     AvdtpMedia,
     Avctp,
+    /// AirPods' protocol.
+    Aap,
 }
 
 impl Kind {
@@ -94,6 +97,7 @@ impl Kind {
             Kind::AvdtpSignaling => "avdtp",
             Kind::AvdtpMedia => "avdtp-media",
             Kind::Avctp => "avctp",
+            Kind::Aap => "aap",
         }
     }
 }
@@ -226,9 +230,9 @@ impl ClassicPeripheral {
 
     /// Earbuds named `name`: what the host plays, and a call's voice, go onto `tape`; the
     /// microphone hears `microphone`.
-    pub fn earbuds(name: &str, serial: &str, io: Io, tape: Arc<Mutex<Tape>>, microphone: Arc<Mutex<Player>>, battery: Option<PeripheralBattery>) -> Self {
-        let sdp = SdpServer::new(Earbuds::records(name));
-        Self::new(name, serial, io, EARBUDS_CLASS, sdp, Services::Earbuds(Box::new(Earbuds::new(tape, microphone, battery))))
+    pub fn earbuds(name: &str, serial: &str, io: Io, tape: Arc<Mutex<Tape>>, microphone: Arc<Mutex<Player>>, spec: EarbudsSpec) -> Self {
+        let sdp = SdpServer::new(Earbuds::records(name, &spec));
+        Self::new(name, serial, io, EARBUDS_CLASS, sdp, Services::Earbuds(Box::new(Earbuds::new(tape, microphone, spec))))
     }
 
     fn new(name: &str, serial: &str, io: Io, class: u32, sdp: SdpServer, services: Services) -> Self {
@@ -293,7 +297,7 @@ impl ClassicPeripheral {
 
     /// The service class UUIDs it has, as text, for `details`.
     pub fn services(&self) -> Vec<String> {
-        self.sdp.records().iter().flat_map(Record::classes).map(|u| format!("{u:04x}")).collect()
+        self.sdp.records().iter().flat_map(|r| r.classes().into_iter().map(|u| format!("{u:04x}")).chain(r.vendor_class().map(|u| u.to_string()))).collect()
     }
 
     pub fn details(&self) -> Value {
@@ -326,8 +330,9 @@ impl ClassicPeripheral {
             }
             (Kind::Avctp, Services::Earbuds(e)) => e.avrcp.receive(payload).into_iter().collect(),
             (Kind::Rfcomm, Services::Earbuds(e)) => e.hfp.receive(payload),
+            (Kind::Aap, Services::Earbuds(e)) => e.aap.as_mut().map(|a| a.receive(payload)).unwrap_or_default(),
             // Channels are opened only to what the device has.
-            (Kind::AvdtpSignaling | Kind::AvdtpMedia | Kind::Avctp, Services::Serial { .. }) => Vec::new(),
+            (Kind::AvdtpSignaling | Kind::AvdtpMedia | Kind::Avctp | Kind::Aap, Services::Serial { .. }) => Vec::new(),
         };
         answers.into_iter().map(|a| (c.remote, a)).collect()
     }
@@ -351,6 +356,8 @@ impl ClassicPeripheral {
             (PSM_AVDTP, Services::Earbuds(_)) => return Err(NO_RESOURCES),
             (PSM_AVCTP, Services::Earbuds(_)) if !has(Kind::Avctp) => Kind::Avctp,
             (PSM_AVCTP, Services::Earbuds(_)) => return Err(NO_RESOURCES),
+            (PSM_AAP, Services::Earbuds(e)) if e.aap.is_some() && !has(Kind::Aap) => Kind::Aap,
+            (PSM_AAP, Services::Earbuds(e)) if e.aap.is_some() => return Err(NO_RESOURCES),
             _ => return Err(PSM_NOT_SUPPORTED),
         };
         if !self.encrypted {
@@ -366,8 +373,13 @@ impl ClassicPeripheral {
             (Kind::AvdtpSignaling, Services::Earbuds(e)) => e.avdtp.closed(),
             (Kind::Avctp, Services::Earbuds(e)) => e.avrcp.closed(),
             (Kind::Rfcomm, Services::Earbuds(e)) => e.hfp.closed(),
+            (Kind::Aap, Services::Earbuds(e)) => {
+                if let Some(a) = &mut e.aap {
+                    a.closed();
+                }
+            }
             // The media channel closes after CLOSE, which already ended the stream.
-            (Kind::Sdp | Kind::AvdtpMedia, _) | (Kind::AvdtpSignaling | Kind::Avctp, Services::Serial { .. }) => {}
+            (Kind::Sdp | Kind::AvdtpMedia, _) | (Kind::AvdtpSignaling | Kind::Avctp | Kind::Aap, Services::Serial { .. }) => {}
         }
     }
 
@@ -508,6 +520,13 @@ impl ClassicPeripheral {
     pub fn set_battery(&mut self, battery: PeripheralBattery) -> Result<Payloads> {
         let Services::Earbuds(e) = &mut self.services else { return Err(Error::new(ErrorCode::WrongKind, "a serial port has no battery")) };
         let out = e.set_battery(battery);
+        Ok(self.route(out))
+    }
+
+    /// The earbuds moved in or out of the ears: the payloads for the host.
+    pub fn set_wear(&mut self, wear: Wear) -> Result<Payloads> {
+        let Services::Earbuds(e) = &mut self.services else { return Err(Error::new(ErrorCode::WrongKind, "a serial port is not worn")) };
+        let out = e.set_wear(wear)?;
         Ok(self.route(out))
     }
 
@@ -719,6 +738,9 @@ impl ClassicPeripheral {
                 o["avrcp"] = e["avrcp"].clone();
                 o["hfp"] = e["hfp"].clone();
                 o["leds"] = e["leds"].clone();
+                if let Some(ears) = e.get("ear_detection") {
+                    o["ear_detection"] = ears.clone();
+                }
             }
         }
         o
@@ -841,7 +863,7 @@ mod tests {
     #[test]
     fn earbuds_open_avdtp_signaling_then_media_once_the_stream_is_open() {
         let tape = Arc::new(Mutex::new(Tape::default()));
-        let mut d = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape, Default::default(), None);
+        let mut d = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape, Default::default(), EarbudsSpec::default());
         let refused = |d: &mut ClassicPeripheral, psm: u16| {
             let out = d.l2cap(SIGNALING, &signal(CONNECTION_REQUEST, 1, &[&psm.to_le_bytes()[..], &[0x42, 0]].concat()));
             u16::from_le_bytes([out[0].1[8], out[0].1[9]])
@@ -864,6 +886,24 @@ mod tests {
         assert_eq!(done["sent"], "play");
         assert_eq!(out[0].1[6], 0x44);
         assert_eq!(d.headset_button(HeadsetButton::Hook, true).unwrap_err().code, ErrorCode::NotConnected, "no hands-free connection");
+    }
+
+    #[test]
+    fn earbuds_with_ear_detection_tell_a_host_that_asks() {
+        let earbuds = |wear| ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, Default::default(), Default::default(), EarbudsSpec { battery: None, wear });
+        let mut plain = earbuds(None);
+        plain.set_encrypted(true);
+        let out = plain.l2cap(SIGNALING, &signal(CONNECTION_REQUEST, 1, &[0x01, 0x10, 0x41, 0]));
+        assert_eq!(&out[0].1[8..10], PSM_NOT_SUPPORTED.to_le_bytes());
+        let mut d = earbuds(Some(Wear::default()));
+        d.set_encrypted(true);
+        let local = open(&mut d, PSM_AAP);
+        d.l2cap(local, &[0, 0, 4, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        d.l2cap(local, &[4, 0, 4, 0, 0x0F, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+        let out = d.set_wear(Wear::default().with(None, crate::EarState::Out)).unwrap();
+        assert_eq!(out, [(0x41, vec![4, 0, 4, 0, 6, 0, 1, 1])]);
+        assert_eq!(d.observed()["ear_detection"]["sent"], 2);
+        assert!(d.services().contains(&"74ec2172-0bad-4d01-8f77-997b2be0722a".to_string()));
     }
 
     #[test]

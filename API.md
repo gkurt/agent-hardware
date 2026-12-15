@@ -663,6 +663,7 @@ agent-hardware press hs1 play-pause             # or volume-up, volume-down
 agent-hardware feed hs1 tone:1000               # what the microphone hears in a call
 agent-hardware press hs1 hook                   # answer, or hang up
 agent-hardware battery hs1 40                   # plugged with --battery
+agent-hardware wear hs1 out --side left         # plugged with --ear-detection
 ```
 
 A headset plugged `--via bluetooth` is a pair of wireless earbuds: a Bluetooth Classic device
@@ -698,6 +699,14 @@ would any Bluetooth earbuds, plays to it, and makes calls through it.
 - With `--battery`, they report their charge to the host over HFP: by the Battery Level HF
   indicator where the host has HF indicators, as BlueZ does, and else by Apple's
   `AT+IPHONEACCEV`. `battery hs1 <percent>` changes it.
+- With `--ear-detection`, they know where each earbud is and tell the host. `wear hs1
+  in|out|case` moves both, and `--side left|right` moves one. Both start in the ears, and
+  `state.wear` shows them. No Bluetooth profile has this, so they speak AirPods' protocol: a
+  host that knows AirPods takes them for AirPods. They answer its handshake and send ear
+  detection and battery, and nothing else AirPods do, such as noise control. The host decides
+  what to do, such as pausing what plays. `observed.ear_detection` shows whether it asked to
+  be told (`notifying`), the messages `sent`, and the opcodes it sent that got no answer
+  (`unanswered`).
 - `ble hs1` changes what the host hears of them, as for a serial port.
 
 ## Backends

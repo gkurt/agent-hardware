@@ -30,6 +30,7 @@ mod serial;
 mod smartcard;
 mod storage;
 mod video;
+mod wear;
 
 pub use audio::*;
 pub use battery::*;
@@ -54,3 +55,4 @@ pub use serial::*;
 pub use smartcard::*;
 pub use storage::*;
 pub use video::*;
+pub use wear::*;

@@ -7,6 +7,7 @@
 //! Nothing here keeps time by itself: the caller passes the time in microseconds, so the code
 //! builds for wasm.
 
+mod aap;
 mod att;
 mod avdtp;
 mod avrcp;
@@ -30,6 +31,7 @@ pub use gatt::{Characteristic, Descriptor, GattSpec, Property, Security, Service
 pub use hog::{HidProfile, HidReports, HidRole};
 pub use hci::HciController;
 pub use classic::ClassicPeripheral;
+pub use earbuds::EarbudsSpec;
 pub use peripheral::Peripheral;
 pub use smp::{Io, PairingConfig};
 
@@ -59,6 +61,8 @@ pub trait Radio: Send + Sync {
     fn headset_button(&self, id: &str, button: crate::HeadsetButton, down: bool) -> Result<Value>;
     /// Classic earbuds' battery changed: they tell a connected host.
     fn headset_battery(&self, id: &str, battery: crate::PeripheralBattery) -> Result<()>;
+    /// Classic earbuds moved in or out of the ears: they tell a connected host.
+    fn headset_wear(&self, id: &str, wear: crate::Wear) -> Result<()>;
 }
 
 /// A Bluetooth address made from a device's serial: the same device gets the same address each

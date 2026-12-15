@@ -5,9 +5,9 @@
 use crate::gesture::{self, FRAME};
 use crate::{ble, capture, disk, feed, host, midi, net, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, BleCommand, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, Io, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PairingConfig, Peripheral, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
-    PrinterState, Result, ScannerState, Sensor, Internet, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
+    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, BleCommand, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, EarSide, EarState, EarbudsSpec, Envelope,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, Io, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PairingConfig, Peripheral, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    PrinterState, Result, ScannerState, Sensor, Internet, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, Wear, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -978,7 +978,8 @@ impl Hub {
                     if minutes.is_some() && state.battery().is_some() {
                         return Err(Error::invalid("--minutes is for a battery device: a peripheral reports only its charge"));
                     }
-                    set_battery(&slot, |was| was.with(level, plugged, charging))?;
+                    // A device without one is refused by set_battery, whatever the change.
+                    update(&slot, |s| s.set_battery(s.battery().unwrap_or_default().with(level, plugged, charging)?))?;
                     return Ok(describe(&slot));
                 };
                 let next = now.with(level, plugged, charging, minutes)?;
@@ -990,6 +991,13 @@ impl Hub {
                     }
                 }
                 report(&slot, State::Battery(next))?;
+                Ok(describe(&slot))
+            }
+            Request::Wear { device, to, side } => {
+                let (to, side) = (EarState::parse(&to)?, side.as_deref().map(EarSide::parse).transpose()?);
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                update(&slot, |s| s.set_wear(side, to))?;
                 Ok(describe(&slot))
             }
             Request::Midi { device, message, channel, velocity, port } => {
@@ -1336,7 +1344,7 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, network, default, role, placement, gatt, adapter, io, legacy } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, network, default, role, placement, gatt, adapter, io, legacy, ear_detection } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1437,15 +1445,21 @@ impl Hub {
             (Some(m), false) => m,
             (Some(_), true) => return Err(Error::invalid("--xinput is --model xbox360: give one or the other")),
         };
+        if ear_detection && !(kind == DeviceKind::Headset && air.is_some()) {
+            return Err(Error::invalid("--ear-detection is for earbuds: plug headset --via bluetooth --ear-detection"));
+        }
         if battery && !kind.carries_battery() {
             return Err(Error::invalid(format!("--battery is for {}: a {} has no battery of its own", battery_kinds(), kind.name())));
         }
         // A model with no way to report a battery refuses --battery; one with its own has it
         // whether asked or not.
-        let rest = match kind {
+        let mut rest = match kind {
             DeviceKind::Gamepad => State::gamepad(model, battery)?,
             _ => State::plugged(kind, battery)?,
         };
+        if let State::Headset { wear, .. } = &mut rest {
+            *wear = ear_detection.then(Wear::default);
+        }
         if kind != DeviceKind::Midi && ports.is_some() {
             return Err(Error::invalid("--ports is for MIDI devices"));
         }
@@ -1609,7 +1623,7 @@ impl Hub {
             if kind == DeviceKind::Serial {
                 Box::new(ble::ClassicSerial::plug(&id, &spec.name, &spec.serial, pairing.io, &adapter.id, radio)?)
             } else {
-                Box::new(ble::Earbuds::plug(&id, &spec.name, &spec.serial, pairing.io, rest.battery(), &adapter.id, radio)?)
+                Box::new(ble::Earbuds::plug(&id, &spec.name, &spec.serial, pairing.io, EarbudsSpec { battery: rest.battery(), wear: rest.wear() }, &adapter.id, radio)?)
             }
         } else if let Some(adapter) = &air {
             let gatt = match &gatt {
@@ -2380,13 +2394,13 @@ fn apply(slot: &Slot, event: InputEvent) -> Result<bool> {
     Ok(true)
 }
 
-/// Change the battery of a device plugged with one, and have the device report it. As with
+/// Change what a device tells the host about itself (its battery, where it is worn), and have
+/// it report that. As with
 /// `apply`, the state changes only once the backend has sent it.
-fn set_battery(slot: &Slot, change: impl FnOnce(PeripheralBattery) -> Result<PeripheralBattery>) -> Result<()> {
+fn update(slot: &Slot, change: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
     let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
     let mut next = state.clone();
-    // A device without one is refused by set_battery, whatever the change.
-    next.set_battery(change(next.battery().unwrap_or_default())?)?;
+    change(&mut next)?;
     slot.device.report(&next)?;
     *state = next;
     Ok(())

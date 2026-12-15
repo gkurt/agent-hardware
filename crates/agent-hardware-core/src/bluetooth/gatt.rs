@@ -32,6 +32,11 @@ impl Uuid {
         Uuid(BASE | (v as u128) << 96)
     }
 
+    /// From its octets, most significant first, as SDP carries it.
+    pub const fn from_be_bytes(b: [u8; 16]) -> Self {
+        Uuid(u128::from_be_bytes(b))
+    }
+
     /// `180d`, `0x180d`, a 32-bit `0000180d`, or a full `0000180d-0000-1000-8000-00805f9b34fb`.
     pub fn parse(text: &str) -> Result<Self> {
         let t = text.trim();

@@ -249,6 +249,17 @@ impl HciController {
         Ok(())
     }
 
+    /// Earbuds moved in or out of the ears: they tell the host, if one has them connected.
+    pub fn headset_wear(&mut self, id: &str, wear: crate::Wear) -> Result<()> {
+        let handle = self.classic_links.iter().find(|l| l.peer == id).map(|l| l.handle);
+        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else { return Err(Error::invalid(format!("{id} is not in range of this adapter"))) };
+        let payloads = p.peripheral.set_wear(wear)?;
+        if let Some(h) = handle {
+            self.send_classic(h, payloads);
+        }
+        Ok(())
+    }
+
     fn random(&mut self) -> u64 {
         let mut x = self.rng;
         x ^= x << 13;
@@ -806,7 +817,7 @@ mod tests {
         let mut c = HciController::new("agent-hardware Bluetooth", "AH0001-bt1");
         let tape = Arc::new(Mutex::new(crate::Tape::default()));
         let microphone = Arc::new(Mutex::new(crate::Player::new(crate::Sound::Tone { hz: 1000.0 })));
-        let device = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape.clone(), microphone, None);
+        let device = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape.clone(), microphone, Default::default());
         let address = device.address();
         c.add_classic("hs1", device);
         command(&mut c, SET_EVENT_MASK, &[0xFF; 8]);

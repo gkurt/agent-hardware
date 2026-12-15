@@ -169,6 +169,10 @@ pub enum Command {
         /// not LE Secure Connections.
         #[arg(long)]
         legacy: bool,
+        /// Headset --via bluetooth: earbuds that know whether each is in an ear, and tell the
+        /// host by AirPods' protocol, so a host takes them for AirPods. `wear` moves them.
+        #[arg(long)]
+        ear_detection: bool,
     },
 
     /// Unplug a device, or every device in the session.
@@ -423,6 +427,17 @@ pub enum Command {
         sensor: String,
         #[arg(required = true, num_args = 1..=3)]
         values: Vec<String>,
+    },
+
+    /// Put earbuds in the ears, out of them or in their case (`plug headset --via bluetooth
+    /// --ear-detection`). Both start in the ears.
+    Wear {
+        device: String,
+        /// in | out | case
+        to: String,
+        /// Only this earbud: left | right. Without it, both.
+        #[arg(long)]
+        side: Option<String>,
     },
 
     /// Set a battery: its charge in percent, and whether the charger is plugged in. Charging
@@ -1031,6 +1046,7 @@ impl Command {
                 adapter,
                 io,
                 legacy,
+                ear_detection,
             } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
@@ -1064,6 +1080,7 @@ impl Command {
                 adapter: adapter.clone(),
                 io: io.clone(),
                 legacy: *legacy,
+                ear_detection: *ear_detection,
             },
             Command::Configure { device, default, role, reset, placement } => Request::Configure {
                 device: device.clone(),
@@ -1101,6 +1118,7 @@ impl Command {
                 minutes: *minutes,
                 allow_critical: *allow_critical,
             },
+            Command::Wear { device, to, side } => Request::Wear { device: device.clone(), to: to.clone(), side: side.clone() },
             Command::Card { device, action } => Request::Card { device: device.clone(), action: action.clone() },
             Command::Midi { device, message, channel, velocity, port } => {
                 Request::Midi { device: device.clone(), message: message.clone(), channel: *channel, velocity: *velocity, port: *port }

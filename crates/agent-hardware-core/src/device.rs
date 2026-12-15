@@ -1,6 +1,6 @@
 use crate::{
-    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, Error, ErrorCode, Frame, GamepadButton, GamepadModel, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent, MidiPort, MidiState, ModemLines, MouseButton, Capture, NetworkSpec, NetworkState,
-    Pattern, PenState, Monitor, Motion, PadBattery, Point, Printer, PrinterState, Readings, Scanner, ScannerState, Recording, Result, Sound, Stick, Trigger, VideoFormat, MAX_TOUCHES, PAD_TOUCHES,
+    BatteryState, PeripheralBattery, CardSpec, DiskSpec, DisplayMode, EarSide, EarState, Error, ErrorCode, Frame, GamepadButton, GamepadModel, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent, MidiPort, MidiState, ModemLines, MouseButton, Capture, NetworkSpec, NetworkState,
+    Pattern, PenState, Monitor, Motion, PadBattery, Point, Printer, PrinterState, Readings, Scanner, ScannerState, Recording, Result, Sound, Stick, Trigger, VideoFormat, Wear, MAX_TOUCHES, PAD_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -759,6 +759,9 @@ pub enum State {
         /// Its own battery, when plugged with one (`--battery`).
         #[serde(skip_serializing_if = "Option::is_none")]
         battery: Option<PeripheralBattery>,
+        /// Where each earbud is, when plugged to know it (`--ear-detection`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        wear: Option<Wear>,
     },
     /// The conditions the agent put the printer in; the jobs the host sent are in `observed`,
     /// and `jobs` lists them.
@@ -831,7 +834,7 @@ impl State {
             DeviceKind::Battery => State::Battery(BatteryState::default()),
             DeviceKind::Smartcard => State::Smartcard { inserted: true },
             DeviceKind::Display => State::Display { native: DisplayMode::default(), recording: false },
-            DeviceKind::Headset => State::Headset { held: BTreeSet::new(), source: Sound::Silence.name(), recording: false, battery: None },
+            DeviceKind::Headset => State::Headset { held: BTreeSet::new(), source: Sound::Silence.name(), recording: false, battery: None, wear: None },
             DeviceKind::Printer => State::Printer(PrinterState::default()),
             DeviceKind::Midi => State::Midi(MidiState::default()),
             DeviceKind::Scanner => State::Scanner(ScannerState::default()),
@@ -957,6 +960,24 @@ impl State {
             }),
             None => Err(Error::new(ErrorCode::WrongKind, format!("a {} has no battery; battery takes a battery, or a device plugged --battery", kind.name()))),
         }
+    }
+
+    /// Where a pair of earbuds is, if it was plugged to know it.
+    pub fn wear(&self) -> Option<Wear> {
+        if let State::Headset { wear, .. } = self { *wear } else { None }
+    }
+
+    /// Move one earbud, or both. Refused for a device that has no way to tell the host.
+    pub fn set_wear(&mut self, side: Option<EarSide>, to: EarState) -> Result<()> {
+        let kind = self.kind();
+        let State::Headset { wear, .. } = self else {
+            return Err(Error::new(ErrorCode::WrongKind, format!("a {} is not worn; wear takes earbuds", kind.name())));
+        };
+        let Some(w) = wear else {
+            return Err(Error::invalid("this headset was plugged without ear detection: plug headset --via bluetooth --ear-detection"));
+        };
+        *w = w.with(side, to);
+        Ok(())
     }
 
     /// Where a kind that can carry a battery keeps it.

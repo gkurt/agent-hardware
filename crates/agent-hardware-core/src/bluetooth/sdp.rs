@@ -4,6 +4,8 @@
 //!
 //! SDP is big-endian, unlike the rest of Bluetooth (§4.1).
 
+use super::gatt::Uuid;
+
 /// The Bluetooth Base UUID's last 96 bits (§2.5.1): a 16-bit UUID `xxxx` is
 /// `0000xxxx-0000-1000-8000-00805F9B34FB`.
 const BASE_UUID: [u8; 12] = [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB];
@@ -66,6 +68,7 @@ pub enum Element {
     U16(u16),
     U32(u32),
     Uuid16(u16),
+    Uuid128([u8; 16]),
     Text(String),
     Sequence(Vec<Element>),
 }
@@ -88,6 +91,10 @@ impl Element {
                 out.push(3 << 3 | 1);
                 out.extend(v.to_be_bytes());
             }
+            Element::Uuid128(v) => {
+                out.push(3 << 3 | 4);
+                out.extend(v);
+            }
             Element::Text(s) => sized(4, s.as_bytes(), out),
             Element::Sequence(items) => {
                 let mut inner = Vec::new();
@@ -104,6 +111,7 @@ impl Element {
     fn uuids(&self, out: &mut Vec<[u8; 16]>) {
         match self {
             Element::Uuid16(v) => out.push(uuid128(u32::from(*v))),
+            Element::Uuid128(v) => out.push(*v),
             Element::Sequence(items) => items.iter().for_each(|i| i.uuids(out)),
             Element::U8(_) | Element::U16(_) | Element::U32(_) | Element::Text(_) => {}
         }
@@ -276,6 +284,22 @@ impl Record {
             (SERVICE_NAME, Text("Hands-Free unit".to_string())),
             (SUPPORTED_FEATURES, U16(features)),
         ])
+    }
+
+    /// A vendor's service, of this class, reached over L2CAP at `psm`.
+    pub fn vendor(class: [u8; 16], psm: u16) -> Self {
+        use Element::*;
+        Record::new(vec![
+            (SERVICE_CLASSES, Sequence(vec![Uuid128(class)])),
+            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID), U16(psm)])])),
+            (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
+        ])
+    }
+
+    /// A vendor's service class, if it is one.
+    pub fn vendor_class(&self) -> Option<Uuid> {
+        let Some((_, Element::Sequence(items))) = self.attributes.iter().find(|(id, _)| *id == SERVICE_CLASSES) else { return None };
+        items.iter().find_map(|e| if let Element::Uuid128(u) = e { Some(Uuid::from_be_bytes(*u)) } else { None })
     }
 
     /// The 16-bit service class UUIDs it lists, for a device's EIR.

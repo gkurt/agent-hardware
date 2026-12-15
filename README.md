@@ -175,7 +175,7 @@ arguments and returning its envelope:
 | Storage, serial, printing and scanning | `files`, `send`, `read`, `expect`, `signal`, `jobs`, `printer`, `load`, `scans`, `scanner` |
 | MIDI | `midi`, `play` |
 | Network | `network`, `record` |
-| Bluetooth | `ble` |
+| Bluetooth | `ble`, `wear` |
 | Security, sensors, power | `approve`, `card`, `position`, `sensor`, `battery` |
 | Virtual machines | `vm start`, `vm list`, `vm wait`, `vm exec`, `vm screenshot`, `vm get`, `vm stop` |
 | Observe and script | `timeline`, `wait`, `batch` |

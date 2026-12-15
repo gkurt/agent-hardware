@@ -124,6 +124,10 @@ Percentage. Switch the card to `headset-head-unit` with `wpctl set-profile <card
 (the profile's index is in `pw-dump <card id>`). Then `feed hs1 tone:1000` and `pw-record
 --target bluez_input.<address>.0 --rate 8000 --channels 1 <wav>` should give 1 kHz, and
 `record hs1` should get what `pw-play` plays to `bluez_output.<address>.1`.
+For ear detection, plug them with `--ear-detection`. `bluetoothctl info` then lists the
+service `74ec2172-0bad-4d01-8f77-997b2be0722a`. A Python L2CAP socket
+(`socket.BTPROTO_L2CAP`, `SOCK_SEQPACKET`, to `(address, 0x1001)`) sends the handshake and the
+notification request in `aap.rs`'s tests, and then gets a message for each `wear`.
 `agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API, and on
 Windows through WinRT. `--only ble-hid` pairs a keyboard and a mouse `--via bluetooth` and
 reads what they type and move through evdev. It needs uhid, so it skips WSL: run it as root

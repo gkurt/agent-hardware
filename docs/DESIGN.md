@@ -986,6 +986,16 @@ of `feed` and `record`: the microphone averages six samples, and the speaker int
 The battery goes to the host as the Battery Level HF indicator, or as Apple's accessory
 command where the host has no HF indicators.
 
+Ear detection (`aap.rs`, `plug --ear-detection`) has no standard profile. AirPods' protocol is
+used because hosts other than its vendor's read it, and it says where each earbud is. Google's
+Fast Pair has one on-head bit for the whole device, encrypted with a key that needs a model
+registered with Google. Apple publishes no specification, so the messages follow the LibrePods
+project's notes. It is off by default, because the service UUID makes a host take the earbuds
+for AirPods. The host opens L2CAP PSM 0x1001, sends a handshake, and asks for notifications.
+The ear message gives the primary earbud first, and the battery message's order says which one
+that is, so a new primary sends both. The earbuds do not pause the music themselves: as with
+AirPods, the host does.
+
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
 scan and a 5.12 s inquiry by turns, and each inquiry ends on time. `bluetoothctl scan le`
@@ -1004,7 +1014,9 @@ was played, PipeWire's volume reaches the earbuds while it plays, and their volu
 move PipeWire's. BlueZ makes an AVRCP input device and accepts the play button. In
 PipeWire's `headset-head-unit` profile, a tone fed to the microphone reaches `pw-record` at
 1 kHz, a tone played to the sink is recorded at its level, and BlueZ shows the battery and
-its changes.
+its changes. With ear detection, BlueZ lists the service, and a test client that sends what
+LibrePods' two apps send gets each `wear` and battery change over an L2CAP socket. LibrePods
+itself has not been run against them.
 
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend

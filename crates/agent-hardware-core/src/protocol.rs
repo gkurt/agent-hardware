@@ -104,6 +104,9 @@ pub enum Request {
         /// BLE peripheral: pair by legacy pairing only, without LE Secure Connections.
         #[serde(default)]
         legacy: bool,
+        /// Bluetooth headset: earbuds that tell the host where each is, as AirPods do.
+        #[serde(default)]
+        ear_detection: bool,
     },
     Unplug {
         device: Option<String>,
@@ -280,6 +283,14 @@ pub enum Request {
         /// Go ahead even though the host OS would take its critical battery action.
         #[serde(default)]
         allow_critical: bool,
+    },
+    /// Put earbuds in the ears, out of them or in the case: `to` is `in`, `out` or `case`, and
+    /// `side` is `left` or `right`, or both without it.
+    Wear {
+        device: String,
+        to: String,
+        #[serde(default)]
+        side: Option<String>,
     },
     /// Set a printer's conditions: `out-of-paper`, `jam`, `offline`, `toner-low`, each as a
     /// name or `name=off`, or `ready` to clear them all.
@@ -526,6 +537,7 @@ impl Request {
             Request::Position { .. } => "position",
             Request::Sensor { .. } => "sensor",
             Request::Battery { .. } => "battery",
+            Request::Wear { .. } => "wear",
             Request::Card { .. } => "card",
             Request::Midi { .. } => "midi",
             Request::Play { .. } => "play",
