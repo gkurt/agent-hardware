@@ -13,7 +13,14 @@
 //! host scans, each one's advertising comes back as LE Advertising Reports at its advertising
 //! interval, and its scan response too when the scan is active. An inquiry finds nobody: there
 //! are no BR/EDR devices.
+//!
+//! The host connects to a peripheral with LE Create Connection, as the central. The connection
+//! is made at the peripheral's next advertising event, and then it stops advertising, as a
+//! peripheral with one connection does. ACL data from the host ([`HciController::acl`]) is
+//! joined into L2CAP frames for the peripheral, and what it answers comes back as ACL data
+//! ([`HciController::take_acl`]).
 
+use super::{att, l2cap};
 use super::peripheral::{Peripheral, ADVERTISING_INTERVAL_US};
 use super::{address_text, bluetooth_address};
 use serde_json::{json, Value};
@@ -28,17 +35,35 @@ const COMPANY_TESTING: u16 = 0xFFFF;
 // Error codes (Vol 1 Part F §1.3).
 const SUCCESS: u8 = 0x00;
 const UNKNOWN_COMMAND: u8 = 0x01;
+const UNKNOWN_CONNECTION: u8 = 0x02;
+const CONNECTION_TIMEOUT: u8 = 0x08;
+const LOCAL_HOST_TERMINATED: u8 = 0x16;
 const MEMORY_EXCEEDED: u8 = 0x07;
 const DISALLOWED: u8 = 0x0C;
 const INVALID_PARAMETERS: u8 = 0x12;
 
 // Events (§7.7).
 const EV_INQUIRY_COMPLETE: u8 = 0x01;
+const EV_DISCONNECTION_COMPLETE: u8 = 0x05;
+const EV_REMOTE_VERSION: u8 = 0x0C;
 const EV_COMMAND_COMPLETE: u8 = 0x0E;
 const EV_COMMAND_STATUS: u8 = 0x0F;
+/// Number Of Completed Packets: never masked (§7.3.1, bit 18 is reserved for it).
+const EV_COMPLETED_PACKETS: u8 = 0x13;
 const EV_LE_META: u8 = 0x3E;
 // LE Meta subevents (§7.7.65).
+const LE_CONNECTION_COMPLETE: u8 = 0x01;
 const LE_ADVERTISING_REPORT: u8 = 0x02;
+const LE_CONNECTION_UPDATE_COMPLETE: u8 = 0x03;
+const LE_REMOTE_FEATURES_COMPLETE: u8 = 0x04;
+/// The local controller's role in a connection it made: central (§7.7.65.1).
+const CENTRAL: u8 = 0x00;
+// ACL Packet_Boundary_Flag (§5.4.2): a continuing fragment, and the first fragment of an
+// automatically flushable packet, which is what a controller sends.
+const PB_CONTINUING: u16 = 0b01;
+const PB_FIRST: u16 = 0b10;
+/// Connection handles run from 0 to 0x0EFF (§5.4.2).
+const MAX_HANDLE: u16 = 0x0EFF;
 // Advertising report event types (§7.7.65.2).
 const ADV_IND: u8 = 0x00;
 const SCAN_RSP: u8 = 0x04;
@@ -54,6 +79,8 @@ const fn op(ogf: u16, ocf: u16) -> u16 {
 // Link Control (§7.1).
 const INQUIRY: u16 = op(0x01, 0x0001);
 const INQUIRY_CANCEL: u16 = op(0x01, 0x0002);
+const DISCONNECT: u16 = op(0x01, 0x0006);
+const READ_REMOTE_VERSION: u16 = op(0x01, 0x001D);
 // Link Policy (§7.2).
 const READ_DEFAULT_LINK_POLICY: u16 = op(0x02, 0x000E);
 const WRITE_DEFAULT_LINK_POLICY: u16 = op(0x02, 0x000F);
@@ -118,8 +145,12 @@ const LE_SET_SCAN_PARAMETERS: u16 = op(0x08, 0x000B);
 const LE_SET_SCAN_ENABLE: u16 = op(0x08, 0x000C);
 const LE_READ_ACCEPT_LIST_SIZE: u16 = op(0x08, 0x000F);
 const LE_CLEAR_ACCEPT_LIST: u16 = op(0x08, 0x0010);
+const LE_CREATE_CONNECTION: u16 = op(0x08, 0x000D);
+const LE_CREATE_CONNECTION_CANCEL: u16 = op(0x08, 0x000E);
 const LE_ADD_TO_ACCEPT_LIST: u16 = op(0x08, 0x0011);
 const LE_REMOVE_FROM_ACCEPT_LIST: u16 = op(0x08, 0x0012);
+const LE_CONNECTION_UPDATE: u16 = op(0x08, 0x0013);
+const LE_READ_REMOTE_FEATURES: u16 = op(0x08, 0x0016);
 const LE_RAND: u16 = op(0x08, 0x0018);
 const LE_READ_SUPPORTED_STATES: u16 = op(0x08, 0x001C);
 
@@ -129,6 +160,8 @@ const LE_READ_SUPPORTED_STATES: u16 = op(0x08, 0x001C);
 const COMMANDS: &[(u16, u8, u8)] = &[
     (INQUIRY, 0, 0),
     (INQUIRY_CANCEL, 0, 1),
+    (DISCONNECT, 0, 5),
+    (READ_REMOTE_VERSION, 2, 7),
     (READ_DEFAULT_LINK_POLICY, 5, 3),
     (WRITE_DEFAULT_LINK_POLICY, 5, 4),
     (SET_EVENT_MASK, 5, 6),
@@ -186,10 +219,14 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (LE_SET_ADVERTISING_ENABLE, 26, 1),
     (LE_SET_SCAN_PARAMETERS, 26, 2),
     (LE_SET_SCAN_ENABLE, 26, 3),
+    (LE_CREATE_CONNECTION, 26, 4),
+    (LE_CREATE_CONNECTION_CANCEL, 26, 5),
     (LE_READ_ACCEPT_LIST_SIZE, 26, 6),
     (LE_CLEAR_ACCEPT_LIST, 26, 7),
     (LE_ADD_TO_ACCEPT_LIST, 27, 0),
     (LE_REMOVE_FROM_ACCEPT_LIST, 27, 1),
+    (LE_CONNECTION_UPDATE, 27, 2),
+    (LE_READ_REMOTE_FEATURES, 27, 5),
     (LE_RAND, 27, 7),
     (LE_READ_SUPPORTED_STATES, 28, 3),
 ];
@@ -273,6 +310,55 @@ struct Settings {
     accept_list: Vec<(u8, [u8; 6])>,
     /// When the running inquiry ends, in the caller's microseconds.
     inquiry_until: Option<u64>,
+    /// The connection LE Create Connection is waiting to make.
+    connecting: Option<Connecting>,
+}
+
+/// What LE Create Connection asked for (§7.8.12).
+#[derive(Debug, Clone)]
+struct Connecting {
+    /// Connect to whichever device on the filter accept list advertises first, not `peer`.
+    accept_list: bool,
+    /// The address type and address.
+    peer: (u8, [u8; 6]),
+    parameters: Parameters,
+}
+
+/// A connection's interval (1.25 ms units), peripheral latency and supervision timeout (10 ms
+/// units), as the LE Connection Complete and Update Complete events carry them.
+#[derive(Debug, Clone, Copy)]
+struct Parameters {
+    interval: u16,
+    latency: u16,
+    timeout: u16,
+}
+
+impl Parameters {
+    /// From a minimum and maximum interval, a latency and a timeout, as LE Create Connection
+    /// and LE Connection Update give them; `None` if out of range (§7.8.12). The connection
+    /// takes the minimum interval.
+    fn parse(p: &[u8]) -> Option<Self> {
+        let at = |i: usize| u16::from_le_bytes([p[i], p[i + 1]]);
+        let (min, max, latency, timeout) = (at(0), at(2), at(4), at(6));
+        let ok = (0x0006..=0x0C80).contains(&min) && min <= max && max <= 0x0C80 && latency <= 0x01F3 && (0x000A..=0x0C80).contains(&timeout);
+        ok.then_some(Parameters { interval: min, latency, timeout })
+    }
+
+    fn bytes(self) -> Vec<u8> {
+        [self.interval, self.latency, self.timeout].iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+}
+
+/// A connection to a peripheral, with the L2CAP frame its ACL data is building up.
+#[derive(Debug)]
+struct Link {
+    handle: u16,
+    /// The peripheral's id.
+    peer: String,
+    parameters: Parameters,
+    /// ATT_MTU on this connection.
+    mtu: u16,
+    rx: Vec<u8>,
 }
 
 impl Settings {
@@ -311,6 +397,7 @@ impl Settings {
             filter_duplicates: false,
             accept_list: Vec::new(),
             inquiry_until: None,
+            connecting: None,
         }
     }
 }
@@ -330,6 +417,10 @@ pub struct HciController {
     unknown: Vec<u16>,
     /// The peripherals in range. A reset leaves them: they are not the controller's.
     air: Vec<InRange>,
+    links: Vec<Link>,
+    next_handle: u16,
+    /// ACL data packets for the host, in order.
+    acl_out: VecDeque<Vec<u8>>,
 }
 
 /// A peripheral in range, and what the host's scans have had of it.
@@ -362,6 +453,9 @@ impl HciController {
             commands: 0,
             unknown: Vec::new(),
             air: Vec::new(),
+            links: Vec::new(),
+            next_handle: 1,
+            acl_out: VecDeque::new(),
         }
     }
 
@@ -376,40 +470,52 @@ impl HciController {
         let Some((&[lo, hi, len], params)) = packet.split_first_chunk::<3>() else { return };
         let opcode = u16::from_le_bytes([lo, hi]);
         self.commands += 1;
+        // Events a command causes come after its own Command Complete or Status.
+        let before = self.events.len();
         let reply = if params.len() != len as usize { Reply::Complete(vec![INVALID_PARAMETERS]) } else { self.answer(opcode, params, now) };
-        match reply {
+        let e = match reply {
             Reply::Complete(params) => {
                 let mut e = vec![EV_COMMAND_COMPLETE, (3 + params.len()) as u8, 1];
                 e.extend_from_slice(&opcode.to_le_bytes());
                 e.extend_from_slice(&params);
-                self.events.push_back(e);
+                e
             }
             Reply::Status(status) => {
                 let mut e = vec![EV_COMMAND_STATUS, 4, status, 1];
                 e.extend_from_slice(&opcode.to_le_bytes());
-                self.events.push_back(e);
+                e
             }
-        }
+        };
+        self.events.insert(before, e);
     }
 
-    /// Let time pass to `now`: an inquiry that has run its length ends, and while the host
-    /// scans, each peripheral due to advertise is reported.
+    /// Let time pass to `now`: an inquiry that has run its length ends, and each peripheral due
+    /// to advertise does. A connection waiting for it is made, or a scan reports it.
     pub fn tick(&mut self, now: u64) {
         if self.settings.inquiry_until.is_some_and(|end| now >= end) {
             self.settings.inquiry_until = None;
             self.event(EV_INQUIRY_COMPLETE, &[SUCCESS]);
         }
-        if !self.settings.scanning {
-            return;
-        }
         let s = &self.settings;
+        let links = &self.links;
         let mut reports = Vec::new();
-        for p in self.air.iter_mut().filter(|p| p.due <= now) {
+        let mut connect = None;
+        // A connected peripheral does not advertise.
+        for p in self.air.iter_mut().filter(|p| p.due <= now && !links.iter().any(|l| l.peer == p.id)) {
             // From now, not from when it was due: a late tick does not make up the reports
             // it missed in a burst.
             p.due = now + ADVERTISING_INTERVAL_US;
             let address = p.peripheral.address();
-            if s.accept_list_only && !s.accept_list.contains(&(RANDOM_ADDRESS, address)) {
+            // The initiator answers the first advertising it is waiting for with a connection
+            // request (Vol 6 Part B §4.4.4).
+            if let Some(c) = &s.connecting {
+                let wanted = if c.accept_list { s.accept_list.contains(&(RANDOM_ADDRESS, address)) } else { c.peer.0 & 1 == RANDOM_ADDRESS && c.peer.1 == address };
+                if wanted && connect.is_none() {
+                    connect = Some(p.id.clone());
+                    continue;
+                }
+            }
+            if !s.scanning || (s.accept_list_only && !s.accept_list.contains(&(RANDOM_ADDRESS, address))) {
                 continue;
             }
             if !(s.filter_duplicates && p.reported) {
@@ -425,6 +531,94 @@ impl HciController {
         for r in reports {
             self.le_event(LE_ADVERTISING_REPORT, &r);
         }
+        if let Some(id) = connect {
+            self.connect(&id);
+        }
+    }
+
+    /// Make the connection LE Create Connection waits for, to peripheral `id`.
+    fn connect(&mut self, id: &str) {
+        let Some(c) = self.settings.connecting.take() else { return };
+        let Some(p) = self.air.iter().find(|p| p.id == id) else { return };
+        let address = p.peripheral.address();
+        let mut handle = self.next_handle;
+        while self.links.iter().any(|l| l.handle == handle) {
+            handle = handle % MAX_HANDLE + 1;
+        }
+        self.next_handle = handle % MAX_HANDLE + 1;
+        self.links.push(Link { handle, peer: id.to_string(), parameters: c.parameters, mtu: att::DEFAULT_MTU, rx: Vec::new() });
+        let mut e = vec![SUCCESS];
+        e.extend_from_slice(&handle.to_le_bytes());
+        e.extend_from_slice(&[CENTRAL, RANDOM_ADDRESS]);
+        e.extend_from_slice(&reversed(address));
+        e.extend(c.parameters.bytes());
+        // Central clock accuracy: for a peripheral to know; the controller is the central.
+        e.push(0);
+        self.le_event(LE_CONNECTION_COMPLETE, &e);
+    }
+
+    /// End connection `index`, for `reason`: its peripheral forgets the host's subscriptions,
+    /// and advertises again at once.
+    fn disconnect(&mut self, index: usize, reason: u8) {
+        let link = self.links.remove(index);
+        if let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) {
+            p.peripheral.gatt().disconnected();
+            p.due = 0;
+        }
+        let mut e = vec![SUCCESS];
+        e.extend_from_slice(&link.handle.to_le_bytes());
+        e.push(reason);
+        self.event(EV_DISCONNECTION_COMPLETE, &e);
+    }
+
+    /// One HCI ACL data packet from the host (§5.4.2): a connection handle and flags, the data
+    /// length, then the data. The fragments of an L2CAP frame are joined, and a whole frame
+    /// goes to the peripheral, whose answer comes back from [`HciController::take_acl`].
+    pub fn acl(&mut self, packet: &[u8]) {
+        let Some((&[a, b, c, d], data)) = packet.split_first_chunk::<4>() else { return };
+        let head = u16::from_le_bytes([a, b]);
+        let handle = head & 0x0FFF;
+        if data.len() != u16::from_le_bytes([c, d]) as usize {
+            return;
+        }
+        // Data for a handle that is gone is dropped, as a controller drops it.
+        let Some(i) = self.links.iter().position(|l| l.handle == handle) else { return };
+        // On the air at once, so its buffer is free again (§7.7.19).
+        let [lo, hi] = handle.to_le_bytes();
+        self.push_event(EV_COMPLETED_PACKETS, &[1, lo, hi, 1, 0]);
+        let link = &mut self.links[i];
+        if head >> 12 & 0b11 == PB_CONTINUING {
+            link.rx.extend_from_slice(data);
+        } else {
+            link.rx = data.to_vec();
+        }
+        let Some(&[l0, l1, c0, c1]) = link.rx.first_chunk::<4>() else { return };
+        let length = u16::from_le_bytes([l0, l1]) as usize;
+        if link.rx.len() < 4 + length {
+            return;
+        }
+        let frame = std::mem::take(&mut link.rx);
+        let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) else { return };
+        let answer = l2cap::receive(u16::from_le_bytes([c0, c1]), &frame[4..4 + length], p.peripheral.gatt(), &mut link.mtu);
+        if let Some((cid, payload)) = answer {
+            self.send_acl(handle, &l2cap::frame(cid, &payload));
+        }
+    }
+
+    /// An L2CAP frame for the host, in ACL packets of at most the LE buffer size.
+    fn send_acl(&mut self, handle: u16, frame: &[u8]) {
+        for (n, chunk) in frame.chunks(LE_ACL_MTU as usize).enumerate() {
+            let pb = if n == 0 { PB_FIRST } else { PB_CONTINUING };
+            let mut packet = (handle | pb << 12).to_le_bytes().to_vec();
+            packet.extend_from_slice(&(chunk.len() as u16).to_le_bytes());
+            packet.extend_from_slice(chunk);
+            self.acl_out.push_back(packet);
+        }
+    }
+
+    /// The next ACL data packet for the host (§5.4.2), with its header.
+    pub fn take_acl(&mut self) -> Option<Vec<u8>> {
+        self.acl_out.pop_front()
     }
 
     /// Put a peripheral in range, advertising from `now`.
@@ -433,21 +627,37 @@ impl HciController {
         self.air.push(InRange { id: id.to_string(), peripheral, due: now, reported: false, responded: false, delivered: 0 });
     }
 
-    /// Take a peripheral out of range.
+    /// Take a peripheral out of range. A connection to it ends as one to a device that went
+    /// away does: the supervision timeout runs out (Vol 6 Part B §4.5.2).
     pub fn remove_peripheral(&mut self, id: &str) {
+        if let Some(i) = self.links.iter().position(|l| l.peer == id) {
+            self.disconnect(i, CONNECTION_TIMEOUT);
+        }
         self.air.retain(|p| p.id != id);
     }
 
-    /// What the host's scans have had of a peripheral, for its `get`.
+    /// What the host has had of a peripheral, for its `get`: its scans, and its connection.
     pub fn peripheral_observed(&self, id: &str) -> Option<Value> {
         let p = self.air.iter().find(|p| p.id == id)?;
-        Some(json!({
-            "advertising": true,
+        let link = self.links.iter().find(|l| l.peer == id);
+        let mut o = json!({
+            "advertising": link.is_none(),
             "rssi": p.peripheral.rssi(),
             // Whether the host has heard it advertise at all.
             "discovered": p.delivered > 0,
             "reports_delivered": p.delivered,
-        }))
+            "connected": link.is_some(),
+        });
+        if let Some(l) = link {
+            o["mtu"] = json!(l.mtu);
+            // In milliseconds: 1.25 ms units, and 10 ms units.
+            o["interval_ms"] = json!(f64::from(l.parameters.interval) * 1.25);
+            o["supervision_timeout_ms"] = json!(u32::from(l.parameters.timeout) * 10);
+        }
+        if let (Some(o), Value::Object(g)) = (o.as_object_mut(), p.peripheral.gatt_observed()) {
+            o.extend(g);
+        }
+        Some(o)
     }
 
     /// The next event for the host (§5.4.4): its code, parameter length and parameters.
@@ -471,6 +681,8 @@ impl HciController {
             "inquiring": s.inquiry_until.is_some(),
             "le_scanning": s.scanning,
             "advertising": s.advertising,
+            "connecting": s.connecting.is_some(),
+            "connections": self.links.iter().map(|l| &l.peer).collect::<Vec<_>>(),
             "random_address": s.random_address.map(|a| address_text(&a)),
             "unknown_commands": self.unknown.iter().map(|op| format!("0x{op:04x}")).collect::<Vec<_>>(),
         })
@@ -490,9 +702,19 @@ impl HciController {
         if self.settings.event_mask & (1 << (code - 1)) == 0 {
             return;
         }
+        self.push_event(code, params);
+    }
+
+    fn push_event(&mut self, code: u8, params: &[u8]) {
         let mut e = vec![code, params.len() as u8];
         e.extend_from_slice(params);
         self.events.push_back(e);
+    }
+
+    /// The connection with this handle, from a command's first two parameter octets.
+    fn link(&self, p: &[u8]) -> Option<usize> {
+        let handle = u16::from_le_bytes([p[0], p[1]]);
+        self.links.iter().position(|l| l.handle == handle)
     }
 
     fn answer(&mut self, opcode: u16, p: &[u8], now: u64) -> Reply {
@@ -531,9 +753,17 @@ impl HciController {
                 s.event_mask = u64::from_le_bytes(p.try_into().expect("8 bytes"));
                 ok(&[])
             }
+            // A reset ends every connection with no event (§7.3.2).
             RESET if sized(0) => {
                 self.settings = Settings::new(&self.default_name);
                 self.resets += 1;
+                for link in std::mem::take(&mut self.links) {
+                    if let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) {
+                        p.peripheral.gatt().disconnected();
+                        p.due = 0;
+                    }
+                }
+                self.acl_out.clear();
                 ok(&[])
             }
             // A filter type, a condition type and a condition of at most seven octets (§7.3.3).
@@ -756,6 +986,60 @@ impl HciController {
                 ok(&x.to_le_bytes())
             }
             LE_READ_SUPPORTED_STATES if sized(0) => ok(&LE_STATES),
+            // Scan interval and window, filter policy, peer address type and address, own
+            // address type, then the connection's parameters and CE lengths (§7.8.12).
+            LE_CREATE_CONNECTION if sized(25) && p[4] <= 1 => {
+                if s.connecting.is_some() {
+                    return Reply::Status(DISALLOWED);
+                }
+                let Some(parameters) = Parameters::parse(&p[13..21]) else { return Reply::Status(INVALID_PARAMETERS) };
+                let peer = (p[5], reversed(p[6..12].try_into().expect("6 bytes")));
+                s.connecting = Some(Connecting { accept_list: p[4] == 1, peer, parameters });
+                Reply::Status(SUCCESS)
+            }
+            // Cancelled, the connection completes with Unknown Connection Identifier (§7.8.13).
+            LE_CREATE_CONNECTION_CANCEL if sized(0) => {
+                let Some(c) = s.connecting.take() else { return fail(DISALLOWED) };
+                let mut e = vec![UNKNOWN_CONNECTION, 0, 0, CENTRAL, c.peer.0];
+                e.extend_from_slice(&reversed(c.peer.1));
+                e.extend_from_slice(&[0; 7]);
+                self.le_event(LE_CONNECTION_COMPLETE, &e);
+                ok(&[])
+            }
+            DISCONNECT if sized(3) => {
+                let Some(i) = self.link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
+                self.disconnect(i, LOCAL_HOST_TERMINATED);
+                Reply::Status(SUCCESS)
+            }
+            // The peripheral's version: 4.2, from the testing company, as the adapter's.
+            READ_REMOTE_VERSION if sized(2) => {
+                if self.link(p).is_none() {
+                    return Reply::Status(UNKNOWN_CONNECTION);
+                }
+                let mut e = vec![SUCCESS, p[0], p[1], VERSION_4_2];
+                e.extend_from_slice(&COMPANY_TESTING.to_le_bytes());
+                e.extend_from_slice(&1u16.to_le_bytes());
+                self.event(EV_REMOTE_VERSION, &e);
+                Reply::Status(SUCCESS)
+            }
+            // The peripheral has no LE features, as the adapter has none.
+            LE_READ_REMOTE_FEATURES if sized(2) => {
+                if self.link(p).is_none() {
+                    return Reply::Status(UNKNOWN_CONNECTION);
+                }
+                self.le_event(LE_REMOTE_FEATURES_COMPLETE, &[SUCCESS, p[0], p[1], 0, 0, 0, 0, 0, 0, 0, 0]);
+                Reply::Status(SUCCESS)
+            }
+            // A handle, the new parameters, and CE lengths (§7.8.18). The peripheral takes them.
+            LE_CONNECTION_UPDATE if sized(14) => {
+                let Some(i) = self.link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
+                let Some(parameters) = Parameters::parse(&p[2..10]) else { return Reply::Status(INVALID_PARAMETERS) };
+                self.links[i].parameters = parameters;
+                let mut e = vec![SUCCESS, p[0], p[1]];
+                e.extend(parameters.bytes());
+                self.le_event(LE_CONNECTION_UPDATE_COMPLETE, &e);
+                Reply::Status(SUCCESS)
+            }
             _ if COMMANDS.iter().any(|&(c, _, _)| c == opcode) || opcode == READ_LOCAL_COMMANDS => fail(INVALID_PARAMETERS),
             _ => {
                 if self.unknown.len() < MAX_UNKNOWN && !self.unknown.contains(&opcode) {
@@ -1041,6 +1325,116 @@ mod tests {
         complete(&mut c, LE_SET_SCAN_ENABLE, &[1, 0]);
         c.tick(ADVERTISING_INTERVAL_US);
         assert_eq!(reports(&mut c).len(), 1);
+    }
+
+    /// LE Create Connection to `address`: a 30 ms interval, no latency, a 4 s timeout.
+    fn create_connection(c: &mut HciController, address: [u8; 6]) -> Vec<u8> {
+        let mut p = vec![0x60, 0, 0x60, 0, 0, RANDOM_ADDRESS];
+        p.extend(reversed(address));
+        p.push(0);
+        p.extend_from_slice(&[0x18, 0, 0x28, 0, 0, 0, 0x90, 0x01, 0, 0, 0, 0]);
+        let mut packet = LE_CREATE_CONNECTION.to_le_bytes().to_vec();
+        packet.push(p.len() as u8);
+        packet.extend(p);
+        c.command(&packet, 0);
+        c.take_event().unwrap()
+    }
+
+    /// A controller connected to the heart rate sensor, its events taken; returns the handle.
+    fn connected() -> (HciController, u16) {
+        let mut c = controller();
+        unmask_le(&mut c);
+        c.add_peripheral("ble1", heart_rate(), 0);
+        let status = create_connection(&mut c, heart_rate().address());
+        assert_eq!(status, [EV_COMMAND_STATUS, 4, SUCCESS, 1, 0x0D, 0x20]);
+        c.tick(0);
+        let e = c.take_event().expect("LE Connection Complete");
+        assert_eq!(&e[2..6], &[LE_CONNECTION_COMPLETE, SUCCESS, 1, 0]);
+        assert_eq!(&e[6..8], &[CENTRAL, RANDOM_ADDRESS]);
+        assert_eq!(&e[14..20], &[0x18, 0, 0, 0, 0x90, 0x01], "the minimum interval, the latency and the timeout");
+        (c, u16::from_le_bytes([e[4], e[5]]))
+    }
+
+    fn acl(handle: u16, pb: u16, data: &[u8]) -> Vec<u8> {
+        let mut packet = (handle | pb << 12).to_le_bytes().to_vec();
+        packet.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        packet.extend_from_slice(data);
+        packet
+    }
+
+    #[test]
+    fn a_host_connects_and_the_peripheral_stops_advertising() {
+        let (mut c, _) = connected();
+        scan(&mut c, true, false);
+        reports(&mut c);
+        c.tick(ADVERTISING_INTERVAL_US);
+        assert!(reports(&mut c).is_empty());
+        let o = c.peripheral_observed("ble1").unwrap();
+        assert_eq!((o["connected"].clone(), o["advertising"].clone(), o["mtu"].clone()), (json!(true), json!(false), json!(23)));
+        assert_eq!(c.observed()["connections"], json!(["ble1"]));
+    }
+
+    #[test]
+    fn att_goes_both_ways_over_acl() {
+        let (mut c, handle) = connected();
+        // Exchange MTU, in an L2CAP frame on the ATT channel, in two fragments.
+        let frame = l2cap::frame(l2cap::ATT, &[0x02, 0x00, 0x02]);
+        c.acl(&acl(handle, 0b00, &frame[..3]));
+        assert!(c.take_acl().is_none(), "half a frame");
+        c.acl(&acl(handle, PB_CONTINUING, &frame[3..]));
+        // Each packet's buffer comes back free.
+        assert_eq!(reports(&mut c), [vec![EV_COMPLETED_PACKETS, 5, 1, 1, 0, 1, 0], vec![EV_COMPLETED_PACKETS, 5, 1, 1, 0, 1, 0]]);
+        assert_eq!(c.take_acl().unwrap(), acl(handle, PB_FIRST, &l2cap::frame(l2cap::ATT, &[0x03, 247, 0])));
+        assert_eq!(c.peripheral_observed("ble1").unwrap()["mtu"], 247);
+        // Data for another handle goes nowhere.
+        c.acl(&acl(handle + 1, 0b00, &frame));
+        assert!(c.take_event().is_none() && c.take_acl().is_none());
+    }
+
+    #[test]
+    fn the_host_disconnects_and_the_peripheral_advertises_again() {
+        let (mut c, handle) = connected();
+        let mut packet = DISCONNECT.to_le_bytes().to_vec();
+        packet.extend_from_slice(&[3, handle as u8, 0, 0x13]);
+        c.command(&packet, 0);
+        let [lo, hi] = handle.to_le_bytes();
+        assert_eq!(reports(&mut c), [vec![EV_COMMAND_STATUS, 4, SUCCESS, 1, 0x06, 0x04], vec![EV_DISCONNECTION_COMPLETE, 4, SUCCESS, lo, hi, LOCAL_HOST_TERMINATED]]);
+        scan(&mut c, false, false);
+        reports(&mut c);
+        c.tick(ADVERTISING_INTERVAL_US);
+        assert_eq!(reports(&mut c).len(), 1);
+        c.command(&packet, 0);
+        assert_eq!(c.take_event().unwrap()[2], UNKNOWN_CONNECTION);
+    }
+
+    #[test]
+    fn unplugging_a_connected_peripheral_times_the_connection_out() {
+        let (mut c, _) = connected();
+        c.remove_peripheral("ble1");
+        assert_eq!(c.take_event().unwrap()[5], CONNECTION_TIMEOUT);
+    }
+
+    #[test]
+    fn a_cancelled_connection_completes_with_unknown_connection() {
+        let mut c = controller();
+        unmask_le(&mut c);
+        create_connection(&mut c, heart_rate().address());
+        c.command(&[0x0E, 0x20, 0], 0);
+        let e = reports(&mut c);
+        assert_eq!(e[0], [EV_COMMAND_COMPLETE, 4, 1, 0x0E, 0x20, SUCCESS], "Command Complete first");
+        assert_eq!(&e[1][2..4], &[LE_CONNECTION_COMPLETE, UNKNOWN_CONNECTION]);
+        assert_eq!(complete(&mut c, LE_CREATE_CONNECTION_CANCEL, &[]), [DISALLOWED]);
+    }
+
+    #[test]
+    fn remote_version_and_features_are_read() {
+        let (mut c, handle) = connected();
+        let [lo, hi] = handle.to_le_bytes();
+        c.command(&[0x1D, 0x04, 2, lo, hi], 0);
+        let e = reports(&mut c);
+        assert_eq!(e[1], [EV_REMOTE_VERSION, 8, SUCCESS, lo, hi, VERSION_4_2, 0xFF, 0xFF, 1, 0]);
+        c.command(&[0x16, 0x20, 2, lo, hi], 0);
+        assert_eq!(reports(&mut c)[1][2], LE_REMOTE_FEATURES_COMPLETE);
     }
 
     #[test]

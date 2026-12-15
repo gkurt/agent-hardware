@@ -59,6 +59,23 @@ impl Uuid {
     pub fn le_bytes(self) -> [u8; 16] {
         self.0.to_le_bytes()
     }
+
+    /// As ATT carries it (Vol 3 Part F §3.2.1): 2 octets when it has a 16-bit form, else 16.
+    pub fn att_bytes(self) -> Vec<u8> {
+        match self.short() {
+            Some(v) => v.to_le_bytes().to_vec(),
+            None => self.le_bytes().to_vec(),
+        }
+    }
+
+    /// From ATT's 2 or 16 octets, least significant first.
+    pub fn from_att(bytes: &[u8]) -> Option<Self> {
+        match bytes.len() {
+            2 => Some(Uuid::from_u16(u16::from_le_bytes([bytes[0], bytes[1]]))),
+            16 => Some(Uuid(u128::from_le_bytes(bytes.try_into().ok()?))),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for Uuid {

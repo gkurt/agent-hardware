@@ -58,14 +58,40 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     (device, configuration)
 }
 
+/// A packet going to the host, and how much of it the host has: a transfer carries one
+/// packet's bytes at most, and the host joins the transfers by the packet's length (§2.1.1).
+#[derive(Default)]
+struct Sending {
+    packet: Vec<u8>,
+    sent: usize,
+}
+
+impl Sending {
+    /// The next part of the packet, taking a new one from `next` once this one is sent.
+    fn poll(&mut self, max_len: usize, next: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+        if self.sent == self.packet.len() {
+            self.packet = next()?;
+            self.sent = 0;
+        }
+        let from = self.sent;
+        let to = self.packet.len().min(from + max_len);
+        self.sent = to;
+        Some(self.packet[from..to].to_vec())
+    }
+
+    fn unpoll(&mut self, len: usize) {
+        self.sent = self.sent.saturating_sub(len);
+    }
+}
+
 struct Link {
     configured: bool,
     controller: HciController,
-    /// The event being sent, and how much of it the host has: an interrupt transfer carries
-    /// one event's bytes at most, and the host joins the packets by the event's length
-    /// (§2.1.1).
-    sending: Vec<u8>,
-    sent: usize,
+    events: Sending,
+    acl: Sending,
+    /// ACL data from the host not yet a whole packet: a host may split a packet across
+    /// transfers, and joins none (§2.1.1).
+    acl_in: Vec<u8>,
 }
 
 pub struct UsbBluetooth {
@@ -87,7 +113,7 @@ impl UsbBluetooth {
             device_descriptor,
             configuration,
             plugged: Instant::now(),
-            link: Mutex::new(Link { configured: false, controller, sending: Vec::new(), sent: 0 }),
+            link: Mutex::new(Link { configured: false, controller, events: Sending::default(), acl: Sending::default(), acl_in: Vec::new() }),
             ready: Notify::new(),
         })
     }
@@ -165,27 +191,25 @@ impl Function for UsbBluetooth {
     }
 
     fn poll_in(&self, ep: u32, max_len: usize) -> Option<Vec<u8>> {
-        if ep != EVENT_EP as u32 || max_len == 0 {
-            // No connections yet, so no ACL data for the host.
+        if max_len == 0 {
             return None;
         }
         let mut link = self.lock();
-        if link.sent == link.sending.len() {
-            link.sending = link.controller.take_event()?;
-            link.sent = 0;
+        let Link { controller, events, acl, .. } = &mut *link;
+        match ep {
+            e if e == EVENT_EP as u32 => events.poll(max_len, || controller.take_event()),
+            e if e == ACL_EP as u32 => acl.poll(max_len, || controller.take_acl()),
+            _ => None,
         }
-        let from = link.sent;
-        let to = link.sending.len().min(from + max_len);
-        link.sent = to;
-        Some(link.sending[from..to].to_vec())
     }
 
     fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
-        if ep != EVENT_EP as u32 {
-            return;
-        }
         let mut link = self.lock();
-        link.sent = link.sent.saturating_sub(data.len());
+        match ep {
+            e if e == EVENT_EP as u32 => link.events.unpoll(data.len()),
+            e if e == ACL_EP as u32 => link.acl.unpoll(data.len()),
+            _ => {}
+        }
     }
 
     fn has_in(&self, ep: u32) -> bool {
@@ -200,10 +224,25 @@ impl Function for UsbBluetooth {
         ep == ACL_EP as u32
     }
 
-    /// ACL data from the host. There are no connections yet, so a host sends none; any that
-    /// comes has no link to go out on and is dropped, as a controller drops data for a handle
-    /// it does not have.
-    fn bulk_out(&self, _ep: u32, _data: &[u8]) -> bool {
+    /// ACL data from the host: each whole packet (a 4-byte header, then as many bytes as it
+    /// says) goes to the controller.
+    fn bulk_out(&self, ep: u32, data: &[u8]) -> bool {
+        if ep != ACL_EP as u32 {
+            return false;
+        }
+        let mut link = self.lock();
+        let Link { controller, acl_in, .. } = &mut *link;
+        acl_in.extend_from_slice(data);
+        while let Some(&[_, _, lo, hi]) = acl_in.first_chunk::<4>() {
+            let end = 4 + u16::from_le_bytes([lo, hi]) as usize;
+            if acl_in.len() < end {
+                break;
+            }
+            let packet: Vec<u8> = acl_in.drain(..end).collect();
+            controller.acl(&packet);
+        }
+        drop(link);
+        self.ready.notify_one();
         true
     }
 
@@ -283,6 +322,39 @@ mod tests {
         assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap().len(), 6);
         assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap().len(), 6);
         assert!(a.poll_in(EVENT_EP as u32, 16).is_none());
+    }
+
+    fn command(a: &UsbBluetooth, opcode: u16, params: &[u8]) {
+        let mut packet = opcode.to_le_bytes().to_vec();
+        packet.push(params.len() as u8);
+        packet.extend_from_slice(params);
+        let setup = Setup { request_type: 0x20, request: 0, value: 0, index: 0, length: packet.len() as u16 };
+        assert_eq!(a.control(setup, &packet), ControlReply::Ack);
+    }
+
+    #[test]
+    fn acl_data_goes_both_ways_on_the_bulk_endpoints() {
+        let a = adapter();
+        let spec = agent_hardware_core::GattSpec::preset("battery").unwrap();
+        let peripheral = Peripheral::new(&spec, "b", "AH0001-ble1").unwrap();
+        let mut address = peripheral.address();
+        address.reverse();
+        Radio::add(a.as_ref(), "ble1", peripheral).unwrap();
+        // Set Event Mask with LE Meta, then LE Create Connection to it.
+        command(&a, 0x0C01, &(0x1FFF_FFFF_FFFFu64 | 1 << 61).to_le_bytes());
+        let mut p = vec![0x60, 0, 0x60, 0, 0, 1];
+        p.extend(address);
+        p.extend_from_slice(&[0, 0x18, 0, 0x28, 0, 0, 0, 0x90, 0x01, 0, 0, 0, 0]);
+        command(&a, 0x200D, &p);
+        Function::tick(a.as_ref());
+        while a.poll_in(EVENT_EP as u32, 64).is_some() {}
+        assert_eq!(Radio::observed(a.as_ref(), "ble1").unwrap()["connected"], true);
+        // Read Request for the Device Name (handle 3), split across two transfers.
+        let packet = [1, 0, 7, 0, 3, 0, 4, 0, 0x0A, 3, 0];
+        assert!(a.bulk_out(ACL_EP as u32, &packet[..5]));
+        assert!(a.poll_in(ACL_EP as u32, 64).is_none(), "half a packet");
+        assert!(a.bulk_out(ACL_EP as u32, &packet[5..]));
+        assert_eq!(a.poll_in(ACL_EP as u32, 64).unwrap(), [1, 0x20, 6, 0, 2, 0, 4, 0, 0x0B, b'b']);
     }
 
     #[test]

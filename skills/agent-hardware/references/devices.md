@@ -700,7 +700,8 @@ Bluetooth stack drives it, as it would a dongle.
   the `name`, `class_of_device`, `inquiry_scan` (discoverable), `page_scan` (connectable),
   `simple_pairing`, `le`, and whether it is `inquiring`, `le_scanning` or `advertising`.
 - `observed.unknown_commands` lists the commands the host sent that the adapter does not know.
-  It is empty with BlueZ, until BlueZ tries to connect to a peripheral (`0x200d`).
+  It is empty with BlueZ.
+- `observed.connections` lists the peripherals a host is connected to.
 
 ## BLE peripheral
 
@@ -717,8 +718,14 @@ backend makes it.
   `observed.rssi` is -50 dBm.
 - What it advertises has to fit in 31 bytes. A file that does not fit is refused, and the error
   shows the bytes.
-- It takes no connections yet. A host that tries to connect fails, so reading its
-  characteristics does not work so far.
+- A host connects, discovers its services, reads and writes them, and subscribes.
+  `observed.connected`, `subscribed` and `written` show what it did. `os.services` lists the
+  handles.
+- It stops advertising while connected, as a peripheral with one connection does.
+- It does not pair: pairing fails, and BlueZ then disconnects. A characteristic that needs
+  encryption cannot be offered yet.
+- It sends no notifications yet: a subscription is noted, and nothing more comes.
+- Unplugging a connected peripheral times the connection out on the host.
 
 ## Display
 

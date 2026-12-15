@@ -7,8 +7,10 @@
 //! Nothing here keeps time by itself: the caller passes the time in microseconds, so the code
 //! builds for wasm.
 
+mod att;
 mod gatt;
 mod hci;
+mod l2cap;
 mod peripheral;
 
 pub use gatt::{Characteristic, GattSpec, Property, Service, Uuid, PRESETS};

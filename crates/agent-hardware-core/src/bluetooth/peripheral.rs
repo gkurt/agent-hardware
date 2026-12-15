@@ -2,6 +2,7 @@
 //! Vol 6 Part B §2.3.1, and the Core Specification Supplement, Part A, for the data's
 //! structures).
 
+use super::att::Database;
 use super::gatt::{GattSpec, Uuid};
 use super::{address_text, bluetooth_address};
 use crate::{Error, Result};
@@ -32,6 +33,7 @@ pub struct Peripheral {
     advertising_data: Vec<u8>,
     scan_response: Vec<u8>,
     rssi: i8,
+    gatt: Database,
 }
 
 impl Peripheral {
@@ -43,7 +45,7 @@ impl Peripheral {
         // §1.3.2.1). The rest come from the serial, so it is the same each plug.
         address[0] |= 0xC0;
         let advertising_data = advertising_data(spec)?;
-        Ok(Peripheral { address, advertising_data, scan_response: scan_response(name), rssi: DEFAULT_RSSI })
+        Ok(Peripheral { address, advertising_data, scan_response: scan_response(name), rssi: DEFAULT_RSSI, gatt: Database::new(spec, name) })
     }
 
     /// Its address, most significant octet first. It is a static random address.
@@ -63,6 +65,16 @@ impl Peripheral {
         self.rssi
     }
 
+    /// Its GATT server, which a connected host reads and writes.
+    pub fn gatt(&mut self) -> &mut Database {
+        &mut self.gatt
+    }
+
+    /// What the host has done with its GATT server.
+    pub fn gatt_observed(&self) -> Value {
+        self.gatt.observed()
+    }
+
     /// Fixed at plug, for `get`.
     pub fn details(&self) -> Value {
         json!({
@@ -70,6 +82,7 @@ impl Peripheral {
             "address_type": "random static",
             "advertising_data": hex(&self.advertising_data),
             "scan_response": hex(&self.scan_response),
+            "services": self.gatt.layout(),
         })
     }
 }

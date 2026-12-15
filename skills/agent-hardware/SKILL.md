@@ -148,9 +148,9 @@ bluetooth                        # a USB Bluetooth adapter the OS's own stack dr
   plug bluetooth                 # Linux; Windows only without a radio of its own; --vm
   get bt1                        # what the host set: name, scanning, discoverable, pairing modes
 
-ble                              # a BLE peripheral in range of an adapter; host scans find it, no connections yet
+ble                              # a BLE peripheral in range of an adapter; hosts find it, connect, read and write
   plug ble --gatt heart-rate     # or battery, thermometer, or a JSON file; --adapter bt2 with several
-  get ble1                       # its address and advertising; observed.discovered once a scan found it
+  get ble1                       # its services; observed: discovered, connected, subscribed, written
 
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd

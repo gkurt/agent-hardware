@@ -48,7 +48,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `midi` | `midi1` | a USB MIDI interface. Apps see a MIDI port both ways: `midi` and `play` send to them, and `read` and `expect` take what they send |
 | `network` | `net1` | a USB Ethernet adapter. Its cable leads to a small network the agent controls: DHCP, DNS, fake hosts, flow rules and link conditions. `record` captures it as pcapng. Linux and Windows |
 | `bluetooth` | `bt1` | a USB Bluetooth adapter, Bluetooth 4.2, which the OS's own Bluetooth stack drives. `get` shows what the host set it to. BLE peripherals plugged with `plug ble` are in range of it. Linux, and Windows without a radio of its own |
-| `ble` | `ble1` | a BLE peripheral, in range of one of the session's Bluetooth adapters. It advertises the GATT services of a preset or a JSON file, and the host's scans find it. It takes no connections yet |
+| `ble` | `ble1` | a BLE peripheral, in range of one of the session's Bluetooth adapters. It advertises the GATT services of a preset or a JSON file, and the host's scans find it. A host connects, discovers its services, reads and writes them and subscribes. It does not pair |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
 ## Commands
@@ -432,8 +432,9 @@ in the same session gets the same address each time. Its advertising data holds 
 service UUIDs, its appearance and its manufacturer data. Its scan response holds its name, so
 an active scan gets it and a passive one does not. Its name is `--name`, or else the name in
 its GATT file or preset. `os` shows its `address`, its `adapter`, and the `advertising_data`
-and `scan_response` bytes. `observed` shows its `rssi` (-50 dBm), whether a scan has
-`discovered` it, and how many advertising reports the host had (`reports_delivered`).
+and `scan_response` bytes, and its `services` with each characteristic's handle. `observed`
+shows its `rssi` (-50 dBm), whether a scan has `discovered` it, and how many advertising
+reports the host had (`reports_delivered`).
 
 A GATT file names the services:
 
@@ -463,8 +464,25 @@ A GATT file names the services:
 - Advertising holds 31 bytes. A file that advertises more is refused with the bytes it would
   send. Two 128-bit UUIDs are already too many, so list fewer in `advertise.services`.
 
-It takes no connections yet. The controller does not know LE Create Connection, so a host's
-attempt to connect fails, and the adapter's `observed.unknown_commands` shows `0x200d`.
+A host connects to it as an app or `bluetoothctl connect` does. The connection is made at its
+next advertising event, within 100 ms, and it stops advertising while connected. Its GATT
+server has Generic Access (its name and appearance), Generic Attribute (Service Changed),
+Device Information (manufacturer "agent-hardware" and the firmware revision, the
+agent-hardware version) unless the file has its own, and then the file's services. The handles
+follow that order, so the same file gets the same handles each time. The ATT MTU goes up to
+247.
+
+While connected, `observed` also shows `connected`, the `mtu`, the `interval_ms` and
+`supervision_timeout_ms` the host chose, the characteristics the host `subscribed` to (by
+UUID: `notify` or `indicate`), and the last value the host `written` to each. A write needs the
+`write` property, and a write without response `write-without-response`. A value the host
+writes is read back until it is unplugged. Subscriptions end with the connection, since the
+peripheral keeps no bond. The adapter's `observed.connections` lists its connected peripherals.
+
+It does not pair. A Pairing Request gets Pairing Failed, "Pairing Not Supported", so
+`bluetoothctl pair` fails and BlueZ disconnects. Unplugging a connected peripheral ends the
+connection as a device going out of range does: the host sees a connection timeout. It sends
+no notifications yet.
 
 Displays:
 

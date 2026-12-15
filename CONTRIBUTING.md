@@ -95,7 +95,10 @@ Bluetooth adapter in WSL: `plug bluetooth`, then `bluetoothctl show` (powered, m
 0xffff, version 0x08) and `bluetoothctl --timeout 10 scan on`, with `get bt1` showing
 `le_scanning` and `inquiring` by turns, and no `unknown_commands`. Then `plug ble` and
 `bluetoothctl --timeout 8 scan le`, which lists it by name; `bluetoothctl info <address>`
-shows its UUIDs, appearance and manufacturer data, and its RSSI while a scan runs. `btmon` decodes every HCI
+shows its UUIDs, appearance and manufacturer data, and its RSSI while a scan runs. Then
+`bluetoothctl connect <address>`, which resolves its services, and `bluetoothctl`'s `menu gatt`
+to `select-attribute` a characteristic, `read` it, `write` it and turn `notify on`; `get`
+shows `connected`, `subscribed` and `written`. `btmon` decodes every HCI
 packet, but it needs root. Never plug the adapter on a Windows host with a radio of its own:
 use a Windows guest.
 

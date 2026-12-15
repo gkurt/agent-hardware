@@ -319,7 +319,7 @@ headset backend: its audio plug-in makes separate devices, and iohid has no audi
 A headset is not a default sound device. `plug headset --default` is refused, because the
 default role is one direction and a headset has two. Wireless earbuds, and anything else that
 needs a Bluetooth Classic peripheral (wear detection, a Bluetooth battery), are not offered yet:
-the only peripherals so far are BLE ones, which advertise and take no connections.
+the only peripherals so far are BLE ones, which are GATT servers.
 
 Storage is a USB stick. It uses the mass storage class, with Bulk-Only Transport carrying
 SCSI (SPC-2, SBC-2). Every OS's in-box driver takes it. Its medium is an image file. That is
@@ -866,9 +866,24 @@ random static address made from its serial, so a host that remembers it finds it
 
 What it advertises is built when it is plugged, and a GATT file that would advertise more than
 31 bytes is refused then, with the bytes, rather than cut short. The name goes in the scan
-response, so the advertising data has room for UUIDs. Connections come next: LE Create
-Connection, then ATT and a GATT server over L2CAP. Until then the controller answers a connect
-with "Unknown HCI Command", and the host gives up.
+response, so the advertising data has room for UUIDs.
+
+A host connects as the central, with LE Create Connection, directly or through the filter
+accept list. The controller makes the connection at the peripheral's next advertising event,
+as an initiator answers advertising with a connection request, and the peripheral then stops
+advertising. The controller also answers what hosts send on a new link: Read Remote Version,
+LE Read Remote Features (none), LE Connection Update and Disconnect. Its supported-commands
+bitmap names them, so a host sends nothing else. ACL data from the host is acknowledged at once
+with Number Of Completed Packets, which no event mask holds back, so the host's LE buffers
+never run out. Fragments are joined into L2CAP frames. ATT goes to the peripheral's GATT server
+(`att.rs`), SMP's Pairing Request gets Pairing Failed, and signaling requests get Command
+Reject (`l2cap.rs`). Answers go back as ACL data in packets of at most 251 bytes.
+
+The GATT database is built once from the spec, in a fixed order, so the handles are the same
+each plug: a host that cached them finds them unchanged. The peripheral does not bond, so
+subscriptions reset with each connection. Pairing, which would take SMP's key generation and
+LE encryption in the controller, is left for later. So are notifications, which the `ble`
+command will send.
 
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
