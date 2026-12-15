@@ -5,7 +5,7 @@
 use crate::descriptors::Identity;
 use crate::{
     hid, BatteryDevice, CardReader, CdcAcm, Controller, FidoKey, FileStore, Function, GipPad, GpsDevice, GudDisplay, HidDevice, MscDevice, PlayStationPad, SensorHub, Sony, Speed, SwitchPro,
-    UacDevice, UacHeadset, UacSpeaker, UsbMidi, UsbNcm, UsbPrinter, UvcDevice, XboxPad,
+    UacDevice, UacHeadset, UacSpeaker, UsbBluetooth, UsbMidi, UsbNcm, UsbPrinter, UvcDevice, XboxPad,
 };
 use agent_hardware_core::{
     AudioSink, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, MidiPort, Monitor, NetworkPort, PadBattery, PlugSpec, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, VideoSink,
@@ -35,6 +35,7 @@ pub enum UsbFunction {
     Headset(Arc<UacHeadset>),
     Midi(Arc<UsbMidi>),
     Network(Arc<UsbNcm>),
+    Bluetooth(Arc<UsbBluetooth>),
 }
 
 /// The iProduct string. Linux names a HID device "<iManufacturer> <iProduct>", so a HID
@@ -64,7 +65,8 @@ fn product_string(spec: &PlugSpec) -> String {
         | DeviceKind::Printer
         | DeviceKind::Scanner
         // Windows describes a network adapter as "<iManufacturer> <iProduct>" too.
-        | DeviceKind::Network => short(),
+        | DeviceKind::Network
+        | DeviceKind::Bluetooth => short(),
     }
 }
 
@@ -151,6 +153,8 @@ impl UsbFunction {
             DeviceKind::Midi => (UsbFunction::Midi(UsbMidi::new(identity, spec.ports)?), Speed::Full),
             // High speed: 512-byte bulk packets, as USB 2.0 Ethernet adapters are.
             DeviceKind::Network => (UsbFunction::Network(UsbNcm::new(identity, &spec.network, &spec.serial)), Speed::High),
+            // Full speed, as USB Bluetooth adapters are: their radio is slower than the bus.
+            DeviceKind::Bluetooth => (UsbFunction::Bluetooth(UsbBluetooth::new(identity, &spec.name)), Speed::Full),
         })
     }
 
@@ -174,6 +178,7 @@ impl UsbFunction {
             UsbFunction::Headset(h) => h.view().configured,
             UsbFunction::Midi(m) => m.view().configured,
             UsbFunction::Network(n) => n.configured(),
+            UsbFunction::Bluetooth(b) => b.configured(),
         }
     }
 
@@ -196,6 +201,7 @@ impl UsbFunction {
             UsbFunction::Headset(h) => h.identity(),
             UsbFunction::Midi(m) => m.identity(),
             UsbFunction::Network(n) => n.identity(),
+            UsbFunction::Bluetooth(b) => b.identity(),
         }
     }
 
@@ -219,6 +225,7 @@ impl UsbFunction {
             UsbFunction::Headset(h) => h.clone(),
             UsbFunction::Midi(m) => m.clone(),
             UsbFunction::Network(n) => n.clone(),
+            UsbFunction::Bluetooth(b) => b.clone(),
         }
     }
 
@@ -296,6 +303,10 @@ impl UsbFunction {
         if let UsbFunction::Network(n) = self {
             d["mac"] = json!(n.mac());
             d["protocol"] = json!("CDC NCM 1.0 (NTB16)");
+        }
+        if let UsbFunction::Bluetooth(b) = self {
+            d["address"] = json!(b.address());
+            d["protocol"] = json!("HCI over USB, Bluetooth 4.2");
         }
         if matches!(self, UsbFunction::Hid(h) if h.has_battery()) || matches!(self, UsbFunction::Headset(h) if h.has_battery()) {
             // How the host hears the charge: the report `hid::battery_items` lays out.
@@ -404,13 +415,14 @@ impl UsbFunction {
                 })
             }
             UsbFunction::Network(n) => n.observed(),
+            UsbFunction::Bluetooth(b) => b.observed(),
         }
     }
 
     pub fn video(&self) -> Option<&dyn VideoSink> {
         match self {
             UsbFunction::Uvc(u) => Some(u.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
@@ -418,7 +430,7 @@ impl UsbFunction {
         match self {
             UsbFunction::Uac(a) => Some(a.as_ref()),
             UsbFunction::Headset(h) => Some(h.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
@@ -426,14 +438,14 @@ impl UsbFunction {
         match self {
             UsbFunction::Speaker(s) => Some(s.as_ref()),
             UsbFunction::Headset(h) => Some(h.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
     pub fn serial(&self) -> Option<&dyn SerialPort> {
         match self {
             UsbFunction::Serial(s) => Some(s.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
@@ -466,35 +478,35 @@ impl UsbFunction {
     pub fn security_key(&self) -> Option<&dyn SecurityKey> {
         match self {
             UsbFunction::Fido(k) => Some(k.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
     pub fn monitor(&self) -> Option<&dyn Monitor> {
         match self {
             UsbFunction::Display(d) => Some(d.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
     pub fn midi(&self) -> Option<&dyn MidiPort> {
         match self {
             UsbFunction::Midi(m) => Some(m.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
     pub fn printer(&self) -> Option<&dyn Printer> {
         match self {
             UsbFunction::Printer(p) => p.services().service().map(|s| s as &dyn Printer),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
     pub fn network(&self) -> Option<&dyn NetworkPort> {
         match self {
             UsbFunction::Network(n) => Some(n.as_ref()),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 
@@ -502,7 +514,7 @@ impl UsbFunction {
     pub fn scanner(&self) -> Option<&dyn Scanner> {
         match self {
             UsbFunction::Printer(p) => p.services().scan_service().map(|s| s as &dyn Scanner),
-            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) | UsbFunction::Bluetooth(_) => None,
         }
     }
 }

@@ -15,9 +15,9 @@
 
 use crate::descriptors::Identity;
 use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, DATA_VAR};
-use crate::pad::{bluetooth_address, saturate, Controller};
+use crate::pad::{saturate, Controller};
 use crate::server::{ControlReply, Function, Setup};
-use agent_hardware_core::{GamepadButton, PeripheralBattery, State, G};
+use agent_hardware_core::{bluetooth_address, GamepadButton, PeripheralBattery, State, G};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};

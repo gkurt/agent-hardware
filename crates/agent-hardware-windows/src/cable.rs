@@ -255,7 +255,8 @@ impl Backend for CableBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
-            | DeviceKind::Network => {
+            | DeviceKind::Network
+            | DeviceKind::Bluetooth => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("an audio cable cannot make a {}", spec.kind.name())))
             }
         }

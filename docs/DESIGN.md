@@ -88,7 +88,8 @@ transfer of `n` packets completes `n` packet times after the one before it. This
 audio stream at exactly its nominal rate.
 
 Standard classes need no driver on any OS. These are HID, UVC (camera), UAC (audio),
-CDC-ACM (serial), CDC-NCM (Ethernet), MSC (storage), CCID (smartcards), Printer and MIDI,
+CDC-ACM (serial), CDC-NCM (Ethernet), MSC (storage), CCID (smartcards), Printer, MIDI and
+Bluetooth (HCI),
 plus FIDO (over HID) and
 IPP over USB (over Printer), with eSCL over IPP-USB for scanners. Displays are
 the exception, because USB has no display class. GUD (Generic USB Display) is a vendor
@@ -317,7 +318,8 @@ headset backend: its audio plug-in makes separate devices, and iohid has no audi
 
 A headset is not a default sound device. `plug headset --default` is refused, because the
 default role is one direction and a headset has two. Wireless earbuds, and anything else that
-needs Bluetooth (wear detection, a Bluetooth battery), are out of scope for now.
+needs a Bluetooth peripheral (wear detection, a Bluetooth battery), are not offered yet: the
+Bluetooth adapter has nothing in range of it so far.
 
 Storage is a USB stick. It uses the mass storage class, with Bulk-Only Transport carrying
 SCSI (SPC-2, SBC-2). Every OS's in-box driver takes it. Its medium is an image file. That is
@@ -833,6 +835,36 @@ whose own network is down: `apt-get update`, and HTTPS downloads at 15 MB/s.
 Windows sends every DNS query to every adapter's server. So outside its own domain, and
 unless it is the host's whole DNS, the far side answers a name it was not given with
 REFUSED, not NXDOMAIN, which Windows could cache as the name's absence.
+
+A Bluetooth adapter is a USB Bluetooth adapter: the Wireless Controller class (0xE0/0x01/0x01)
+on the device and both interfaces, as Bluetooth Core 5.4, Vol 4 Part B, gives it. Interface 0
+carries HCI. Commands come as class requests on the control endpoint, events go out on an
+interrupt endpoint, one event at most to a transfer, and ACL data uses bulk endpoints.
+Interface 1 is for voice, and has only its zero-bandwidth setting, since the adapter carries
+none. Linux's `btusb` and Windows' BthUSB bind it by its class alone.
+
+Its controller is `HciController`, in core. Like `Lan`, it keeps no time of its own: the
+function passes the time in, so an inquiry ends when its length is up. It says it is a 4.2
+dual-mode controller with legacy advertising only. That keeps hosts on the 4.2 commands, not
+5.0's extended advertising and scanning. Its supported-commands bitmap is built from the same
+list the controller answers from. A host sends an optional command only when the bitmap names
+it, so the list decides which commands a host sends at all. Anything else gets "Unknown HCI
+Command", and `observed.unknown_commands` names it. Its company identifier is 0xFFFF, which
+the Bluetooth SIG keeps for testing, and its address is made from its serial, as a
+controller model's is. A host keeps state per address, such as pairings and settings, so the
+same id gets the same address each time.
+
+So far nothing is in range of it. Peripherals come next, as devices of their own that a
+`plug` puts in range of an adapter.
+
+It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
+BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
+scan and a 5.12 s inquiry by turns, and each inquiry ends on time.
+
+Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
+could unsettle the one whose keyboards and headsets the user is using. The Windows backend
+refuses the adapter (DISRUPTIVE) while BthUSB drives another radio, and a VM is the place to
+plug it. macOS has no USB/IP client, and no way to add a Bluetooth controller.
 
 ## Host settings
 
@@ -1813,6 +1845,9 @@ command's words. So the CLI and the MCP tools cannot drift apart.
   release needs product ids allocated by pid.codes. [release-ids.md](release-ids.md) has
   the request, and what it unblocks. A display uses 1d50:614d, the id gud binds. That id is
   OpenMoko's, for the protocol's reference device.
+- **Bluetooth on Windows.** Whether BthUSB and the Windows stack take the adapter as they
+  find it is untried: a 4.2 dual-mode controller with no voice and no LE features. It needs a
+  Windows guest, since a Windows host with a radio refuses it.
 - **XInput on a Windows guest.** The Xbox 360 controller is verified with Linux's xpad. It
   is also verified on a Windows host over usbip-win2: xusb22 binds it, XInputGetState reads
   it, and Chrome maps it as a standard gamepad. A Windows guest is still unconfirmed.

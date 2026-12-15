@@ -175,7 +175,8 @@ impl Backend for MfBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
-            | DeviceKind::Network => {
+            | DeviceKind::Network
+            | DeviceKind::Bluetooth => {
                 Err(Error::new(ErrorCode::Unsupported, format!("a Media Foundation virtual camera cannot be a {}", spec.kind.name())))
             }
         }

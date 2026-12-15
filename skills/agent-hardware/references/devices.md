@@ -186,7 +186,8 @@ with its earphones. It works over `usb` and `--vm`, and on macOS over `hal`, as 
 - `--default` is refused. Pick the headset in the app, or make it the default in the OS.
 - `--battery` gives it a battery of its own, as on a gamepad (see "A gamepad's own battery").
   `battery hs1 40` sets it.
-- Wireless earbuds and anything that needs Bluetooth are out of scope for now.
+- Wireless earbuds and other Bluetooth peripherals are not offered yet. The Bluetooth adapter
+  has nothing in range of it so far.
 
 ## Default audio devices
 
@@ -682,6 +683,22 @@ an event, a repeat too.
 `record net1` starts a capture of the cable, and `record net1 --stop --out file.pcapng` saves
 it. Each frame carries its direction (inbound is towards the host). The capture keeps its
 last 64 MiB.
+
+## Bluetooth adapter
+
+A Bluetooth adapter is a USB Bluetooth adapter: Bluetooth 4.2, dual mode. The OS's own
+Bluetooth stack drives it, as it would a dongle.
+
+- Nothing is in range of it yet. A scan runs and ends as it should, and finds nobody.
+- On Linux, `btusb` binds it. `os.controllers` is its name, such as `hci0`. BlueZ powers it on
+  and sets its name to the computer's. `bluetoothctl list` and `bluetoothctl show` list it.
+- On Windows, BthUSB binds it. Windows uses one Bluetooth radio at a time, so where the
+  computer has one already, `plug bluetooth` is DISRUPTIVE. Plug it into a VM instead.
+- `os.address` is its public address, made from its serial. `observed` is what the host set:
+  the `name`, `class_of_device`, `inquiry_scan` (discoverable), `page_scan` (connectable),
+  `simple_pairing`, `le`, and whether it is `inquiring`, `le_scanning` or `advertising`.
+- `observed.unknown_commands` lists the commands the host sent that the adapter does not know.
+  It is empty with BlueZ.
 
 ## Display
 

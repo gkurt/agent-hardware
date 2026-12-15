@@ -90,6 +90,13 @@ WSL's kernel leaves out some drivers that distribution kernels have: HID battery
 devices in a VM guest instead (`vm start`, then `plug --vm`). `zcat /proc/config.gz` shows
 what a kernel has. The VM test's Ubuntu minimal image has all of them.
 
+WSL's kernel has `btusb`, and Ubuntu's BlueZ starts when a controller appears. So verify the
+Bluetooth adapter in WSL: `plug bluetooth`, then `bluetoothctl show` (powered, manufacturer
+0xffff, version 0x08) and `bluetoothctl --timeout 10 scan on`, with `get bt1` showing
+`le_scanning` and `inquiring` by turns, and no `unknown_commands`. `btmon` decodes every HCI
+packet, but it needs root. Never plug the adapter on a Windows host with a radio of its own:
+use a Windows guest.
+
 WSL's `cdc_ncm` binds the network adapter and makes `usb0`, but leaves it down, and bringing
 it up takes root. Verify it in a guest instead. There `vm exec` runs as root, so give
 systemd-networkd a `.network` file that matches the adapter's MAC with `DHCP=yes`, run

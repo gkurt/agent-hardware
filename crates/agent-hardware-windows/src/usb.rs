@@ -140,7 +140,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
-            | DeviceKind::Network => None,
+            | DeviceKind::Network
+            | DeviceKind::Bluetooth => None,
         }
     }
 
@@ -150,6 +151,9 @@ impl Backend for UsbBackend {
             return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(INSTALL_FIX));
         }
         let exe = usbip_exe().ok_or_else(|| Error::new(ErrorCode::BackendUnavailable, "usbip.exe went missing"))?;
+        if spec.kind == DeviceKind::Bluetooth {
+            refuse_second_radio()?;
+        }
         let (func, speed) = UsbFunction::new(spec)?;
 
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| Error::from_io("listening for usbip-win2", &e))?;
@@ -291,6 +295,22 @@ struct UsbDevice {
     plugged: SystemTime,
 }
 
+/// Windows' Bluetooth stack uses one radio at a time. With one present already, another
+/// adapter would at best sit unused, and at worst unsettle the radio this computer's own
+/// keyboards, mice and headsets are paired to. So a second one is refused.
+fn refuse_second_radio() -> Result<()> {
+    let radios = sys::bluetooth_radios();
+    if radios.is_empty() {
+        return Ok(());
+    }
+    Err(Error::new(
+        ErrorCode::Disruptive,
+        "this computer has a Bluetooth radio already, and Windows uses one at a time: the adapter would go unused, and could unsettle the devices paired to the radio this computer has",
+    )
+    .with_fix("plug it into a VM, which has no radio of its own: agent-hardware plug bluetooth --vm <name>")
+    .with_details(json!({ "radios": radios })))
+}
+
 /// The driver service a kind's class driver runs as, for knowing it bound.
 fn bound(kind: DeviceKind, tree: &Node) -> bool {
     let has = |service: &str| tree.walk().iter().any(|n| n.started && n.service.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(service)));
@@ -333,6 +353,7 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         DeviceKind::Scanner => tree.started,
         // Windows 10 2004 and later have an in-box NCM host driver, UsbNcm.sys.
         DeviceKind::Network => has("UsbNcm"),
+        DeviceKind::Bluetooth => has("BTHUSB"),
     }
 }
 
@@ -420,7 +441,8 @@ impl Device for UsbDevice {
             | DeviceKind::Headset
             | DeviceKind::Printer
             | DeviceKind::Midi
-            | DeviceKind::Scanner => {}
+            | DeviceKind::Scanner
+            | DeviceKind::Bluetooth => {}
         }
         d["pnp"] = tree.to_json();
         d

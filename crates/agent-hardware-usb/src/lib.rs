@@ -24,6 +24,8 @@
 //! - [`midi`] and [`UsbMidi`]: a MIDI interface (USB MIDI 1.0), one or more ports both ways.
 //! - [`ncm`] and [`UsbNcm`]: an Ethernet adapter (CDC NCM) whose cable leads to a network the
 //!   agent controls.
+//! - [`bluetooth`] and [`UsbBluetooth`]: a Bluetooth adapter (HCI over USB) whose radio the
+//!   daemon runs.
 //! - [`printer`] and [`UsbPrinter`]: a printer (Printer Class, IPP over USB), with [`ipp`] its
 //!   protocol; and a scanner, alone or in the same device, with [`escl`] its protocol.
 //! - [`pad`]: game controllers that speak their own protocol: [`xbox`] (Xbox 360, XInput),
@@ -36,6 +38,7 @@
 //! - [`serve`]: drives any [`Function`] over a byte stream.
 
 pub mod battery;
+pub mod bluetooth;
 pub mod ccid;
 pub mod cdc;
 mod class;
@@ -86,6 +89,7 @@ pub use switch::SwitchPro;
 pub use xbox::XboxPad;
 pub use sensors::SensorHub;
 pub use battery::BatteryDevice;
+pub use bluetooth::UsbBluetooth;
 pub use ccid::CardReader;
 pub use escl::ScanService;
 pub use printer::{PrintService, PrinterServices, UsbPrinter};

@@ -27,6 +27,8 @@ administrator has to install.
   Earphone" and "Headset Microphone". On macOS `hal` makes its sound half.
 - A network adapter is USB on Linux and Windows. Linux's `cdc_ncm` and Windows' `UsbNcm`
   bind it. On macOS it is `dext` or `tunnel`, below.
+- A Bluetooth adapter is USB only. Linux's `btusb` and Windows' BthUSB bind it. On Windows it
+  is refused while the computer has a radio of its own, since Windows uses one at a time.
 - On Linux and Windows, a MIDI device is USB only. Linux's snd-usb-audio and Windows'
   usbaudio.sys bind it. macOS uses `coremidi` instead.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on

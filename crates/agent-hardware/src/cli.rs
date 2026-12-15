@@ -35,7 +35,7 @@ pub enum Command {
     /// reader with a PIV card), display (a monitor), printer, scanner or midi (a USB MIDI
     /// interface).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | scanner | midi
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | scanner | midi | network | bluetooth
         kind: String,
         /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | sendinput |
         /// pointer | diskimage | cgvirtual | hal | cgevent | coremidi | dext | tunnel | vm. `usb` is an emulated USB device the OS's own driver binds to;

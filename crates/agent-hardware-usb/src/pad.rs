@@ -25,21 +25,6 @@ pub trait Controller: Function {
     fn function(self: Arc<Self>) -> Arc<dyn Function>;
 }
 
-/// A Bluetooth address for a controller that reports one (a PlayStation pad's pairing report,
-/// a Switch pad's device info), made from its serial: the same device gets the same address
-/// each time, and two devices different ones, as drivers refuse a second pad with an address
-/// they already have (hid-playstation's `ps_devices_list_add`). Byte 0 is the first octet
-/// printed; it is locally administered and unicast (IEEE 802 §8.2.2: bit 1 set, bit 0 clear).
-pub fn bluetooth_address(serial: &str) -> [u8; 6] {
-    // FNV-1a, 64-bit: stable across builds and platforms, unlike std's hasher.
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in serial.bytes() {
-        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-    }
-    let b = h.to_be_bytes();
-    [(b[0] & 0xFC) | 0x02, b[1], b[2], b[3], b[4], b[5]]
-}
-
 /// `motion` in the frame SDL defines for game controllers, which PlayStation pads report
 /// raw (SDL_sensor.h; hid-playstation passes the axes through): x to the right, y up out of
 /// the face, z toward the player; acceleration in g as the reaction to gravity (lying face up
@@ -60,14 +45,6 @@ pub fn saturate(v: f32) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn addresses_are_stable_local_and_distinct() {
-        let a = bluetooth_address("AH0001-pad1");
-        assert_eq!(a, bluetooth_address("AH0001-pad1"));
-        assert_ne!(a, bluetooth_address("AH0001-pad2"));
-        assert_eq!(a[0] & 0x03, 0x02, "locally administered, unicast");
-    }
 
     #[test]
     fn a_pad_face_up_feels_gravity_up_its_y() {

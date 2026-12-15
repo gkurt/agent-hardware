@@ -56,6 +56,8 @@ const LEFT_OUT: &[&str] = &[
     // A network adapter's frame and byte counts, and the connections open at the moment.
     "traffic",
     "connections",
+    // A Bluetooth adapter's count of HCI commands.
+    "commands",
 ];
 
 pub struct Timeline {

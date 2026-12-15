@@ -1,0 +1,831 @@
+//! A Bluetooth controller as its host sees it: the Host HciController Interface (Bluetooth Core
+//! 5.4, Vol 4 Part E). The host sends commands and gets events back. Every command gets a
+//! Command Complete or a Command Status event (§4.4), and one the controller does not know gets
+//! "Unknown HCI Command" (§4.5).
+//!
+//! The controller says it is a Bluetooth 4.2 dual-mode controller with legacy advertising only,
+//! so hosts use the 4.2 commands rather than the extended advertising and scanning of 5.0.
+//! Its supported-commands bitmap names exactly the commands [`COMMANDS`] lists, and a host
+//! sends an optional command only when the bitmap names it. So the list is what decides which
+//! commands a host sends at all.
+//!
+//! There is nothing on the air yet: an inquiry finds nobody and an LE scan reports nothing.
+
+use super::{address_text, bluetooth_address};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+
+/// HCI and LMP version 4.2 (Assigned Numbers §2.1).
+const VERSION_4_2: u8 = 0x08;
+/// The company identifier the Bluetooth SIG keeps for testing (Assigned Numbers §7): not a
+/// real vendor's.
+const COMPANY_TESTING: u16 = 0xFFFF;
+
+// Error codes (Vol 1 Part F §1.3).
+const SUCCESS: u8 = 0x00;
+const UNKNOWN_COMMAND: u8 = 0x01;
+const MEMORY_EXCEEDED: u8 = 0x07;
+const DISALLOWED: u8 = 0x0C;
+const INVALID_PARAMETERS: u8 = 0x12;
+
+// Events (§7.7).
+const EV_INQUIRY_COMPLETE: u8 = 0x01;
+const EV_COMMAND_COMPLETE: u8 = 0x0E;
+const EV_COMMAND_STATUS: u8 = 0x0F;
+
+/// An opcode: the OpCode Group Field in its top six bits, the OpCode Command Field below
+/// (§5.4.1).
+const fn op(ogf: u16, ocf: u16) -> u16 {
+    (ogf << 10) | ocf
+}
+
+// Link Control (§7.1).
+const INQUIRY: u16 = op(0x01, 0x0001);
+const INQUIRY_CANCEL: u16 = op(0x01, 0x0002);
+// Link Policy (§7.2).
+const READ_DEFAULT_LINK_POLICY: u16 = op(0x02, 0x000E);
+const WRITE_DEFAULT_LINK_POLICY: u16 = op(0x02, 0x000F);
+// HciController & Baseband (§7.3).
+const SET_EVENT_MASK: u16 = op(0x03, 0x0001);
+const RESET: u16 = op(0x03, 0x0003);
+const SET_EVENT_FILTER: u16 = op(0x03, 0x0005);
+const READ_STORED_LINK_KEY: u16 = op(0x03, 0x000D);
+const DELETE_STORED_LINK_KEY: u16 = op(0x03, 0x0012);
+const WRITE_LOCAL_NAME: u16 = op(0x03, 0x0013);
+const READ_LOCAL_NAME: u16 = op(0x03, 0x0014);
+const READ_CONNECTION_ACCEPT_TIMEOUT: u16 = op(0x03, 0x0015);
+const WRITE_CONNECTION_ACCEPT_TIMEOUT: u16 = op(0x03, 0x0016);
+const READ_PAGE_TIMEOUT: u16 = op(0x03, 0x0017);
+const WRITE_PAGE_TIMEOUT: u16 = op(0x03, 0x0018);
+const READ_SCAN_ENABLE: u16 = op(0x03, 0x0019);
+const WRITE_SCAN_ENABLE: u16 = op(0x03, 0x001A);
+const READ_PAGE_SCAN_ACTIVITY: u16 = op(0x03, 0x001B);
+const WRITE_PAGE_SCAN_ACTIVITY: u16 = op(0x03, 0x001C);
+const READ_INQUIRY_SCAN_ACTIVITY: u16 = op(0x03, 0x001D);
+const WRITE_INQUIRY_SCAN_ACTIVITY: u16 = op(0x03, 0x001E);
+const READ_AUTHENTICATION_ENABLE: u16 = op(0x03, 0x001F);
+const WRITE_AUTHENTICATION_ENABLE: u16 = op(0x03, 0x0020);
+const READ_CLASS_OF_DEVICE: u16 = op(0x03, 0x0023);
+const WRITE_CLASS_OF_DEVICE: u16 = op(0x03, 0x0024);
+const READ_VOICE_SETTING: u16 = op(0x03, 0x0025);
+const WRITE_VOICE_SETTING: u16 = op(0x03, 0x0026);
+const READ_NUMBER_OF_SUPPORTED_IAC: u16 = op(0x03, 0x0038);
+const READ_CURRENT_IAC_LAP: u16 = op(0x03, 0x0039);
+const WRITE_CURRENT_IAC_LAP: u16 = op(0x03, 0x003A);
+const READ_INQUIRY_SCAN_TYPE: u16 = op(0x03, 0x0042);
+const WRITE_INQUIRY_SCAN_TYPE: u16 = op(0x03, 0x0043);
+const READ_INQUIRY_MODE: u16 = op(0x03, 0x0044);
+const WRITE_INQUIRY_MODE: u16 = op(0x03, 0x0045);
+const READ_PAGE_SCAN_TYPE: u16 = op(0x03, 0x0046);
+const WRITE_PAGE_SCAN_TYPE: u16 = op(0x03, 0x0047);
+const READ_EXTENDED_INQUIRY_RESPONSE: u16 = op(0x03, 0x0051);
+const WRITE_EXTENDED_INQUIRY_RESPONSE: u16 = op(0x03, 0x0052);
+const READ_SIMPLE_PAIRING_MODE: u16 = op(0x03, 0x0055);
+const WRITE_SIMPLE_PAIRING_MODE: u16 = op(0x03, 0x0056);
+const READ_INQUIRY_RESPONSE_TX_POWER: u16 = op(0x03, 0x0058);
+const READ_LE_HOST_SUPPORT: u16 = op(0x03, 0x006C);
+const WRITE_LE_HOST_SUPPORT: u16 = op(0x03, 0x006D);
+// Informational (§7.4).
+const READ_LOCAL_VERSION: u16 = op(0x04, 0x0001);
+const READ_LOCAL_COMMANDS: u16 = op(0x04, 0x0002);
+const READ_LOCAL_FEATURES: u16 = op(0x04, 0x0003);
+const READ_LOCAL_EXTENDED_FEATURES: u16 = op(0x04, 0x0004);
+const READ_BUFFER_SIZE: u16 = op(0x04, 0x0005);
+const READ_BD_ADDR: u16 = op(0x04, 0x0009);
+// LE HciController (§7.8).
+const LE_SET_EVENT_MASK: u16 = op(0x08, 0x0001);
+const LE_READ_BUFFER_SIZE: u16 = op(0x08, 0x0002);
+const LE_READ_LOCAL_FEATURES: u16 = op(0x08, 0x0003);
+const LE_SET_RANDOM_ADDRESS: u16 = op(0x08, 0x0005);
+const LE_SET_ADVERTISING_PARAMETERS: u16 = op(0x08, 0x0006);
+const LE_READ_ADVERTISING_TX_POWER: u16 = op(0x08, 0x0007);
+const LE_SET_ADVERTISING_DATA: u16 = op(0x08, 0x0008);
+const LE_SET_SCAN_RESPONSE_DATA: u16 = op(0x08, 0x0009);
+const LE_SET_ADVERTISING_ENABLE: u16 = op(0x08, 0x000A);
+const LE_SET_SCAN_PARAMETERS: u16 = op(0x08, 0x000B);
+const LE_SET_SCAN_ENABLE: u16 = op(0x08, 0x000C);
+const LE_READ_ACCEPT_LIST_SIZE: u16 = op(0x08, 0x000F);
+const LE_CLEAR_ACCEPT_LIST: u16 = op(0x08, 0x0010);
+const LE_ADD_TO_ACCEPT_LIST: u16 = op(0x08, 0x0011);
+const LE_REMOVE_FROM_ACCEPT_LIST: u16 = op(0x08, 0x0012);
+const LE_RAND: u16 = op(0x08, 0x0018);
+const LE_READ_SUPPORTED_STATES: u16 = op(0x08, 0x001C);
+
+/// Every command the controller answers, with its place in the Supported Commands bitmap
+/// (§6.27: octet, then bit). Read Local Supported Commands is not in the bitmap: every
+/// controller has it.
+const COMMANDS: &[(u16, u8, u8)] = &[
+    (INQUIRY, 0, 0),
+    (INQUIRY_CANCEL, 0, 1),
+    (READ_DEFAULT_LINK_POLICY, 5, 3),
+    (WRITE_DEFAULT_LINK_POLICY, 5, 4),
+    (SET_EVENT_MASK, 5, 6),
+    (RESET, 5, 7),
+    (SET_EVENT_FILTER, 6, 0),
+    (READ_STORED_LINK_KEY, 6, 5),
+    (DELETE_STORED_LINK_KEY, 6, 7),
+    (WRITE_LOCAL_NAME, 7, 0),
+    (READ_LOCAL_NAME, 7, 1),
+    (READ_CONNECTION_ACCEPT_TIMEOUT, 7, 2),
+    (WRITE_CONNECTION_ACCEPT_TIMEOUT, 7, 3),
+    (READ_PAGE_TIMEOUT, 7, 4),
+    (WRITE_PAGE_TIMEOUT, 7, 5),
+    (READ_SCAN_ENABLE, 7, 6),
+    (WRITE_SCAN_ENABLE, 7, 7),
+    (READ_PAGE_SCAN_ACTIVITY, 8, 0),
+    (WRITE_PAGE_SCAN_ACTIVITY, 8, 1),
+    (READ_INQUIRY_SCAN_ACTIVITY, 8, 2),
+    (WRITE_INQUIRY_SCAN_ACTIVITY, 8, 3),
+    (READ_AUTHENTICATION_ENABLE, 8, 4),
+    (WRITE_AUTHENTICATION_ENABLE, 8, 5),
+    (READ_CLASS_OF_DEVICE, 9, 0),
+    (WRITE_CLASS_OF_DEVICE, 9, 1),
+    (READ_VOICE_SETTING, 9, 2),
+    (WRITE_VOICE_SETTING, 9, 3),
+    (READ_NUMBER_OF_SUPPORTED_IAC, 11, 2),
+    (READ_CURRENT_IAC_LAP, 11, 3),
+    (WRITE_CURRENT_IAC_LAP, 11, 4),
+    (READ_INQUIRY_SCAN_TYPE, 12, 4),
+    (WRITE_INQUIRY_SCAN_TYPE, 12, 5),
+    (READ_INQUIRY_MODE, 12, 6),
+    (WRITE_INQUIRY_MODE, 12, 7),
+    (READ_PAGE_SCAN_TYPE, 13, 0),
+    (WRITE_PAGE_SCAN_TYPE, 13, 1),
+    (READ_LOCAL_VERSION, 14, 3),
+    (READ_LOCAL_FEATURES, 14, 5),
+    (READ_LOCAL_EXTENDED_FEATURES, 14, 6),
+    (READ_BUFFER_SIZE, 14, 7),
+    (READ_BD_ADDR, 15, 1),
+    (READ_EXTENDED_INQUIRY_RESPONSE, 17, 0),
+    (WRITE_EXTENDED_INQUIRY_RESPONSE, 17, 1),
+    (READ_SIMPLE_PAIRING_MODE, 17, 5),
+    (WRITE_SIMPLE_PAIRING_MODE, 17, 6),
+    (READ_INQUIRY_RESPONSE_TX_POWER, 18, 0),
+    (READ_LE_HOST_SUPPORT, 24, 5),
+    (WRITE_LE_HOST_SUPPORT, 24, 6),
+    (LE_SET_EVENT_MASK, 25, 0),
+    (LE_READ_BUFFER_SIZE, 25, 1),
+    (LE_READ_LOCAL_FEATURES, 25, 2),
+    (LE_SET_RANDOM_ADDRESS, 25, 4),
+    (LE_SET_ADVERTISING_PARAMETERS, 25, 5),
+    (LE_READ_ADVERTISING_TX_POWER, 25, 6),
+    (LE_SET_ADVERTISING_DATA, 25, 7),
+    (LE_SET_SCAN_RESPONSE_DATA, 26, 0),
+    (LE_SET_ADVERTISING_ENABLE, 26, 1),
+    (LE_SET_SCAN_PARAMETERS, 26, 2),
+    (LE_SET_SCAN_ENABLE, 26, 3),
+    (LE_READ_ACCEPT_LIST_SIZE, 26, 6),
+    (LE_CLEAR_ACCEPT_LIST, 26, 7),
+    (LE_ADD_TO_ACCEPT_LIST, 27, 0),
+    (LE_REMOVE_FROM_ACCEPT_LIST, 27, 1),
+    (LE_RAND, 27, 7),
+    (LE_READ_SUPPORTED_STATES, 28, 3),
+];
+
+/// LMP features, page 0 (Vol 2 Part C §3.3), bit by bit: encryption (bit 2), LE Supported
+/// (HciController) (bit 38), Extended Inquiry Response (bit 48), Secure Simple Pairing (bit 51)
+/// and Extended features (bit 63, so a host reads page 1). The rest (multi-slot packets,
+/// sniff, role switch, eSCO) describe a radio link there is none of.
+const FEATURES: [u8; 8] = [0x04, 0x00, 0x00, 0x00, 0x40, 0x00, 0x09, 0x80];
+/// The last extended features page: page 1, the host's features.
+const MAX_FEATURES_PAGE: u8 = 1;
+/// The LE states the controller can be in at once (§7.8.27), as 4.2 controllers commonly report
+/// them: every combination of the 4.1 states.
+const LE_STATES: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x03, 0x00, 0x00];
+/// Largest ACL data packet the controller takes from the host, and how many it buffers: the
+/// common values for USB controllers. No SCO buffers: the adapter carries no voice.
+const ACL_MTU: u16 = 1021;
+const ACL_PACKETS: u16 = 8;
+/// LE ACL buffers of their own (§7.8.2), each the longest LE data PDU payload.
+const LE_ACL_MTU: u16 = 251;
+const LE_ACL_PACKETS: u8 = 8;
+/// Entries the LE Filter Accept List holds (§7.8.14).
+const ACCEPT_LIST_SIZE: usize = 8;
+/// The IAC LAPs the controller can listen for at once: the general and the limited one, as
+/// a host needs both for limited discoverable mode.
+const SUPPORTED_IAC: u8 = 2;
+/// The General Inquiry Access Code's LAP (Assigned Numbers §2.2), little-endian.
+const GIAC: [u8; 3] = [0x33, 0x8B, 0x9E];
+/// An inquiry's length is in units of 1.28 s (§7.1.1).
+const INQUIRY_UNIT_US: u64 = 1_280_000;
+/// The default Event_Mask (§7.3.1).
+const DEFAULT_EVENT_MASK: u64 = 0x0000_1FFF_FFFF_FFFF;
+/// Unknown opcodes kept for `get`, past which no more are noted.
+const MAX_UNKNOWN: usize = 32;
+/// The local name's field is 248 octets, NUL-padded (§7.3.11).
+const NAME_LEN: usize = 248;
+/// The extended inquiry response's field is 240 octets (§7.3.56).
+const EIR_LEN: usize = 240;
+
+/// How the controller answers one command.
+enum Reply {
+    /// A Command Complete event with these return parameters, the status first.
+    Complete(Vec<u8>),
+    /// A Command Status event: the command started, and events of its own follow.
+    Status(u8),
+}
+
+/// What a host can set, and what `Reset` puts back.
+#[derive(Debug, Clone)]
+struct Settings {
+    event_mask: u64,
+    name: Vec<u8>,
+    class: [u8; 3],
+    /// Inquiry scan (bit 0) and page scan (bit 1), as Write Scan Enable sets them.
+    scan_enable: u8,
+    page_scan_activity: [u8; 4],
+    inquiry_scan_activity: [u8; 4],
+    page_scan_type: u8,
+    inquiry_scan_type: u8,
+    inquiry_mode: u8,
+    page_timeout: u16,
+    accept_timeout: u16,
+    authentication: u8,
+    voice: u16,
+    link_policy: u16,
+    iac: Vec<[u8; 3]>,
+    eir: (u8, Vec<u8>),
+    simple_pairing: bool,
+    le_host: bool,
+    le_event_mask: u64,
+    random_address: Option<[u8; 6]>,
+    advertising_parameters: Vec<u8>,
+    advertising: bool,
+    scanning: bool,
+    accept_list: Vec<(u8, [u8; 6])>,
+    /// When the running inquiry ends, in the caller's microseconds.
+    inquiry_until: Option<u64>,
+}
+
+impl Settings {
+    /// As a controller starts, and as `Reset` leaves it (§7.3.2): every parameter at its
+    /// default, nothing running.
+    fn new(name: &str) -> Self {
+        let mut padded = name.as_bytes().to_vec();
+        padded.truncate(NAME_LEN);
+        Settings {
+            event_mask: DEFAULT_EVENT_MASK,
+            name: padded,
+            class: [0; 3],
+            scan_enable: 0,
+            // Defaults of §7.3.19 and §7.3.21: an interval of 0x0800 slots, a window of 0x0012.
+            page_scan_activity: [0x00, 0x08, 0x12, 0x00],
+            inquiry_scan_activity: [0x00, 0x10, 0x12, 0x00],
+            page_scan_type: 0,
+            inquiry_scan_type: 0,
+            inquiry_mode: 0,
+            page_timeout: 0x2000,
+            accept_timeout: 0x1F40,
+            authentication: 0,
+            voice: 0x0060,
+            link_policy: 0,
+            iac: vec![GIAC],
+            eir: (0, vec![0; EIR_LEN]),
+            simple_pairing: false,
+            le_host: false,
+            le_event_mask: 0x1F,
+            random_address: None,
+            advertising_parameters: Vec::new(),
+            advertising: false,
+            scanning: false,
+            accept_list: Vec::new(),
+            inquiry_until: None,
+        }
+    }
+}
+
+/// The adapter's controller. [`HciController::command`] takes each HCI command the host sends,
+/// and [`HciController::take_event`] gives the events it answers with, in order.
+#[derive(Debug)]
+pub struct HciController {
+    address: [u8; 6],
+    default_name: String,
+    settings: Settings,
+    events: VecDeque<Vec<u8>>,
+    /// xorshift64 state for LE Rand: seeded from the address, so a run can be repeated.
+    rng: u64,
+    resets: u32,
+    commands: u64,
+    unknown: Vec<u16>,
+}
+
+impl HciController {
+    /// A controller named `name`, whose public address comes from the device's `serial`.
+    pub fn new(name: &str, serial: &str) -> Self {
+        let address = bluetooth_address(serial);
+        let seed = address.iter().fold(0x9E37_79B9_7F4A_7C15u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+        HciController {
+            address,
+            default_name: name.to_string(),
+            settings: Settings::new(name),
+            events: VecDeque::new(),
+            rng: seed | 1,
+            resets: 0,
+            commands: 0,
+            unknown: Vec::new(),
+        }
+    }
+
+    /// The public device address (BD_ADDR), most significant octet first.
+    pub fn address(&self) -> [u8; 6] {
+        self.address
+    }
+
+    /// One HCI command packet (§5.4.1): its opcode, parameter length and parameters, without
+    /// a packet indicator. `now` is the caller's clock in microseconds.
+    pub fn command(&mut self, packet: &[u8], now: u64) {
+        let Some((&[lo, hi, len], params)) = packet.split_first_chunk::<3>() else { return };
+        let opcode = u16::from_le_bytes([lo, hi]);
+        self.commands += 1;
+        let reply = if params.len() != len as usize { Reply::Complete(vec![INVALID_PARAMETERS]) } else { self.answer(opcode, params, now) };
+        match reply {
+            Reply::Complete(params) => {
+                let mut e = vec![EV_COMMAND_COMPLETE, (3 + params.len()) as u8, 1];
+                e.extend_from_slice(&opcode.to_le_bytes());
+                e.extend_from_slice(&params);
+                self.events.push_back(e);
+            }
+            Reply::Status(status) => {
+                let mut e = vec![EV_COMMAND_STATUS, 4, status, 1];
+                e.extend_from_slice(&opcode.to_le_bytes());
+                self.events.push_back(e);
+            }
+        }
+    }
+
+    /// Let time pass to `now`: an inquiry that has run its length ends.
+    pub fn tick(&mut self, now: u64) {
+        if self.settings.inquiry_until.is_some_and(|end| now >= end) {
+            self.settings.inquiry_until = None;
+            self.event(EV_INQUIRY_COMPLETE, &[SUCCESS]);
+        }
+    }
+
+    /// The next event for the host (§5.4.4): its code, parameter length and parameters.
+    pub fn take_event(&mut self) -> Option<Vec<u8>> {
+        self.events.pop_front()
+    }
+
+    /// What the host has set the controller to, for `get`.
+    pub fn observed(&self) -> Value {
+        let s = &self.settings;
+        let name_end = s.name.iter().position(|&b| b == 0).unwrap_or(s.name.len());
+        json!({
+            "resets": self.resets,
+            "commands": self.commands,
+            "name": String::from_utf8_lossy(&s.name[..name_end]),
+            "class_of_device": format!("0x{:02x}{:02x}{:02x}", s.class[2], s.class[1], s.class[0]),
+            "inquiry_scan": s.scan_enable & 1 != 0,
+            "page_scan": s.scan_enable & 2 != 0,
+            "simple_pairing": s.simple_pairing,
+            "le": s.le_host,
+            "inquiring": s.inquiry_until.is_some(),
+            "le_scanning": s.scanning,
+            "advertising": s.advertising,
+            "random_address": s.random_address.map(|a| address_text(&a)),
+            "unknown_commands": self.unknown.iter().map(|op| format!("0x{op:04x}")).collect::<Vec<_>>(),
+        })
+    }
+
+    /// An event the host's event mask lets through (§7.3.1: bit n is event code n + 1).
+    fn event(&mut self, code: u8, params: &[u8]) {
+        if self.settings.event_mask & (1 << (code - 1)) == 0 {
+            return;
+        }
+        let mut e = vec![code, params.len() as u8];
+        e.extend_from_slice(params);
+        self.events.push_back(e);
+    }
+
+    fn answer(&mut self, opcode: u16, p: &[u8], now: u64) -> Reply {
+        let ok = |rest: &[u8]| {
+            let mut r = vec![SUCCESS];
+            r.extend_from_slice(rest);
+            Reply::Complete(r)
+        };
+        let fail = |status: u8| Reply::Complete(vec![status]);
+        // A command whose parameters are not the length the spec gives it.
+        let sized = |n: usize| p.len() == n;
+        let s = &mut self.settings;
+        match opcode {
+            INQUIRY => {
+                if !sized(5) || !(0x01..=0x30).contains(&p[3]) {
+                    return Reply::Status(INVALID_PARAMETERS);
+                }
+                if s.inquiry_until.is_some() {
+                    return Reply::Status(DISALLOWED);
+                }
+                s.inquiry_until = Some(now + u64::from(p[3]) * INQUIRY_UNIT_US);
+                Reply::Status(SUCCESS)
+            }
+            INQUIRY_CANCEL if sized(0) => {
+                if s.inquiry_until.take().is_none() {
+                    return fail(DISALLOWED);
+                }
+                ok(&[])
+            }
+            READ_DEFAULT_LINK_POLICY if sized(0) => ok(&s.link_policy.to_le_bytes()),
+            WRITE_DEFAULT_LINK_POLICY if sized(2) => {
+                s.link_policy = u16::from_le_bytes([p[0], p[1]]);
+                ok(&[])
+            }
+            SET_EVENT_MASK if sized(8) => {
+                s.event_mask = u64::from_le_bytes(p.try_into().expect("8 bytes"));
+                ok(&[])
+            }
+            RESET if sized(0) => {
+                self.settings = Settings::new(&self.default_name);
+                self.resets += 1;
+                ok(&[])
+            }
+            // A filter type, a condition type and a condition of at most seven octets (§7.3.3).
+            // No inquiry results or connection requests come yet, so there is nothing to filter.
+            SET_EVENT_FILTER if (1..=9).contains(&p.len()) => ok(&[]),
+            // The controller keeps no link keys: the host keeps them all.
+            READ_STORED_LINK_KEY if sized(7) => ok(&[0, 0, 0, 0]),
+            DELETE_STORED_LINK_KEY if sized(7) => ok(&[0, 0]),
+            WRITE_LOCAL_NAME if sized(NAME_LEN) => {
+                s.name = p.to_vec();
+                ok(&[])
+            }
+            READ_LOCAL_NAME if sized(0) => {
+                let mut name = s.name.clone();
+                name.resize(NAME_LEN, 0);
+                ok(&name)
+            }
+            READ_CONNECTION_ACCEPT_TIMEOUT if sized(0) => ok(&s.accept_timeout.to_le_bytes()),
+            WRITE_CONNECTION_ACCEPT_TIMEOUT if sized(2) => {
+                s.accept_timeout = u16::from_le_bytes([p[0], p[1]]);
+                ok(&[])
+            }
+            READ_PAGE_TIMEOUT if sized(0) => ok(&s.page_timeout.to_le_bytes()),
+            WRITE_PAGE_TIMEOUT if sized(2) => {
+                s.page_timeout = u16::from_le_bytes([p[0], p[1]]);
+                ok(&[])
+            }
+            READ_SCAN_ENABLE if sized(0) => ok(&[s.scan_enable]),
+            WRITE_SCAN_ENABLE if sized(1) && p[0] <= 3 => {
+                s.scan_enable = p[0];
+                ok(&[])
+            }
+            READ_PAGE_SCAN_ACTIVITY if sized(0) => ok(&s.page_scan_activity),
+            WRITE_PAGE_SCAN_ACTIVITY if sized(4) => {
+                s.page_scan_activity.copy_from_slice(p);
+                ok(&[])
+            }
+            READ_INQUIRY_SCAN_ACTIVITY if sized(0) => ok(&s.inquiry_scan_activity),
+            WRITE_INQUIRY_SCAN_ACTIVITY if sized(4) => {
+                s.inquiry_scan_activity.copy_from_slice(p);
+                ok(&[])
+            }
+            READ_AUTHENTICATION_ENABLE if sized(0) => ok(&[s.authentication]),
+            WRITE_AUTHENTICATION_ENABLE if sized(1) => {
+                s.authentication = p[0];
+                ok(&[])
+            }
+            READ_CLASS_OF_DEVICE if sized(0) => ok(&s.class),
+            WRITE_CLASS_OF_DEVICE if sized(3) => {
+                s.class.copy_from_slice(p);
+                ok(&[])
+            }
+            READ_VOICE_SETTING if sized(0) => ok(&s.voice.to_le_bytes()),
+            WRITE_VOICE_SETTING if sized(2) => {
+                s.voice = u16::from_le_bytes([p[0], p[1]]);
+                ok(&[])
+            }
+            READ_NUMBER_OF_SUPPORTED_IAC if sized(0) => ok(&[SUPPORTED_IAC]),
+            READ_CURRENT_IAC_LAP if sized(0) => {
+                let mut r = vec![s.iac.len() as u8];
+                r.extend(s.iac.iter().flatten());
+                ok(&r)
+            }
+            WRITE_CURRENT_IAC_LAP if !p.is_empty() => {
+                let n = p[0];
+                if n == 0 || n > SUPPORTED_IAC || p.len() != 1 + 3 * n as usize {
+                    return fail(INVALID_PARAMETERS);
+                }
+                s.iac = p[1..].chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+                ok(&[])
+            }
+            READ_INQUIRY_SCAN_TYPE if sized(0) => ok(&[s.inquiry_scan_type]),
+            WRITE_INQUIRY_SCAN_TYPE if sized(1) && p[0] <= 1 => {
+                s.inquiry_scan_type = p[0];
+                ok(&[])
+            }
+            READ_INQUIRY_MODE if sized(0) => ok(&[s.inquiry_mode]),
+            WRITE_INQUIRY_MODE if sized(1) && p[0] <= 2 => {
+                s.inquiry_mode = p[0];
+                ok(&[])
+            }
+            READ_PAGE_SCAN_TYPE if sized(0) => ok(&[s.page_scan_type]),
+            WRITE_PAGE_SCAN_TYPE if sized(1) && p[0] <= 1 => {
+                s.page_scan_type = p[0];
+                ok(&[])
+            }
+            READ_EXTENDED_INQUIRY_RESPONSE if sized(0) => {
+                let mut r = vec![s.eir.0];
+                r.extend_from_slice(&s.eir.1);
+                ok(&r)
+            }
+            WRITE_EXTENDED_INQUIRY_RESPONSE if sized(1 + EIR_LEN) => {
+                s.eir = (p[0], p[1..].to_vec());
+                ok(&[])
+            }
+            READ_SIMPLE_PAIRING_MODE if sized(0) => ok(&[s.simple_pairing as u8]),
+            // Once on, Secure Simple Pairing stays on until a reset (§7.3.59).
+            WRITE_SIMPLE_PAIRING_MODE if sized(1) && p[0] <= 1 => {
+                s.simple_pairing |= p[0] == 1;
+                ok(&[])
+            }
+            READ_INQUIRY_RESPONSE_TX_POWER if sized(0) => ok(&[0]),
+            // The second octet, simultaneous LE and BR/EDR, is reserved since 4.1 (§7.3.79).
+            READ_LE_HOST_SUPPORT if sized(0) => ok(&[s.le_host as u8, 0]),
+            WRITE_LE_HOST_SUPPORT if sized(2) && p[0] <= 1 => {
+                s.le_host = p[0] == 1;
+                ok(&[])
+            }
+            READ_LOCAL_VERSION if sized(0) => {
+                let mut r = vec![VERSION_4_2];
+                r.extend_from_slice(&1u16.to_le_bytes());
+                r.push(VERSION_4_2);
+                r.extend_from_slice(&COMPANY_TESTING.to_le_bytes());
+                r.extend_from_slice(&1u16.to_le_bytes());
+                ok(&r)
+            }
+            READ_LOCAL_COMMANDS if sized(0) => ok(&supported_commands()),
+            READ_LOCAL_FEATURES if sized(0) => ok(&FEATURES),
+            READ_LOCAL_EXTENDED_FEATURES if sized(1) => match p[0] {
+                0 => ok(&[&[0, MAX_FEATURES_PAGE][..], &FEATURES].concat()),
+                // Page 1 is the host's (Vol 2 Part C §3.3): Secure Simple Pairing (Host
+                // Support), bit 64, and LE Supported (Host), bit 65, as the host wrote them.
+                1 => ok(&[1, MAX_FEATURES_PAGE, s.simple_pairing as u8 | (s.le_host as u8) << 1, 0, 0, 0, 0, 0, 0, 0]),
+                _ => fail(INVALID_PARAMETERS),
+            },
+            READ_BUFFER_SIZE if sized(0) => {
+                let mut r = ACL_MTU.to_le_bytes().to_vec();
+                r.push(0);
+                r.extend_from_slice(&ACL_PACKETS.to_le_bytes());
+                r.extend_from_slice(&0u16.to_le_bytes());
+                ok(&r)
+            }
+            // HCI carries an address least significant octet first (§5.2).
+            READ_BD_ADDR if sized(0) => ok(&reversed(self.address)),
+            LE_SET_EVENT_MASK if sized(8) => {
+                s.le_event_mask = u64::from_le_bytes(p.try_into().expect("8 bytes"));
+                ok(&[])
+            }
+            LE_READ_BUFFER_SIZE if sized(0) => {
+                let mut r = LE_ACL_MTU.to_le_bytes().to_vec();
+                r.push(LE_ACL_PACKETS);
+                ok(&r)
+            }
+            // No LE features yet: no encryption, no data length extension, no privacy.
+            LE_READ_LOCAL_FEATURES if sized(0) => ok(&[0; 8]),
+            // A new random address while advertising or scanning is disallowed (§7.8.4).
+            LE_SET_RANDOM_ADDRESS if sized(6) => {
+                if s.advertising || s.scanning {
+                    return fail(DISALLOWED);
+                }
+                s.random_address = Some(reversed(p.try_into().expect("6 bytes")));
+                ok(&[])
+            }
+            LE_SET_ADVERTISING_PARAMETERS if sized(15) => {
+                if s.advertising {
+                    return fail(DISALLOWED);
+                }
+                s.advertising_parameters = p.to_vec();
+                ok(&[])
+            }
+            LE_READ_ADVERTISING_TX_POWER if sized(0) => ok(&[0]),
+            // The data's length, then 31 octets (§7.8.7, §7.8.8). Nobody scans for it yet.
+            LE_SET_ADVERTISING_DATA | LE_SET_SCAN_RESPONSE_DATA if sized(32) && p[0] <= 31 => ok(&[]),
+            LE_SET_ADVERTISING_ENABLE if sized(1) && p[0] <= 1 => {
+                // Advertising from a random address needs one set first (§7.8.9). The own
+                // address type is octet 5 of the advertising parameters (§7.8.5).
+                let random = s.advertising_parameters.get(5).is_some_and(|t| t & 1 == 1);
+                if p[0] == 1 && random && s.random_address.is_none() {
+                    return fail(INVALID_PARAMETERS);
+                }
+                s.advertising = p[0] == 1;
+                ok(&[])
+            }
+            LE_SET_SCAN_PARAMETERS if sized(7) => {
+                if s.scanning {
+                    return fail(DISALLOWED);
+                }
+                ok(&[])
+            }
+            LE_SET_SCAN_ENABLE if sized(2) && p[0] <= 1 && p[1] <= 1 => {
+                s.scanning = p[0] == 1;
+                ok(&[])
+            }
+            LE_READ_ACCEPT_LIST_SIZE if sized(0) => ok(&[ACCEPT_LIST_SIZE as u8]),
+            LE_CLEAR_ACCEPT_LIST if sized(0) => {
+                s.accept_list.clear();
+                ok(&[])
+            }
+            LE_ADD_TO_ACCEPT_LIST if sized(7) => {
+                let entry = (p[0], reversed(p[1..].try_into().expect("6 bytes")));
+                if !s.accept_list.contains(&entry) {
+                    if s.accept_list.len() == ACCEPT_LIST_SIZE {
+                        return fail(MEMORY_EXCEEDED);
+                    }
+                    s.accept_list.push(entry);
+                }
+                ok(&[])
+            }
+            LE_REMOVE_FROM_ACCEPT_LIST if sized(7) => {
+                let entry = (p[0], reversed(p[1..].try_into().expect("6 bytes")));
+                s.accept_list.retain(|e| *e != entry);
+                ok(&[])
+            }
+            LE_RAND if sized(0) => {
+                let mut x = self.rng;
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                self.rng = x;
+                ok(&x.to_le_bytes())
+            }
+            LE_READ_SUPPORTED_STATES if sized(0) => ok(&LE_STATES),
+            _ if COMMANDS.iter().any(|&(c, _, _)| c == opcode) || opcode == READ_LOCAL_COMMANDS => fail(INVALID_PARAMETERS),
+            _ => {
+                if self.unknown.len() < MAX_UNKNOWN && !self.unknown.contains(&opcode) {
+                    self.unknown.push(opcode);
+                }
+                fail(UNKNOWN_COMMAND)
+            }
+        }
+    }
+}
+
+/// The Supported Commands bitmap: 64 octets (§7.4.2).
+fn supported_commands() -> [u8; 64] {
+    let mut bits = [0u8; 64];
+    for &(_, octet, bit) in COMMANDS {
+        bits[octet as usize] |= 1 << bit;
+    }
+    bits
+}
+
+fn reversed(mut a: [u8; 6]) -> [u8; 6] {
+    a.reverse();
+    a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn controller() -> HciController {
+        HciController::new("agent-hardware Bluetooth", "AH0001-bt1")
+    }
+
+    /// Send `opcode` with `params` and return the one event it answers with.
+    fn send(c: &mut HciController, opcode: u16, params: &[u8]) -> Vec<u8> {
+        let mut packet = opcode.to_le_bytes().to_vec();
+        packet.push(params.len() as u8);
+        packet.extend_from_slice(params);
+        c.command(&packet, 0);
+        let event = c.take_event().expect("an event");
+        assert!(c.take_event().is_none(), "one event per command");
+        event
+    }
+
+    /// The return parameters of a Command Complete for `opcode`, status first.
+    fn complete(c: &mut HciController, opcode: u16, params: &[u8]) -> Vec<u8> {
+        let e = send(c, opcode, params);
+        assert_eq!(e[0], EV_COMMAND_COMPLETE);
+        assert_eq!(e[1] as usize, e.len() - 2);
+        assert_eq!(e[2], 1, "one command may be sent next");
+        assert_eq!(u16::from_le_bytes([e[3], e[4]]), opcode);
+        e[5..].to_vec()
+    }
+
+    #[test]
+    fn every_listed_command_is_answered() {
+        let mut c = controller();
+        let mut seen = std::collections::BTreeSet::new();
+        for &(opcode, octet, bit) in COMMANDS {
+            assert!(seen.insert((octet, bit)), "two commands at octet {octet} bit {bit}");
+            // Too long for any of them: each must know it, and say the parameters are wrong.
+            let r = send(&mut c, opcode, &[0xEE; 250]);
+            let status = if r[0] == EV_COMMAND_STATUS { r[2] } else { r[5] };
+            assert_eq!(status, INVALID_PARAMETERS, "opcode 0x{opcode:04x}");
+        }
+        assert_eq!(c.observed()["unknown_commands"], json!([]));
+    }
+
+    #[test]
+    fn the_bitmap_names_the_listed_commands() {
+        let mut c = controller();
+        let r = complete(&mut c, READ_LOCAL_COMMANDS, &[]);
+        assert_eq!(r.len(), 65);
+        assert_eq!(r[0], SUCCESS);
+        // Reset is octet 5 bit 7, LE Set Scan Enable octet 26 bit 3 (§6.27).
+        assert_ne!(r[1 + 5] & 0x80, 0);
+        assert_ne!(r[1 + 26] & 0x08, 0);
+        assert_eq!(r[1..].iter().map(|b| b.count_ones()).sum::<u32>() as usize, COMMANDS.len());
+    }
+
+    #[test]
+    fn an_unknown_command_is_said_to_be_unknown() {
+        let mut c = controller();
+        assert_eq!(complete(&mut c, op(0x3F, 0x0001), &[]), [UNKNOWN_COMMAND]);
+        assert_eq!(c.observed()["unknown_commands"], json!(["0xfc01"]));
+    }
+
+    #[test]
+    fn version_and_address() {
+        let mut c = controller();
+        let v = complete(&mut c, READ_LOCAL_VERSION, &[]);
+        assert_eq!(v, [SUCCESS, VERSION_4_2, 1, 0, VERSION_4_2, 0xFF, 0xFF, 1, 0]);
+        let a = complete(&mut c, READ_BD_ADDR, &[]);
+        let mut wire = c.address();
+        wire.reverse();
+        assert_eq!(a[1..], wire);
+    }
+
+    #[test]
+    fn reset_puts_back_what_the_host_wrote() {
+        let mut c = controller();
+        let mut name = b"host name".to_vec();
+        name.resize(NAME_LEN, 0);
+        assert_eq!(complete(&mut c, WRITE_LOCAL_NAME, &name), [SUCCESS]);
+        assert_eq!(complete(&mut c, WRITE_SCAN_ENABLE, &[3]), [SUCCESS]);
+        assert_eq!(c.observed()["name"], "host name");
+        assert_eq!(c.observed()["page_scan"], true);
+        assert_eq!(complete(&mut c, RESET, &[]), [SUCCESS]);
+        assert_eq!(c.observed()["name"], "agent-hardware Bluetooth");
+        assert_eq!(c.observed()["page_scan"], false);
+        assert_eq!(c.observed()["resets"], 1);
+    }
+
+    #[test]
+    fn host_features_follow_what_the_host_wrote() {
+        let mut c = controller();
+        assert_eq!(complete(&mut c, READ_LOCAL_EXTENDED_FEATURES, &[1])[3], 0);
+        complete(&mut c, WRITE_SIMPLE_PAIRING_MODE, &[1]);
+        complete(&mut c, WRITE_LE_HOST_SUPPORT, &[1, 0]);
+        assert_eq!(complete(&mut c, READ_LOCAL_EXTENDED_FEATURES, &[1])[3], 0b11);
+        assert_eq!(complete(&mut c, READ_LOCAL_EXTENDED_FEATURES, &[0])[3..], FEATURES);
+    }
+
+    #[test]
+    fn an_inquiry_finds_nobody_and_ends_on_time() {
+        let mut c = controller();
+        // GIAC, 2 units (2.56 s), unlimited responses.
+        let mut packet = INQUIRY.to_le_bytes().to_vec();
+        packet.extend_from_slice(&[5, 0x33, 0x8B, 0x9E, 2, 0]);
+        c.command(&packet, 1_000);
+        assert_eq!(c.take_event().unwrap(), [EV_COMMAND_STATUS, 4, SUCCESS, 1, 0x01, 0x04]);
+        c.tick(1_000 + 2 * INQUIRY_UNIT_US - 1);
+        assert!(c.take_event().is_none());
+        c.tick(1_000 + 2 * INQUIRY_UNIT_US);
+        assert_eq!(c.take_event().unwrap(), [EV_INQUIRY_COMPLETE, 1, SUCCESS]);
+        assert_eq!(c.observed()["inquiring"], false);
+    }
+
+    #[test]
+    fn a_cancelled_inquiry_sends_no_complete() {
+        let mut c = controller();
+        let mut packet = INQUIRY.to_le_bytes().to_vec();
+        packet.extend_from_slice(&[5, 0x33, 0x8B, 0x9E, 2, 0]);
+        c.command(&packet, 0);
+        c.take_event();
+        assert_eq!(complete(&mut c, INQUIRY_CANCEL, &[]), [SUCCESS]);
+        c.tick(10 * INQUIRY_UNIT_US);
+        assert!(c.take_event().is_none());
+        assert_eq!(complete(&mut c, INQUIRY_CANCEL, &[]), [DISALLOWED]);
+    }
+
+    #[test]
+    fn scan_parameters_are_refused_while_scanning() {
+        let mut c = controller();
+        assert_eq!(complete(&mut c, LE_SET_SCAN_ENABLE, &[1, 0]), [SUCCESS]);
+        assert_eq!(complete(&mut c, LE_SET_SCAN_PARAMETERS, &[1, 0x10, 0, 0x10, 0, 0, 0]), [DISALLOWED]);
+        assert_eq!(c.observed()["le_scanning"], true);
+    }
+
+    #[test]
+    fn the_accept_list_has_room_for_eight() {
+        let mut c = controller();
+        for i in 0..ACCEPT_LIST_SIZE as u8 {
+            assert_eq!(complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, i, 0, 0, 0, 0, 0]), [SUCCESS]);
+        }
+        assert_eq!(complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, 9, 0, 0, 0, 0, 0]), [MEMORY_EXCEEDED]);
+        assert_eq!(complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, 0, 0, 0, 0, 0, 0]), [SUCCESS], "already there");
+    }
+
+    #[test]
+    fn a_masked_event_is_not_sent() {
+        let mut c = controller();
+        complete(&mut c, SET_EVENT_MASK, &[0; 8]);
+        let mut packet = INQUIRY.to_le_bytes().to_vec();
+        packet.extend_from_slice(&[5, 0x33, 0x8B, 0x9E, 1, 0]);
+        c.command(&packet, 0);
+        c.take_event();
+        c.tick(INQUIRY_UNIT_US);
+        assert!(c.take_event().is_none());
+    }
+}

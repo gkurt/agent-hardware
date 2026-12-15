@@ -2558,6 +2558,7 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Midi => Err(Error::new(ErrorCode::WrongKind, "a MIDI device plays with midi (note-on C4, cc 7 100, ...) or play (a score); release lets go of held notes")),
         DeviceKind::Scanner => Err(Error::new(ErrorCode::WrongKind, "a scanner has nothing to press; use load to put paper in it, scanner to set its conditions, scans to read what it scanned")),
         DeviceKind::Network => Err(Error::new(ErrorCode::WrongKind, "a network adapter has nothing to press; use network to set its hosts, DNS, flows and link, record for a capture")),
+        DeviceKind::Bluetooth => Err(Error::new(ErrorCode::WrongKind, "a Bluetooth adapter has nothing to press; get shows what the host set its controller to")),
     }
 }
 

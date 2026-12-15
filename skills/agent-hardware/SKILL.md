@@ -144,6 +144,10 @@ network                          # a USB Ethernet adapter on a network you contr
   record net1                    # record net1 --stop --out ./net1.pcapng
   expect net1 "(api) refused"    # wait for a DNS answer, flow or HTTP request; --regex
 
+bluetooth                        # a USB Bluetooth adapter the OS's own stack drives; nothing in range of it yet
+  plug bluetooth                 # Linux; Windows only without a radio of its own; --vm
+  get bt1                        # what the host set: name, scanning, discoverable, pairing modes
+
 display
   plug display                   # --size 2560x1440 --refresh 75; Windows: --via idd
   plug display --position right-of:primary --mode 1280x720
@@ -215,7 +219,7 @@ Decide what to do from `error.code`, not the message. Retry only when
 | `PERMISSION_DENIED` | The OS said no: a locked screen, or a privacy setting. |
 | `DAEMON_UNAVAILABLE` | The CLI couldn't start or reach the session's daemon. |
 | `DEVICE_GONE` | The OS removed the device. Check `list`, then plug a new one. |
-| `DISRUPTIVE` | The host would sleep, hibernate or shut down, because the battery level is critical; or a network adapter would take this computer's default route (`--route default`). Do it in a VM instead. Use `--allow-critical` or `--allow-default-route` only if the user said so. |
+| `DISRUPTIVE` | The host would sleep, hibernate or shut down, because the battery level is critical; or a network adapter would take this computer's default route (`--route default`); or a Bluetooth adapter on a Windows computer that has a radio of its own. Do it in a VM instead. Use `--allow-critical` or `--allow-default-route` only if the user said so. |
 | `INSTALL_FAILED` | The package manager failed. `details.results` has its output. Run `install` or `uninstall` alone to see what is left before trying again. |
 | `TIMEOUT` | The wait ran out: `expect` saw no match, `approve` had no request, `screenshot` got no picture, or `wait --until` never saw the value. `details` has the last thing seen. |
 | `INTERNAL` | A bug, or an answer from the OS we didn't expect. |

@@ -33,6 +33,7 @@ pub enum DeviceKind {
     Midi,
     Scanner,
     Network,
+    Bluetooth,
 }
 
 impl DeviceKind {
@@ -58,6 +59,7 @@ impl DeviceKind {
         DeviceKind::Midi,
         DeviceKind::Scanner,
         DeviceKind::Network,
+        DeviceKind::Bluetooth,
     ];
     /// The product name the OS shows when the agent gives none: each gamepad model and an
     /// absolute mouse have their own.
@@ -87,6 +89,7 @@ impl DeviceKind {
             DeviceKind::Midi => "agent-hardware MIDI",
             DeviceKind::Scanner => "agent-hardware Scanner",
             DeviceKind::Network => "agent-hardware Ethernet",
+            DeviceKind::Bluetooth => "agent-hardware Bluetooth",
         }
     }
 
@@ -125,6 +128,7 @@ impl DeviceKind {
             DeviceKind::Midi => 0x0014,
             DeviceKind::Scanner => 0x0013,
             DeviceKind::Network => 0x0015,
+            DeviceKind::Bluetooth => 0x0016,
         };
         (PID_CODES, product)
     }
@@ -155,7 +159,8 @@ impl DeviceKind {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
-            | DeviceKind::Network => false,
+            | DeviceKind::Network
+            | DeviceKind::Bluetooth => false,
         }
     }
 
@@ -186,6 +191,7 @@ impl DeviceKind {
             DeviceKind::Midi => "midi",
             DeviceKind::Scanner => "scanner",
             DeviceKind::Network => "network",
+            DeviceKind::Bluetooth => "bluetooth",
         }
     }
 
@@ -213,6 +219,7 @@ impl DeviceKind {
             DeviceKind::Midi => "midi",
             DeviceKind::Scanner => "scan",
             DeviceKind::Network => "net",
+            DeviceKind::Bluetooth => "bt",
         }
     }
 
@@ -239,6 +246,7 @@ impl DeviceKind {
             "midi" | "synth" | "synthesizer" | "instrument" | "midi-keyboard" => Ok(DeviceKind::Midi),
             "scanner" | "scan" | "escl" | "airscan" => Ok(DeviceKind::Scanner),
             "network" | "net" | "nic" | "ethernet" | "eth" | "network-adapter" => Ok(DeviceKind::Network),
+            "bluetooth" | "bt" | "bluetooth-adapter" | "hci" => Ok(DeviceKind::Bluetooth),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -740,6 +748,8 @@ pub enum State {
     /// The link's conditions, its routing, the fake hosts and the DNS and flow rules; what the
     /// host did on the network is in `observed`.
     Network(NetworkState),
+    /// A Bluetooth adapter. What the host set its controller to is in `observed`.
+    Bluetooth {},
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -800,6 +810,7 @@ impl State {
             DeviceKind::Scanner => State::Scanner(ScannerState::default()),
             // The daemon makes it from the plug's own NetworkSpec, which knows the subnet.
             DeviceKind::Network => State::Network(NetworkState::new(&NetworkSpec::default())),
+            DeviceKind::Bluetooth => State::Bluetooth {},
         }
     }
 
@@ -826,6 +837,7 @@ impl State {
             State::Midi(_) => DeviceKind::Midi,
             State::Scanner(_) => DeviceKind::Scanner,
             State::Network(_) => DeviceKind::Network,
+            State::Bluetooth { .. } => DeviceKind::Bluetooth,
         }
     }
 
@@ -887,7 +899,8 @@ impl State {
             | State::Printer(_)
             | State::Midi(_)
             | State::Scanner(_)
-            | State::Network(_) => None,
+            | State::Network(_)
+            | State::Bluetooth { .. } => None,
         }
     }
 
@@ -938,7 +951,8 @@ impl State {
             | State::Printer(_)
             | State::Midi(_)
             | State::Scanner(_)
-            | State::Network(_) => None,
+            | State::Network(_)
+            | State::Bluetooth { .. } => None,
         }
     }
 
@@ -1122,7 +1136,8 @@ impl State {
             | State::Printer(_)
             | State::Midi(_)
             | State::Scanner(_)
-            | State::Network(_) => Vec::new(),
+            | State::Network(_)
+            | State::Bluetooth { .. } => Vec::new(),
         }
     }
 }

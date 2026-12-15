@@ -90,7 +90,8 @@ impl Backend for SendInputBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
-            | DeviceKind::Network => {
+            | DeviceKind::Network
+            | DeviceKind::Bluetooth => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("SendInput injects keys and mouse input only; plug a {} --via usb", spec.kind.name())))
             }
         }

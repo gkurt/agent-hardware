@@ -47,6 +47,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `scanner` | `scan1` | an eSCL scanner over USB, with a glass and a document feeder. `load` puts paper in, and `scans` reads back what apps scanned |
 | `midi` | `midi1` | a USB MIDI interface. Apps see a MIDI port both ways: `midi` and `play` send to them, and `read` and `expect` take what they send |
 | `network` | `net1` | a USB Ethernet adapter. Its cable leads to a small network the agent controls: DHCP, DNS, fake hosts, flow rules and link conditions. `record` captures it as pcapng. Linux and Windows |
+| `bluetooth` | `bt1` | a USB Bluetooth adapter, Bluetooth 4.2, which the OS's own Bluetooth stack drives. `get` shows what the host set it to. Nothing is in range of it yet, so a scan finds nobody. Linux, and Windows without a radio of its own |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
 ## Commands
@@ -381,6 +382,32 @@ shared "Unidentified network".
 `record` captures every frame in both directions as pcapng, which Wireshark reads. A
 capture keeps its last 64 MiB.
 
+Bluetooth adapters:
+
+```sh
+agent-hardware plug bluetooth                   # -> bt1; the host's Bluetooth stack takes it
+agent-hardware plug bluetooth --vm vm1          # in a guest
+agent-hardware get bt1                          # what the host set: name, scanning, pairing modes
+```
+
+It is a USB Bluetooth adapter (Bluetooth Core 5.4, Vol 4 Part B: HCI over USB), whose
+controller is the daemon's. It says it is a Bluetooth 4.2 dual-mode controller, with legacy
+advertising, and its company identifier is 0xFFFF, the one the Bluetooth SIG keeps for
+testing. Its public address comes from its serial, so the same id in the same session gets the
+same address each time. `os.address` shows it. On Linux, `btusb` binds it and BlueZ powers it
+on; `os.controllers` is its name, `hci0`. On Windows, BthUSB binds it.
+
+Nothing is in range of it yet. An inquiry and an LE scan run and end as they should, and find
+nobody. `observed` shows what the host set the controller to: its `name` and
+`class_of_device`, `inquiry_scan` and `page_scan` (discoverable and connectable),
+`simple_pairing`, `le`, whether it is `inquiring`, `le_scanning` or `advertising`, the
+`random_address` it scans from, how many `resets` and `commands` it had, and
+`unknown_commands`, any command it does not know.
+
+Windows' Bluetooth stack uses one radio at a time. On a Windows computer that has a radio
+already, `plug bluetooth` is DISRUPTIVE: the adapter would go unused, and could unsettle the
+devices paired to the radio there. Plug it into a VM instead.
+
 Displays:
 
 ```sh
@@ -403,7 +430,7 @@ available.
 `--via usb` is the default when it is available. With it, the device is an emulated USB
 device. The kernel enumerates it on a virtual host controller (vhci-hcd). Then the kernel binds
 its own driver: `usbhid`, `hid-multitouch`, `hid-sensor-hub`, `uvcvideo`, `snd-usb-audio`,
-`usb-storage`, `cdc_acm`, `usblp`, `gud` or `cdc_ncm`. A MIDI device gets `snd-usb-audio` too. The smart card reader is driven by pcscd, and the
+`usb-storage`, `cdc_acm`, `usblp`, `gud`, `cdc_ncm` or `btusb`. A MIDI device gets `snd-usb-audio` too. The smart card reader is driven by pcscd, and the
 printer by ipp-usb and CUPS. So nothing above the controller can tell the device from hardware.
 
 Lighter backends need less setup, or none:
@@ -508,6 +535,9 @@ ipp-usb and sane-airscan's `scanimage`.
 - On Linux, the network adapter is verified in an Ubuntu 24.04 guest, through
   systemd-networkd and resolved. WSL's `cdc_ncm` binds it too, but WSL leaves its interface
   down, and bringing it up takes root.
+- On Linux, the Bluetooth adapter is verified in WSL, whose kernel has `btusb`: BlueZ 5.72
+  powers it on and runs discovery on it. On Windows it is untested, and it is refused where
+  the computer has a radio of its own.
 - QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 
 **macOS**: every device works except these:

@@ -241,6 +241,15 @@ pub fn instances_with_hardware_id(enumerator: &str, hardware_id: &str) -> Vec<St
         .collect()
 }
 
+/// The Bluetooth radios Windows has now: present USB devices that BthUSB drives. A radio on
+/// another bus (UART, on some ARM machines) is not listed.
+pub fn bluetooth_radios() -> Vec<String> {
+    instance_ids("USB")
+        .into_iter()
+        .filter(|id| reg_string(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Service").is_some_and(|s| s.eq_ignore_ascii_case("BTHUSB")))
+        .collect()
+}
+
 /// Present device instance ids under one enumerator (`USB`, `ROOT`, `SWD`, ...).
 pub fn instance_ids(enumerator: &str) -> Vec<String> {
     let filter = wide(enumerator);

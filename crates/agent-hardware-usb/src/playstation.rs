@@ -15,9 +15,9 @@
 
 use crate::descriptors::Identity;
 use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, CONST_VAR, DATA_VAR};
-use crate::pad::{bluetooth_address, controller_frame, saturate, Controller};
+use crate::pad::{controller_frame, saturate, Controller};
 use crate::server::{ControlReply, Function, Setup};
-use agent_hardware_core::{GamepadButton, PeripheralBattery, Point, State, PAD_TOUCHES};
+use agent_hardware_core::{bluetooth_address, GamepadButton, PeripheralBattery, Point, State, PAD_TOUCHES};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};

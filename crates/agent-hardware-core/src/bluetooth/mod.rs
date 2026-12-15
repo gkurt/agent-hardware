@@ -1,0 +1,50 @@
+//! Bluetooth: an adapter whose radio the daemon runs. [`HciController`] is the adapter's
+//! controller as its host sees it over HCI, whatever carries the HCI packets to the host (a USB
+//! Bluetooth function, a VM's USB redirection). The host's own Bluetooth stack (BlueZ, Windows'
+//! stack) runs above it, unchanged.
+//!
+//! Nothing here keeps time by itself: the caller passes the time in microseconds, so the code
+//! builds for wasm.
+
+mod hci;
+
+pub use hci::HciController;
+
+/// A Bluetooth address made from a device's serial: the same device gets the same address each
+/// time, and two devices different ones. A host keeps what it learned about an address (a
+/// pairing, an adapter's settings, a pad's driver state), so a new address every plug would
+/// leave it more of those each time, and drivers refuse a second pad with an address they
+/// already have (hid-playstation's `ps_devices_list_add`). Byte 0 is the first octet printed;
+/// it is locally administered and unicast (IEEE 802 §8.2.2: bit 1 set, bit 0 clear).
+pub fn bluetooth_address(serial: &str) -> [u8; 6] {
+    // FNV-1a, 64-bit: stable across builds and platforms, unlike std's hasher.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in serial.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let b = h.to_be_bytes();
+    [(b[0] & 0xFC) | 0x02, b[1], b[2], b[3], b[4], b[5]]
+}
+
+/// An address as it is printed: `02:1A:...`, most significant octet first.
+pub fn address_text(address: &[u8; 6]) -> String {
+    address.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn address_is_stable_and_local() {
+        let a = bluetooth_address("AH0001-pad1");
+        assert_eq!(a, bluetooth_address("AH0001-pad1"));
+        assert_ne!(a, bluetooth_address("AH0001-pad2"));
+        assert_eq!(a[0] & 0x03, 0x02, "locally administered and unicast");
+    }
+
+    #[test]
+    fn address_prints_first_octet_first() {
+        assert_eq!(address_text(&[0x02, 0x1a, 0x00, 0xff, 0x10, 0x01]), "02:1A:00:FF:10:01");
+    }
+}

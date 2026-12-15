@@ -114,7 +114,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
-            | DeviceKind::Network => None,
+            | DeviceKind::Network
+            | DeviceKind::Bluetooth => None,
         }
     }
 
@@ -221,10 +222,13 @@ struct UsbDevice {
 /// The module a device needs where the backend's caveat cannot say so: a controller model is
 /// bound only by its own driver (xpad, hid-playstation, hid-nintendo), but a gamepad is
 /// otherwise a HID gamepad that any kernel's usbhid binds, so `plug` succeeds and `get` says
-/// what is missing. A network adapter is bound by cdc_ncm alone.
+/// what is missing. A network adapter is bound by cdc_ncm alone, a Bluetooth adapter by btusb.
 fn needed_module(kind: DeviceKind, model: GamepadModel) -> Option<&'static str> {
     if kind == DeviceKind::Network {
         return Some("cdc_ncm");
+    }
+    if kind == DeviceKind::Bluetooth {
+        return Some("btusb");
     }
     if kind != DeviceKind::Gamepad {
         return None;
@@ -274,6 +278,9 @@ impl UsbDevice {
                 DeviceKind::Midi => !nodes.midi.is_empty(),
                 // cdc_ncm makes a network interface; without it there is nothing to wait for.
                 DeviceKind::Network => !nodes.net.is_empty() || !sys::has_module("cdc_ncm"),
+                // btusb registers an HCI controller; without the driver there is nothing to
+                // wait for.
+                DeviceKind::Bluetooth => !nodes.bluetooth.is_empty() || !sys::has_module("btusb"),
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                     !nodes.events.is_empty()
                 }
@@ -366,6 +373,9 @@ impl Device for UsbDevice {
                 DeviceKind::Storage => d["block_nodes"] = json!(f.nodes.block),
                 // The interface cdc_ncm made, `enx` and the MAC under systemd's naming.
                 DeviceKind::Network => d["interfaces"] = json!(f.nodes.net),
+                // The controller btusb registered: `hci0` for BlueZ's `hciconfig`, `btmgmt
+                // --index 0`, and the adapter's D-Bus path `/org/bluez/hci0`.
+                DeviceKind::Bluetooth => d["controllers"] = json!(f.nodes.bluetooth),
                 DeviceKind::Serial | DeviceKind::Gps => d["tty_nodes"] = json!(f.nodes.tty),
                 DeviceKind::SecurityKey => d["hidraw_nodes"] = json!(f.nodes.hidraw),
                 DeviceKind::Sensors => {

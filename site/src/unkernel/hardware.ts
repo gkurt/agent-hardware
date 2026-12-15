@@ -417,6 +417,7 @@ export class Hardware {
             'midi',
             'scanner',
             'network',
+            'bluetooth',
             'display',
           ]),
         };
@@ -438,6 +439,7 @@ export class Hardware {
               'scanner',
               'midi',
               'network',
+              'bluetooth',
               'display',
             ],
             why: 'the guest kernel has no USB class drivers; these have no unkernel device to stand in',

@@ -91,7 +91,8 @@ impl Backend for DshowBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
-            | DeviceKind::Network => Err(Error::new(ErrorCode::Unsupported, format!("a DirectShow source cannot be a {}", spec.kind.name()))),
+            | DeviceKind::Network
+            | DeviceKind::Bluetooth => Err(Error::new(ErrorCode::Unsupported, format!("a DirectShow source cannot be a {}", spec.kind.name()))),
         }
     }
 }

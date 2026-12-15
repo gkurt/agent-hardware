@@ -256,6 +256,9 @@ pub struct Nodes {
     /// Network interfaces (`enx024148...`), from `.../net/<name>` in sysfs. They have no
     /// `/dev` node: apps reach them by name.
     pub net: Vec<String>,
+    /// Bluetooth controllers (`hci0`), from `.../bluetooth/<name>` in sysfs. No `/dev` node
+    /// either: BlueZ and apps reach them by index.
+    pub bluetooth: Vec<String>,
 }
 
 /// `name` is `prefix` followed by a number.
@@ -294,6 +297,8 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.block.push(PathBuf::from("/dev").join(name));
         } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "net") {
             nodes.net.push(name.to_string());
+        } else if numbered(name, "hci") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "bluetooth") {
+            nodes.bluetooth.push(name.to_string());
         } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "tty") {
             nodes.tty.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "video") {
@@ -307,8 +312,10 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
         list.sort();
         list.dedup();
     }
-    nodes.net.sort();
-    nodes.net.dedup();
+    for list in [&mut nodes.net, &mut nodes.bluetooth] {
+        list.sort();
+        list.dedup();
+    }
     video.sort();
     video.dedup();
     nodes.video = video.into_iter().map(|(_, p)| p).collect();

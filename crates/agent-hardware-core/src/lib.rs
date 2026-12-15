@@ -7,6 +7,7 @@
 
 mod audio;
 mod battery;
+mod bluetooth;
 mod device;
 mod display;
 mod envelope;
@@ -32,6 +33,7 @@ mod video;
 
 pub use audio::*;
 pub use battery::*;
+pub use bluetooth::*;
 pub use device::*;
 pub use display::*;
 pub use envelope::*;
