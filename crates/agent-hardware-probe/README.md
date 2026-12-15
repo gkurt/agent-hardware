@@ -108,12 +108,15 @@ scenarios skip on them, so they run on any Linux machine that has the packages, 
 `x11` applies in an X11 session (`DISPLAY` set, no `WAYLAND_DISPLAY`) with `xinput` installed.
 The pen scenario uses it to wait until X has the pen before it restarts the browser.
 
-## What it found (2026-12-15, WSL2 Ubuntu 24.04 and an Ubuntu 24.04 guest)
+## What it found (2026-12-15, WSL2 Ubuntu 24.04, and Ubuntu 24.04 and Windows 11 guests)
 
 - ble (usb) passes in WSL, with BlueZ 5.72: scans, connections, reads, a failing read,
   pairing by Just Works and a read over the encrypted link, notifications, a disconnect from
   the peripheral's side, a confirmed indication, and writes to the `uart` preset with and
   without a response, and refused.
+- ble passes in a Windows 11 LTSC 2024 guest too, driven from the guest as ble-hid is below. It
+  found that Windows refused the adapter, for want of features and commands BlueZ never asks
+  for (docs/DESIGN.md lists them).
 - ble-hid passes in the Ubuntu guest, with BlueZ 5.72. The probe ran in the guest and drove
   the CLI in WSL through a relay script given as `--cli`, which plugged the adapter with
   `--vm`. It found that Caps Lock never reached the keyboard: BlueZ dropped every LED report

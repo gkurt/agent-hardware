@@ -21,6 +21,7 @@ mod hci;
 mod hog;
 mod l2cap;
 mod peripheral;
+mod resample;
 mod rfcomm;
 mod sbc;
 mod sdp;

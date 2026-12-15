@@ -50,7 +50,8 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   with `bluetoothctl show` and `scan on`, and BLE peripherals with `scan le` and `info`. Never
   plug the adapter on a Windows host that has a radio of its own: Windows uses one radio at a
   time, and the user's keyboards and headsets are paired to theirs. The backend refuses it
-  there; use a Windows guest.
+  there; use a Windows guest (`vm start --os windows`). After changing the controller
+  (`hci.rs`), check both: Windows needs features and commands that BlueZ does not.
 - WSL's kernel has no uhid, so a keyboard or mouse `--via bluetooth` pairs there but makes no
   input device. Verify those in a VM guest, with `plug bluetooth --vm`.
 - WSL's kernel has RFCOMM, so verify a serial port `--via bluetooth` there: `bluetoothctl scan

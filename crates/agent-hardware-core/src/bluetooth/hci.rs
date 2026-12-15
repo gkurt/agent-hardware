@@ -70,6 +70,7 @@ const EV_LINK_KEY_NOTIFICATION: u8 = 0x18;
 const EV_CLOCK_OFFSET: u8 = 0x1C;
 const EV_PACKET_TYPE_CHANGED: u8 = 0x1D;
 const EV_INQUIRY_RESULT_RSSI: u8 = 0x22;
+const EV_QOS_SETUP_COMPLETE: u8 = 0x0D;
 const EV_ROLE_CHANGE: u8 = 0x12;
 const EV_MODE_CHANGE: u8 = 0x14;
 const EV_REMOTE_EXTENDED_FEATURES: u8 = 0x23;
@@ -141,6 +142,7 @@ const IO_CAPABILITY_REQUEST_NEGATIVE_REPLY: u16 = op(0x01, 0x0034);
 
 const SNIFF_MODE: u16 = op(0x02, 0x0003);
 const EXIT_SNIFF_MODE: u16 = op(0x02, 0x0004);
+const QOS_SETUP: u16 = op(0x02, 0x0007);
 const ROLE_DISCOVERY: u16 = op(0x02, 0x0009);
 const SWITCH_ROLE: u16 = op(0x02, 0x000B);
 const READ_LINK_POLICY: u16 = op(0x02, 0x000C);
@@ -183,9 +185,13 @@ const READ_PAGE_SCAN_TYPE: u16 = op(0x03, 0x0046);
 const WRITE_PAGE_SCAN_TYPE: u16 = op(0x03, 0x0047);
 const READ_EXTENDED_INQUIRY_RESPONSE: u16 = op(0x03, 0x0051);
 const WRITE_EXTENDED_INQUIRY_RESPONSE: u16 = op(0x03, 0x0052);
+const READ_AUTOMATIC_FLUSH_TIMEOUT: u16 = op(0x03, 0x0027);
+const WRITE_AUTOMATIC_FLUSH_TIMEOUT: u16 = op(0x03, 0x0028);
+const READ_TRANSMIT_POWER_LEVEL: u16 = op(0x03, 0x002D);
 const SET_CONTROLLER_TO_HOST_FLOW_CONTROL: u16 = op(0x03, 0x0031);
 const HOST_BUFFER_SIZE: u16 = op(0x03, 0x0033);
 const HOST_NUMBER_OF_COMPLETED_PACKETS: u16 = op(0x03, 0x0035);
+const READ_LINK_SUPERVISION_TIMEOUT: u16 = op(0x03, 0x0036);
 const WRITE_LINK_SUPERVISION_TIMEOUT: u16 = op(0x03, 0x0037);
 const READ_SIMPLE_PAIRING_MODE: u16 = op(0x03, 0x0055);
 const WRITE_SIMPLE_PAIRING_MODE: u16 = op(0x03, 0x0056);
@@ -200,6 +206,8 @@ const READ_LOCAL_EXTENDED_FEATURES: u16 = op(0x04, 0x0004);
 const READ_BUFFER_SIZE: u16 = op(0x04, 0x0005);
 const READ_BD_ADDR: u16 = op(0x04, 0x0009);
 // Status Parameters (§7.5).
+const READ_LINK_QUALITY: u16 = op(0x05, 0x0003);
+const READ_RSSI: u16 = op(0x05, 0x0005);
 const READ_ENCRYPTION_KEY_SIZE: u16 = op(0x05, 0x0008);
 // LE HciController (§7.8).
 const LE_SET_EVENT_MASK: u16 = op(0x08, 0x0001);
@@ -250,6 +258,7 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (READ_CLOCK_OFFSET, 3, 0),
     (SNIFF_MODE, 4, 2),
     (EXIT_SNIFF_MODE, 4, 3),
+    (QOS_SETUP, 4, 6),
     (ROLE_DISCOVERY, 4, 7),
     (SWITCH_ROLE, 5, 0),
     (READ_LINK_POLICY, 5, 1),
@@ -279,9 +288,13 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (WRITE_CLASS_OF_DEVICE, 9, 1),
     (READ_VOICE_SETTING, 9, 2),
     (WRITE_VOICE_SETTING, 9, 3),
+    (READ_AUTOMATIC_FLUSH_TIMEOUT, 9, 4),
+    (WRITE_AUTOMATIC_FLUSH_TIMEOUT, 9, 5),
+    (READ_TRANSMIT_POWER_LEVEL, 10, 2),
     (SET_CONTROLLER_TO_HOST_FLOW_CONTROL, 10, 5),
     (HOST_BUFFER_SIZE, 10, 6),
     (HOST_NUMBER_OF_COMPLETED_PACKETS, 10, 7),
+    (READ_LINK_SUPERVISION_TIMEOUT, 11, 0),
     (WRITE_LINK_SUPERVISION_TIMEOUT, 11, 1),
     (READ_NUMBER_OF_SUPPORTED_IAC, 11, 2),
     (READ_CURRENT_IAC_LAP, 11, 3),
@@ -297,6 +310,8 @@ const COMMANDS: &[(u16, u8, u8)] = &[
     (READ_LOCAL_EXTENDED_FEATURES, 14, 6),
     (READ_BUFFER_SIZE, 14, 7),
     (READ_BD_ADDR, 15, 1),
+    (READ_LINK_QUALITY, 15, 4),
+    (READ_RSSI, 15, 5),
     (READ_EXTENDED_INQUIRY_RESPONSE, 17, 0),
     (WRITE_EXTENDED_INQUIRY_RESPONSE, 17, 1),
     (READ_SIMPLE_PAIRING_MODE, 17, 5),
@@ -1382,6 +1397,12 @@ impl HciController {
                 let Some(i) = self.link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
                 self.encrypt(i, u16::from_le_bytes([p[10], p[11]]), p[2..10].try_into().expect("8"), p[12..].try_into().expect("16"));
                 Reply::Status(SUCCESS)
+            }
+            // An LE connection's signal strength in dBm (§7.5.4).
+            READ_RSSI if sized(2) => {
+                let Some(i) = self.link(p) else { return Reply::Complete(vec![UNKNOWN_CONNECTION, p[0], p[1], 0]) };
+                let rssi = self.air.iter().find(|a| a.id == self.links[i].peer).map_or(0, |a| a.peripheral.rssi());
+                ok(&[p[0], p[1], rssi as u8])
             }
             // The size of the key the link is encrypted with, in octets (§7.5.7).
             READ_ENCRYPTION_KEY_SIZE if sized(2) => {

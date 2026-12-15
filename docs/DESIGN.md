@@ -58,7 +58,7 @@ hardware and work on more OSes, but they need more setup.
 |---|---|---|---|
 | 1. native virtual device | `uinput`, `pty`, `pulse` (Linux); `dshow`, `mf`, `cable`, `com0com`, `idd`, `sendinput`, `pointer` (Windows) | a kernel or OS-API virtual device, or injected input | the OS itself |
 | 2. **standard USB device** | `usb` | a USB device on a (virtual) host controller, bound to the OS's own class driver | any OS with a USB/IP client |
-| 3. VM | `vm` (`--vm <name>`) | our USB device on the guest's xHCI controller, through QEMU's USB redirection | QEMU guests: Linux (verified), Windows (untested) |
+| 3. VM | `vm` (`--vm <name>`) | our USB device on the guest's xHCI controller, through QEMU's USB redirection | QEMU guests: Linux and Windows 11 |
 
 ### Tier 2: standard USB over USB/IP
 
@@ -117,15 +117,17 @@ Windows has no virtio drivers in the box, so `--os windows` changes the hardware
 an e1000e network card, and COM1 as the guest agent's channel, which `qemu-ga` can use in place
 of virtio-serial. So the guest needs no driver from outside. The seed is then a removable USB
 disk, because Windows Setup looks for `Autounattend.xml` on removable drives
-(`windows-answers.xml`). The console log is COM2, which Windows leaves empty. Ubuntu boots on
-this hardware. A Windows install is not yet tried.
+(`windows-answers.xml`). The console log is COM2, which Windows leaves empty. Windows 11
+IoT Enterprise LTSC 2024 installs to the desktop this way in under ten minutes under KVM,
+asking nothing. The guest agent's installer, and `qemu-ga` on COM1, are not yet tried.
 
 `plug <kind> --vm <name>` builds the same class function as `--via usb` (`UsbFunction`). It
 serves it over usbredir, the protocol of QEMU's `usb-redir` device (defined in spice's
 `usbredirproto.h`). The daemon listens on a socket. It then adds a QMP `chardev-add` that
 connects to that socket, and a `device_add usb-redir` on the guest's xHCI bus. The guest
 enumerates the device on its own USB stack and binds its in-box driver. So a Windows guest
-should get real-looking hardware, with no driver signing on our side. This is not yet tried.
+gets real-looking hardware, with no driver signing on our side. A keyboard, a USB stick, the
+Xbox 360 controller and the Bluetooth adapter work in a Windows 11 guest.
 
 usbredir differs from USB/IP in two ways. It carries configuration and alternate-setting
 changes as their own packets. And the device pushes interrupt and isochronous IN data once
@@ -639,8 +641,8 @@ that id through Microsoft OS 1.0 descriptors: string 0xEE, then the extended com
 request. So it needs no Microsoft vendor id. Linux's xpad takes the same interface by class,
 for any vendor, 0x1209 included, and reports it as "Generic X-Box pad". In a Linux guest,
 xpad reads the buttons, sticks and triggers, and lights the player LED. It also passes a
-game's force-feedback rumble back to the device, and `get` shows it. Windows binding is
-untested.
+game's force-feedback rumble back to the device, and `get` shows it. Windows' xusb22 binds it
+too, on a host and in a guest, and XInputGetState reads it.
 
 `--model` makes a gamepad a real controller, so that the driver written for it binds: games
 and SDL treat these pads by name, read their motion sensors and touchpads, and set their
@@ -959,9 +961,10 @@ or an RLS for a framing or parity error.
 A headset plugged `--via bluetooth` is a Classic device too, whose services are earbuds'
 (`earbuds.rs`): an A2DP sink, AVRCP, and a hands-free unit. The peripheral's L2CAP channels have a kind, so one
 device routes SDP, RFCOMM, AVDTP signaling, AVDTP media and AVCTP to what it has, and refuses
-the rest. The sink (`avdtp.rs`) is one stream endpoint, SEID 1, with SBC. It takes 48 kHz
-only, the rate every recording here is in, so nothing is resampled; every source supports
-48 kHz, though A2DP asks a sink for 44.1 too. The source finds, configures, opens and starts
+the rest. The sink (`avdtp.rs`) is one stream endpoint, SEID 1, with SBC. It takes 48 kHz,
+the rate every recording here is in, and 44.1 kHz, which `resample.rs` turns into it with a
+windowed sinc. A2DP asks a sink for both, and Windows makes no music endpoint for one without
+44.1. The source finds, configures, opens and starts
 it; the second AVDTP channel it opens once the stream is open is the media channel. Media
 packets are RTP with SBC's payload header. The SBC decoder (`sbc.rs`) follows the spec's
 description in floating point, with the prototype filters of A2DP Appendix B, and is tested
@@ -1028,6 +1031,22 @@ Qt app (commit 89356c0) is verified in an Ubuntu 24.04 guest: it takes the earbu
 and shows their battery. It pauses mpv when either earbud leaves an ear, resumes it once both
 are back, and drops the earbuds as the audio output while neither is worn. Its Rust app has
 not been run.
+
+Windows 11 asks more of an adapter than BlueZ does. Found with a Windows 11 LTSC 2024 guest, by
+clearing one feature bit at a time and by the commands it stopped at:
+
+- BthUSB unloads itself without role switch and sniff mode in the LMP features, or without Host
+  Buffer Size. It leaves LE off without the bit for LE and BR/EDR at once.
+- It reads a new LE connection's channel map before it uses the connection.
+- A Classic pairing fails without Write Automatic Flush Timeout, Read Transmit Power Level and
+  Read Link Quality.
+
+The controller has all of these. Role, sniff mode, flow control and the link's settings behave
+as a host set them, though no radio is behind them. With them, the probe's `ble` scenario
+passes there. A Bluetooth keyboard and mouse pair and type, move, click and scroll, and Caps
+Lock reaches the keyboard. A serial port becomes a COM port that carries data and modem lines.
+Earbuds get a music endpoint and a hands-free one: a tone played is recorded at its pitch
+without gaps, the buttons and the volume work, and Windows records the microphone.
 
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend
@@ -2013,12 +2032,8 @@ command's words. So the CLI and the MCP tools cannot drift apart.
   release needs product ids allocated by pid.codes. [release-ids.md](release-ids.md) has
   the request, and what it unblocks. A display uses 1d50:614d, the id gud binds. That id is
   OpenMoko's, for the protocol's reference device.
-- **Bluetooth on Windows.** Whether BthUSB and the Windows stack take the adapter as they
-  find it is untried: a 4.2 dual-mode controller with CVSD voice and few LE features. It needs a
-  Windows guest, since a Windows host with a radio refuses it.
-- **XInput on a Windows guest.** The Xbox 360 controller is verified with Linux's xpad. It
-  is also verified on a Windows host over usbip-win2: xusb22 binds it, XInputGetState reads
-  it, and Chrome maps it as a standard gamepad. A Windows guest is still unconfirmed.
+- **Bluetooth on a Windows host.** The adapter is verified in a Windows guest. Over usbip-win2,
+  on a Windows computer with no radio of its own, it is untried.
 - **Gamepad models off Linux.** Every model is verified in an Ubuntu 24.04 guest (6.8, with
   `linux-modules-extra`). Each binds its driver. Buttons, sticks, triggers, motion, touchpad
   and the extra buttons reach evdev. The batteries show as power supplies, and rumble and

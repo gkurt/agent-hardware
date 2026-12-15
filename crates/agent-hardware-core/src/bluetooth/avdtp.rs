@@ -1,9 +1,11 @@
 //! An A2DP sink's stream endpoint (AVDTP 1.3, A2DP 1.4): the signaling a source uses to find,
 //! configure, open and start it, and the media channel its SBC frames arrive on.
 //!
-//! It has one stream endpoint, SEID 1, an audio sink with SBC. It takes 48 kHz only, the rate
-//! everything else here records at, so what the host plays is recorded without resampling.
+//! It has one stream endpoint, SEID 1, an audio sink with SBC. It takes 48 kHz, the rate
+//! everything here records at, and 44.1 kHz, which is resampled to it. A sink must take both
+//! (A2DP §4.3.2.1), and Windows gives up on one that does not.
 
+use super::resample::Resampler;
 use super::sbc::{Decoder, FrameError};
 use crate::audio::{Tape, SPEAKER_CHANNELS};
 use serde_json::{json, Value};
@@ -53,10 +55,12 @@ const INVALID_MINIMUM_BITPOOL_VALUE: u8 = 0xCB;
 const INVALID_MAXIMUM_BITPOOL_VALUE: u8 = 0xCD;
 const INVALID_BLOCK_LENGTH: u8 = 0xDD;
 
-/// The SBC codec information element this sink offers (A2DP §4.3.2): 48 kHz with every
-/// channel mode; every block length, both subband counts and both allocation methods; a
+/// 44.1 kHz in an SBC codec information element's first octet.
+const SBC_44100: u8 = 0x20;
+/// The SBC codec information element this sink offers (A2DP §4.3.2): 44.1 and 48 kHz with
+/// every channel mode; every block length, both subband counts and both allocation methods; a
 /// bitpool of 2 to 53, the high-quality setting A2DP recommends (Table 4.7).
-const SBC_CAPABILITIES: [u8; 4] = [0x10 | 0x0F, 0xF0 | 0x0C | 0x03, 2, 53];
+const SBC_CAPABILITIES: [u8; 4] = [SBC_44100 | 0x10 | 0x0F, 0xF0 | 0x0C | 0x03, 2, 53];
 
 /// The stream endpoint's state (§6.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +89,8 @@ pub struct Avdtp {
     /// The SBC configuration the source set.
     config: Option<[u8; 4]>,
     decoder: Decoder,
+    /// From 44.1 kHz, in a stream at that rate, from its first frame on.
+    resampler: Option<Resampler>,
     tape: Arc<Mutex<Tape>>,
     frames: u64,
     bad_frames: u64,
@@ -93,7 +99,7 @@ pub struct Avdtp {
 impl Avdtp {
     /// A sink whose sound goes to `tape`.
     pub fn new(tape: Arc<Mutex<Tape>>) -> Self {
-        Avdtp { state: State::Idle, config: None, decoder: Decoder::default(), tape, frames: 0, bad_frames: 0 }
+        Avdtp { state: State::Idle, config: None, decoder: Decoder::default(), resampler: None, tape, frames: 0, bad_frames: 0 }
     }
 
     /// Whether a second AVDTP channel would be the media channel: the stream is open and has
@@ -186,6 +192,7 @@ impl Avdtp {
                 match (seid, self.state) {
                     (Some(SEID), s) if s == from => {
                         self.state = to;
+                        self.resampler = None;
                         accept(&[])
                     }
                     (Some(SEID), _) => reject(&[SEID << 2, BAD_STATE]),
@@ -236,6 +243,8 @@ impl Avdtp {
             self.bad_frames += 1;
             return;
         }
+        let slow = self.config.is_some_and(|c| c[0] & SBC_44100 != 0);
+        let rate = if slow { 44_100 } else { crate::audio::SAMPLE_RATE };
         let mut data = &packet[at + 1..];
         let mut pcm = Vec::new();
         for _ in 0..count & 0x0F {
@@ -243,7 +252,7 @@ impl Avdtp {
                 Ok((h, len, samples)) => {
                     data = &data[len..];
                     self.frames += 1;
-                    if h.rate() != crate::audio::SAMPLE_RATE {
+                    if h.rate() != rate {
                         self.bad_frames += 1;
                         continue;
                     }
@@ -259,6 +268,9 @@ impl Avdtp {
                     break;
                 }
             }
+        }
+        if slow {
+            pcm = self.resampler.get_or_insert_with(Resampler::default).push(&pcm);
         }
         self.tape.lock().unwrap_or_else(|e| e.into_inner()).push(&pcm);
     }
@@ -374,7 +386,7 @@ mod tests {
     fn a_source_finds_and_configures_the_sink() {
         let (mut a, _) = sink();
         assert_eq!(command(&mut a, DISCOVER, &[]), [0x32, DISCOVER, 0x04, 0x08]);
-        assert_eq!(command(&mut a, GET_ALL_CAPABILITIES, &[0x04]), [0x32, GET_ALL_CAPABILITIES, 1, 0, 7, 6, 0, 0, 0x1F, 0xFF, 2, 53]);
+        assert_eq!(command(&mut a, GET_ALL_CAPABILITIES, &[0x04]), [0x32, GET_ALL_CAPABILITIES, 1, 0, 7, 6, 0, 0, 0x3F, 0xFF, 2, 53]);
         assert_eq!(command(&mut a, GET_CAPABILITIES, &[0x08]), [0x33, GET_CAPABILITIES, BAD_ACP_SEID]);
         configure(&mut a);
         assert_eq!(command(&mut a, DISCOVER, &[]), [0x32, DISCOVER, 0x06, 0x08], "in use");
@@ -387,8 +399,8 @@ mod tests {
     fn a_configuration_outside_the_capabilities_is_refused() {
         let (mut a, _) = sink();
         let at = |sbc: [u8; 4]| [&[SEID << 2, 1 << 2, MEDIA_TRANSPORT, 0, MEDIA_CODEC, 6, 0, 0][..], &sbc].concat();
-        // 44.1 kHz.
-        assert_eq!(command(&mut a, SET_CONFIGURATION, &at([0x21, 0x15, 2, 53])), [0x33, SET_CONFIGURATION, MEDIA_CODEC, NOT_SUPPORTED_SAMPLING_FREQUENCY]);
+        // 32 kHz.
+        assert_eq!(command(&mut a, SET_CONFIGURATION, &at([0x41, 0x15, 2, 53])), [0x33, SET_CONFIGURATION, MEDIA_CODEC, NOT_SUPPORTED_SAMPLING_FREQUENCY]);
         // Two channel modes at once.
         assert_eq!(command(&mut a, SET_CONFIGURATION, &at([0x13, 0x15, 2, 53]))[3], INVALID_CHANNEL_MODE);
         // A bitpool past 53.

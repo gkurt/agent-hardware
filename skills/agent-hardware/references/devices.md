@@ -694,12 +694,14 @@ Bluetooth stack drives it, as it would a dongle.
 - On Linux, `btusb` binds it. `os.controllers` is its name, such as `hci0`. BlueZ powers it on
   and sets its name to the computer's. `bluetoothctl list` and `bluetoothctl show` list it.
 - On Windows, BthUSB binds it. Windows uses one Bluetooth radio at a time, so where the
-  computer has one already, `plug bluetooth` is DISRUPTIVE. Plug it into a VM instead.
+  computer has one already, `plug bluetooth` is DISRUPTIVE. Plug it into a VM instead. Windows
+  adds a paired serial port as a COM port, and earbuds as two outputs: Headphones for music,
+  and Hands-Free for calls.
 - `os.address` is its public address, made from its serial. `observed` is what the host set:
   the `name`, `class_of_device`, `inquiry_scan` (discoverable), `page_scan` (connectable),
   `simple_pairing`, `le`, and whether it is `inquiring`, `le_scanning` or `advertising`.
 - `observed.unknown_commands` lists the commands the host sent that the adapter does not know.
-  It is empty with BlueZ.
+  It is empty with BlueZ and with Windows 11.
 - `observed.connections` lists the peripherals a host is connected to.
 
 ## BLE peripheral
@@ -789,8 +791,8 @@ a host connects as headphones and plays music to, and a hands-free unit (HFP) fo
 - It needs an adapter and takes `--adapter` and `--io`. The host must pair, then connect it
   (`bluetoothctl connect <address>`). BlueZ alone plays nothing: an audio server, PipeWire or
   PulseAudio with its Bluetooth module, is the A2DP source. WSL's Ubuntu has PipeWire.
-- `record hs1` gets what the host plays, at 48 kHz stereo. It takes SBC at 48 kHz only, which
-  every source supports. Check `observed.a2dp.state` is `streaming` while the host plays.
+- `record hs1` gets what the host plays, at 48 kHz stereo. It takes SBC at 44.1
+  or 48 kHz. Check `observed.a2dp.state` is `streaming` while the host plays.
 - `press hs1 play-pause`, `volume-up` and `volume-down` go to the host over AVRCP. BlueZ makes
   an input device for them, named after the earbuds with `(AVRCP)`. With absolute volume, the
   volume buttons change the earbuds' own volume, and the host's follows.

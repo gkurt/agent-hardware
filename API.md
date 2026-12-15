@@ -674,7 +674,7 @@ would any Bluetooth earbuds, plays to it, and makes calls through it.
 - An inquiry finds it with its name, the class of a wearable headset, and its Audio Sink and
   remote control and Handsfree services. It pairs as a serial port `--via bluetooth` does, and takes
   `--adapter` and `--io`.
-- It takes SBC, the codec every A2DP device has, at 48 kHz, in any channel mode, with a
+- It takes SBC, the codec every A2DP device has, at 44.1 or 48 kHz, in any channel mode, with a
   bitpool up to 53. `record` gets what the host plays, decoded, at 48 kHz in stereo, as a USB
   speaker's does. `observed.a2dp` shows the stream's `state` (`idle`, `configured`, `open`,
   `streaming`), the `codec` the host chose, and the SBC `frames` decoded.
@@ -809,8 +809,10 @@ accepts Windows' licence for you, and leaves an administrator `agent`, with no p
 signed in. `--user-data` replaces the answer file with your own. `--guest-agent` is the QEMU
 guest agent's installer, which `vm wait` and `vm exec` need. The guest has a BIOS and no TPM,
 so use an edition that takes that, such as Windows 11 IoT Enterprise LTSC. Once Windows is
-installed, start the image with `--os windows` alone. This is new, and no Windows has been
-installed with it yet.
+installed, start the image with `--os windows`, and `--persist` to keep changes. Until an
+evaluation edition has activated itself online, it says its licence has expired. This is
+verified with Windows 11 IoT Enterprise LTSC 2024 under KVM, but without `--guest-agent`,
+which is untried.
 
 The website's [unkernel page](https://gkurt.com/agent-hardware/unkernel) works in a browser. It
 boots Linux compiled to WebAssembly in the tab and plugs the same USB devices into it. Its
@@ -844,8 +846,10 @@ ipp-usb and sane-airscan's `scanimage`.
 - On Linux, the Bluetooth adapter is verified in WSL, whose kernel has `btusb`: BlueZ 5.72
   powers it on and runs discovery on it, and its scans find BLE peripherals with their names,
   services, appearance, manufacturer data and RSSI. They connect to them, read them and
-  receive their notifications, and so does BlueZ in an Ubuntu 24.04 guest. On Windows it is
-  untested, and it is refused where the computer has a radio of its own.
+  receive their notifications, and so does BlueZ in an Ubuntu 24.04 guest.
+- On Windows, the Bluetooth adapter is verified in a Windows 11 LTSC 2024 guest, with BLE
+  peripherals, a keyboard, a mouse, a serial port and earbuds. On a Windows computer itself it
+  is untested, and it is refused where the computer has a radio of its own.
 - QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 
 **macOS**: every device works except these:

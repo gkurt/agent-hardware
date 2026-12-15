@@ -40,7 +40,7 @@ administrator has to install.
 
 The same USB device, plugged into a QEMU guest with `--vm <name>`. The guest's own drivers
 take it. This is verified with Linux guests. A Windows guest needs `vm start --os windows`, for
-hardware that Windows has drivers for. API.md says how to install one. It is untested.
+hardware that Windows has drivers for. API.md says how to install one.
 
 On Windows hosts, QEMU uses WHPX when the Windows Hypervisor Platform is on (`--accel whpx`).
 Otherwise the guest is emulated, and `vm start` gives a `warning`. Under WHPX the guest's CPU

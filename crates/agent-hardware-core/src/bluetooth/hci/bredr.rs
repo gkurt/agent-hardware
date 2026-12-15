@@ -13,6 +13,8 @@ use crate::bluetooth::classic::{ClassicPeripheral, HostAsk, LinkKey, Outcome};
 const INQUIRY_ANSWER_US: u64 = 100_000;
 /// One baseband slot, the unit of the page timeout (§7.3.16).
 const SLOT_US: u64 = 625;
+/// 20 s, in slots (§7.3.41).
+const DEFAULT_SUPERVISION_TIMEOUT: u16 = 0x7D00;
 /// Mode Change's modes (§7.7.20).
 const ACTIVE: u8 = 0;
 const SNIFF: u8 = 2;
@@ -51,6 +53,10 @@ pub(super) struct ClassicLink {
     pub(super) encrypted: bool,
     authenticating: Option<Asker>,
     link_policy: u16,
+    /// When the host wants unsent data dropped, in slots; 0 is never (§7.3.29).
+    flush_timeout: u16,
+    /// How long without the peer ends the connection, in slots (§7.3.41).
+    supervision_timeout: u16,
     /// The host's role, central until it or the peripheral switches.
     role: u8,
     /// Whether the link is in sniff mode.
@@ -360,7 +366,7 @@ impl HciController {
                 // A new connection takes the default policy (§7.2.12).
                 let link_policy = self.settings.link_policy;
                 let peer = self.classic_air[i].id.clone();
-                self.classic_links.push(ClassicLink { handle, peer, address: a, rx: Vec::new(), key: None, encrypted: false, authenticating: None, link_policy, role: CENTRAL, sniff: false, sco: None });
+                self.classic_links.push(ClassicLink { handle, peer, address: a, rx: Vec::new(), key: None, encrypted: false, authenticating: None, link_policy, flush_timeout: 0, supervision_timeout: DEFAULT_SUPERVISION_TIMEOUT, role: CENTRAL, sniff: false, sco: None });
                 self.connection_complete(SUCCESS, handle, a);
                 Reply::Status(SUCCESS)
             }
@@ -436,13 +442,54 @@ impl HciController {
                 Reply::Status(SUCCESS)
             }
             WRITE_LINK_SUPERVISION_TIMEOUT if sized(4) => match self.classic_link(p) {
-                Some(_) => complete(SUCCESS, &p[..2]),
+                Some(i) => {
+                    self.classic_links[i].supervision_timeout = u16::from_le_bytes([p[2], p[3]]);
+                    complete(SUCCESS, &p[..2])
+                }
                 None => complete(UNKNOWN_CONNECTION, &p[..2]),
+            },
+            READ_LINK_SUPERVISION_TIMEOUT if sized(2) => match self.classic_link(p) {
+                Some(i) => complete(SUCCESS, &[&p[..2], &self.classic_links[i].supervision_timeout.to_le_bytes()[..]].concat()),
+                None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0, 0]),
             },
             ROLE_DISCOVERY if sized(2) => match self.classic_link(p) {
                 Some(i) => complete(SUCCESS, &[p[0], p[1], self.classic_links[i].role]),
                 None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0]),
             },
+            READ_AUTOMATIC_FLUSH_TIMEOUT if sized(2) => match self.classic_link(p) {
+                Some(i) => complete(SUCCESS, &[&p[..2], &self.classic_links[i].flush_timeout.to_le_bytes()[..]].concat()),
+                None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0, 0]),
+            },
+            // Data goes at once, so none is ever old enough to flush.
+            WRITE_AUTOMATIC_FLUSH_TIMEOUT if sized(4) => match self.classic_link(p) {
+                Some(i) => {
+                    self.classic_links[i].flush_timeout = u16::from_le_bytes([p[2], p[3]]);
+                    complete(SUCCESS, &p[..2])
+                }
+                None => complete(UNKNOWN_CONNECTION, &p[..2]),
+            },
+            // The power now, or the most there is (§7.3.35): always 0 dBm.
+            READ_TRANSMIT_POWER_LEVEL if sized(3) && p[2] <= 1 => match self.classic_link(p) {
+                Some(_) => complete(SUCCESS, &[p[0], p[1], 0]),
+                None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0]),
+            },
+            // 255 is the best there is (§7.5.3): nothing is lost.
+            READ_LINK_QUALITY if sized(2) => match self.classic_link(p) {
+                Some(_) => complete(SUCCESS, &[p[0], p[1], 0xFF]),
+                None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0]),
+            },
+            // On BR/EDR it is how far the signal is from the golden receive range, in dB
+            // (§7.5.4): 0 is inside it.
+            READ_RSSI if sized(2) && self.classic_link(p).is_some() => complete(SUCCESS, &[p[0], p[1], 0]),
+            // A handle, flags, a service type, and four flow values (§7.2.6). The link gives any
+            // host what it asks for, so the event has the same (§7.7.13).
+            QOS_SETUP if sized(20) => {
+                if self.classic_link(p).is_none() {
+                    return Some(Reply::Status(UNKNOWN_CONNECTION));
+                }
+                self.event(EV_QOS_SETUP_COMPLETE, &[&[SUCCESS][..], p].concat());
+                Reply::Status(SUCCESS)
+            }
             // The device's address and the host's new role (§7.2.8). The peripheral agrees. The
             // host hears of a switch only if its role changed (§7.7.18).
             SWITCH_ROLE if sized(7) && p[6] <= 1 => {
@@ -808,6 +855,24 @@ mod tests {
         assert_eq!(events(&mut c)[0].1[0], DISALLOWED);
         command(&mut c, EXIT_SNIFF_MODE, &[lo, hi]);
         assert_eq!(events(&mut c)[1], (EV_MODE_CHANGE, vec![SUCCESS, lo, hi, ACTIVE, 0, 0]));
+    }
+
+    #[test]
+    fn a_links_settings_read_back() {
+        let (mut c, _, address) = setup(Io::NoInputNoOutput);
+        let [lo, hi] = connect_and_pair(&mut c, address).to_le_bytes();
+        let mut result = |opcode: u16, p: &[u8]| {
+            command(&mut c, opcode, p);
+            events(&mut c)[0].1[3..].to_vec()
+        };
+        assert_eq!(result(READ_LINK_SUPERVISION_TIMEOUT, &[lo, hi]), [SUCCESS, lo, hi, 0x00, 0x7D]);
+        result(WRITE_LINK_SUPERVISION_TIMEOUT, &[lo, hi, 0x40, 0x1F]);
+        assert_eq!(result(READ_LINK_SUPERVISION_TIMEOUT, &[lo, hi]), [SUCCESS, lo, hi, 0x40, 0x1F]);
+        result(WRITE_AUTOMATIC_FLUSH_TIMEOUT, &[lo, hi, 0x80, 0]);
+        assert_eq!(result(READ_AUTOMATIC_FLUSH_TIMEOUT, &[lo, hi]), [SUCCESS, lo, hi, 0x80, 0]);
+        assert_eq!(result(READ_LINK_QUALITY, &[lo, hi]), [SUCCESS, lo, hi, 0xFF]);
+        assert_eq!(result(READ_RSSI, &[lo, hi]), [SUCCESS, lo, hi, 0]);
+        assert_eq!(result(READ_RSSI, &[0xEE, 0x0E]), [UNKNOWN_CONNECTION, 0xEE, 0x0E, 0]);
     }
 
     #[test]

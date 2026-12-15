@@ -144,6 +144,14 @@ adapter in a Linux guest, use the persisted copy with `linux-modules-extra` desc
 for the gamepads, and install `bluez` and `libglib2.0-bin` in it. Never plug the adapter on a
 Windows host with a radio of its own: use a Windows guest.
 
+To check it in a Windows guest, install one as API.md says ("Virtual machines"). Run the probe
+in the guest, with a `--cli` that runs the commands on the VM's host, plugs the adapter with
+`--vm`, and gives its `os` a `controllers` of one name. Build the probe with
+`RUSTFLAGS="-C target-feature=+crt-static"`, because a fresh Windows has no C runtime. The
+guest reaches the host's loopback at 10.0.2.2. When Windows does not take something, look for
+BTHUSB's events in the System log and at `observed.unknown_commands`: Windows gives up at the
+first command or feature it misses, without saying which.
+
 WSL's `cdc_ncm` binds the network adapter and makes `usb0`, but leaves it down, and bringing
 it up takes root. Verify it in a guest instead. There `vm exec` runs as root, so give
 systemd-networkd a `.network` file that matches the adapter's MAC with `DHCP=yes`, run

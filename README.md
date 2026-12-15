@@ -125,7 +125,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),
 which checks what a browser page or a native app sees. QEMU guests are verified on Linux and
-Windows hosts with Linux guests. Every backend, and what it can't do, is in
+Windows hosts with Linux guests, and on Linux hosts with Windows 11. Every backend, and what it can't do, is in
 [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#backends).
 
 Cloud sandboxes such as E2B, Modal or Vercel run a kernel you can't change, so some devices
