@@ -151,7 +151,7 @@ pub struct GattSpec {
 }
 
 /// The presets `--gatt` takes by name.
-pub const PRESETS: &[&str] = &["heart-rate", "battery", "thermometer"];
+pub const PRESETS: &[&str] = &["heart-rate", "battery", "thermometer", "uart"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -191,20 +191,30 @@ impl GattSpec {
     /// A preset by name, or `None` if there is none of that name.
     pub fn preset(name: &str) -> Option<Self> {
         let c = |uuid: u16, properties: &[Property], value: &[u8]| Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value: value.to_vec() };
+        let sig = |uuid: u16, characteristics| (Uuid::from_u16(uuid), characteristics);
         let (title, appearance, services) = match name {
             // Heart Rate Service 1.0: Heart Rate Measurement (flags 0: an 8-bit rate, 72 bpm)
             // and Body Sensor Location (1, chest).
-            "heart-rate" => ("Heart Rate", 0x0340, vec![(0x180D, vec![c(0x2A37, &[Property::Notify], &[0x00, 72]), c(0x2A38, &[Property::Read], &[0x01])])]),
+            "heart-rate" => ("Heart Rate", 0x0340, vec![sig(0x180D, vec![c(0x2A37, &[Property::Notify], &[0x00, 72]), c(0x2A38, &[Property::Read], &[0x01])])]),
             // Battery Service 1.0: Battery Level, 100%.
-            "battery" => ("Battery", 0x0000, vec![(0x180F, vec![c(0x2A19, &[Property::Read, Property::Notify], &[100])])]),
+            "battery" => ("Battery", 0x0000, vec![sig(0x180F, vec![c(0x2A19, &[Property::Read, Property::Notify], &[100])])]),
             // Health Thermometer Service 1.0: Temperature Measurement (flags 0, Celsius, as an
             // IEEE 11073 FLOAT: 36.6 is 366 at exponent -1) and Temperature Type (2, body).
             "thermometer" => {
-                ("Thermometer", 0x0300, vec![(0x1809, vec![c(0x2A1C, &[Property::Indicate], &[0x00, 0x6E, 0x01, 0x00, 0xFF]), c(0x2A1D, &[Property::Read], &[0x02])])])
+                ("Thermometer", 0x0300, vec![sig(0x1809, vec![c(0x2A1C, &[Property::Indicate], &[0x00, 0x6E, 0x01, 0x00, 0xFF]), c(0x2A1D, &[Property::Read], &[0x02])])])
+            }
+            // Nordic's UART Service, the vendor service many devices carry serial data over:
+            // the host writes to RX (with or without a response) and is notified on TX.
+            "uart" => {
+                let nus = |n: u128| Uuid(0x6E40_0000_B5A3_F393_E0A9_E50E_24DC_CA9E | n << 96);
+                let characteristic = |uuid, properties: &[Property]| Characteristic { uuid, properties: properties.to_vec(), value: Vec::new() };
+                let rx = characteristic(nus(2), &[Property::Write, Property::WriteWithoutResponse]);
+                let tx = characteristic(nus(3), &[Property::Notify]);
+                ("UART", 0x0000, vec![(nus(1), vec![rx, tx])])
             }
             _ => return None,
         };
-        let services: Vec<Service> = services.into_iter().map(|(uuid, characteristics)| Service { uuid: Uuid::from_u16(uuid), characteristics }).collect();
+        let services: Vec<Service> = services.into_iter().map(|(uuid, characteristics)| Service { uuid, characteristics }).collect();
         Some(GattSpec {
             source: name.to_string(),
             name: Some(format!("agent-hardware {title}")),
@@ -299,6 +309,17 @@ mod tests {
             assert_eq!(spec.manufacturer.0, COMPANY_TESTING);
         }
         assert!(GattSpec::preset("toaster").is_none());
+    }
+
+    #[test]
+    fn the_uart_preset_is_nordics() {
+        let spec = GattSpec::preset("uart").unwrap();
+        assert_eq!(spec.services[0].uuid.to_string(), "6e400001-b5a3-f393-e0a9-e50e24dcca9e");
+        let [rx, tx] = &spec.services[0].characteristics[..] else { panic!("two characteristics") };
+        assert_eq!(rx.uuid.to_string(), "6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+        assert_eq!(tx.uuid.to_string(), "6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+        // Its 128-bit service UUID fits in the advertising.
+        super::super::Peripheral::new(&spec, "agent-hardware UART", "s").unwrap();
     }
 
     #[test]

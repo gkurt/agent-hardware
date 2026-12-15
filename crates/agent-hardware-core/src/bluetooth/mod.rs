@@ -14,7 +14,7 @@ mod hci;
 mod l2cap;
 mod peripheral;
 
-pub use command::{att_error_name, BleCommand, ATT_ERRORS};
+pub use command::{att_error_name, BleCommand, CharacteristicName, ATT_ERRORS};
 pub use gatt::{Characteristic, GattSpec, Property, Service, Uuid, PRESETS};
 pub use hci::HciController;
 pub use peripheral::Peripheral;

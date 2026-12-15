@@ -1883,18 +1883,25 @@ mod ble {
         Ok(info(&path))
     }
 
-    /// The object of the peripheral's characteristic with this UUID.
+    /// The object of the peripheral's characteristic with this UUID, or `<service>/<uuid>` as
+    /// `ble` names one whose UUID is in several services.
     fn characteristic(cmd: &Value) -> Result<String, String> {
         let path = device(cmd)?;
-        let uuid = short(super::text(cmd, "uuid")?);
+        let name = super::text(cmd, "uuid")?;
+        let (service, uuid) = match name.split_once('/') {
+            Some((service, uuid)) => (Some(short(service)), short(uuid)),
+            None => (None, short(name)),
+        };
+        let uuid_of = |object: &str, interface: &str| property(object, interface, "UUID").ok().and_then(|u| u.as_str().map(short));
         let out = Command::new("busctl").args(["tree", "--list", "org.bluez"]).output().map_err(|e| format!("busctl: {e}"))?;
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .map(str::trim)
             .filter(|l| l.starts_with(&format!("{path}/service")) && l.rsplit('/').next().is_some_and(|last| last.starts_with("char")))
-            .find(|l| property(l, CHARACTERISTIC, "UUID").ok().and_then(|u| u.as_str().map(short)).as_deref() == Some(uuid.as_str()))
+            .filter(|l| service.as_ref().is_none_or(|s| l.rsplit_once('/').and_then(|(parent, _)| uuid_of(parent, "org.bluez.GattService1")).as_ref() == Some(s)))
+            .find(|l| uuid_of(l, CHARACTERISTIC).as_deref() == Some(uuid.as_str()))
             .map(String::from)
-            .ok_or_else(|| format!("BlueZ has no characteristic {uuid} under {path}: is it connected, with its services resolved?"))
+            .ok_or_else(|| format!("BlueZ has no characteristic {name} under {path}: is it connected, with its services resolved?"))
     }
 
     /// The values that PropertiesChanged signals give a characteristic, as `gdbus monitor`

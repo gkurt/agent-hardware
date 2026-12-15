@@ -710,7 +710,11 @@ backend makes it.
 
 - Plug an adapter first. Without one, `plug ble` fails with NO_ADAPTER. With several, name one
   with `--adapter`.
-- `--gatt` is a preset (`heart-rate`, the default; `battery`; `thermometer`) or a JSON file.
+- `--gatt` is a preset (`heart-rate`, the default; `battery`; `thermometer`; `uart`, Nordic's
+  UART Service, to test writes) or a JSON file.
+- Where two services have a characteristic of the same UUID, name it `<service>/<uuid>` in
+  `ble` commands, as `observed` does.
+- Not on a Mac itself: use a Linux guest.
   API.md shows the file's format.
 - It advertises every 100 ms. The host sees its name only in an active scan, which asks for
   the scan response. `bluetoothctl scan le` is active.

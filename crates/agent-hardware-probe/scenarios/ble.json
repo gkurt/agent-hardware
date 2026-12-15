@@ -1,11 +1,12 @@
 {
   "name": "ble",
-  "about": "An app finds BLE peripherals through the OS's Bluetooth stack and uses them while the agent changes them: BlueZ's D-Bus API, as Linux apps use it. A heart-rate monitor and a thermometer are in range of one adapter. The app scans and finds the monitor by its name, service and signal strength, and hears the new strength the agent sets. It connects, reads a characteristic, reads the value the agent sets, and is refused while the agent makes it fail. It subscribes to the heart rate and receives each value the agent notifies. The agent disconnects it. Then the app subscribes to the thermometer's indications, receives one, and confirms it.",
+  "about": "An app finds BLE peripherals through the OS's Bluetooth stack and uses them while the agent changes them: BlueZ's D-Bus API, as Linux apps use it. A heart-rate monitor and a thermometer are in range of one adapter. The app scans and finds the monitor by its name, service and signal strength, and hears the new strength the agent sets. It connects, reads a characteristic, reads the value the agent sets, and is refused while the agent makes it fail. It subscribes to the heart rate and receives each value the agent notifies. The agent disconnects it. Then the app subscribes to the thermometer's indications, receives one, and confirms it. Last, it writes to a UART peripheral (Nordic's UART Service), with and without a response, is refused while the agent makes writes fail, and receives what the peripheral sends back.",
   "kind": "bluetooth",
   "steps": [
     { "plug": "bluetooth", "as": "bt" },
     { "plug": "ble", "as": "hr", "args": ["--gatt", "heart-rate"] },
     { "plug": "ble", "as": "th", "args": ["--gatt", "thermometer"] },
+    { "plug": "ble", "as": "uart", "args": ["--gatt", "uart"] },
     {
       "native": { "do": "ble-scan", "controller": "$bt.os.controllers.0", "address": "$hr.os.address" },
       "check": { "found": true, "name": "agent-hardware Heart Rate", "services": { "$contains": "180d" }, "rssi": -50 },
@@ -94,6 +95,82 @@
       "run": ["get", "$th"],
       "check": { "observed": { "subscribed": { "2a1c": "indicate" }, "indications_confirmed": 1 } },
       "hint": "BlueZ confirms each indication with a Handle Value Confirmation"
+    },
+    {
+      "native": { "do": "ble-scan", "controller": "$bt.os.controllers.0", "address": "$uart.os.address" },
+      "check": { "found": true, "name": "agent-hardware UART", "services": { "$contains": "6e400001-b5a3-f393-e0a9-e50e24dcca9e" } },
+      "hint": "a 128-bit service UUID in the advertising"
+    },
+    {
+      "native": { "do": "ble-connect", "controller": "$bt.os.controllers.0", "address": "$uart.os.address" },
+      "check": { "connected": true, "services_resolved": true }
+    },
+    {
+      "native": {
+        "do": "ble-write",
+        "controller": "$bt.os.controllers.0",
+        "address": "$uart.os.address",
+        "uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+        "value": "68690a"
+      },
+      "check": { "written": true }
+    },
+    { "run": ["get", "$uart"], "check": { "observed": { "written": { "6e400002-b5a3-f393-e0a9-e50e24dcca9e": "68690a" } } } },
+    {
+      "native": {
+        "do": "ble-write",
+        "controller": "$bt.os.controllers.0",
+        "address": "$uart.os.address",
+        "uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+        "value": "6f6b0a",
+        "command": true
+      },
+      "check": { "written": true }
+    },
+    {
+      "native": { "do": "ble-info", "controller": "$bt.os.controllers.0", "address": "$uart.os.address" },
+      "check": { "connected": true },
+      "hint": "a write without response gets no answer, so this gives it a moment to arrive"
+    },
+    {
+      "run": ["get", "$uart"],
+      "check": { "observed": { "written": { "6e400002-b5a3-f393-e0a9-e50e24dcca9e": "6f6b0a" } } },
+      "hint": "BlueZ sends a write without response as an ATT Write Command"
+    },
+    { "run": ["ble", "$uart", "fail", "6e400002-b5a3-f393-e0a9-e50e24dcca9e", "write-not-permitted"] },
+    {
+      "native": {
+        "do": "ble-write",
+        "controller": "$bt.os.controllers.0",
+        "address": "$uart.os.address",
+        "uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+        "value": "00"
+      },
+      "check": { "error": { "$contains": "not permitted" } }
+    },
+    { "run": ["ble", "$uart", "fail", "6e400002-b5a3-f393-e0a9-e50e24dcca9e", "off"] },
+    {
+      "native": {
+        "do": "ble-subscribe",
+        "controller": "$bt.os.controllers.0",
+        "address": "$uart.os.address",
+        "uuid": "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+      },
+      "check": { "notifying": true }
+    },
+    {
+      "run": ["ble", "$uart", "notify", "6e400003-b5a3-f393-e0a9-e50e24dcca9e", "4f4b0d0a"],
+      "check": { "result": { "sent": "notification" } }
+    },
+    {
+      "native": {
+        "do": "ble-notifications",
+        "controller": "$bt.os.controllers.0",
+        "address": "$uart.os.address",
+        "uuid": "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
+        "count": 1
+      },
+      "check": { "values": ["4f4b0d0a"] }
     }
   ]
 }

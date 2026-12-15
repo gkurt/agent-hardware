@@ -149,7 +149,7 @@ bluetooth                        # a USB Bluetooth adapter the OS's own stack dr
   get bt1                        # what the host set: name, scanning, discoverable, pairing modes
 
 ble                              # a BLE peripheral in range of an adapter; hosts find it, connect, read and write
-  plug ble --gatt heart-rate     # or battery, thermometer, or a JSON file; --adapter bt2 with several
+  plug ble --gatt heart-rate     # or battery, thermometer, uart, or a JSON file; --adapter bt2 with several
   get ble1                       # its services; observed: discovered, connected, subscribed, written
   ble ble1 notify 2a37 0048      # set a value and send it to the subscribed host; result.sent says if it went
   ble ble1 set 2a38 02           # fail <uuid> <error|off>, advertise on|off, rssi -80, range out|in, disconnect

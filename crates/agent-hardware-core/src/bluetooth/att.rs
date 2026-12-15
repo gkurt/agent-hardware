@@ -6,7 +6,7 @@
 //! in order. Handles start at 1 and have no gaps, so the same spec always gets the same
 //! handles. A host that remembers them finds them unchanged.
 
-use super::command::att_error_name;
+use super::command::{att_error_name, CharacteristicName};
 use super::gatt::{GattSpec, Property, Uuid};
 use crate::{Error, Result, VERSION};
 use serde_json::{json, Map, Value};
@@ -228,18 +228,18 @@ impl Database {
                     (false, false) => None,
                 };
                 if let Some(how) = how {
-                    subscribed.insert(c.uuid.to_string(), json!(how));
+                    subscribed.insert(self.key(c), json!(how));
                 }
             }
             if c.written {
                 let value = &self.attributes[c.value_handle as usize - 1].value;
-                written.insert(c.uuid.to_string(), json!(value.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+                written.insert(self.key(c), json!(value.iter().map(|b| format!("{b:02x}")).collect::<String>()));
             }
         }
         let failing: Map<String, Value> = self
             .characteristics
             .iter()
-            .filter_map(|c| self.failing.get(&c.value_handle).map(|code| (c.uuid.to_string(), json!(att_error_name(*code)))))
+            .filter_map(|c| self.failing.get(&c.value_handle).map(|code| (self.key(c), json!(att_error_name(*code)))))
             .collect();
         json!({
             "subscribed": subscribed,
@@ -250,26 +250,37 @@ impl Database {
         })
     }
 
-    /// The characteristic with this UUID: refused when there is none, or more than one.
-    fn characteristic(&self, uuid: Uuid) -> Result<usize> {
-        let found: Vec<usize> = (0..self.characteristics.len()).filter(|&i| self.characteristics[i].uuid == uuid).collect();
+    /// How `observed` and the commands name a characteristic: its UUID, with its service's
+    /// in front where another service has a characteristic of the same UUID.
+    fn key(&self, c: &Characteristic) -> String {
+        let repeated = self.characteristics.iter().filter(|o| o.uuid == c.uuid).count() > 1;
+        CharacteristicName { service: repeated.then_some(c.service), uuid: c.uuid }.to_string()
+    }
+
+    /// The characteristic a command names: refused when there is none, or more than one.
+    fn characteristic(&self, name: CharacteristicName) -> Result<usize> {
+        let found: Vec<usize> = (0..self.characteristics.len())
+            .filter(|&i| self.characteristics[i].uuid == name.uuid && name.service.is_none_or(|s| self.characteristics[i].service == s))
+            .collect();
+        let names = || json!({ "characteristics": self.characteristics.iter().map(|c| self.key(c)).collect::<Vec<_>>() });
         match found.as_slice() {
             [one] => Ok(*one),
-            [] => Err(Error::invalid(format!("no characteristic {uuid}")).with_details(json!({ "characteristics": self.characteristics.iter().map(|c| c.uuid.to_string()).collect::<Vec<_>>() }))),
-            _ => Err(Error::invalid(format!("{uuid} is the UUID of {} characteristics, in different services", found.len()))),
+            [] => Err(Error::invalid(format!("no characteristic {name}")).with_details(names())),
+            _ if name.service.is_none() => Err(Error::invalid(format!("{name} is the UUID of {} characteristics: name one as <service>/{name}", found.len())).with_details(names())),
+            _ => Err(Error::invalid(format!("{name} names {} characteristics of one service, which a command cannot tell apart", found.len()))),
         }
     }
 
     /// Give a characteristic a new value.
-    pub fn set(&mut self, uuid: Uuid, value: &[u8]) -> Result<()> {
-        let c = &self.characteristics[self.characteristic(uuid)?];
+    pub fn set(&mut self, name: CharacteristicName, value: &[u8]) -> Result<()> {
+        let c = &self.characteristics[self.characteristic(name)?];
         self.attributes[c.value_handle as usize - 1].value = value.to_vec();
         Ok(())
     }
 
     /// Make a characteristic's reads and writes answer with an ATT error, or (`None`) not.
-    pub fn fail(&mut self, uuid: Uuid, error: Option<u8>) -> Result<()> {
-        let handle = self.characteristics[self.characteristic(uuid)?].value_handle;
+    pub fn fail(&mut self, name: CharacteristicName, error: Option<u8>) -> Result<()> {
+        let handle = self.characteristics[self.characteristic(name)?].value_handle;
         match error {
             Some(code) => self.failing.insert(handle, code),
             None => self.failing.remove(&handle),
@@ -281,11 +292,11 @@ impl Database {
     /// host subscribed, cut to fit `mtu`, with `value` set first if given. `mtu` is `None`
     /// with no host connected. The inner error says why nothing can be sent now; the value is
     /// set all the same.
-    pub fn notification(&mut self, uuid: Uuid, value: Option<&[u8]>, mtu: Option<u16>) -> Result<std::result::Result<(&'static str, Vec<u8>), String>> {
-        let c = &self.characteristics[self.characteristic(uuid)?];
+    pub fn notification(&mut self, name: CharacteristicName, value: Option<&[u8]>, mtu: Option<u16>) -> Result<std::result::Result<(&'static str, Vec<u8>), String>> {
+        let c = &self.characteristics[self.characteristic(name)?];
         let (notify, indicate) = (c.properties.contains(&Property::Notify), c.properties.contains(&Property::Indicate));
         let Some(configuration) = c.configuration else {
-            return Err(Error::invalid(format!("{uuid} neither notifies nor indicates: its properties are {}", c.properties.iter().map(|p| p.name()).collect::<Vec<_>>().join(", "))));
+            return Err(Error::invalid(format!("{name} neither notifies nor indicates: its properties are {}", c.properties.iter().map(|p| p.name()).collect::<Vec<_>>().join(", "))));
         };
         if let Some(v) = value {
             self.attributes[c.value_handle as usize - 1].value = v.to_vec();
@@ -296,7 +307,7 @@ impl Database {
             (true, _) => (HANDLE_VALUE_NOTIFICATION, "notification"),
             (false, true) if self.awaiting_confirmation => return Ok(Err("the host has not confirmed the last indication".into())),
             (false, true) => (HANDLE_VALUE_INDICATION, "indication"),
-            (false, false) => return Ok(Err(format!("the host has not subscribed to {uuid}"))),
+            (false, false) => return Ok(Err(format!("the host has not subscribed to {name}"))),
         };
         let handle = c.value_handle;
         let value = &self.attributes[handle as usize - 1].value;
@@ -522,6 +533,10 @@ mod tests {
         Database::new(&GattSpec::preset("heart-rate").unwrap(), "agent-hardware Heart Rate")
     }
 
+    fn named(uuid: u16) -> CharacteristicName {
+        CharacteristicName { service: None, uuid: Uuid::from_u16(uuid) }
+    }
+
     fn ask(db: &mut Database, pdu: &[u8]) -> Vec<u8> {
         let mut mtu = DEFAULT_MTU;
         db.request(pdu, &mut mtu).expect("a response")
@@ -618,31 +633,51 @@ mod tests {
     #[test]
     fn a_failing_characteristic_answers_with_its_error() {
         let mut db = heart_rate();
-        db.fail(Uuid::from_u16(0x2A38), Some(0x05)).unwrap();
+        db.fail(named(0x2A38), Some(0x05)).unwrap();
         assert_eq!(ask(&mut db, &[READ_REQ, 20, 0]), [ERROR_RSP, READ_REQ, 20, 0, 0x05]);
         assert_eq!(ask(&mut db, &[READ_BY_TYPE_REQ, 20, 0, 20, 0, 0x38, 0x2A]), [ERROR_RSP, READ_BY_TYPE_REQ, 20, 0, 0x05]);
         assert_eq!(db.observed()["failing"], json!({ "2a38": "insufficient-authentication" }));
-        db.fail(Uuid::from_u16(0x2A38), None).unwrap();
+        db.fail(named(0x2A38), None).unwrap();
         assert_eq!(ask(&mut db, &[READ_REQ, 20, 0]), [READ_RSP, 0x01]);
-        assert!(db.fail(Uuid::from_u16(0x2A99), None).is_err());
+        assert!(db.fail(named(0x2A99), None).is_err());
     }
 
     #[test]
     fn a_value_goes_out_as_the_host_subscribed() {
         let mut db = heart_rate();
-        let hr = Uuid::from_u16(0x2A37);
+        let hr = named(0x2A37);
         assert!(db.notification(hr, None, Some(23)).unwrap().is_err(), "not subscribed");
         assert!(db.notification(hr, None, None).unwrap().is_err(), "not connected");
-        assert!(db.notification(Uuid::from_u16(0x2A38), None, Some(23)).is_err(), "Body Sensor Location does not notify");
+        assert!(db.notification(named(0x2A38), None, Some(23)).is_err(), "Body Sensor Location does not notify");
         ask(&mut db, &[WRITE_REQ, 18, 0, 0x01, 0x00]);
         assert_eq!(db.notification(hr, Some(&[0x00, 0x50]), Some(23)).unwrap().unwrap(), ("notification", vec![HANDLE_VALUE_NOTIFICATION, 17, 0, 0x00, 0x50]));
         assert_eq!(db.observed()["notifications_sent"], 1);
     }
 
     #[test]
+    fn a_repeated_uuid_is_named_with_its_service() {
+        // Two batteries: two Battery services, each with a Battery Level.
+        let spec = GattSpec::parse(
+            r#"{ "services": [
+                { "uuid": "180f", "characteristics": [{ "uuid": "2a19", "properties": ["read"], "value": "64" }] },
+                { "uuid": "aaaa", "characteristics": [{ "uuid": "2a19", "properties": ["read"], "value": "32" }] }
+            ] }"#,
+            "two.json",
+        )
+        .unwrap();
+        let mut db = Database::new(&spec, "two");
+        assert!(db.set(named(0x2A19), &[1]).unwrap_err().message.contains("<service>/2a19"));
+        let second = CharacteristicName { service: Some(Uuid::from_u16(0xAAAA)), uuid: Uuid::from_u16(0x2A19) };
+        db.fail(second, Some(0x02)).unwrap();
+        assert_eq!(db.observed()["failing"], json!({ "aaaa/2a19": "read-not-permitted" }));
+        let none = CharacteristicName { service: Some(Uuid::from_u16(0x180D)), uuid: Uuid::from_u16(0x2A19) };
+        assert!(db.set(none, &[1]).is_err());
+    }
+
+    #[test]
     fn one_indication_at_a_time() {
         let mut db = heart_rate();
-        let changed = Uuid::from_u16(0x2A05);
+        let changed = named(0x2A05);
         ask(&mut db, &[WRITE_REQ, 9, 0, 0x02, 0x00]);
         assert_eq!(db.notification(changed, None, Some(23)).unwrap().unwrap().1[0], HANDLE_VALUE_INDICATION);
         assert!(db.notification(changed, None, Some(23)).unwrap().is_err(), "waiting for the confirmation");

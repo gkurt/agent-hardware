@@ -409,13 +409,18 @@ Windows' Bluetooth stack uses one radio at a time. On a Windows computer that ha
 already, `plug bluetooth` is DISRUPTIVE: the adapter would go unused, and could unsettle the
 devices paired to the radio there. Plug it into a VM instead.
 
+`uart` is Nordic's UART Service (`6e400001-b5a3-f393-e0a9-e50e24dcca9e`), which many devices
+carry serial data over. The host writes to its RX characteristic (`…0002`), with or without a
+response, and `observed.written` shows the last write; `ble <id> notify <TX uuid> <hex>`
+(`…0003`) sends data back.
+
 Unplugging an adapter unplugs its peripherals too, and `unplugged` lists them all.
 
 BLE peripherals:
 
 ```sh
 agent-hardware plug ble                         # -> ble1, a heart rate sensor, in range of bt1
-agent-hardware plug ble --gatt battery          # a preset: heart-rate (default), battery, thermometer
+agent-hardware plug ble --gatt battery          # a preset: heart-rate (default), battery, thermometer, uart
 agent-hardware plug ble --gatt ./thermo.json    # services of your own
 agent-hardware plug ble --adapter bt2           # with more than one adapter, which one
 agent-hardware get ble1                         # its address, what it advertises, whether a scan found it
@@ -498,8 +503,10 @@ agent-hardware ble ble1 range out               # gone: the connection times out
 agent-hardware ble ble1 disconnect              # the peripheral ends the connection
 ```
 
-- A characteristic is named by its UUID. One whose UUID is in more than one service cannot be
-  named yet.
+- A characteristic is named by its UUID. Where several services have a characteristic of that
+  UUID, as two Battery services each have a Battery Level, it is named `<service>/<uuid>`
+  (`180f/2a19`), and `observed` names it so too. A bare UUID that matches several is
+  INVALID_ARGS, and its `details.characteristics` lists the names.
 - Values are hex, at most 512 bytes. A notification is cut to the ATT MTU less 3.
 - `notify` sends a notification, or an indication, as the host subscribed. `result.sent` is
   `notification` or `indication`. When nothing can be sent, it is null and `result.why` says
@@ -658,6 +665,11 @@ ipp-usb and sane-airscan's `scanimage`.
 - keyboards and mice that are devices rather than posted input.
 
 Those need the HID entitlement, and Apple grants it to development builds only.
+
+The Bluetooth adapter and BLE peripherals do not work on a Mac itself. macOS has no USB/IP
+client to plug the adapter into, and its Bluetooth stack takes no other controller. A guest
+(`--vm`) should work, but on a Mac QEMU runs without hardware acceleration, and that is
+untested.
 
 The network adapter is an Ethernet adapter of agent-hardware's DriverKit driver (`dext`), in an
 `AgentHardware.app` built with `build-app.sh --ethernet-profile`. `auto` picks it first. It

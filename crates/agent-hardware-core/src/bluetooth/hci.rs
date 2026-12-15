@@ -632,13 +632,13 @@ impl HciController {
         let link = self.links.iter().position(|l| l.peer == id);
         let Some(p) = self.air.iter_mut().find(|p| p.id == id) else { return Err(Error::internal(format!("{id} is not on the air"))) };
         Ok(match command {
-            BleCommand::Set { uuid, value } => {
-                p.peripheral.gatt().set(*uuid, value)?;
-                json!({ "set": uuid.to_string() })
+            BleCommand::Set { characteristic, value } => {
+                p.peripheral.gatt().set(*characteristic, value)?;
+                json!({ "set": characteristic.to_string() })
             }
-            BleCommand::Notify { uuid, value } => {
+            BleCommand::Notify { characteristic, value } => {
                 let mtu = link.map(|i| self.links[i].mtu);
-                match p.peripheral.gatt().notification(*uuid, value.as_deref(), mtu)? {
+                match p.peripheral.gatt().notification(*characteristic, value.as_deref(), mtu)? {
                     Ok((kind, pdu)) => {
                         let handle = self.links[link.expect("a host to send to")].handle;
                         self.send_acl(handle, &l2cap::frame(l2cap::ATT, &pdu));
@@ -647,8 +647,8 @@ impl HciController {
                     Err(why) => json!({ "sent": null, "why": why }),
                 }
             }
-            BleCommand::Fail { uuid, error } => {
-                p.peripheral.gatt().fail(*uuid, *error)?;
+            BleCommand::Fail { characteristic, error } => {
+                p.peripheral.gatt().fail(*characteristic, *error)?;
                 json!({ "failing": error.map(super::att_error_name) })
             }
             BleCommand::Advertise(on) => {
