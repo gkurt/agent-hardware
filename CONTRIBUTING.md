@@ -128,6 +128,11 @@ For ear detection, plug them with `--ear-detection`. `bluetoothctl info` then li
 service `74ec2172-0bad-4d01-8f77-997b2be0722a`. A Python L2CAP socket
 (`socket.BTPROTO_L2CAP`, `SOCK_SEQPACKET`, to `(address, 0x1001)`) sends the handshake and the
 notification request in `aap.rs`'s tests, and then gets a message for each `wear`.
+To see an app react, build LibrePods' Qt app (`linux/` in its repository) in a throwaway guest
+and run it with `--debug` as a user with PipeWire. WirePlumber 0.4 leaves Bluetooth alone in a
+guest with no login seat until `bluez_monitor.properties["with-logind"]` is false. The app
+pauses MPRIS players, so play something with mpv and its `mpv-mpris` plugin. Start the player
+before the app, and use a real one: Qt keeps the first description of a player it sees.
 `agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API, and on
 Windows through WinRT. `--only ble-hid` pairs a keyboard and a mouse `--via bluetooth` and
 reads what they type and move through evdev. It needs uhid, so it skips WSL: run it as root

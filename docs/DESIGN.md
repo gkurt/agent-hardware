@@ -993,7 +993,8 @@ registered with Google. Apple publishes no specification, so the messages follow
 project's notes. It is off by default, because the service UUID makes a host take the earbuds
 for AirPods. The host opens L2CAP PSM 0x1001, sends a handshake, and asks for notifications.
 The ear message gives the primary earbud first, and the battery message's order says which one
-that is, so a new primary sends both. The earbuds do not pause the music themselves: as with
+that is, so a new primary sends both. The battery message lists the case too, as disconnected,
+because the Qt app ignores one without it. The earbuds do not pause the music themselves: as with
 AirPods, the host does.
 
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
@@ -1015,8 +1016,11 @@ move PipeWire's. BlueZ makes an AVRCP input device and accepts the play button. 
 PipeWire's `headset-head-unit` profile, a tone fed to the microphone reaches `pw-record` at
 1 kHz, a tone played to the sink is recorded at its level, and BlueZ shows the battery and
 its changes. With ear detection, BlueZ lists the service, and a test client that sends what
-LibrePods' two apps send gets each `wear` and battery change over an L2CAP socket. LibrePods
-itself has not been run against them.
+LibrePods' two apps send gets each `wear` and battery change over an L2CAP socket. LibrePods'
+Qt app (commit 89356c0) is verified in an Ubuntu 24.04 guest: it takes the earbuds for AirPods
+and shows their battery. It pauses mpv when either earbud leaves an ear, resumes it once both
+are back, and drops the earbuds as the audio output while neither is worn. Its Rust app has
+not been run.
 
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend

@@ -104,12 +104,14 @@ impl Aap {
         }))
     }
 
-    /// Both earbuds' charge: the pair has one battery here, so each has the same.
+    /// Both earbuds' charge: the pair has one battery here, so each has the same. The case has
+    /// none here, so it is disconnected (4), as a case away from its earbuds is. It is listed
+    /// all the same, because LibrePods' Qt app takes only a message with all three.
     fn battery_message(&self) -> Option<Vec<u8>> {
         let b = self.battery?;
         // Charging 1, discharging 2.
         let status = if b.charging { 1 } else { 2 };
-        let mut data = vec![2];
+        let mut data = vec![3];
         for (side, _) in self.wear.ordered() {
             let component = match side {
                 EarSide::Left => 4,
@@ -117,6 +119,7 @@ impl Aap {
             };
             data.extend([component, 1, b.level, status, 1]);
         }
+        data.extend([8, 1, 0, 4, 1]);
         Some(message(BATTERY, &data))
     }
 
@@ -158,9 +161,9 @@ mod tests {
         let battery = PeripheralBattery { level: 80, plugged: false, charging: false };
         let mut a = Aap::new(Wear::default(), Some(battery));
         a.receive(&HELLO);
-        assert_eq!(a.receive(&NOTIFY)[0], [4, 0, 4, 0, 4, 0, 2, 4, 1, 80, 2, 1, 2, 1, 80, 2, 1]);
+        assert_eq!(a.receive(&NOTIFY)[0], [4, 0, 4, 0, 4, 0, 3, 4, 1, 80, 2, 1, 2, 1, 80, 2, 1, 8, 1, 0, 4, 1]);
         let out = a.set_wear(Wear::default().with(Some(EarSide::Left), EarState::Case));
-        assert_eq!(out, [vec![4, 0, 4, 0, 4, 0, 2, 2, 1, 80, 2, 1, 4, 1, 80, 2, 1], vec![4, 0, 4, 0, 6, 0, 0, 2]]);
+        assert_eq!(out, [vec![4, 0, 4, 0, 4, 0, 3, 2, 1, 80, 2, 1, 4, 1, 80, 2, 1, 8, 1, 0, 4, 1], vec![4, 0, 4, 0, 6, 0, 0, 2]]);
         assert_eq!(a.set_battery(PeripheralBattery { level: 40, plugged: true, charging: true })[0][7..12], [2, 1, 40, 1, 1]);
     }
 }
