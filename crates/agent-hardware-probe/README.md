@@ -140,7 +140,10 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
   gamepad-xinput, gps, headset, keyboard-modifiers, keyboard-text, microphone, mouse,
   mouse-absolute, network, network-portal, pen, printer, scanner, sensors, serial,
   serial-lines, smartcard, speaker, storage and touchscreen. The DualShock 4 and the Switch Pro
-  pass the DualSense's steps. The display is skipped, because Windows has no driver for it.
+  pass the DualSense's steps. The display is skipped, because Windows has no driver for a USB one.
+- Run inside that guest, with usbip-win2 and the display driver installed there, display passes
+  over `idd`, and ble over `usb`. ble failed there when it ran twice in a row: Windows still had
+  the first run's adapter, so the second was refused. `unplug` now waits until it is gone.
 - smartcard failed there at first: a fresh Windows starts its smart card service only when the
   first reader arrives. The step that lists the readers now tries again until it runs.
 - network-portal failed there at first: build 26100 does not ask for DHCP option 114, which

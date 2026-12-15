@@ -789,6 +789,10 @@ an HC-05 module is. `send`, `read`, `expect` and `signal` work as on any serial 
 - On Linux, `rfcomm connect /dev/rfcomm0 <address> 1` makes it a TTY, which needs root, or a
   program opens an RFCOMM socket. WSL's kernel has RFCOMM. The Ubuntu minimal guest image
   keeps the `rfcomm` module in `linux-modules-extra`.
+- On Windows, pairing adds two COM ports. The one to open has the device's address in its
+  instance id (`BTHENUM\…_<address>_…`); the other is for incoming connections. Windows drops
+  what arrives while no program reads, beyond a few kilobytes, without an error. So have the
+  app read before a long `send`.
 - `signal` sets DCD, DSR and RI, and sends breaks, through RFCOMM's modem status. The host's
   DTR and RTS are in `observed.rfcomm`.
 - `ble <id>` gives `advertise`, `rssi`, `range`, `disconnect`, `pair`, `passkey`, `confirm`

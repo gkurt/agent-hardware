@@ -30,7 +30,7 @@ use agent_hardware_usb::{serve, UsbFunction};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// usbip-win2's virtual host controller: its root-enumerated device's hardware id
 /// (the uninstall instructions in its README remove `ROOT\USBIP_WIN2\UDE`). Matched as a
@@ -312,6 +312,22 @@ fn refuse_second_radio() -> Result<()> {
     .with_details(json!({ "radios": radios })))
 }
 
+/// How long Windows may take to let a detached Bluetooth adapter go.
+const RADIO_GONE: Duration = Duration::from_secs(10);
+
+impl UsbDevice {
+    /// After a Bluetooth adapter's detach: wait until Windows no longer has the radio. Its stack
+    /// closes the connections first, and an adapter plugged before that ends would be refused
+    /// for this one. Any other device is never among the radios.
+    fn wait_until_no_radio(&self) {
+        let Some(id) = self.instance.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        let start = Instant::now();
+        while start.elapsed() < RADIO_GONE && sys::bluetooth_radios().iter().any(|r| r.eq_ignore_ascii_case(&id)) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 /// The driver service a kind's class driver runs as, for knowing it bound.
 fn bound(kind: DeviceKind, tree: &Node) -> bool {
     let has = |service: &str| tree.walk().iter().any(|n| n.started && n.service.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(service)));
@@ -517,7 +533,10 @@ impl Device for UsbDevice {
             task.abort();
         }
         match detached {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.wait_until_no_radio();
+                Ok(())
+            }
             // Already gone (the device dropped by itself): nothing left to do.
             Err(_) if self.instance.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|id| sys::node(id).is_none()) => Ok(()),
             Err(e) => Err(e),

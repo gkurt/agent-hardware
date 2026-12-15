@@ -127,8 +127,9 @@ serves it over usbredir, the protocol of QEMU's `usb-redir` device (defined in s
 connects to that socket, and a `device_add usb-redir` on the guest's xHCI bus. The guest
 enumerates the device on its own USB stack and binds its in-box driver. So a Windows guest
 gets real-looking hardware, with no driver signing on our side. The probe's scenarios pass in a
-Windows 11 guest for every kind but the display, which needs a driver Windows lacks. Its README
-has the details.
+Windows 11 guest for every kind but the display: Windows has no driver for a USB one. A display
+plugged by agent-hardware inside the guest, with its own driver (`idd`), passes there. The
+probe's README has the details.
 
 usbredir differs from USB/IP in two ways. It carries configuration and alternate-setting
 changes as their own packets. And the device pushes interrupt and isochronous IN data once
@@ -1074,7 +1075,9 @@ These are verified there too:
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend
 refuses the adapter (DISRUPTIVE) while there is another radio, on any bus, and a VM is the
-place to plug it. macOS has no USB/IP client, and no way to add a Bluetooth controller.
+place to plug it. Windows closes an adapter's connections before it lets a detached one go, so
+`unplug` waits for that. Otherwise the next `plug` would be refused for the adapter just
+unplugged. macOS has no USB/IP client, and no way to add a Bluetooth controller.
 
 ## Host settings
 
@@ -2056,8 +2059,6 @@ command's words. So the CLI and the MCP tools cannot drift apart.
   release needs product ids allocated by pid.codes. [release-ids.md](release-ids.md) has
   the request, and what it unblocks. A display uses 1d50:614d, the id gud binds. That id is
   OpenMoko's, for the protocol's reference device.
-- **Bluetooth on a Windows host.** The adapter is verified in a Windows guest. Over usbip-win2,
-  on a Windows computer with no radio of its own, it is untried.
 - **Gamepad models off Linux.** Every model is verified in an Ubuntu 24.04 guest (6.8, with
   `linux-modules-extra`). Each binds its driver. Buttons, sticks, triggers, motion, touchpad
   and the extra buttons reach evdev. The batteries show as power supplies, and rumble and

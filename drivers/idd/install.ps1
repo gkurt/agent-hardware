@@ -72,15 +72,16 @@ if (-not $cert) {
     -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(2) `
     -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
 }
-# Root so the signature chains, TrustedPublisher so pnputil does not prompt.
-$temporary = Join-Path $env:TEMP 'agent-hardware-idd-test.cer'
-Export-Certificate -Cert $cert -FilePath $temporary | Out-Null
-foreach ($store in @('Root', 'TrustedPublisher')) {
-  if (-not (Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Thumbprint -eq $cert.Thumbprint)) {
-    Import-Certificate -FilePath $temporary -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null
-  }
+# Root so the signature chains, TrustedPublisher so pnputil does not prompt. Through .NET,
+# because Import-Certificate is refused where TrustedPublisher has never had a certificate, as on
+# a new Windows: it does not make the store. The copy leaves the private key behind.
+$public = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $cert.RawData)
+foreach ($name in @('Root', 'TrustedPublisher')) {
+  $store = New-Object Security.Cryptography.X509Certificates.X509Store $name, 'LocalMachine'
+  $store.Open('ReadWrite')
+  $store.Add($public)
+  $store.Close()
 }
-Remove-Item $temporary
 
 $kit = 'C:\Program Files (x86)\Windows Kits\10\bin'
 $inf2cat = (Get-ChildItem $kit -Recurse -Filter Inf2Cat.exe | Select-Object -First 1).FullName

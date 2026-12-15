@@ -652,7 +652,9 @@ other way: `send`, `read`, `expect` and `signal` work on it as on a USB one.
   `sdptool browse` and a host's own service search find it.
 - A host opens the channel over an encrypted link, as `rfcomm connect` or an RFCOMM socket
   does. What the host writes lands in the port's buffer, and `send` goes back as the host's
-  credits allow.
+  credits allow. Windows gives credits even while no program reads the COM port, and drops what
+  its buffer cannot hold, without an error. Have the app read before you send more than a few
+  kilobytes.
 - `signal serial1 dcd dsr ri` sets the modem lines the host sees, and `signal serial1 break`
   sends a break. `observed.rfcomm` shows the host's own `dtr` and `rts`, whether the channel is
   `connected`, and the bytes `pending` for want of credits.
@@ -861,9 +863,10 @@ ipp-usb and sane-airscan's `scanimage`.
   services, appearance, manufacturer data and RSSI. They connect to them, read them and
   receive their notifications, and so does BlueZ in an Ubuntu 24.04 guest.
 - On Windows, the Bluetooth adapter is verified in a Windows 11 LTSC 2024 guest, with BLE
-  peripherals, a keyboard, a mouse, a serial port, and earbuds with music and calls. On a
-  Windows computer itself it is untested, and it is refused where the computer has a radio of
-  its own.
+  peripherals, a keyboard, a mouse, a serial port, and earbuds with music and calls. Over
+  usbip-win2 it is verified in such a guest too, with agent-hardware running inside it: BLE
+  peripherals, a keyboard, a serial port and music. It is refused where the computer has a
+  radio of its own.
 - QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 
 **macOS**: every device works except these:
