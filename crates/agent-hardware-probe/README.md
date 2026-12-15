@@ -114,6 +114,10 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
   pairing by Just Works and a read over the encrypted link, notifications, a disconnect from
   the peripheral's side, a confirmed indication, and writes to the `uart` preset with and
   without a response, and refused.
+- ble-hid passes in the Ubuntu guest, with BlueZ 5.72. The probe ran in the guest and drove
+  the CLI in WSL through a relay script given as `--cli`, which plugged the adapter with
+  `--vm`. It found that Caps Lock never reached the keyboard: BlueZ dropped every LED report
+  but 0, because the report map had no report IDs. The map now numbers its reports.
 - Pairing's other methods were checked by hand in WSL, with a BlueZ agent on D-Bus as the
   host's user: Secure Connections passkey entry (the peripheral displays, the host types),
   numeric comparison, legacy passkey entry (the host displays, the agent types), a read of a

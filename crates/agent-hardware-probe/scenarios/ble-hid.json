@@ -64,8 +64,8 @@
     { "run": ["scroll", "$ms", "2"] },
     {
       "native": { "do": "input-events", "name": "$ms.name", "count": 1 },
-      "check": { "x": 120, "y": -40, "buttons": [272], "wheel": 2 },
-      "hint": "BTN_LEFT is 272"
+      "check": { "x": 120, "y": -40, "buttons": [272], "wheel": -2 },
+      "hint": "BTN_LEFT is 272, and REL_WHEEL is negative for a scroll down"
     }
   ]
 }

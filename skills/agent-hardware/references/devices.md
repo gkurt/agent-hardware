@@ -757,10 +757,8 @@ HID service, as a Bluetooth keyboard or mouse is. They send the USB device's rep
 - BlueZ makes the input device through uhid. WSL's kernel has no uhid, so BlueZ pairs there
   but makes no input device. Use a Linux guest: `plug bluetooth --vm vm1`, then plug the
   keyboard. Its input device has bus `0005` in `/proc/bus/input/devices`.
-- `observed.leds` is what the host last wrote to a keyboard's output report. In an Ubuntu
-  24.04 guest (BlueZ 5.72), the kernel's own LED changes never reached the keyboard: the
-  kernel queues them, but bluetoothd does not write them. A write to the keyboard's hidraw
-  node does reach it. So don't rely on Caps Lock showing in `leds` there.
+- `observed.leds` is what the host last wrote to a keyboard's output report, such as Caps
+  Lock. It arrives a moment after the host changes it.
 - Its battery is a Battery service at 100%: `ble kbd1 notify 2a19 14` makes it 20%.
   `--battery` is refused.
 - `ble <id>` works on it as on any peripheral: `range out`, `disconnect`, `forget`.

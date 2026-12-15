@@ -598,7 +598,7 @@ agent-hardware type kbd1 "hello"                # once a host has paired and sub
 
 A keyboard or mouse plugged `--via bluetooth` is a BLE peripheral with the HID service (HID
 over GATT Profile 1.0, HID Service 1.0), as a Bluetooth keyboard or mouse is. Its reports and
-report descriptor are the USB device's, so `type`, `press`, `hold`, `move`, `click` and
+report descriptor are the USB device's, with report ID 1 in the descriptor, so `type`, `press`, `hold`, `move`, `click` and
 `scroll` send the same reports, as notifications of its input Report. It takes `--adapter`,
 `--io` and `--legacy` as `plug ble` does, and `ble <id>` changes it as it changes any
 peripheral. Its GATT server has:

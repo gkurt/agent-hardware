@@ -913,7 +913,8 @@ with Remote User Terminated Connection, as a peripheral that hangs up does.
 
 A keyboard or mouse plugged `--via bluetooth` is a BLE peripheral too, whose GATT file is
 made for it (`hog.rs`): the HID service of HOGP 1.0, with the USB device's report descriptor
-as its Report Map, a Battery service that the Report Map's External Report Reference names,
+as its Report Map, its reports numbered 1 (BlueZ 5.72 drops the LEDs of a keyboard whose map
+has no report IDs), a Battery service that the Report Map's External Report Reference names,
 and Device Information with a PnP ID. Its slot keeps the keyboard's or mouse's own state and
 kind, so the input verbs and the timeline work as for any keyboard, and the same function
 (`hid::event_reports`) turns an event into the reports the USB device and the BLE one send.

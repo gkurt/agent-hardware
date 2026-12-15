@@ -23,8 +23,11 @@ const REPORT_REFERENCE: u16 = 0x2908;
 // Report types in a Report Reference (HIDS 1.0 §3.6.1).
 const INPUT_REPORT: u8 = 1;
 const OUTPUT_REPORT: u8 = 2;
-/// The report ID in each Report Reference: 0, as the report maps number no reports.
-const NO_REPORT_ID: u8 = 0;
+/// The ID of the input and the output report, in the report map and each Report Reference. One
+/// report of each type needs no ID, but BlueZ 5.72 takes the first octet of an output report
+/// for its ID even when the map has none. It then drops every LED report but 0, which matches
+/// the ID 0 of a map without IDs. The values on the air carry no ID.
+const REPORT_ID: u8 = 1;
 /// The PnP ID's Vendor ID Source: the USB Implementers Forum (DIS 1.1 §3.9.1.1).
 const USB_VENDOR_IDS: u8 = 0x02;
 
@@ -39,7 +42,7 @@ pub enum HidRole {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HidProfile {
     pub role: HidRole,
-    /// The HID report descriptor (HID 1.11 §6.2.2), with no report IDs.
+    /// The HID report descriptor (HID 1.11 §6.2.2), with no report IDs: the BLE form adds one.
     pub report_map: Vec<u8>,
     /// The input report with nothing pressed, which a host that reads it before any
     /// notification gets.
@@ -49,17 +52,26 @@ pub struct HidProfile {
     pub version: u16,
 }
 
+/// A USB report map with its reports numbered [`REPORT_ID`]: a Report ID item (HID 1.11
+/// §6.2.2.7) right after the Application collection opens. It is a global item, so it holds
+/// for the whole map.
+fn numbered(map: &[u8]) -> Vec<u8> {
+    const APPLICATION_COLLECTION: [u8; 2] = [0xA1, 0x01];
+    let opened = map.windows(2).position(|w| w == APPLICATION_COLLECTION).expect("a report map has an Application collection") + 2;
+    [&map[..opened], &[0x85, REPORT_ID], &map[opened..]].concat()
+}
+
 impl GattSpec {
     /// The GATT services of a HID peripheral, called `name`. Its HID Service asks for an
     /// encrypted link, as HOGP 1.0 §6.1 has a HID device do, so a host pairs before it uses it.
     pub fn hid(profile: &HidProfile, name: &str) -> GattSpec {
         let characteristic = |uuid: u16, properties: &[Property], value: Vec<u8>, security, descriptors: Vec<Descriptor>| Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value, security, descriptors };
-        let reference = |kind: u8| vec![Descriptor { uuid: Uuid::from_u16(REPORT_REFERENCE), value: vec![NO_REPORT_ID, kind] }];
+        let reference = |kind: u8| vec![Descriptor { uuid: Uuid::from_u16(REPORT_REFERENCE), value: vec![REPORT_ID, kind] }];
         let encrypted = Security::Encryption;
         let mut hid = vec![
             // The Battery Level belongs with the HID device: the report map says so with an
             // External Report Reference to it (HIDS 1.0 §3.5.1).
-            characteristic(REPORT_MAP, &[Property::Read], profile.report_map.clone(), encrypted, vec![Descriptor { uuid: Uuid::from_u16(EXTERNAL_REPORT_REFERENCE), value: BATTERY_LEVEL.to_le_bytes().to_vec() }]),
+            characteristic(REPORT_MAP, &[Property::Read], numbered(&profile.report_map), encrypted, vec![Descriptor { uuid: Uuid::from_u16(EXTERNAL_REPORT_REFERENCE), value: BATTERY_LEVEL.to_le_bytes().to_vec() }]),
             // bcdHID 1.11, no country, and normally connectable (HIDS 1.0 §3.7).
             characteristic(HID_INFORMATION, &[Property::Read], vec![0x11, 0x01, 0x00, 0x02], encrypted, Vec::new()),
             // Suspend and Exit Suspend, which the host writes (HIDS 1.0 §3.8).
@@ -115,7 +127,7 @@ pub struct HidReports {
 impl HidReports {
     /// The reports of a database built by [`GattSpec::hid`]; `None` for any other.
     pub fn of(db: &Database) -> Option<Self> {
-        let find = |kind: u8| db.find(Uuid::from_u16(REPORT), Uuid::from_u16(REPORT_REFERENCE), &[NO_REPORT_ID, kind]);
+        let find = |kind: u8| db.find(Uuid::from_u16(REPORT), Uuid::from_u16(REPORT_REFERENCE), &[REPORT_ID, kind]);
         Some(HidReports { input: find(INPUT_REPORT)?, output: find(OUTPUT_REPORT) })
     }
 }
@@ -143,6 +155,11 @@ mod tests {
         assert_eq!(db.value(reports.output.unwrap()), [0]);
         let o = db.observed();
         assert_eq!(o["subscribed"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn the_report_map_numbers_the_reports() {
+        assert_eq!(numbered(&keyboard().report_map), [0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01, 0xC0]);
     }
 
     #[test]

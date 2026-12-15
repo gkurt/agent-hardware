@@ -127,7 +127,8 @@ Percentage. Switch the card to `headset-head-unit` with `wpctl set-profile <card
 `agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API, and on
 Windows through WinRT. `--only ble-hid` pairs a keyboard and a mouse `--via bluetooth` and
 reads what they type and move through evdev. It needs uhid, so it skips WSL: run it as root
-on a Linux machine whose kernel has uhid, such as a guest with agent-hardware set up in it.
+on a Linux machine whose kernel has uhid. In an Ubuntu guest, uhid and btusb are in the
+`linux-modules-extra` of the kernel it runs: after a kernel upgrade, install it again.
 `btmon`
 decodes every HCI packet, but it needs root, which `vm exec` has in a guest. To check the
 adapter in a Linux guest, use the persisted copy with `linux-modules-extra` described below
