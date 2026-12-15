@@ -57,6 +57,9 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   bredr` and `pair`, `sdptool browse`, and an RFCOMM socket or `rfcomm connect`, which needs
   root. The Ubuntu minimal guest image has no `rfcomm` module until `linux-modules-extra` is
   installed.
+- WSL's Ubuntu runs PipeWire with its Bluetooth plugin, which is the A2DP source for headsets
+  `--via bluetooth`. There, `pactl` talks to WSLg's PulseAudio instead: use `wpctl`,
+  `pw-play` and `pw-dump`. Playing to the earbuds' sink stays inside WSL.
 - The gamepad models (`--model`) need xpad, `hid-playstation` or `hid-nintendo`. WSL lacks
   them, and so does the Ubuntu minimal image until `linux-modules-extra` is installed in a
   persisted copy. CONTRIBUTING.md says how.

@@ -317,9 +317,8 @@ output report from it comes back as `observed.leds`. macOS has no
 headset backend: its audio plug-in makes separate devices, and iohid has no audio.
 
 A headset is not a default sound device. `plug headset --default` is refused, because the
-default role is one direction and a headset has two. Wireless earbuds (wear detection, a
-Bluetooth battery) are not offered yet. The Classic stack they need, BR/EDR links, SDP,
-pairing and RFCOMM for hands-free control, is there for the Bluetooth serial port.
+default role is one direction and a headset has two. A headset `--via bluetooth` is wireless
+earbuds, a Classic device described with the other Bluetooth devices below.
 
 Storage is a USB stick. It uses the mass storage class, with Bulk-Only Transport carrying
 SCSI (SPC-2, SBC-2). Every OS's in-box driver takes it. Its medium is an image file. That is
@@ -949,6 +948,27 @@ credits allow. The port's inbox is the one a USB serial port has, shared with th
 device, so `expect` and `read` work unchanged. `signal` becomes an MSC (DCD, DSR, RI, break)
 or an RLS for a framing or parity error.
 
+A headset plugged `--via bluetooth` is a Classic device too, whose services are earbuds'
+(`earbuds.rs`): an A2DP sink and AVRCP. The peripheral's L2CAP channels have a kind, so one
+device routes SDP, RFCOMM, AVDTP signaling, AVDTP media and AVCTP to what it has, and refuses
+the rest. The sink (`avdtp.rs`) is one stream endpoint, SEID 1, with SBC. It takes 48 kHz
+only, the rate every recording here is in, so nothing is resampled; every source supports
+48 kHz, though A2DP asks a sink for 44.1 too. The source finds, configures, opens and starts
+it; the second AVDTP channel it opens once the stream is open is the media channel. Media
+packets are RTP with SBC's payload header. The SBC decoder (`sbc.rs`) follows the spec's
+description in floating point, with the prototype filters of A2DP Appendix B, and is tested
+against frames libsbc encoded and what libsbc's own decoder made of them: they differ by
+rounding, a few steps in 65536 at most. The decoded sound goes to a tape that the CLI's
+device shares, so `record` works as on a USB speaker.
+
+AVRCP (`avrcp.rs`) runs over one AVCTP channel. As a controller, the earbuds send their
+buttons as PASS THROUGH presses and releases; one play-pause button sends PLAY or PAUSE by
+whether the stream is streaming, as earbuds do. As a category 2 target, they answer UNIT
+INFO, SUBUNIT INFO, GetCapabilities and RegisterNotification for volume changes, and keep
+the volume SetAbsoluteVolume gives them. Where the host keeps volume there, the volume
+buttons step it themselves and send the CHANGED notification the host waits for, as
+headphones with absolute volume do.
+
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
 scan and a 5.12 s inquiry by turns, and each inquiry ends on time. `bluetoothctl scan le`
@@ -960,6 +980,10 @@ A Bluetooth serial port is verified in WSL: BlueZ finds it by inquiry with its c
 Serial Port UUID, pairs by Just Works, numeric comparison and passkey entry each way, and
 bonds. `sdptool browse` reads its record, and an RFCOMM socket carries data both ways, 5000
 bytes at a time under credit-based flow control.
+Bluetooth earbuds are verified in WSL with PipeWire 1.0 as the source: it chooses joint
+stereo SBC at 48 kHz with bitpool 53, a tone played with `pw-play` is recorded at the level it
+was played, PipeWire's volume reaches the earbuds while it plays, and their volume buttons
+move PipeWire's. BlueZ makes an AVRCP input device and accepts the play button.
 
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend

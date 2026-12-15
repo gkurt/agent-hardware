@@ -1,7 +1,8 @@
 //! A Classic (BR/EDR) peripheral: a device a host finds by inquiry, pages, pairs with by Secure
 //! Simple Pairing, and reaches over L2CAP channels it opens (Core 5.4, Vol 3 Part A). Its
-//! channels lead to its SDP server and its RFCOMM server, whose one channel is a serial port
-//! (the Serial Port Profile).
+//! channels lead to its SDP server and to its services: a serial port's RFCOMM server, whose
+//! one channel is the port (the Serial Port Profile), or earbuds' AVDTP and AVCTP (A2DP and
+//! AVRCP).
 //!
 //! The controller is both ends of the radio link, so the link manager's side of pairing (the
 //! public keys, the commitments, the DHKey checks of Vol 2 Part F §4.2) happens inside it. What
@@ -9,11 +10,13 @@
 //! two devices' input and output choose (Vol 3 Part C §5.2.2.6), what each side's user is
 //! asked, and the link key both ends end up with.
 
+use super::earbuds::Earbuds;
 use super::rfcomm::Rfcomm;
 use super::sdp::{Record, SdpServer};
 use super::smp::Io;
 use super::{address_text, bluetooth_address};
-use crate::{Error, Inbox, LineEvent, ModemLines, Result};
+use crate::audio::Tape;
+use crate::{Error, ErrorCode, HeadsetButton, Inbox, LineEvent, ModemLines, Result};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -39,6 +42,7 @@ const INFORMATION_RESPONSE: u8 = 0x0B;
 const CONNECTION_SUCCESSFUL: u16 = 0x0000;
 const PSM_NOT_SUPPORTED: u16 = 0x0002;
 const SECURITY_BLOCK: u16 = 0x0003;
+const NO_RESOURCES: u16 = 0x0004;
 
 /// Configuration options and results (§5, §4.5).
 const OPTION_MTU: u8 = 0x01;
@@ -50,6 +54,8 @@ const CONFIG_UNKNOWN_OPTIONS: u16 = 0x0003;
 /// Protocol/service multiplexers (Assigned Numbers §2.4).
 pub const PSM_SDP: u16 = 0x0001;
 pub const PSM_RFCOMM: u16 = 0x0003;
+pub const PSM_AVCTP: u16 = 0x0017;
+pub const PSM_AVDTP: u16 = 0x0019;
 
 /// What this side receives in one frame: RFCOMM's largest frame and its header.
 const MTU: u16 = 1013;
@@ -62,13 +68,50 @@ const SERIAL_CHANNEL: u8 = 1;
 /// Class of Device (Assigned Numbers §2.8): no service class bits, major class
 /// Uncategorized (0x1F), as serial adapters commonly give.
 const SERIAL_CLASS: u32 = 0x00_1F00;
+/// Rendering (bit 18) and Audio (bit 21) services; major class Audio/Video (0x04), minor
+/// Wearable Headset (0x01), as earbuds give.
+const EARBUDS_CLASS: u32 = 0x24_0404;
+
+/// L2CAP payloads for the host, each with the host's channel ID.
+pub type Payloads = Vec<(u16, Vec<u8>)>;
+
+/// What an L2CAP channel carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Sdp,
+    Rfcomm,
+    /// AVDTP's first channel, its signaling; and the one opened for the stream's media.
+    AvdtpSignaling,
+    AvdtpMedia,
+    Avctp,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Sdp => "sdp",
+            Kind::Rfcomm => "rfcomm",
+            Kind::AvdtpSignaling => "avdtp",
+            Kind::AvdtpMedia => "avdtp-media",
+            Kind::Avctp => "avctp",
+        }
+    }
+}
+
+/// What the device is, beyond its SDP server.
+#[derive(Debug)]
+enum Services {
+    /// A serial port: its RFCOMM server, and where the host's data goes.
+    Serial { rfcomm: Rfcomm, inbox: Arc<Mutex<Inbox>> },
+    Earbuds(Box<Earbuds>),
+}
 
 /// An L2CAP channel the host opened.
 #[derive(Debug, Clone)]
 struct Channel {
     local: u16,
     remote: u16,
-    psm: u16,
+    kind: Kind,
     /// The largest frame the host takes, from its configuration request.
     remote_mtu: u16,
     /// Whether each direction is configured: the host's request answered, and this side's
@@ -161,8 +204,7 @@ pub struct ClassicPeripheral {
     rssi: i8,
     io: Io,
     sdp: SdpServer,
-    rfcomm: Rfcomm,
-    inbox: Arc<Mutex<Inbox>>,
+    services: Services,
     channels: Vec<Channel>,
     /// The identifier of this side's next signaling request.
     identifier: u8,
@@ -178,15 +220,25 @@ impl ClassicPeripheral {
     /// A serial port device named `name`, whose address comes from its `serial`. The host's
     /// data goes into `inbox`.
     pub fn serial_port(name: &str, serial: &str, io: Io, inbox: Arc<Mutex<Inbox>>) -> Self {
+        let sdp = SdpServer::new(vec![Record::serial_port(SERIAL_CHANNEL, "Serial Port")]);
+        Self::new(name, serial, io, SERIAL_CLASS, sdp, Services::Serial { rfcomm: Rfcomm::new(SERIAL_CHANNEL), inbox })
+    }
+
+    /// Earbuds named `name`: what the host plays goes onto `tape`.
+    pub fn earbuds(name: &str, serial: &str, io: Io, tape: Arc<Mutex<Tape>>) -> Self {
+        let sdp = SdpServer::new(Earbuds::records(name));
+        Self::new(name, serial, io, EARBUDS_CLASS, sdp, Services::Earbuds(Box::new(Earbuds::new(tape))))
+    }
+
+    fn new(name: &str, serial: &str, io: Io, class: u32, sdp: SdpServer, services: Services) -> Self {
         ClassicPeripheral {
             address: bluetooth_address(serial),
             name: name.to_string(),
-            class: SERIAL_CLASS,
+            class,
             rssi: -50,
             io,
-            sdp: SdpServer::new(vec![Record::serial_port(SERIAL_CHANNEL, "Serial Port")]),
-            rfcomm: Rfcomm::new(SERIAL_CHANNEL),
-            inbox,
+            sdp,
+            services,
             channels: Vec::new(),
             identifier: 0,
             pairing: None,
@@ -248,7 +300,10 @@ impl ClassicPeripheral {
             "address": address_text(&self.address),
             "class_of_device": format!("0x{:06x}", self.class),
             "services": self.services(),
-            "rfcomm_channel": self.rfcomm.channel(),
+            "rfcomm_channel": match &self.services {
+                Services::Serial { rfcomm, .. } => Some(rfcomm.channel()),
+                Services::Earbuds(_) => None,
+            },
             "io": self.io.name(),
         })
     }
@@ -260,13 +315,55 @@ impl ClassicPeripheral {
             return self.signaling(payload);
         }
         let Some(c) = self.channels.iter().find(|c| c.local == cid && c.open()).cloned() else { return Vec::new() };
-        match c.psm {
-            PSM_SDP => vec![(c.remote, self.sdp.receive(payload, c.remote_mtu))],
-            PSM_RFCOMM => {
-                let frames = self.rfcomm.receive(payload, &mut self.inbox.lock().unwrap_or_else(|e| e.into_inner()));
-                frames.into_iter().map(|f| (c.remote, f)).collect()
+        let answers = match (c.kind, &mut self.services) {
+            (Kind::Sdp, _) => vec![self.sdp.receive(payload, c.remote_mtu)],
+            (Kind::Rfcomm, Services::Serial { rfcomm, inbox }) => rfcomm.receive(payload, &mut inbox.lock().unwrap_or_else(|e| e.into_inner())),
+            (Kind::AvdtpSignaling, Services::Earbuds(e)) => e.avdtp.signal(payload).into_iter().collect(),
+            (Kind::AvdtpMedia, Services::Earbuds(e)) => {
+                e.avdtp.media(payload);
+                Vec::new()
             }
-            _ => Vec::new(),
+            (Kind::Avctp, Services::Earbuds(e)) => e.avrcp.receive(payload).into_iter().collect(),
+            // Channels are opened only to what the device has.
+            (Kind::Rfcomm, Services::Earbuds(_)) | (Kind::AvdtpSignaling | Kind::AvdtpMedia | Kind::Avctp, Services::Serial { .. }) => Vec::new(),
+        };
+        answers.into_iter().map(|a| (c.remote, a)).collect()
+    }
+
+    /// What a host opening a channel to `psm` gets: the channel's kind, or the result that
+    /// refuses it (§4.3).
+    fn admit(&self, psm: u16) -> std::result::Result<Kind, u16> {
+        if psm == PSM_SDP {
+            return Ok(Kind::Sdp);
+        }
+        // Every service but SDP asks for an encrypted link, as Security Mode 4 devices do
+        // (Vol 3 Part C §5.2.2.8).
+        let has = |kind| self.channels.iter().any(|c| c.kind == kind);
+        let kind = match (psm, &self.services) {
+            (PSM_RFCOMM, Services::Serial { .. }) => Kind::Rfcomm,
+            // A source opens AVDTP's signaling channel first, then the media channel once the
+            // stream is open (AVDTP §5.4.6).
+            (PSM_AVDTP, Services::Earbuds(_)) if !has(Kind::AvdtpSignaling) => Kind::AvdtpSignaling,
+            (PSM_AVDTP, Services::Earbuds(e)) if e.avdtp.wants_media() && !has(Kind::AvdtpMedia) => Kind::AvdtpMedia,
+            (PSM_AVDTP, Services::Earbuds(_)) => return Err(NO_RESOURCES),
+            (PSM_AVCTP, Services::Earbuds(_)) if !has(Kind::Avctp) => Kind::Avctp,
+            (PSM_AVCTP, Services::Earbuds(_)) => return Err(NO_RESOURCES),
+            _ => return Err(PSM_NOT_SUPPORTED),
+        };
+        if !self.encrypted {
+            return Err(SECURITY_BLOCK);
+        }
+        Ok(kind)
+    }
+
+    /// A channel of `kind` closed.
+    fn closed(&mut self, kind: Kind) {
+        match (kind, &mut self.services) {
+            (Kind::Rfcomm, Services::Serial { rfcomm, .. }) => rfcomm.closed(),
+            (Kind::AvdtpSignaling, Services::Earbuds(e)) => e.avdtp.closed(),
+            (Kind::Avctp, Services::Earbuds(e)) => e.avrcp.closed(),
+            // The media channel closes after CLOSE, which already ended the stream.
+            (Kind::Sdp | Kind::AvdtpMedia, _) | (Kind::Rfcomm, Services::Earbuds(_)) | (Kind::AvdtpSignaling | Kind::Avctp, Services::Serial { .. }) => {}
         }
     }
 
@@ -289,18 +386,12 @@ impl ClassicPeripheral {
         match code {
             CONNECTION_REQUEST => {
                 let (Some(psm), Some(source)) = (at(0), at(2)) else { return vec![reject(id)] };
-                let result = match psm {
-                    PSM_SDP => CONNECTION_SUCCESSFUL,
-                    // A serial port asks for an encrypted link, as Security Mode 4 devices do
-                    // for every service but SDP (Vol 3 Part C §5.2.2.8).
-                    PSM_RFCOMM if !self.encrypted => SECURITY_BLOCK,
-                    PSM_RFCOMM => CONNECTION_SUCCESSFUL,
-                    _ => PSM_NOT_SUPPORTED,
-                };
+                let admitted = self.admit(psm);
+                let result = admitted.err().unwrap_or(CONNECTION_SUCCESSFUL);
                 let local = if result == CONNECTION_SUCCESSFUL { self.allocate() } else { 0 };
                 let mut out = vec![signal(CONNECTION_RESPONSE, id, &[&local.to_le_bytes()[..], &source.to_le_bytes(), &result.to_le_bytes(), &[0, 0]].concat())];
-                if result == CONNECTION_SUCCESSFUL {
-                    self.channels.push(Channel { local, remote: source, psm, remote_mtu: DEFAULT_MTU, configured_in: false, configured_out: false });
+                if let Ok(kind) = admitted {
+                    self.channels.push(Channel { local, remote: source, kind, remote_mtu: DEFAULT_MTU, configured_in: false, configured_out: false });
                     // This side's configuration: the MTU it takes.
                     let ours = self.next_identifier();
                     out.push(signal(CONFIGURATION_REQUEST, ours, &[&source.to_le_bytes()[..], &[0, 0, OPTION_MTU, 2], &MTU.to_le_bytes()].concat()));
@@ -332,9 +423,7 @@ impl ClassicPeripheral {
                 let (Some(local), Some(remote)) = (at(0), at(2)) else { return vec![reject(id)] };
                 if let Some(i) = self.channels.iter().position(|c| c.local == local && c.remote == remote) {
                     let c = self.channels.remove(i);
-                    if c.psm == PSM_RFCOMM {
-                        self.rfcomm.closed();
-                    }
+                    self.closed(c.kind);
                 }
                 vec![signal(DISCONNECTION_RESPONSE, id, &d[..4])]
             }
@@ -372,23 +461,38 @@ impl ClassicPeripheral {
 
     /// Bytes for the host: RFCOMM frames, on the RFCOMM channel, as credits allow.
     pub fn serial_send(&mut self, data: &[u8]) -> Vec<(u16, Vec<u8>)> {
-        let frames = self.rfcomm.send(data);
-        self.on_rfcomm(frames)
+        let Services::Serial { rfcomm, .. } = &mut self.services else { return Vec::new() };
+        let frames = rfcomm.send(data);
+        self.on(Kind::Rfcomm, frames)
     }
 
     pub fn serial_signal(&mut self, lines: ModemLines, events: &[LineEvent]) -> Vec<(u16, Vec<u8>)> {
-        let frames = self.rfcomm.signal(lines, events);
-        self.on_rfcomm(frames)
+        let Services::Serial { rfcomm, .. } = &mut self.services else { return Vec::new() };
+        let frames = rfcomm.signal(lines, events);
+        self.on(Kind::Rfcomm, frames)
     }
 
-    fn on_rfcomm(&self, frames: Vec<Vec<u8>>) -> Vec<(u16, Vec<u8>)> {
-        let Some(c) = self.channels.iter().find(|c| c.psm == PSM_RFCOMM && c.open()) else { return Vec::new() };
-        frames.into_iter().map(|f| (c.remote, f)).collect()
+    /// Payloads for the open channel of `kind`, as the host's channel IDs.
+    fn on(&self, kind: Kind, payloads: Vec<Vec<u8>>) -> Vec<(u16, Vec<u8>)> {
+        let Some(c) = self.channels.iter().find(|c| c.kind == kind && c.open()) else { return Vec::new() };
+        payloads.into_iter().map(|f| (c.remote, f)).collect()
     }
 
     /// Whether a host has the serial port open.
     pub fn serial_connected(&self) -> bool {
-        self.rfcomm.connected()
+        match &self.services {
+            Services::Serial { rfcomm, .. } => rfcomm.connected(),
+            Services::Earbuds(_) => false,
+        }
+    }
+
+    /// A headset button pressed or released on earbuds: what it did, and the payloads for the
+    /// host.
+    pub fn headset_button(&mut self, button: HeadsetButton, down: bool) -> Result<(Value, Payloads)> {
+        let avctp = self.channels.iter().any(|c| c.kind == Kind::Avctp && c.open());
+        let Services::Earbuds(e) = &mut self.services else { return Err(Error::new(ErrorCode::WrongKind, "a serial port has no buttons")) };
+        let (done, packets) = e.button(button, down, avctp)?;
+        Ok((done, self.on(Kind::Avctp, packets)))
     }
 
     /// The link was encrypted, or not.
@@ -398,8 +502,9 @@ impl ClassicPeripheral {
 
     /// The connection ended: its channels close, and a pairing under way fails.
     pub fn disconnected(&mut self) {
-        self.channels.clear();
-        self.rfcomm.closed();
+        for c in std::mem::take(&mut self.channels) {
+            self.closed(c.kind);
+        }
         self.encrypted = false;
         if self.pairing.is_some() {
             self.fail("disconnected");
@@ -559,12 +664,20 @@ impl ClassicPeripheral {
     }
 
     pub fn observed(&self) -> Value {
-        json!({
-            "channels": self.channels.iter().filter(|c| c.open()).map(|c| match c.psm { PSM_SDP => "sdp", PSM_RFCOMM => "rfcomm", _ => "other" }).collect::<Vec<_>>(),
+        let mut o = json!({
+            "channels": self.channels.iter().filter(|c| c.open()).map(|c| c.kind.name()).collect::<Vec<_>>(),
             "sdp_requests": self.sdp.requests,
-            "rfcomm": self.rfcomm.observed(),
             "pairing": self.pairing_observed(),
-        })
+        });
+        match &self.services {
+            Services::Serial { rfcomm, .. } => o["rfcomm"] = rfcomm.observed(),
+            Services::Earbuds(e) => {
+                let e = e.observed();
+                o["a2dp"] = e["a2dp"].clone();
+                o["avrcp"] = e["avrcp"].clone();
+            }
+        }
+        o
     }
 }
 
@@ -679,6 +792,34 @@ mod tests {
         d.set_encrypted(true);
         open(&mut d, PSM_RFCOMM);
         assert_eq!(d.observed()["channels"], json!(["rfcomm"]));
+    }
+
+    #[test]
+    fn earbuds_open_avdtp_signaling_then_media_once_the_stream_is_open() {
+        let tape = Arc::new(Mutex::new(Tape::default()));
+        let mut d = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape);
+        let refused = |d: &mut ClassicPeripheral, psm: u16| {
+            let out = d.l2cap(SIGNALING, &signal(CONNECTION_REQUEST, 1, &[&psm.to_le_bytes()[..], &[0x42, 0]].concat()));
+            u16::from_le_bytes([out[0].1[8], out[0].1[9]])
+        };
+        assert_eq!(refused(&mut d, PSM_AVDTP), SECURITY_BLOCK);
+        assert_eq!(refused(&mut d, PSM_RFCOMM), PSM_NOT_SUPPORTED, "no serial port, and no hands-free yet");
+        d.set_encrypted(true);
+        let signaling = open(&mut d, PSM_AVDTP);
+        assert_eq!(refused(&mut d, PSM_AVDTP), NO_RESOURCES, "no stream to carry yet");
+        // Configure SEID 1 for joint stereo SBC, and open it.
+        let set = [0x10, 0x03, 0x04, 0x04, 0x01, 0x00, 0x07, 0x06, 0x00, 0x00, 0x11, 0x15, 2, 53];
+        assert_eq!(d.l2cap(signaling, &set)[0].1, [0x12, 0x03]);
+        assert_eq!(d.l2cap(signaling, &[0x20, 0x06, 0x04])[0].1, [0x22, 0x06]);
+        open(&mut d, PSM_AVDTP);
+        open(&mut d, PSM_AVCTP);
+        assert_eq!(d.observed()["channels"], json!(["avdtp", "avdtp-media", "avctp"]));
+        assert_eq!(d.observed()["a2dp"]["state"], "open");
+        // Play-pause sends PLAY while nothing streams.
+        let (done, out) = d.headset_button(HeadsetButton::PlayPause, true).unwrap();
+        assert_eq!(done["sent"], "play");
+        assert_eq!(out[0].1[6], 0x44);
+        assert!(d.headset_button(HeadsetButton::Hook, true).is_err());
     }
 
     #[test]

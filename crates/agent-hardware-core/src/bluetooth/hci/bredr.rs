@@ -222,6 +222,17 @@ impl HciController {
         }
     }
 
+    /// A headset button pressed or released on Classic earbuds: what it did.
+    pub fn headset_button(&mut self, id: &str, button: crate::HeadsetButton, down: bool) -> Result<Value> {
+        let handle = self.classic_links.iter().find(|l| l.peer == id).map(|l| l.handle);
+        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else { return Err(Error::invalid(format!("{id} is not in range of this adapter"))) };
+        let (done, payloads) = p.peripheral.headset_button(button, down)?;
+        if let Some(h) = handle {
+            self.send_classic(h, payloads);
+        }
+        Ok(done)
+    }
+
     fn random(&mut self) -> u64 {
         let mut x = self.rng;
         x ^= x << 13;

@@ -29,6 +29,8 @@ pub const PROTOCOLS: u16 = 0x0004;
 pub const BROWSE_GROUPS: u16 = 0x0005;
 pub const LANGUAGES: u16 = 0x0006;
 pub const PROFILES: u16 = 0x0009;
+/// A profile's supported features, as its record gives them (A2DP §5.3, AVRCP §8).
+pub const SUPPORTED_FEATURES: u16 = 0x0311;
 /// The service name, at the primary language's base 0x0100 (§5.1.16).
 pub const SERVICE_NAME: u16 = 0x0100;
 
@@ -37,6 +39,16 @@ pub const L2CAP_UUID: u16 = 0x0100;
 pub const RFCOMM_UUID: u16 = 0x0003;
 pub const PUBLIC_BROWSE_ROOT: u16 = 0x1002;
 pub const SERIAL_PORT: u16 = 0x1101;
+pub const AVCTP_UUID: u16 = 0x0017;
+pub const AVDTP_UUID: u16 = 0x0019;
+pub const AV_REMOTE_TARGET: u16 = 0x110C;
+pub const AUDIO_SINK: u16 = 0x110B;
+pub const ADVANCED_AUDIO: u16 = 0x110D;
+pub const AV_REMOTE: u16 = 0x110E;
+pub const AV_REMOTE_CONTROLLER: u16 = 0x110F;
+/// The PSMs these protocols are reached at (Assigned Numbers §2.4).
+const PSM_AVCTP: u16 = 0x0017;
+const PSM_AVDTP: u16 = 0x0019;
 
 /// The first record handle a server gives out; 0 is the SDP server's own (§5.2).
 const FIRST_HANDLE: u32 = 0x0001_0000;
@@ -218,6 +230,35 @@ impl Record {
             (LANGUAGES, Sequence(vec![U16(0x656E), U16(0x006A), U16(0x0100)])),
             (PROFILES, Sequence(vec![Sequence(vec![Uuid16(SERIAL_PORT), U16(0x0102)])])),
             (SERVICE_NAME, Text(name.to_string())),
+        ])
+    }
+
+    /// The A2DP sink's record (A2DP 1.4 §5.3): AVDTP 1.3 over L2CAP, as headphones (feature
+    /// bit 0).
+    pub fn audio_sink(name: &str) -> Self {
+        use Element::*;
+        Record::new(vec![
+            (SERVICE_CLASSES, Sequence(vec![Uuid16(AUDIO_SINK)])),
+            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID), U16(PSM_AVDTP)]), Sequence(vec![Uuid16(AVDTP_UUID), U16(0x0103)])])),
+            (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
+            (PROFILES, Sequence(vec![Sequence(vec![Uuid16(ADVANCED_AUDIO), U16(0x0104)])])),
+            (SERVICE_NAME, Text(name.to_string())),
+            (SUPPORTED_FEATURES, U16(0x0001)),
+        ])
+    }
+
+    /// AVRCP's records (AVRCP 1.6 §8): the controller, which sends the earbuds' buttons
+    /// (category 1, feature bit 0), and the target, which keeps their volume (category 2,
+    /// bit 1). Both over AVCTP 1.4, AVRCP 1.5: absolute volume, no browsing.
+    pub fn av_remote(target: bool) -> Self {
+        use Element::*;
+        let (classes, features) = if target { (vec![Uuid16(AV_REMOTE_TARGET)], 0x0002) } else { (vec![Uuid16(AV_REMOTE), Uuid16(AV_REMOTE_CONTROLLER)], 0x0001) };
+        Record::new(vec![
+            (SERVICE_CLASSES, Sequence(classes)),
+            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID), U16(PSM_AVCTP)]), Sequence(vec![Uuid16(AVCTP_UUID), U16(0x0104)])])),
+            (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
+            (PROFILES, Sequence(vec![Sequence(vec![Uuid16(AV_REMOTE), U16(0x0105)])])),
+            (SUPPORTED_FEATURES, U16(features)),
         ])
     }
 

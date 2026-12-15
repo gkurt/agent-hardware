@@ -110,7 +110,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 | MIDI | usb | usb | coremidi |
 | Network adapter | usb | usb | dext⁵, tunnel⁶, vm |
 | Bluetooth adapter | usb | usb⁷, vm | vm |
-| BLE peripheral; keyboard, mouse or serial port over Bluetooth | bluetooth⁸ | bluetooth⁸ | bluetooth⁸ |
+| BLE peripheral; keyboard, mouse, serial port or earbuds over Bluetooth | bluetooth⁸ | bluetooth⁸ | bluetooth⁸ |
 | Monitor | usb³ | idd | cgvirtual |
 
 ¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.

@@ -4,7 +4,7 @@
 //! bluetooth` is one with the HID service, whose input reports are the USB device's.
 
 use agent_hardware_core::{
-    BleCommand, ClassicPeripheral, Device, DeviceKind, Error, ErrorCode, GattSpec, HidProfile, HidRole, Inbox, InputEvent, LineEvent, ModemLines, Peripheral, PlugSpec, Radio, Result, SerialPort, State, PRESETS,
+    BleCommand, ClassicPeripheral, Device, DeviceKind, Error, ErrorCode, GattSpec, HidProfile, HidRole, Inbox, InputEvent, LineEvent, ModemLines, Peripheral, PlugSpec, Radio, Recording, Result, SerialPort, State, Tape, PRESETS, SPEAKER_CHANNELS,
 };
 use agent_hardware_usb::hid;
 use serde_json::{json, Value};
@@ -150,6 +150,73 @@ impl SerialPort for ClassicSerial {
     fn signal(&self, lines: ModemLines, events: &[LineEvent]) -> Result<()> {
         self.radio.serial_signal(&self.id, lines, events);
         Ok(())
+    }
+}
+
+/// A headset plugged `--via bluetooth`: Classic earbuds, an A2DP sink with AVRCP. What the
+/// host plays is decoded onto the tape, under the adapter's lock.
+pub struct Earbuds {
+    id: String,
+    radio: Arc<dyn Radio>,
+    tape: Arc<Mutex<Tape>>,
+    details: Value,
+}
+
+impl Earbuds {
+    /// Put earbuds named `name` in range of `radio`, the radio of adapter `adapter`.
+    pub fn plug(id: &str, name: &str, serial: &str, io: agent_hardware_core::Io, adapter: &str, radio: Arc<dyn Radio>) -> Result<Self> {
+        let tape = Arc::new(Mutex::new(Tape::default()));
+        let peripheral = ClassicPeripheral::earbuds(name, serial, io, tape.clone());
+        let mut details = peripheral.details();
+        details["adapter"] = json!(adapter);
+        radio.add_classic(id, peripheral)?;
+        Ok(Earbuds { id: id.to_string(), radio, tape, details })
+    }
+
+    fn tape(&self) -> MutexGuard<'_, Tape> {
+        self.tape.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Device for Earbuds {
+    fn send(&self, event: &InputEvent, _state: &State) -> Result<()> {
+        let InputEvent::HeadsetButton { button, down } = event else {
+            return Err(Error::new(ErrorCode::WrongKind, "earbuds take headset buttons"));
+        };
+        self.radio.headset_button(&self.id, *button, *down).map(|_| ())
+    }
+
+    fn details(&self) -> Value {
+        self.details.clone()
+    }
+
+    fn observed(&self) -> Value {
+        let mut o = self.radio.observed(&self.id).unwrap_or(Value::Null);
+        o["recording"] = json!(self.tape().recording().is_some());
+        o
+    }
+
+    fn recorder(&self) -> Option<&dyn agent_hardware_core::Recorder> {
+        Some(self)
+    }
+
+    fn ble(&self, command: &BleCommand) -> Result<Value> {
+        self.radio.command(&self.id, command)
+    }
+
+    fn unplug(&self) -> Result<()> {
+        self.radio.remove(&self.id);
+        Ok(())
+    }
+}
+
+impl agent_hardware_core::Recorder for Earbuds {
+    fn start(&self) {
+        self.tape().start(SPEAKER_CHANNELS);
+    }
+
+    fn stop(&self) -> Option<Recording> {
+        self.tape().stop()
     }
 }
 

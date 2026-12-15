@@ -35,7 +35,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `camera` | `cam1` | a webcam playing a pattern, a color, an image or a video |
 | `microphone` | `mic1` | a microphone playing a sound file, a tone, noise or silence |
 | `speaker` | `spk1` | an output whose sound can be recorded |
-| `headset` | `hs1` | a USB headset: a speaker and a microphone in one device, with call buttons. `get` shows the off-hook, ring and mute LEDs. With `--battery`, it has a battery of its own |
+| `headset` | `hs1` | a USB headset: a speaker and a microphone in one device, with call buttons. `get` shows the off-hook, ring and mute LEDs. With `--battery`, it has a battery of its own. `--via bluetooth`, it is wireless earbuds |
 | `storage` | `disk1` | a USB stick, blank or holding files or a disk image |
 | `serial` | `serial1` | a serial port (`/dev/ttyACM0`, `COM3`) with modem lines |
 | `security-key` | `key1` | a FIDO2 key for passkeys and 2FA |
@@ -103,7 +103,7 @@ agent-hardware host audio                   # every input and output the OS list
 Headsets:
 
 ```sh
-agent-hardware plug headset                 # -> hs1; USB only
+agent-hardware plug headset                 # -> hs1; --via bluetooth for earbuds
 agent-hardware feed hs1 ./caller.wav        # what its microphone hears
 agent-hardware record hs1                   # what the host plays to its earphones
 agent-hardware hold hs1 hook                # off hook: take the call
@@ -652,6 +652,36 @@ other way: `send`, `read`, `expect` and `signal` work on it as on a USB one.
 `observed` shows whether it was `discovered`, whether it is `connected`, `encrypted` and
 `authenticated`, its `rssi`, how many `sdp_requests` it answered, and its port's `received`
 and `unread` bytes.
+
+### Bluetooth earbuds
+
+```sh
+agent-hardware plug headset --via bluetooth     # -> hs1, earbuds in range of bt1
+agent-hardware record hs1                       # once a host has connected them...
+agent-hardware record hs1 --stop --out ./played.wav
+agent-hardware press hs1 play-pause             # or volume-up, volume-down
+```
+
+A headset plugged `--via bluetooth` is a pair of wireless earbuds: a Bluetooth Classic device
+with the Advanced Audio Distribution Profile (A2DP), as a sink, and AVRCP for its buttons and
+volume. A host pairs with it and connects it as it would any Bluetooth headphones, and plays
+to it.
+
+- An inquiry finds it with its name, the class of a wearable headset, and its Audio Sink and
+  remote control services. It pairs as a serial port `--via bluetooth` does, and takes
+  `--adapter` and `--io`.
+- It takes SBC, the codec every A2DP device has, at 48 kHz, in any channel mode, with a
+  bitpool up to 53. `record` gets what the host plays, decoded, at 48 kHz in stereo, as a USB
+  speaker's does. `observed.a2dp` shows the stream's `state` (`idle`, `configured`, `open`,
+  `streaming`), the `codec` the host chose, and the SBC `frames` decoded.
+- `press hs1 play-pause` sends AVRCP's PLAY while nothing streams and PAUSE while something
+  does, as one-button earbuds do. `volume-up` and `volume-down` change the earbuds' own volume
+  when the host keeps it there (absolute volume), and tell the host, whose volume follows.
+  Otherwise they ask the host to change its volume. `observed.avrcp.volume` is the volume the
+  host set, in percent. Buttons fail with NOT_CONNECTED until a host has connected AVRCP.
+- They carry music, not calls: `hook`, `mute` and `flash` are refused, and `feed` has no
+  microphone to play into. `--battery` is refused too.
+- `ble hs1` changes what the host hears of them, as for a serial port.
 
 ## Backends
 

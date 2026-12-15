@@ -186,8 +186,7 @@ with its earphones. It works over `usb` and `--vm`, and on macOS over `hal`, as 
 - `--default` is refused. Pick the headset in the app, or make it the default in the OS.
 - `--battery` gives it a battery of its own, as on a gamepad (see "A gamepad's own battery").
   `battery hs1 40` sets it.
-- Wireless earbuds are not offered yet. The Bluetooth devices so far are BLE peripherals,
-  keyboards and mice, and a Classic serial port.
+- `--via bluetooth` makes it wireless earbuds instead. See "Bluetooth earbuds".
 
 ## Default audio devices
 
@@ -783,6 +782,26 @@ an HC-05 module is. `send`, `read`, `expect` and `signal` work as on any serial 
   DTR and RTS are in `observed.rfcomm`.
 - `ble <id>` gives `advertise`, `rssi`, `range`, `disconnect`, `pair`, `passkey`, `confirm`
   and `forget`. `set`, `notify` and `fail` are refused.
+
+## Bluetooth earbuds
+
+`plug headset --via bluetooth` is a pair of Bluetooth earbuds: an A2DP sink with AVRCP, which
+a host connects as headphones and plays music to.
+
+- It needs an adapter and takes `--adapter` and `--io`. The host must pair, then connect it
+  (`bluetoothctl connect <address>`). BlueZ alone plays nothing: an audio server, PipeWire or
+  PulseAudio with its Bluetooth module, is the A2DP source. WSL's Ubuntu has PipeWire.
+- `record hs1` gets what the host plays, at 48 kHz stereo. It takes SBC at 48 kHz only, which
+  every source supports. Check `observed.a2dp.state` is `streaming` while the host plays.
+- `press hs1 play-pause`, `volume-up` and `volume-down` go to the host over AVRCP. BlueZ makes
+  an input device for them, named after the earbuds with `(AVRCP)`. With absolute volume, the
+  volume buttons change the earbuds' own volume, and the host's follows.
+- A host sets the absolute volume only while it plays: PipeWire sends it while the stream is
+  acquired. `observed.avrcp.volume` shows it.
+- In WSL, `pactl` talks to WSLg's PulseAudio, not PipeWire. Use `wpctl` and `pw-play`, and find
+  the earbuds' sink as `bluez_output.<address>` in `pw-dump` or `wpctl status`.
+- They have no microphone or call buttons yet, and no battery: `feed`, `hook`, `mute`,
+  `flash` and `--battery` are refused.
 
 ## Display
 

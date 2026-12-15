@@ -8,8 +8,11 @@
 //! builds for wasm.
 
 mod att;
+mod avdtp;
+mod avrcp;
 mod classic;
 mod command;
+mod earbuds;
 pub mod crypto;
 mod gatt;
 mod hci;
@@ -17,6 +20,7 @@ mod hog;
 mod l2cap;
 mod peripheral;
 mod rfcomm;
+mod sbc;
 mod sdp;
 mod smp;
 
@@ -50,6 +54,8 @@ pub trait Radio: Send + Sync {
     fn serial_send(&self, id: &str, data: &[u8]);
     /// A Classic serial port's modem lines and line events, for the host.
     fn serial_signal(&self, id: &str, lines: crate::ModemLines, events: &[crate::LineEvent]);
+    /// A button pressed or released on Classic earbuds: what it sent the host.
+    fn headset_button(&self, id: &str, button: crate::HeadsetButton, down: bool) -> Result<Value>;
 }
 
 /// A Bluetooth address made from a device's serial: the same device gets the same address each

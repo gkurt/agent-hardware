@@ -114,6 +114,11 @@ Port record on channel 1. A Python RFCOMM socket (`socket.BTPROTO_RFCOMM`, to `(
 then carries data both ways with `expect` and `send`, and `get`'s `observed.rfcomm` shows the
 channel. `rfcomm connect /dev/rfcomm0 <address> 1` makes it a TTY whose modem lines follow
 `signal`, but that needs root.
+For earbuds, `plug headset --via bluetooth`, pair it, and `bluetoothctl connect <address>`.
+PipeWire then has a `bluez_output.<address>` sink (`wpctl status`; `pactl` in WSL reaches
+WSLg's PulseAudio, not PipeWire). `record hs1`, `pw-play --target <node id> <wav>`, and `record
+hs1 --stop` should give the file's level. `wpctl set-volume <node id> 0.4` during playback shows
+in `observed.avrcp.volume`, and `press hs1 volume-down` moves `wpctl get-volume`.
 `agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API. `btmon`
 decodes every HCI packet, but it needs root, which `vm exec` has in a guest. To check the
 adapter in a Linux guest, use the persisted copy with `linux-modules-extra` described below

@@ -10,7 +10,7 @@
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{address_text, BleCommand, ClassicPeripheral, HciController, LineEvent, ModemLines, Peripheral, Radio, Result};
+use agent_hardware_core::{address_text, BleCommand, ClassicPeripheral, HciController, HeadsetButton, LineEvent, ModemLines, Peripheral, Radio, Result};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
@@ -204,6 +204,12 @@ impl Radio for UsbBluetooth {
     fn serial_signal(&self, id: &str, lines: ModemLines, events: &[LineEvent]) {
         self.lock().controller.serial_signal(id, lines, events);
         self.ready.notify_one();
+    }
+
+    fn headset_button(&self, id: &str, button: HeadsetButton, down: bool) -> Result<Value> {
+        let done = self.lock().controller.headset_button(id, button, down);
+        self.ready.notify_one();
+        done
     }
 }
 

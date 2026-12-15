@@ -156,7 +156,7 @@ pub enum Command {
         /// the default; battery; thermometer; uart) or a JSON file.
         #[arg(long)]
         gatt: Option<String>,
-        /// A Bluetooth device (plug ble, or a keyboard, mouse or serial port --via bluetooth):
+        /// A Bluetooth device (plug ble, or a keyboard, mouse, serial port or headset --via bluetooth):
         /// the adapter it is in range of (an id, as bt1). Without it, the session's only one.
         #[arg(long)]
         adapter: Option<String>,
