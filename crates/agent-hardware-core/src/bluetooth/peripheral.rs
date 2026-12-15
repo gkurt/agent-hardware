@@ -65,6 +65,10 @@ impl Peripheral {
         self.rssi
     }
 
+    pub fn set_rssi(&mut self, dbm: i8) {
+        self.rssi = dbm;
+    }
+
     /// Its GATT server, which a connected host reads and writes.
     pub fn gatt(&mut self) -> &mut Database {
         &mut self.gatt

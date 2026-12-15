@@ -330,6 +330,11 @@ pub enum Request {
         device: String,
         words: Vec<String>,
     },
+    /// Change a BLE peripheral while a host uses it: `BleCommand`'s words.
+    Ble {
+        device: String,
+        words: Vec<String>,
+    },
     /// Put paper in a scanner: `sources` on the glass (one) or, with `adf`, stacked in the
     /// feeder, replacing what was there. Each is an absolute path to a PNG, JPEG or PDF (every
     /// page of it), `test-page` or `blank`. None puts the test page on the glass, or empties
@@ -521,6 +526,7 @@ impl Request {
             Request::Jobs { .. } => "jobs",
             Request::Scanner { .. } => "scanner",
             Request::Network { .. } => "network",
+            Request::Ble { .. } => "ble",
             Request::Load { .. } => "load",
             Request::Scans { .. } => "scans",
             Request::VmStart { .. } => "vm start",

@@ -2,7 +2,7 @@
 //! the air, in range of one of the session's Bluetooth adapters, whose controller reports it to
 //! the host's scans. Unplugging it takes it out of range.
 
-use agent_hardware_core::{Device, Error, GattSpec, InputEvent, Peripheral, Radio, Result, State, PRESETS};
+use agent_hardware_core::{BleCommand, Device, Error, GattSpec, InputEvent, Peripheral, Radio, Result, State, PRESETS};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -36,6 +36,10 @@ impl Device for BleDevice {
 
     fn observed(&self) -> Value {
         self.radio.observed(&self.id).unwrap_or(Value::Null)
+    }
+
+    fn ble(&self, command: &BleCommand) -> Result<Value> {
+        self.radio.command(&self.id, command)
     }
 
     fn unplug(&self) -> Result<()> {

@@ -6,9 +6,11 @@
 //! in order. Handles start at 1 and have no gaps, so the same spec always gets the same
 //! handles. A host that remembers them finds them unchanged.
 
+use super::command::att_error_name;
 use super::gatt::{GattSpec, Property, Uuid};
-use crate::VERSION;
+use crate::{Error, Result, VERSION};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 
 /// The largest ATT_MTU the server takes (Vol 3 Part F §3.2.8): a PDU of 247 bytes and its
 /// 4-byte L2CAP header fill one 251-byte LE data packet.
@@ -50,6 +52,9 @@ const READ_BY_GROUP_TYPE_RSP: u8 = 0x11;
 const WRITE_REQ: u8 = 0x12;
 const WRITE_RSP: u8 = 0x13;
 const WRITE_CMD: u8 = 0x52;
+const HANDLE_VALUE_NOTIFICATION: u8 = 0x1B;
+const HANDLE_VALUE_INDICATION: u8 = 0x1D;
+const HANDLE_VALUE_CONFIRMATION: u8 = 0x1E;
 /// Bit 6 of an opcode marks a command, which gets no response, not even an error (§3.3.1).
 const COMMAND_FLAG: u8 = 0x40;
 
@@ -98,6 +103,13 @@ pub struct Database {
     /// Handle n is index n - 1.
     attributes: Vec<Attribute>,
     characteristics: Vec<Characteristic>,
+    /// Value handles whose reads and writes get an ATT error, with the error.
+    failing: BTreeMap<u16, u8>,
+    /// An indication is out, and the host has not confirmed it: a server sends one at a time
+    /// (Vol 3 Part F §3.4.7.2).
+    awaiting_confirmation: bool,
+    notifications: u64,
+    confirmations: u64,
 }
 
 /// Properties as the characteristic declaration carries them (Vol 3 Part G §3.3.1.1).
@@ -116,7 +128,7 @@ fn property_bits(properties: &[Property]) -> u8 {
 impl Database {
     /// The database of a peripheral called `name`, made from `spec`.
     pub fn new(spec: &GattSpec, name: &str) -> Self {
-        let mut db = Database { attributes: Vec::new(), characteristics: Vec::new() };
+        let mut db = Database { attributes: Vec::new(), characteristics: Vec::new(), failing: BTreeMap::new(), awaiting_confirmation: false, notifications: 0, confirmations: 0 };
         let read = [Property::Read];
         db.service(Uuid::from_u16(GENERIC_ACCESS), &[
             (Uuid::from_u16(DEVICE_NAME), &read, name.as_bytes().to_vec()),
@@ -175,6 +187,7 @@ impl Database {
     /// A new connection starts with no subscriptions: the peripheral does not bond, so it
     /// keeps no host's configuration (Vol 3 Part G §3.3.3.3).
     pub fn disconnected(&mut self) {
+        self.awaiting_confirmation = false;
         for c in &self.characteristics {
             if let Some(h) = c.configuration {
                 self.attributes[h as usize - 1].value = vec![0, 0];
@@ -223,7 +236,79 @@ impl Database {
                 written.insert(c.uuid.to_string(), json!(value.iter().map(|b| format!("{b:02x}")).collect::<String>()));
             }
         }
-        json!({ "subscribed": subscribed, "written": written })
+        let failing: Map<String, Value> = self
+            .characteristics
+            .iter()
+            .filter_map(|c| self.failing.get(&c.value_handle).map(|code| (c.uuid.to_string(), json!(att_error_name(*code)))))
+            .collect();
+        json!({
+            "subscribed": subscribed,
+            "written": written,
+            "failing": failing,
+            "notifications_sent": self.notifications,
+            "indications_confirmed": self.confirmations,
+        })
+    }
+
+    /// The characteristic with this UUID: refused when there is none, or more than one.
+    fn characteristic(&self, uuid: Uuid) -> Result<usize> {
+        let found: Vec<usize> = (0..self.characteristics.len()).filter(|&i| self.characteristics[i].uuid == uuid).collect();
+        match found.as_slice() {
+            [one] => Ok(*one),
+            [] => Err(Error::invalid(format!("no characteristic {uuid}")).with_details(json!({ "characteristics": self.characteristics.iter().map(|c| c.uuid.to_string()).collect::<Vec<_>>() }))),
+            _ => Err(Error::invalid(format!("{uuid} is the UUID of {} characteristics, in different services", found.len()))),
+        }
+    }
+
+    /// Give a characteristic a new value.
+    pub fn set(&mut self, uuid: Uuid, value: &[u8]) -> Result<()> {
+        let c = &self.characteristics[self.characteristic(uuid)?];
+        self.attributes[c.value_handle as usize - 1].value = value.to_vec();
+        Ok(())
+    }
+
+    /// Make a characteristic's reads and writes answer with an ATT error, or (`None`) not.
+    pub fn fail(&mut self, uuid: Uuid, error: Option<u8>) -> Result<()> {
+        let handle = self.characteristics[self.characteristic(uuid)?].value_handle;
+        match error {
+            Some(code) => self.failing.insert(handle, code),
+            None => self.failing.remove(&handle),
+        };
+        Ok(())
+    }
+
+    /// A characteristic's value as a Handle Value Notification or Indication (§3.4.7), as the
+    /// host subscribed, cut to fit `mtu`, with `value` set first if given. `mtu` is `None`
+    /// with no host connected. The inner error says why nothing can be sent now; the value is
+    /// set all the same.
+    pub fn notification(&mut self, uuid: Uuid, value: Option<&[u8]>, mtu: Option<u16>) -> Result<std::result::Result<(&'static str, Vec<u8>), String>> {
+        let c = &self.characteristics[self.characteristic(uuid)?];
+        let (notify, indicate) = (c.properties.contains(&Property::Notify), c.properties.contains(&Property::Indicate));
+        let Some(configuration) = c.configuration else {
+            return Err(Error::invalid(format!("{uuid} neither notifies nor indicates: its properties are {}", c.properties.iter().map(|p| p.name()).collect::<Vec<_>>().join(", "))));
+        };
+        if let Some(v) = value {
+            self.attributes[c.value_handle as usize - 1].value = v.to_vec();
+        }
+        let Some(mtu) = mtu else { return Ok(Err("no host is connected".into())) };
+        let bits = self.attributes[configuration as usize - 1].value.first().copied().unwrap_or(0);
+        let (op, kind) = match (notify && bits & 1 != 0, indicate && bits & 2 != 0) {
+            (true, _) => (HANDLE_VALUE_NOTIFICATION, "notification"),
+            (false, true) if self.awaiting_confirmation => return Ok(Err("the host has not confirmed the last indication".into())),
+            (false, true) => (HANDLE_VALUE_INDICATION, "indication"),
+            (false, false) => return Ok(Err(format!("the host has not subscribed to {uuid}"))),
+        };
+        let handle = c.value_handle;
+        let value = &self.attributes[handle as usize - 1].value;
+        let mut pdu = vec![op];
+        pdu.extend_from_slice(&handle.to_le_bytes());
+        pdu.extend_from_slice(&value[..value.len().min(mtu as usize - 3)]);
+        if op == HANDLE_VALUE_INDICATION {
+            self.awaiting_confirmation = true;
+        } else {
+            self.notifications += 1;
+        }
+        Ok(Ok((kind, pdu)))
     }
 
     /// Answer one ATT PDU from the host, over a link whose ATT_MTU is `mtu`. Returns the
@@ -301,9 +386,10 @@ impl Database {
                 // (§3.4.4.2).
                 let mut r = vec![READ_BY_TYPE_RSP, 0];
                 for (h, a) in self.range(start, end).filter(|(_, a)| a.kind == kind) {
-                    if !a.read {
+                    let refused = if a.read { self.failing.get(&h).copied() } else { Some(READ_NOT_PERMITTED) };
+                    if let Some(code) = refused {
                         if r[1] == 0 {
-                            return error(h, READ_NOT_PERMITTED);
+                            return error(h, code);
                         }
                         break;
                     }
@@ -328,6 +414,9 @@ impl Database {
                 if !a.read {
                     return error(handle, READ_NOT_PERMITTED);
                 }
+                if let Some(&code) = self.failing.get(&handle) {
+                    return error(handle, code);
+                }
                 let mut r = vec![READ_RSP];
                 r.extend_from_slice(&a.value[..a.value.len().min(room - 1)]);
                 Some(r)
@@ -337,6 +426,9 @@ impl Database {
                 let Some(a) = self.get(handle) else { return error(handle, INVALID_HANDLE) };
                 if !a.read {
                     return error(handle, READ_NOT_PERMITTED);
+                }
+                if let Some(&code) = self.failing.get(&handle) {
+                    return error(handle, code);
                 }
                 if offset > a.value.len() {
                     return error(handle, INVALID_OFFSET);
@@ -387,8 +479,12 @@ impl Database {
             // or a confirmation: the server sends no requests, so none is expected.
             _ if op & COMMAND_FLAG != 0 => None,
             EXCHANGE_MTU_RSP | FIND_INFORMATION_RSP | FIND_BY_TYPE_VALUE_RSP | READ_BY_TYPE_RSP | READ_RSP | READ_BLOB_RSP | READ_BY_GROUP_TYPE_RSP | WRITE_RSP | ERROR_RSP => None,
-            // Handle Value Confirmation: no indication is sent yet.
-            0x1E => None,
+            HANDLE_VALUE_CONFIRMATION => {
+                if std::mem::take(&mut self.awaiting_confirmation) {
+                    self.confirmations += 1;
+                }
+                None
+            }
             EXCHANGE_MTU_REQ | FIND_INFORMATION_REQ | FIND_BY_TYPE_VALUE_REQ | READ_BY_TYPE_REQ | READ_REQ | READ_BLOB_REQ | READ_BY_GROUP_TYPE_REQ | WRITE_REQ => error(0, INVALID_PDU),
             // Read Multiple, Prepare and Execute Write and the rest.
             _ => error(0, REQUEST_NOT_SUPPORTED),
@@ -396,11 +492,14 @@ impl Database {
     }
 
     /// A host's write of `value` to `handle`, with or without a response.
-    fn write(&mut self, handle: u16, value: &[u8], command: bool) -> Result<(), u8> {
+    fn write(&mut self, handle: u16, value: &[u8], command: bool) -> std::result::Result<(), u8> {
         let Some(a) = self.get(handle) else { return Err(INVALID_HANDLE) };
         let allowed = if command { a.write_command } else { a.write };
         if !allowed {
             return Err(WRITE_NOT_PERMITTED);
+        }
+        if let Some(&code) = self.failing.get(&handle) {
+            return Err(code);
         }
         // A configuration is two octets (Vol 3 Part G §3.3.3.3).
         let configuration = a.kind == Uuid::from_u16(CLIENT_CONFIGURATION);
@@ -514,6 +613,43 @@ mod tests {
         assert_eq!(db.request(&[WRITE_CMD, handle, 0, 0xEF], &mut mtu), None);
         assert_eq!(ask(&mut db, &[READ_REQ, handle, 0]), [READ_RSP, 0xEF]);
         assert_eq!(db.observed()["written"], json!({ "ffe1": "ef" }));
+    }
+
+    #[test]
+    fn a_failing_characteristic_answers_with_its_error() {
+        let mut db = heart_rate();
+        db.fail(Uuid::from_u16(0x2A38), Some(0x05)).unwrap();
+        assert_eq!(ask(&mut db, &[READ_REQ, 20, 0]), [ERROR_RSP, READ_REQ, 20, 0, 0x05]);
+        assert_eq!(ask(&mut db, &[READ_BY_TYPE_REQ, 20, 0, 20, 0, 0x38, 0x2A]), [ERROR_RSP, READ_BY_TYPE_REQ, 20, 0, 0x05]);
+        assert_eq!(db.observed()["failing"], json!({ "2a38": "insufficient-authentication" }));
+        db.fail(Uuid::from_u16(0x2A38), None).unwrap();
+        assert_eq!(ask(&mut db, &[READ_REQ, 20, 0]), [READ_RSP, 0x01]);
+        assert!(db.fail(Uuid::from_u16(0x2A99), None).is_err());
+    }
+
+    #[test]
+    fn a_value_goes_out_as_the_host_subscribed() {
+        let mut db = heart_rate();
+        let hr = Uuid::from_u16(0x2A37);
+        assert!(db.notification(hr, None, Some(23)).unwrap().is_err(), "not subscribed");
+        assert!(db.notification(hr, None, None).unwrap().is_err(), "not connected");
+        assert!(db.notification(Uuid::from_u16(0x2A38), None, Some(23)).is_err(), "Body Sensor Location does not notify");
+        ask(&mut db, &[WRITE_REQ, 18, 0, 0x01, 0x00]);
+        assert_eq!(db.notification(hr, Some(&[0x00, 0x50]), Some(23)).unwrap().unwrap(), ("notification", vec![HANDLE_VALUE_NOTIFICATION, 17, 0, 0x00, 0x50]));
+        assert_eq!(db.observed()["notifications_sent"], 1);
+    }
+
+    #[test]
+    fn one_indication_at_a_time() {
+        let mut db = heart_rate();
+        let changed = Uuid::from_u16(0x2A05);
+        ask(&mut db, &[WRITE_REQ, 9, 0, 0x02, 0x00]);
+        assert_eq!(db.notification(changed, None, Some(23)).unwrap().unwrap().1[0], HANDLE_VALUE_INDICATION);
+        assert!(db.notification(changed, None, Some(23)).unwrap().is_err(), "waiting for the confirmation");
+        let mut mtu = DEFAULT_MTU;
+        assert_eq!(db.request(&[HANDLE_VALUE_CONFIRMATION], &mut mtu), None);
+        assert_eq!(db.observed()["indications_confirmed"], 1);
+        assert!(db.notification(changed, None, Some(23)).unwrap().is_ok());
     }
 
     #[test]

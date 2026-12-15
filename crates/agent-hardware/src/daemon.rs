@@ -5,7 +5,7 @@
 use crate::gesture::{self, FRAME};
 use crate::{ble, capture, disk, feed, host, midi, net, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
+    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, BleCommand, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
     DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, Peripheral, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     PrinterState, Result, ScannerState, Sensor, Internet, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
@@ -1060,6 +1060,17 @@ impl Hub {
                 let read = |path: &str| std::fs::read(path).map_err(|e| Error::invalid(format!("{path}: {e}")));
                 report(&slot, State::Network(now.with_files(&words, &read)?))?;
                 Ok(describe(&slot))
+            }
+            Request::Ble { device, words } => {
+                let slot = self.slot(&device)?;
+                let command = BleCommand::parse(&words)?;
+                let _seq = slot.sequence.lock().await;
+                if slot.kind != DeviceKind::Ble {
+                    return Err(wrong_kind(&slot, "ble takes a BLE peripheral"));
+                }
+                let mut v = json!({ "result": slot.device.ble(&command)? });
+                v["device"] = describe(&slot);
+                Ok(v)
             }
             Request::Scanner { device, conditions } => {
                 let slot = self.slot(&device)?;

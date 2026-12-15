@@ -532,6 +532,20 @@ pub enum Command {
         words: Vec<String>,
     },
 
+    /// Change a BLE peripheral while a host uses it. `set <uuid> <hex>` gives a characteristic
+    /// a new value; `notify <uuid> [hex]` sends it to a subscribed host as a notification or
+    /// an indication (setting it first); `fail <uuid> <error|off>` makes the host's reads and
+    /// writes of it fail with an ATT error (read-not-permitted, write-not-permitted,
+    /// insufficient-authentication, insufficient-authorization, insufficient-encryption,
+    /// request-not-supported, unlikely-error, insufficient-resources, or a code in hex);
+    /// `advertise on|off`; `rssi <dBm>`; `range out|in` takes it out of range (the host's
+    /// connection times out) and back; `disconnect` ends the connection from its side.
+    Ble {
+        device: String,
+        #[arg(required = true, allow_hyphen_values = true)]
+        words: Vec<String>,
+    },
+
     /// Put paper in a scanner. Each SOURCE is a PNG, JPEG or PDF file (every page of a PDF),
     /// test-page or blank. A picture fills as much of the glass as it can, keeping its shape;
     /// a PDF page keeps its own size. Without --adf the page goes on the glass, which holds one
@@ -1085,6 +1099,7 @@ impl Command {
             Command::Jobs { device, out, job } => Request::Jobs { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Scanner { device, conditions } => Request::Scanner { device: device.clone(), conditions: conditions.clone() },
             Command::Network { device, words } => Request::Network { device: device.clone(), words: absolute_body_files(words) },
+            Command::Ble { device, words } => Request::Ble { device: device.clone(), words: words.clone() },
             Command::Load { device, sources, adf } => Request::Load { device: device.clone(), sources: sources.iter().map(|s| absolute_paper(s)).collect(), adf: *adf },
             Command::Scans { device, out, job } => Request::Scans { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Vm { action } => match action {

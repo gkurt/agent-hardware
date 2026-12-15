@@ -638,6 +638,11 @@ pub trait Device: Send + Sync {
         Err(Error::new(ErrorCode::WrongKind, format!("a {} has no state to report", state.kind().name())))
     }
 
+    /// What `ble <id> <words>` asks of a BLE peripheral. Returns what came of it.
+    fn ble(&self, _command: &crate::BleCommand) -> Result<Value> {
+        Err(Error::new(ErrorCode::WrongKind, "ble takes a BLE peripheral"))
+    }
+
     /// Remove the device from the OS. Called once.
     fn unplug(&self) -> Result<()>;
 }

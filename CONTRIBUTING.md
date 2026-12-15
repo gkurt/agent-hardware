@@ -98,7 +98,9 @@ Bluetooth adapter in WSL: `plug bluetooth`, then `bluetoothctl show` (powered, m
 shows its UUIDs, appearance and manufacturer data, and its RSSI while a scan runs. Then
 `bluetoothctl connect <address>`, which resolves its services, and `bluetoothctl`'s `menu gatt`
 to `select-attribute` a characteristic, `read` it, `write` it and turn `notify on`; `get`
-shows `connected`, `subscribed` and `written`. `btmon` decodes every HCI
+shows `connected`, `subscribed` and `written`. With `notify on` still running in that
+`bluetoothctl`, `ble ble1 notify 2a37 0050` shows up there as a value change; `ble ble1 fail`
+makes a `read` fail, and `ble ble1 disconnect` and `range out` disconnect it. `btmon` decodes every HCI
 packet, but it needs root. Never plug the adapter on a Windows host with a radio of its own:
 use a Windows guest.
 

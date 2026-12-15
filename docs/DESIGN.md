@@ -882,8 +882,18 @@ Reject (`l2cap.rs`). Answers go back as ACL data in packets of at most 251 bytes
 The GATT database is built once from the spec, in a fixed order, so the handles are the same
 each plug: a host that cached them finds them unchanged. The peripheral does not bond, so
 subscriptions reset with each connection. Pairing, which would take SMP's key generation and
-LE encryption in the controller, is left for later. So are notifications, which the `ble`
-command will send.
+LE encryption in the controller, is left for later.
+
+`ble <id> <words>` is one `BleCommand`, parsed in core, which the daemon hands to the
+peripheral's device and the device to its adapter's radio, as `Radio::command`. The controller
+applies it under the adapter's lock, so it is in step with the host's ATT traffic: a value set
+is the one the next read gets, and a notification goes out as ACL data after anything already
+queued. Notify answers with what happened, not an error, when no host is subscribed. The
+value is still set, which is what an agent changing a sensor reading means; `result.sent`
+says whether the host heard of it. A server sends one indication at a time, so a second waits
+for the host's confirmation, as the spec asks. `range out` ends a connection with a
+connection timeout, which is what the host sees when a device walks away. `disconnect` ends it
+with Remote User Terminated Connection, as a peripheral that hangs up does.
 
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE

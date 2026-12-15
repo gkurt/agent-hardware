@@ -481,8 +481,40 @@ peripheral keeps no bond. The adapter's `observed.connections` lists its connect
 
 It does not pair. A Pairing Request gets Pairing Failed, "Pairing Not Supported", so
 `bluetoothctl pair` fails and BlueZ disconnects. Unplugging a connected peripheral ends the
-connection as a device going out of range does: the host sees a connection timeout. It sends
-no notifications yet.
+connection as a device going out of range does: the host sees a connection timeout.
+
+`ble` changes a peripheral while a host uses it. Each call is one command, and its envelope has
+the `result` and the `device`:
+
+```sh
+agent-hardware ble ble1 set 2a38 02             # a new value, which the host reads from now on
+agent-hardware ble ble1 notify 2a37 0048        # set it, then send it to the subscribed host
+agent-hardware ble ble1 notify 2a37             # send the value it has
+agent-hardware ble ble1 fail 2a38 read-not-permitted   # the host's reads and writes of it fail
+agent-hardware ble ble1 fail 2a38 off
+agent-hardware ble ble1 advertise off           # or on
+agent-hardware ble ble1 rssi -80                # what scans report, -127 to 20 dBm
+agent-hardware ble ble1 range out               # gone: the connection times out; range in brings it back
+agent-hardware ble ble1 disconnect              # the peripheral ends the connection
+```
+
+- A characteristic is named by its UUID. One whose UUID is in more than one service cannot be
+  named yet.
+- Values are hex, at most 512 bytes. A notification is cut to the ATT MTU less 3.
+- `notify` sends a notification, or an indication, as the host subscribed. `result.sent` is
+  `notification` or `indication`. When nothing can be sent, it is null and `result.why` says
+  why: no host is connected, the host has not subscribed, or it has not confirmed the last
+  indication. The value is set all the same. A characteristic with neither property is
+  refused.
+- `fail` takes `read-not-permitted`, `write-not-permitted`, `insufficient-authentication`,
+  `insufficient-authorization`, `insufficient-encryption`, `request-not-supported`,
+  `unlikely-error`, `insufficient-resources`, or a code in hex, such as an application error
+  (`80` to `9f`). BlueZ answers an authentication or encryption error by pairing, which fails,
+  and then it disconnects.
+- `disconnect` with no host connected is INVALID_ARGS. The host sees "Remote User Terminated
+  Connection".
+- `observed` adds `in_range`, the characteristics that are `failing`, `notifications_sent`
+  and `indications_confirmed`.
 
 Displays:
 

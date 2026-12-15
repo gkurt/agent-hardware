@@ -10,7 +10,7 @@
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{address_text, HciController, Peripheral, Radio, Result};
+use agent_hardware_core::{address_text, BleCommand, HciController, Peripheral, Radio, Result};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
@@ -164,6 +164,13 @@ impl Radio for UsbBluetooth {
 
     fn observed(&self, id: &str) -> Option<Value> {
         self.lock().controller.peripheral_observed(id)
+    }
+
+    fn command(&self, id: &str, command: &BleCommand) -> Result<Value> {
+        let done = self.lock().controller.peripheral_command(id, command);
+        // It may have events or ACL data for the host now.
+        self.ready.notify_one();
+        done
     }
 }
 

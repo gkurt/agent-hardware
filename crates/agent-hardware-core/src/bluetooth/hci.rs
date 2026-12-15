@@ -20,7 +20,8 @@
 //! joined into L2CAP frames for the peripheral, and what it answers comes back as ACL data
 //! ([`HciController::take_acl`]).
 
-use super::{att, l2cap};
+use super::{att, l2cap, BleCommand};
+use crate::{Error, Result};
 use super::peripheral::{Peripheral, ADVERTISING_INTERVAL_US};
 use super::{address_text, bluetooth_address};
 use serde_json::{json, Value};
@@ -37,6 +38,7 @@ const SUCCESS: u8 = 0x00;
 const UNKNOWN_COMMAND: u8 = 0x01;
 const UNKNOWN_CONNECTION: u8 = 0x02;
 const CONNECTION_TIMEOUT: u8 = 0x08;
+const REMOTE_USER_TERMINATED: u8 = 0x13;
 const LOCAL_HOST_TERMINATED: u8 = 0x16;
 const MEMORY_EXCEEDED: u8 = 0x07;
 const DISALLOWED: u8 = 0x0C;
@@ -436,6 +438,10 @@ struct InRange {
     responded: bool,
     /// Advertising reports the host has had of it since it was plugged.
     delivered: u64,
+    /// Whether it advertises when not connected (`ble advertise`).
+    advertise: bool,
+    /// Whether it is in range at all (`ble range`).
+    in_range: bool,
 }
 
 impl HciController {
@@ -501,7 +507,7 @@ impl HciController {
         let mut reports = Vec::new();
         let mut connect = None;
         // A connected peripheral does not advertise.
-        for p in self.air.iter_mut().filter(|p| p.due <= now && !links.iter().any(|l| l.peer == p.id)) {
+        for p in self.air.iter_mut().filter(|p| p.due <= now && p.advertise && p.in_range && !links.iter().any(|l| l.peer == p.id)) {
             // From now, not from when it was due: a late tick does not make up the reports
             // it missed in a burst.
             p.due = now + ADVERTISING_INTERVAL_US;
@@ -621,10 +627,60 @@ impl HciController {
         self.acl_out.pop_front()
     }
 
+    /// What `ble <id> <words>` asks of a peripheral. Returns what came of it.
+    pub fn peripheral_command(&mut self, id: &str, command: &BleCommand) -> Result<Value> {
+        let link = self.links.iter().position(|l| l.peer == id);
+        let Some(p) = self.air.iter_mut().find(|p| p.id == id) else { return Err(Error::internal(format!("{id} is not on the air"))) };
+        Ok(match command {
+            BleCommand::Set { uuid, value } => {
+                p.peripheral.gatt().set(*uuid, value)?;
+                json!({ "set": uuid.to_string() })
+            }
+            BleCommand::Notify { uuid, value } => {
+                let mtu = link.map(|i| self.links[i].mtu);
+                match p.peripheral.gatt().notification(*uuid, value.as_deref(), mtu)? {
+                    Ok((kind, pdu)) => {
+                        let handle = self.links[link.expect("a host to send to")].handle;
+                        self.send_acl(handle, &l2cap::frame(l2cap::ATT, &pdu));
+                        json!({ "sent": kind })
+                    }
+                    Err(why) => json!({ "sent": null, "why": why }),
+                }
+            }
+            BleCommand::Fail { uuid, error } => {
+                p.peripheral.gatt().fail(*uuid, *error)?;
+                json!({ "failing": error.map(super::att_error_name) })
+            }
+            BleCommand::Advertise(on) => {
+                p.advertise = *on;
+                p.due = 0;
+                json!({ "advertise": on })
+            }
+            BleCommand::Rssi(dbm) => {
+                p.peripheral.set_rssi(*dbm);
+                json!({ "rssi": dbm })
+            }
+            BleCommand::Range(in_range) => {
+                p.in_range = *in_range;
+                p.due = 0;
+                // Out of range, the host stops hearing it, and the connection times out.
+                if let (false, Some(i)) = (*in_range, link) {
+                    self.disconnect(i, CONNECTION_TIMEOUT);
+                }
+                json!({ "in_range": in_range })
+            }
+            BleCommand::Disconnect => {
+                let Some(i) = link else { return Err(Error::invalid(format!("{id} is not connected"))) };
+                self.disconnect(i, REMOTE_USER_TERMINATED);
+                json!({ "disconnected": true })
+            }
+        })
+    }
+
     /// Put a peripheral in range, advertising from `now`.
     pub fn add_peripheral(&mut self, id: &str, peripheral: Peripheral, now: u64) {
         self.remove_peripheral(id);
-        self.air.push(InRange { id: id.to_string(), peripheral, due: now, reported: false, responded: false, delivered: 0 });
+        self.air.push(InRange { id: id.to_string(), peripheral, due: now, reported: false, responded: false, delivered: 0, advertise: true, in_range: true });
     }
 
     /// Take a peripheral out of range. A connection to it ends as one to a device that went
@@ -641,7 +697,8 @@ impl HciController {
         let p = self.air.iter().find(|p| p.id == id)?;
         let link = self.links.iter().find(|l| l.peer == id);
         let mut o = json!({
-            "advertising": link.is_none(),
+            "in_range": p.in_range,
+            "advertising": link.is_none() && p.advertise && p.in_range,
             "rssi": p.peripheral.rssi(),
             // Whether the host has heard it advertise at all.
             "discovered": p.delivered > 0,
@@ -1435,6 +1492,62 @@ mod tests {
         assert_eq!(e[1], [EV_REMOTE_VERSION, 8, SUCCESS, lo, hi, VERSION_4_2, 0xFF, 0xFF, 1, 0]);
         c.command(&[0x16, 0x20, 2, lo, hi], 0);
         assert_eq!(reports(&mut c)[1][2], LE_REMOTE_FEATURES_COMPLETE);
+    }
+
+    fn ble(c: &mut HciController, words: &str) -> Result<Value> {
+        let command = BleCommand::parse(&words.split(' ').map(String::from).collect::<Vec<_>>()).unwrap();
+        c.peripheral_command("ble1", &command)
+    }
+
+    #[test]
+    fn a_notification_goes_to_a_subscribed_host() {
+        let (mut c, handle) = connected();
+        assert_eq!(ble(&mut c, "notify 2a37 0050").unwrap(), json!({ "sent": null, "why": "the host has not subscribed to 2a37" }));
+        // The host writes the Heart Rate Measurement's configuration (handle 18): notify.
+        c.acl(&acl(handle, 0b00, &l2cap::frame(l2cap::ATT, &[0x12, 18, 0, 1, 0])));
+        reports(&mut c);
+        c.take_acl();
+        assert_eq!(ble(&mut c, "notify 2a37 0048").unwrap(), json!({ "sent": "notification" }));
+        assert_eq!(c.take_acl().unwrap(), acl(handle, PB_FIRST, &l2cap::frame(l2cap::ATT, &[0x1B, 17, 0, 0x00, 0x48])));
+        assert!(ble(&mut c, "notify 2a38").is_err(), "Body Sensor Location does not notify");
+    }
+
+    #[test]
+    fn the_peripheral_disconnects() {
+        let (mut c, handle) = connected();
+        ble(&mut c, "disconnect").unwrap();
+        let [lo, hi] = handle.to_le_bytes();
+        assert_eq!(c.take_event().unwrap(), [EV_DISCONNECTION_COMPLETE, 4, SUCCESS, lo, hi, REMOTE_USER_TERMINATED]);
+        assert!(ble(&mut c, "disconnect").is_err(), "not connected");
+    }
+
+    #[test]
+    fn out_of_range_it_times_out_and_is_not_heard() {
+        let (mut c, _) = connected();
+        ble(&mut c, "range out").unwrap();
+        assert_eq!(c.take_event().unwrap()[5], CONNECTION_TIMEOUT);
+        scan(&mut c, false, false);
+        reports(&mut c);
+        c.tick(ADVERTISING_INTERVAL_US);
+        assert!(reports(&mut c).is_empty());
+        ble(&mut c, "range in").unwrap();
+        c.tick(ADVERTISING_INTERVAL_US);
+        assert_eq!(reports(&mut c).len(), 1);
+    }
+
+    #[test]
+    fn advertising_stops_and_rssi_changes() {
+        let mut c = controller();
+        unmask_le(&mut c);
+        c.add_peripheral("ble1", heart_rate(), 0);
+        scan(&mut c, false, false);
+        ble(&mut c, "advertise off").unwrap();
+        c.tick(0);
+        assert!(reports(&mut c).is_empty());
+        ble(&mut c, "advertise on").unwrap();
+        ble(&mut c, "rssi -80").unwrap();
+        c.tick(1);
+        assert_eq!(*reports(&mut c)[0].last().unwrap() as i8, -80);
     }
 
     #[test]

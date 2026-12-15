@@ -148,6 +148,7 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Play { device, .. }
         | Request::Scanner { device, .. }
         | Request::Network { device, .. }
+        | Request::Ble { device, .. }
         | Request::Load { device, .. }
         | Request::Configure { device, .. } => Some(device),
         Request::Status

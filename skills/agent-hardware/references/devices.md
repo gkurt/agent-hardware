@@ -724,7 +724,12 @@ backend makes it.
 - It stops advertising while connected, as a peripheral with one connection does.
 - It does not pair: pairing fails, and BlueZ then disconnects. A characteristic that needs
   encryption cannot be offered yet.
-- It sends no notifications yet: a subscription is noted, and nothing more comes.
+- `ble ble1 notify <uuid> [hex]` sends a value to a subscribed host. Check `result.sent`: it
+  is null when no host is connected or subscribed, and `result.why` says which.
+- `ble ble1 fail <uuid> insufficient-authentication` (or `-encryption`) makes BlueZ try to
+  pair, which fails, so it disconnects. Use `read-not-permitted` to test a plain failure.
+- `ble ble1 range out` drops the connection as walking away does. `disconnect` ends it from
+  the peripheral's side.
 - Unplugging a connected peripheral times the connection out on the host.
 
 ## Display

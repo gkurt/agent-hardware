@@ -8,11 +8,13 @@
 //! builds for wasm.
 
 mod att;
+mod command;
 mod gatt;
 mod hci;
 mod l2cap;
 mod peripheral;
 
+pub use command::{att_error_name, BleCommand, ATT_ERRORS};
 pub use gatt::{Characteristic, GattSpec, Property, Service, Uuid, PRESETS};
 pub use hci::HciController;
 pub use peripheral::Peripheral;
@@ -28,6 +30,8 @@ pub trait Radio: Send + Sync {
     fn remove(&self, id: &str);
     /// What the host has had of it, for its `get`; `None` once it is out of range.
     fn observed(&self, id: &str) -> Option<Value>;
+    /// What `ble <id> <words>` asks of it. Returns what came of it.
+    fn command(&self, id: &str, command: &BleCommand) -> Result<Value>;
 }
 
 /// A Bluetooth address made from a device's serial: the same device gets the same address each
