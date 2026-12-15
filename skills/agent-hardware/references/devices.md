@@ -268,6 +268,9 @@ a certified key. It speaks CTAP2 only, not U2F.
     `pin_required` or `operation_denied`.
 - The key forgets its passkeys when it is unplugged or the session stops. Keep it plugged in
   between registering and signing in.
+- Windows shows its own dialogs around a registration ("Security key setup", then "Passkey
+  saved"), and the site waits until someone confirms them. In a guest, press Enter on a virtual
+  keyboard.
 
 ## GPS receiver
 
@@ -347,6 +350,8 @@ smart card logins accept either kind of key.
 
 - On Windows, use `rsa2048`. Windows' built-in PIV driver reads only RSA keys. With a P-256
   card, CNG, certutil and logins find no key, and certutil says "Missing stored keyset".
+- A Windows that never had a reader starts its smart card service when the first one arrives.
+  For a few seconds, apps get SCARD_E_NO_SERVICE. Try again.
 - An RSA card can sign (PKCS #1 v1.5 and PSS) and decrypt through the Smart Card Key Storage
   Provider.
 - The PIN is 123456 unless you set one with `--pin` (6 to 8 digits). Three wrong tries block
@@ -524,7 +529,9 @@ port is a USB-MIDI cable.
   it only where the kernel has `snd-seq`. WSL's kernel lacks it.
 - On Windows, `usbaudio.sys` binds it. WinMM and Web MIDI list one input and one output per
   port. With more than one port, Windows names them `MIDIIN2 (name)`, `MIDIOUT2 (name)` and so
-  on. WinMM cuts names to 31 characters.
+  on. WinMM cuts names to 31 characters. In a Windows 11 LTSC 2024 guest, Edge 159's Web MIDI
+  listed no ports unless it was started with `--enable-features=MidiManagerWinrt`. Native apps
+  list them there.
 - On macOS, each port is a CoreMIDI virtual source and destination (`--via coremidi`). Apps
   and Web MIDI list one input and one output per port. A one-port device's are named after
   the device; with more ports, they are `name Port 1`, `name Port 2` and so on, as macOS
@@ -623,7 +630,11 @@ connectivity-check names resolve to the gateway. The page's Accept button opens 
 `network <id> portal open`. Once open, each check gets its OS's expected answer, even with
 no internet behind it. On Windows under `--route default`, NCSI detects it and opens the
 browser at `msftconnecttest.com/redirect`, but Chrome may stop at its HTTPS warning, or
-resolve through another network the computer has, and miss the portal.
+resolve through another network the computer has, and miss the portal. In a Windows guest whose
+own network card is disabled, the browser reaches it.
+
+In a Windows guest, `--route default` shares the traffic with the guest's own card, by
+destination. Disable that card for all of it to go through the adapter.
 
 `network net1 ...` changes it while plugged:
 

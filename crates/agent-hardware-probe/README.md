@@ -135,6 +135,21 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
   which is in `linux-modules-extra`.
 - The scan step first waits for BlueZ to power the controller: right after `plug`, BlueZ may
   not have it yet.
+- The scenarios without Bluetooth ran in the Windows guest (Edge 159), with each device plugged
+  with `--vm`. These pass: battery, battery-native, camera, gamepad, gamepad-dualsense,
+  gamepad-xinput, gps, headset, keyboard-modifiers, keyboard-text, microphone, mouse,
+  mouse-absolute, network, network-portal, pen, printer, scanner, sensors, serial,
+  serial-lines, smartcard, speaker, storage and touchscreen. The DualShock 4 and the Switch Pro
+  pass the DualSense's steps. The display is skipped, because Windows has no driver for it.
+- smartcard failed there at first: a fresh Windows starts its smart card service only when the
+  first reader arrives. The step that lists the readers now tries again until it runs.
+- network-portal failed there at first: build 26100 does not ask for DHCP option 114, which
+  26300 does. The scenario no longer expects Windows to.
+- security-key passes there only with someone to press Enter at Windows' own two dialogs,
+  "Security key setup" and "Passkey saved". Without that it times out.
+- midi fails there: Edge 159 lists no MIDI ports, also when it starts after the plug. It passes
+  with Edge started with `--enable-features=MidiManagerWinrt`. WinMM and WinRT both list the
+  ports, and a note sent through WinMM arrives, so the device itself works.
 
 ## What it found (2026-12-13, Windows 11 26300, Chrome 158)
 
