@@ -106,6 +106,8 @@ struct Characteristic {
     value_handle: u16,
     /// Its Client Characteristic Configuration descriptor, if it notifies or indicates.
     configuration: Option<u16>,
+    /// Its other descriptors, by UUID and handle.
+    descriptors: Vec<(Uuid, u16)>,
     /// Whether the host has written its value since it was plugged.
     written: bool,
 }
@@ -143,7 +145,7 @@ impl Database {
     /// The database of a peripheral called `name`, made from `spec`.
     pub fn new(spec: &GattSpec, name: &str) -> Self {
         let mut db = Database { attributes: Vec::new(), characteristics: Vec::new(), failing: BTreeMap::new(), awaiting_confirmation: false, notifications: 0, confirmations: 0, link: LinkSecurity::default() };
-        let plain = |uuid: u16, properties: &[Property], value: Vec<u8>| gatt::Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value, security: Security::None };
+        let plain = |uuid: u16, properties: &[Property], value: Vec<u8>| gatt::Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value, security: Security::None, descriptors: Vec::new() };
         let read = [Property::Read];
         db.service(Uuid::from_u16(GENERIC_ACCESS), &[plain(DEVICE_NAME, &read, name.as_bytes().to_vec()), plain(APPEARANCE, &read, spec.appearance.to_le_bytes().to_vec())]);
         // Service Changed: the whole range, though it never changes while plugged (Vol 3 Part
@@ -182,7 +184,8 @@ impl Database {
                 self.attributes[h as usize - 1].security = c.security;
                 h
             });
-            self.characteristics.push(Characteristic { service: uuid, uuid: c.uuid, properties: c.properties.clone(), value_handle, configuration, written: false });
+            let descriptors = c.descriptors.iter().map(|d| (d.uuid, self.push(d.uuid, d.value.clone(), true, false, false))).collect();
+            self.characteristics.push(Characteristic { service: uuid, uuid: c.uuid, properties: c.properties.clone(), value_handle, configuration, descriptors, written: false });
         }
         let end = self.attributes.len() as u16;
         self.attributes[start as usize - 1].group_end = Some(end);
@@ -300,10 +303,13 @@ impl Database {
     }
 
     /// How `observed` and the commands name a characteristic: its UUID, with its service's
-    /// in front where another service has a characteristic of the same UUID.
+    /// in front where another service has a characteristic of the same UUID, and `#<n>` after
+    /// where its own service has several.
     fn key(&self, c: &Characteristic) -> String {
         let repeated = self.characteristics.iter().filter(|o| o.uuid == c.uuid).count() > 1;
-        CharacteristicName { service: repeated.then_some(c.service), uuid: c.uuid }.to_string()
+        let siblings: Vec<&Characteristic> = self.characteristics.iter().filter(|o| o.uuid == c.uuid && o.service == c.service).collect();
+        let index = (siblings.len() > 1).then(|| siblings.iter().position(|o| o.value_handle == c.value_handle).expect("itself") as u8 + 1);
+        CharacteristicName { service: repeated.then_some(c.service), uuid: c.uuid, index }.to_string()
     }
 
     /// The characteristic a command names: refused when there is none, or more than one.
@@ -312,12 +318,26 @@ impl Database {
             .filter(|&i| self.characteristics[i].uuid == name.uuid && name.service.is_none_or(|s| self.characteristics[i].service == s))
             .collect();
         let names = || json!({ "characteristics": self.characteristics.iter().map(|c| self.key(c)).collect::<Vec<_>>() });
-        match found.as_slice() {
-            [one] => Ok(*one),
-            [] => Err(Error::invalid(format!("no characteristic {name}")).with_details(names())),
-            _ if name.service.is_none() => Err(Error::invalid(format!("{name} is the UUID of {} characteristics: name one as <service>/{name}", found.len())).with_details(names())),
-            _ => Err(Error::invalid(format!("{name} names {} characteristics of one service, which a command cannot tell apart", found.len()))),
+        let services = found.iter().map(|&i| self.characteristics[i].service).collect::<std::collections::BTreeSet<_>>().len();
+        match (found.as_slice(), name.index) {
+            ([], _) => Err(Error::invalid(format!("no characteristic {name}")).with_details(names())),
+            (_, _) if services > 1 => Err(Error::invalid(format!("{name} is the UUID of characteristics in {services} services: name one as <service>/{name}")).with_details(names())),
+            ([one], None | Some(1)) => Ok(*one),
+            (_, Some(n)) => found.get(n as usize - 1).copied().ok_or_else(|| Error::invalid(format!("no characteristic {name}: its service has {} of that UUID", found.len())).with_details(names())),
+            (_, None) => Err(Error::invalid(format!("{name} is the UUID of {} characteristics of one service: name one as {name}#<n>", found.len())).with_details(names())),
         }
+    }
+
+    /// The characteristic of `uuid` that has a `descriptor` of this `value`: how the Report
+    /// characteristics of a HID service are told apart, by their Report Reference (HIDS 1.0
+    /// §3.6.1).
+    pub fn find(&self, uuid: Uuid, descriptor: Uuid, value: &[u8]) -> Option<usize> {
+        self.characteristics.iter().position(|c| c.uuid == uuid && c.descriptors.iter().any(|&(d, h)| d == descriptor && self.attributes[h as usize - 1].value == value))
+    }
+
+    /// The value of characteristic `index`, as `find` gives it.
+    pub fn value(&self, index: usize) -> &[u8] {
+        &self.attributes[self.characteristics[index].value_handle as usize - 1].value
     }
 
     /// Give a characteristic a new value.
@@ -342,7 +362,14 @@ impl Database {
     /// with no host connected. The inner error says why nothing can be sent now; the value is
     /// set all the same.
     pub fn notification(&mut self, name: CharacteristicName, value: Option<&[u8]>, mtu: Option<u16>) -> Result<std::result::Result<(&'static str, Vec<u8>), String>> {
-        let c = &self.characteristics[self.characteristic(name)?];
+        let index = self.characteristic(name)?;
+        self.notify(index, value, mtu)
+    }
+
+    /// `notification`, of characteristic `index`.
+    pub fn notify(&mut self, index: usize, value: Option<&[u8]>, mtu: Option<u16>) -> Result<std::result::Result<(&'static str, Vec<u8>), String>> {
+        let c = &self.characteristics[index];
+        let name = self.key(c);
         let (notify, indicate) = (c.properties.contains(&Property::Notify), c.properties.contains(&Property::Indicate));
         let Some(configuration) = c.configuration else {
             return Err(Error::invalid(format!("{name} neither notifies nor indicates: its properties are {}", c.properties.iter().map(|p| p.name()).collect::<Vec<_>>().join(", "))));
@@ -588,7 +615,7 @@ mod tests {
     }
 
     fn named(uuid: u16) -> CharacteristicName {
-        CharacteristicName { service: None, uuid: Uuid::from_u16(uuid) }
+        CharacteristicName { service: None, uuid: Uuid::from_u16(uuid), index: None }
     }
 
     fn ask(db: &mut Database, pdu: &[u8]) -> Vec<u8> {
@@ -721,10 +748,10 @@ mod tests {
         .unwrap();
         let mut db = Database::new(&spec, "two");
         assert!(db.set(named(0x2A19), &[1]).unwrap_err().message.contains("<service>/2a19"));
-        let second = CharacteristicName { service: Some(Uuid::from_u16(0xAAAA)), uuid: Uuid::from_u16(0x2A19) };
+        let second = CharacteristicName { service: Some(Uuid::from_u16(0xAAAA)), uuid: Uuid::from_u16(0x2A19), index: None };
         db.fail(second, Some(0x02)).unwrap();
         assert_eq!(db.observed()["failing"], json!({ "aaaa/2a19": "read-not-permitted" }));
-        let none = CharacteristicName { service: Some(Uuid::from_u16(0x180D)), uuid: Uuid::from_u16(0x2A19) };
+        let none = CharacteristicName { service: Some(Uuid::from_u16(0x180D)), uuid: Uuid::from_u16(0x2A19), index: None };
         assert!(db.set(none, &[1]).is_err());
     }
 

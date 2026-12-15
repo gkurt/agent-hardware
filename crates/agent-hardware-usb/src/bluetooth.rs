@@ -184,6 +184,12 @@ impl Radio for UsbBluetooth {
         self.ready.notify_one();
         done
     }
+
+    fn input_report(&self, id: &str, report: &[u8]) -> Result<Value> {
+        let done = self.lock().controller.peripheral_input(id, report);
+        self.ready.notify_one();
+        done
+    }
 }
 
 impl Function for UsbBluetooth {

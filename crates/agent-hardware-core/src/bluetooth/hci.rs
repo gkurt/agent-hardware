@@ -781,6 +781,21 @@ impl HciController {
         })
     }
 
+    /// A HID peripheral's input report, for the connected host. Returns what came of it, as
+    /// `ble <id> notify` does.
+    pub fn peripheral_input(&mut self, id: &str, report: &[u8]) -> Result<Value> {
+        let link = self.links.iter().position(|l| l.peer == id);
+        let Some(p) = self.air.iter_mut().find(|p| p.id == id) else { return Err(Error::internal(format!("{id} is not on the air"))) };
+        Ok(match p.peripheral.input_report(report, link.map(|i| self.links[i].mtu))? {
+            Ok((kind, pdu)) => {
+                let handle = self.links[link.expect("a host to send to")].handle;
+                self.send_acl(handle, &l2cap::frame(l2cap::ATT, &pdu));
+                json!({ "sent": kind })
+            }
+            Err(why) => json!({ "sent": null, "why": why }),
+        })
+    }
+
     /// Put a peripheral in range, advertising from `now`.
     pub fn add_peripheral(&mut self, id: &str, peripheral: Peripheral, now: u64) {
         self.remove_peripheral(id);
@@ -824,6 +839,9 @@ impl HciController {
             o.extend(g);
         }
         o["pairing"] = p.peripheral.pairing_observed();
+        if let Some(r) = p.peripheral.output_report() {
+            o["output_report"] = json!(r.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        }
         Some(o)
     }
 

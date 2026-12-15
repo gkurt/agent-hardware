@@ -12,12 +12,14 @@ mod command;
 pub mod crypto;
 mod gatt;
 mod hci;
+mod hog;
 mod l2cap;
 mod peripheral;
 mod smp;
 
 pub use command::{att_error_name, BleCommand, CharacteristicName, ATT_ERRORS};
-pub use gatt::{Characteristic, GattSpec, Property, Security, Service, Uuid, PRESETS};
+pub use gatt::{Characteristic, Descriptor, GattSpec, Property, Security, Service, Uuid, PRESETS};
+pub use hog::{HidProfile, HidReports, HidRole};
 pub use hci::HciController;
 pub use peripheral::Peripheral;
 pub use smp::{Io, PairingConfig};
@@ -35,6 +37,9 @@ pub trait Radio: Send + Sync {
     fn observed(&self, id: &str) -> Option<Value>;
     /// What `ble <id> <words>` asks of it. Returns what came of it.
     fn command(&self, id: &str, command: &BleCommand) -> Result<Value>;
+    /// Send a HID peripheral's input report to the host, as a notification. Returns what
+    /// came of it, as `notify` does.
+    fn input_report(&self, id: &str, report: &[u8]) -> Result<Value>;
 }
 
 /// A Bluetooth address made from a device's serial: the same device gets the same address each

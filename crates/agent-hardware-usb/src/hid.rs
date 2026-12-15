@@ -15,7 +15,7 @@
 
 use crate::descriptors::HidInterface;
 use crate::hid_reports::{Items, DATA_VAR, CONST_VAR};
-use agent_hardware_core::{DeviceKind, GamepadButton, Key, MouseButton, PenState, PeripheralBattery, Point, State, MAX_TOUCHES};
+use agent_hardware_core::{DeviceKind, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, PenState, PeripheralBattery, Point, Result, State, MAX_TOUCHES};
 use std::sync::LazyLock;
 
 /// Logical maximum of a touch or pen coordinate: the screen's far edge.
@@ -472,6 +472,40 @@ pub fn mouse_report(state: &State, dx: i16, dy: i16, wheel: i8, pan: i8) -> Vec<
     r.push(wheel as u8);
     r.push(pan as u8);
     r
+}
+
+/// The input reports one event makes on a keyboard, mouse, gamepad or pen, whose state
+/// already includes it: a large movement or scroll takes several. A touchscreen's reports
+/// carry the fingers that just lifted, which only the device remembers, and only a controller
+/// model has motion sensors, so both are refused here.
+pub fn event_reports(event: &InputEvent, state: &State) -> Result<Vec<Vec<u8>>> {
+    Ok(match *event {
+        InputEvent::MouseMove { dx, dy } => {
+            let (xs, ys) = (steps(dx, i16::MAX as i32), steps(dy, i16::MAX as i32));
+            (0..xs.len().max(ys.len())).map(|i| mouse_report(state, xs.get(i).copied().unwrap_or(0) as i16, ys.get(i).copied().unwrap_or(0) as i16, 0, 0)).collect()
+        }
+        InputEvent::MouseWheel { dx, dy } => {
+            // HID wheel +1 is away from the user (scroll up); agents say +dy = down.
+            let (xs, ys) = (steps(dx, i8::MAX as i32), steps(-dy, i8::MAX as i32));
+            (0..xs.len().max(ys.len())).map(|i| mouse_report(state, 0, 0, ys.get(i).copied().unwrap_or(0) as i8, xs.get(i).copied().unwrap_or(0) as i8)).collect()
+        }
+        InputEvent::Touch { .. } => return Err(Error::internal("a touch report comes from the touchscreen's own state")),
+        InputEvent::Motion(_) => return Err(Error::new(ErrorCode::WrongKind, "a HID gamepad has no motion sensors")),
+        InputEvent::Key { .. }
+        | InputEvent::MouseButton { .. }
+        | InputEvent::MouseMoveTo { .. }
+        | InputEvent::PadButton { .. }
+        | InputEvent::Stick { .. }
+        | InputEvent::Trigger { .. }
+        | InputEvent::HeadsetButton { .. }
+        | InputEvent::Pen(_) => vec![report(state)],
+    })
+}
+
+/// A keyboard's LEDs, from its output report (HID Usage Tables, LED page: Num Lock 1, Caps
+/// Lock 2, Scroll Lock 3, as the boot keyboard's bits 0 to 2).
+pub fn keyboard_leds(output_report: u8) -> serde_json::Value {
+    serde_json::json!({ "num_lock": output_report & 1 != 0, "caps_lock": output_report & 2 != 0, "scroll_lock": output_report & 4 != 0 })
 }
 
 /// Split a large relative movement into steps each report can carry.

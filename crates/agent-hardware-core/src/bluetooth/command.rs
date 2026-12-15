@@ -26,22 +26,34 @@ pub fn att_error_name(code: u8) -> String {
 pub struct CharacteristicName {
     pub service: Option<Uuid>,
     pub uuid: Uuid,
+    /// Which of the characteristics of this UUID, counting from 1, where one service has
+    /// several, as a HID service has a Report characteristic for each report.
+    pub index: Option<u8>,
 }
 
 impl CharacteristicName {
+    /// `<uuid>`, `<service>/<uuid>`, or either with `#<n>`.
     pub fn parse(s: &str) -> Result<Self> {
-        Ok(match s.split_once('/') {
-            Some((service, uuid)) => CharacteristicName { service: Some(Uuid::parse(service)?), uuid: Uuid::parse(uuid)? },
-            None => CharacteristicName { service: None, uuid: Uuid::parse(s)? },
+        let (name, index) = match s.split_once('#') {
+            Some((name, n)) => (name, Some(n.parse::<u8>().ok().filter(|&n| n >= 1).ok_or_else(|| Error::invalid(format!("'#{n}' in {s} is not a number from 1")))?)),
+            None => (s, None),
+        };
+        Ok(match name.split_once('/') {
+            Some((service, uuid)) => CharacteristicName { service: Some(Uuid::parse(service)?), uuid: Uuid::parse(uuid)?, index },
+            None => CharacteristicName { service: None, uuid: Uuid::parse(name)?, index },
         })
     }
 }
 
 impl std::fmt::Display for CharacteristicName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.service {
-            Some(service) => write!(f, "{service}/{}", self.uuid),
-            None => write!(f, "{}", self.uuid),
+        if let Some(service) = self.service {
+            write!(f, "{service}/")?;
+        }
+        write!(f, "{}", self.uuid)?;
+        match self.index {
+            Some(n) => write!(f, "#{n}"),
+            None => Ok(()),
         }
     }
 }
@@ -136,14 +148,17 @@ mod tests {
 
     #[test]
     fn commands_parse() {
-        let hr = CharacteristicName { service: None, uuid: Uuid::from_u16(0x2A37) };
+        let hr = CharacteristicName { service: None, uuid: Uuid::from_u16(0x2A37), index: None };
         assert_eq!(parse("set 2a37 00 48").unwrap(), BleCommand::Set { characteristic: hr, value: vec![0x00, 0x48] });
         assert_eq!(parse("notify 2a37").unwrap(), BleCommand::Notify { characteristic: hr, value: None });
         assert_eq!(parse("notify 2a37 0048").unwrap(), BleCommand::Notify { characteristic: hr, value: Some(vec![0x00, 0x48]) });
         assert_eq!(parse("fail 2a37 insufficient-authentication").unwrap(), BleCommand::Fail { characteristic: hr, error: Some(0x05) });
         assert_eq!(parse("fail 2a37 80").unwrap(), BleCommand::Fail { characteristic: hr, error: Some(0x80) });
         assert_eq!(parse("fail 2a37 off").unwrap(), BleCommand::Fail { characteristic: hr, error: None });
-        let in_service = CharacteristicName { service: Some(Uuid::from_u16(0x180D)), uuid: Uuid::from_u16(0x2A37) };
+        let in_service = CharacteristicName { service: Some(Uuid::from_u16(0x180D)), uuid: Uuid::from_u16(0x2A37), index: None };
+        assert_eq!(CharacteristicName::parse("1812/2a4d#2").unwrap(), CharacteristicName { service: Some(Uuid::from_u16(0x1812)), uuid: Uuid::from_u16(0x2A4D), index: Some(2) });
+        assert_eq!(CharacteristicName::parse("1812/2a4d#2").unwrap().to_string(), "1812/2a4d#2");
+        assert!(CharacteristicName::parse("2a4d#0").is_err());
         assert_eq!(parse("set 180d/2a37 01").unwrap(), BleCommand::Set { characteristic: in_service, value: vec![1] });
         assert_eq!(in_service.to_string(), "180d/2a37");
         assert_eq!(parse("advertise off").unwrap(), BleCommand::Advertise(false));

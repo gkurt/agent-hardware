@@ -248,35 +248,12 @@ impl UsbFunction {
         let UsbFunction::Hid(hid) = self else {
             return Err(Error::new(ErrorCode::WrongKind, "this device takes no input events"));
         };
-        match *event {
-            InputEvent::MouseMove { dx, dy } => {
-                let (xs, ys) = (hid::steps(dx, i16::MAX as i32), hid::steps(dy, i16::MAX as i32));
-                for i in 0..xs.len().max(ys.len()) {
-                    let x = xs.get(i).copied().unwrap_or(0) as i16;
-                    let y = ys.get(i).copied().unwrap_or(0) as i16;
-                    hid.push_report(hid::mouse_report(state, x, y, 0, 0));
-                }
-            }
-            InputEvent::MouseWheel { dx, dy } => {
-                // HID wheel +1 is away from the user (scroll up); agents say +dy = down.
-                let (xs, ys) = (hid::steps(dx, i8::MAX as i32), hid::steps(-dy, i8::MAX as i32));
-                for i in 0..xs.len().max(ys.len()) {
-                    let pan = xs.get(i).copied().unwrap_or(0) as i8;
-                    let wheel = ys.get(i).copied().unwrap_or(0) as i8;
-                    hid.push_report(hid::mouse_report(state, 0, 0, wheel, pan));
-                }
-            }
-            InputEvent::Touch { points } => hid.push_touches(&points),
-            // Only a controller model has motion sensors, and core refuses motion for the rest.
-            InputEvent::Motion(_) => return Err(Error::new(ErrorCode::WrongKind, "a HID gamepad has no motion sensors")),
-            InputEvent::Key { .. }
-            | InputEvent::MouseButton { .. }
-            | InputEvent::MouseMoveTo { .. }
-            | InputEvent::PadButton { .. }
-            | InputEvent::Stick { .. }
-            | InputEvent::Trigger { .. }
-            | InputEvent::HeadsetButton { .. }
-            | InputEvent::Pen(_) => hid.push_report(hid::report(state)),
+        if let InputEvent::Touch { points } = event {
+            hid.push_touches(points);
+            return Ok(());
+        }
+        for report in hid::event_reports(event, state)? {
+            hid.push_report(report);
         }
         Ok(())
     }
@@ -324,8 +301,7 @@ impl UsbFunction {
                 let host = hid.host_view();
                 let mut o = json!({ "configured": host.configured, "reports_delivered": host.reports_delivered });
                 if hid.kind() == DeviceKind::Keyboard {
-                    let leds = host.output_report.unwrap_or(0);
-                    o["leds"] = json!({ "num_lock": leds & 1 != 0, "caps_lock": leds & 2 != 0, "scroll_lock": leds & 4 != 0 });
+                    o["leds"] = hid::keyboard_leds(host.output_report.unwrap_or(0));
                 }
                 if hid.kind() == DeviceKind::Touchscreen {
                     // Input Mode values from Microsoft's touch requirements. A host that never

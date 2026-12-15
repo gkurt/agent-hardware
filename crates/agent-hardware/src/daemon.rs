@@ -1065,8 +1065,9 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 let command = BleCommand::parse(&words)?;
                 let _seq = slot.sequence.lock().await;
-                if slot.kind != DeviceKind::Ble {
-                    return Err(wrong_kind(&slot, "ble takes a BLE peripheral"));
+                // A keyboard or mouse over Bluetooth is a BLE peripheral too.
+                if slot.via != Via::Bluetooth {
+                    return Err(wrong_kind(&slot, "ble takes a BLE peripheral, or a keyboard or mouse plugged --via bluetooth"));
                 }
                 let mut v = json!({ "result": slot.device.ble(&command)? });
                 v["device"] = describe(&slot);
@@ -1353,12 +1354,27 @@ impl Hub {
                 }
                 Some(self.adapter(adapter.as_deref())?)
             }
-            _ if gatt.is_some() || adapter.is_some() || io.is_some() || legacy => return Err(Error::invalid("--gatt, --adapter, --io and --legacy are for BLE peripherals")),
+            // A keyboard or mouse over Bluetooth is a BLE peripheral too, with the HID service
+            // (HID over GATT) in place of a GATT file.
+            DeviceKind::Keyboard | DeviceKind::Mouse if via == Some(Via::Bluetooth) => {
+                if gatt.is_some() {
+                    return Err(Error::invalid("a Bluetooth keyboard or mouse has the HID service: --gatt is for plug ble"));
+                }
+                if vm.is_some() {
+                    return Err(Error::invalid(format!("a Bluetooth {0} reaches a guest through an adapter: plug bluetooth --vm, then plug {0} --via bluetooth", kind.name())));
+                }
+                if battery {
+                    return Err(Error::invalid(format!("a Bluetooth {} has a Battery Service of its own: change its level with ble <id> notify 2a19 <percent in hex>", kind.name())));
+                }
+                Some(self.adapter(adapter.as_deref())?)
+            }
+            _ if gatt.is_some() || adapter.is_some() || io.is_some() || legacy => return Err(Error::invalid("--gatt, --adapter, --io and --legacy are for BLE peripherals, and keyboards and mice --via bluetooth")),
             _ => None,
         };
-        let gatt = match air {
-            Some(_) => Some(ble::gatt(gatt).await?),
-            None => None,
+        // A keyboard or mouse gets its HID service once its ids and name are known, below.
+        let gatt = match (&air, kind) {
+            (Some(_), DeviceKind::Ble) => Some(ble::gatt(gatt).await?),
+            _ => None,
         };
         let pairing = PairingConfig { io: io.as_deref().map_or(Ok(Io::NoInputNoOutput), Io::parse)?, secure_connections: !legacy };
         if !placement.is_empty() {
@@ -1560,12 +1576,16 @@ impl Hub {
         // Its sockets are pinned there only when the adapter is to take that route here.
         let way_out = (spec.network.internet == Internet::Nat).then(|| crate::nat::WayOut::of_host(target_vm.is_none() && spec.network.route == RouteMode::Default));
         // Backends block while the OS enumerates the device.
-        let plugged: Box<dyn Device> = if let (Some(adapter), Some(gatt)) = (&air, &gatt) {
-            let peripheral = Peripheral::new(gatt, &spec.name, &spec.serial, pairing)?;
+        let plugged: Box<dyn Device> = if let Some(adapter) = &air {
+            let gatt = match &gatt {
+                Some(g) => g.clone(),
+                None => ble::hid(&spec),
+            };
+            let peripheral = Peripheral::new(&gatt, &spec.name, &spec.serial, pairing)?;
             let radio = adapter.device.radio().ok_or_else(|| {
                 Error::new(ErrorCode::Unsupported, format!("the {} backend gives no way onto {}'s radio", adapter.via.name(), adapter.id))
             })?;
-            Box::new(ble::BleDevice::plug(&id, &adapter.id, radio, peripheral)?)
+            Box::new(ble::BleDevice::plug(&id, kind, &adapter.id, radio, peripheral)?)
         } else {
             let spec = spec.clone();
             let backend = backend.clone();

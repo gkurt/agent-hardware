@@ -1,8 +1,10 @@
 //! A BLE peripheral: no backend makes it, because it is not attached to the computer. It is on
 //! the air, in range of one of the session's Bluetooth adapters, whose controller reports it to
-//! the host's scans. Unplugging it takes it out of range.
+//! the host's scans. Unplugging it takes it out of range. A keyboard or mouse plugged `--via
+//! bluetooth` is one with the HID service, whose input reports are the USB device's.
 
-use agent_hardware_core::{BleCommand, Device, Error, GattSpec, InputEvent, Peripheral, Radio, Result, State, PRESETS};
+use agent_hardware_core::{BleCommand, Device, DeviceKind, Error, ErrorCode, GattSpec, HidProfile, HidRole, InputEvent, Peripheral, PlugSpec, Radio, Result, State, PRESETS};
+use agent_hardware_usb::hid;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -11,23 +13,49 @@ pub const DEFAULT_GATT: &str = "heart-rate";
 
 pub struct BleDevice {
     id: String,
+    /// `Ble`, or the keyboard or mouse it is.
+    kind: DeviceKind,
     radio: Arc<dyn Radio>,
     details: Value,
 }
 
 impl BleDevice {
     /// Put `peripheral` in range of `radio`, the radio of adapter `adapter`.
-    pub fn plug(id: &str, adapter: &str, radio: Arc<dyn Radio>, peripheral: Peripheral) -> Result<Self> {
+    pub fn plug(id: &str, kind: DeviceKind, adapter: &str, radio: Arc<dyn Radio>, peripheral: Peripheral) -> Result<Self> {
         let mut details = peripheral.details();
         details["adapter"] = json!(adapter);
         radio.add(id, peripheral)?;
-        Ok(BleDevice { id: id.to_string(), radio, details })
+        Ok(BleDevice { id: id.to_string(), kind, radio, details })
     }
 }
 
+/// The HID peripheral a keyboard or mouse plugged `--via bluetooth` is: the USB device's report
+/// map, idle report and ids, in the HID service.
+pub fn hid(spec: &PlugSpec) -> GattSpec {
+    let (role, report_map) = match spec.kind {
+        DeviceKind::Mouse if spec.absolute => (HidRole::Mouse, hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR),
+        DeviceKind::Mouse => (HidRole::Mouse, hid::MOUSE_REPORT_DESCRIPTOR),
+        _ => (HidRole::Keyboard, hid::KEYBOARD_REPORT_DESCRIPTOR),
+    };
+    let idle = State::plugged(spec.kind, false).map(|s| hid::report(&s)).unwrap_or_default();
+    let profile = HidProfile { role, report_map: report_map.to_vec(), idle_report: idle, vendor_id: spec.vendor_id, product_id: spec.product_id, version: 0x0100 };
+    GattSpec::hid(&profile, &spec.name)
+}
+
 impl Device for BleDevice {
-    fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::internal("a BLE peripheral takes no input events"))
+    fn send(&self, event: &InputEvent, state: &State) -> Result<()> {
+        if self.kind == DeviceKind::Ble {
+            return Err(Error::internal("a BLE peripheral takes no input events"));
+        }
+        for report in hid::event_reports(event, state)? {
+            let result = self.radio.input_report(&self.id, &report)?;
+            if result["sent"].is_null() {
+                let why = result["why"].as_str().unwrap_or("the host did not take it");
+                return Err(Error::new(ErrorCode::NotConnected, format!("{} sent nothing: {why}", self.id))
+                    .with_fix(format!("have the host connect and pair, as bluetoothctl's pair {} does, then wait for observed.subscribed", self.details["address"].as_str().unwrap_or("<address>"))));
+            }
+        }
+        Ok(())
     }
 
     fn details(&self) -> Value {
@@ -35,7 +63,15 @@ impl Device for BleDevice {
     }
 
     fn observed(&self) -> Value {
-        self.radio.observed(&self.id).unwrap_or(Value::Null)
+        let mut o = self.radio.observed(&self.id).unwrap_or(Value::Null);
+        // A keyboard's LEDs, as a USB keyboard's observed has them. The report is one byte, but
+        // BlueZ writes what the kernel gives it, and a write to the hidraw node of a keyboard
+        // without report IDs keeps its leading ID byte 0: the LEDs are the last byte either way.
+        let leds = o["output_report"].as_str().and_then(|h| u8::from_str_radix(h.get(h.len().checked_sub(2)?..)?, 16).ok());
+        if let (DeviceKind::Keyboard, Some(leds)) = (self.kind, leds) {
+            o["leds"] = hid::keyboard_leds(leds);
+        }
+        o
     }
 
     fn ble(&self, command: &BleCommand) -> Result<Value> {

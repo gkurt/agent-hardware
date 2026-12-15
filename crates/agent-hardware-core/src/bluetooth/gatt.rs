@@ -18,6 +18,8 @@ const MAX_VALUE: usize = 512;
 /// Services a peripheral always has, so a file may not name them: Generic Access and Generic
 /// Attribute (Assigned Numbers §3.4.2).
 const BUILT_IN: [u16; 2] = [0x1800, 0x1801];
+/// The Client Characteristic Configuration descriptor (Vol 3 Part G §3.3.3.3).
+const CLIENT_CONFIGURATION: u16 = 0x2902;
 /// Company identifier for testing (Assigned Numbers §7), the default manufacturer data's.
 pub const COMPANY_TESTING: u16 = 0xFFFF;
 
@@ -128,6 +130,17 @@ pub struct Characteristic {
     pub value: Vec<u8>,
     /// What the link must be for its value and configuration to be read or written.
     pub security: Security,
+    /// Its descriptors other than the Client Characteristic Configuration, which a
+    /// characteristic that notifies or indicates gets on its own.
+    pub descriptors: Vec<Descriptor>,
+}
+
+/// A read-only descriptor of a characteristic (Vol 3 Part G §3.3.3), such as a Characteristic
+/// User Description (`2901`) or a HID Report Reference (`2908`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Descriptor {
+    pub uuid: Uuid,
+    pub value: Vec<u8>,
 }
 
 /// The security a characteristic asks of the link (Vol 3 Part C §10.3): none, an encrypted
@@ -218,12 +231,22 @@ struct RawCharacteristic {
     #[serde(default)]
     value: String,
     security: Option<String>,
+    #[serde(default)]
+    descriptors: Vec<RawDescriptor>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDescriptor {
+    uuid: String,
+    #[serde(default)]
+    value: String,
 }
 
 impl GattSpec {
     /// A preset by name, or `None` if there is none of that name.
     pub fn preset(name: &str) -> Option<Self> {
-        let c = |uuid: u16, properties: &[Property], value: &[u8]| Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value: value.to_vec(), security: Security::None };
+        let c = |uuid: u16, properties: &[Property], value: &[u8]| Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value: value.to_vec(), security: Security::None, descriptors: Vec::new() };
         let sig = |uuid: u16, characteristics| (Uuid::from_u16(uuid), characteristics);
         let (title, appearance, services) = match name {
             // Heart Rate Service 1.0: Heart Rate Measurement (flags 0: an 8-bit rate, 72 bpm)
@@ -240,7 +263,7 @@ impl GattSpec {
             // the host writes to RX (with or without a response) and is notified on TX.
             "uart" => {
                 let nus = |n: u128| Uuid(0x6E40_0000_B5A3_F393_E0A9_E50E_24DC_CA9E | n << 96);
-                let characteristic = |uuid, properties: &[Property]| Characteristic { uuid, properties: properties.to_vec(), value: Vec::new(), security: Security::None };
+                let characteristic = |uuid, properties: &[Property]| Characteristic { uuid, properties: properties.to_vec(), value: Vec::new(), security: Security::None, descriptors: Vec::new() };
                 let rx = characteristic(nus(2), &[Property::Write, Property::WriteWithoutResponse]);
                 let tx = characteristic(nus(3), &[Property::Notify]);
                 ("UART", 0x0000, vec![(nus(1), vec![rx, tx])])
@@ -280,7 +303,20 @@ impl GattSpec {
                     return Err(at(format!("characteristic {uuid}'s value is {} bytes; at most {MAX_VALUE}", value.len())));
                 }
                 let security = ch.security.as_deref().map_or(Ok(Security::None), Security::parse).map_err(|e| at(format!("characteristic {uuid}: {}", e.message)))?;
-                characteristics.push(Characteristic { uuid, properties, value, security });
+                let mut descriptors = Vec::new();
+                for d in ch.descriptors {
+                    let at_descriptor = |what: String| at(format!("characteristic {uuid}'s descriptor {}: {what}", d.uuid));
+                    let duuid = Uuid::parse(&d.uuid).map_err(|e| at_descriptor(e.message))?;
+                    if duuid == Uuid::from_u16(CLIENT_CONFIGURATION) {
+                        return Err(at_descriptor("a characteristic that notifies or indicates gets its Client Characteristic Configuration on its own: leave it out".into()));
+                    }
+                    let value = parse_hex(&d.value).map_err(|e| at_descriptor(e.message))?;
+                    if value.len() > MAX_VALUE {
+                        return Err(at_descriptor(format!("its value is {} bytes; at most {MAX_VALUE}", value.len())));
+                    }
+                    descriptors.push(Descriptor { uuid: duuid, value });
+                }
+                characteristics.push(Characteristic { uuid, properties, value, security, descriptors });
             }
             services.push(Service { uuid, characteristics });
         }

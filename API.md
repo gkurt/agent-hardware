@@ -468,6 +468,10 @@ A GATT file names the services:
   key was had by passkey entry or numeric comparison, not Just Works. A peripheral whose
   characteristics need `authentication` needs an `--io` other than `none`, and is refused
   without one.
+- A characteristic's `descriptors` are more of its descriptors, each a `uuid` and a hex
+  `value`, which hosts read: `[{ "uuid": "2901", "value": "48656c6c6f" }]` gives it a
+  User Description. The Client Characteristic Configuration (`2902`) is the peripheral's own,
+  so a file may not name it.
 - `advertise.services` defaults to every service, and `advertise.manufacturer` to company
   0xFFFF (testing) with the bytes `AH`.
 - Generic Access (`1800`) and Generic Attribute (`1801`) are added for it, so a file may not
@@ -549,8 +553,10 @@ agent-hardware ble ble1 forget                  # drop the bond, as a device res
 
 - A characteristic is named by its UUID. Where several services have a characteristic of that
   UUID, as two Battery services each have a Battery Level, it is named `<service>/<uuid>`
-  (`180f/2a19`), and `observed` names it so too. A bare UUID that matches several is
-  INVALID_ARGS, and its `details.characteristics` lists the names.
+  (`180f/2a19`), and `observed` names it so too. Where one service has several, as a HID
+  service has a Report for each report, the second is `<service>/<uuid>#2` (`1812/2a4d#2`),
+  counting from 1 in handle order. A bare UUID that matches several is INVALID_ARGS, and its
+  `details.characteristics` lists the names.
 - Values are hex, at most 512 bytes. A notification is cut to the ATT MTU less 3.
 - `notify` sends a notification, or an indication, as the host subscribed. `result.sent` is
   `notification` or `indication`. When nothing can be sent, it is null and `result.why` says
@@ -580,6 +586,39 @@ agent-hardware screenshot display1 --out ./screen.png --settle-ms 500
 agent-hardware record display1                  # start filming what it shows
 agent-hardware record display1 --stop --out ./screen.mp4
 ```
+
+
+### Bluetooth keyboards and mice
+
+```sh
+agent-hardware plug keyboard --via bluetooth    # -> kbd1, a BLE keyboard in range of bt1
+agent-hardware plug mouse --via bluetooth       # a BLE mouse; --absolute too
+agent-hardware type kbd1 "hello"                # once a host has paired and subscribed
+```
+
+A keyboard or mouse plugged `--via bluetooth` is a BLE peripheral with the HID service (HID
+over GATT Profile 1.0, HID Service 1.0), as a Bluetooth keyboard or mouse is. Its reports and
+report descriptor are the USB device's, so `type`, `press`, `hold`, `move`, `click` and
+`scroll` send the same reports, as notifications of its input Report. It takes `--adapter`,
+`--io` and `--legacy` as `plug ble` does, and `ble <id>` changes it as it changes any
+peripheral. Its GATT server has:
+
+- the HID service (`1812`): the Report Map, HID Information, the HID Control Point, the input
+  Report, and for a keyboard the output Report the host writes its LEDs to. Each needs an
+  encrypted link, as HOGP asks, so a host pairs before it uses them;
+- a Battery service (`180f`) at 100%, which `ble kbd1 notify 2a19 32` changes to 50%. So
+  `--battery` is refused;
+- Device Information with its PnP ID: the USB device's vendor and product ids.
+
+It advertises the HID service and the keyboard or mouse appearance, so a host's Bluetooth
+settings show it as one. A host pairs with it as with any peripheral (`bluetoothctl pair`).
+BlueZ then makes it an input device through uhid, with bus `0005` (Bluetooth) in
+`/proc/bus/input/devices`.
+
+Input waits for a host: until one is connected and subscribed to the input Report, `type` and
+the rest fail with NOT_CONNECTED, and nothing is sent. `observed` shows the peripheral's
+`connected`, `encrypted` and `subscribed`. A keyboard's `observed.output_report` is the last
+output report the host wrote, and `observed.leds` reads it as a USB keyboard's `leds` does.
 
 ## Backends
 

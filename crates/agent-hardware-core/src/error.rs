@@ -36,6 +36,9 @@ pub enum ErrorCode {
     /// A BLE peripheral needs a Bluetooth adapter to be in range of, and the session has none.
     /// `fix` says what to plug.
     NoAdapter,
+    /// A Bluetooth keyboard or mouse has no host to send its input to: none is connected, or
+    /// the host has not paired or subscribed to its reports yet. Nothing was sent.
+    NotConnected,
     /// A bug or an unexpected OS answer.
     Internal,
 }

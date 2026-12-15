@@ -912,10 +912,23 @@ for the host's confirmation, as the spec asks. `range out` ends a connection wit
 connection timeout, which is what the host sees when a device walks away. `disconnect` ends it
 with Remote User Terminated Connection, as a peripheral that hangs up does.
 
+A keyboard or mouse plugged `--via bluetooth` is a BLE peripheral too, whose GATT file is
+made for it (`hog.rs`): the HID service of HOGP 1.0, with the USB device's report descriptor
+as its Report Map, a Battery service that the Report Map's External Report Reference names,
+and Device Information with a PnP ID. Its slot keeps the keyboard's or mouse's own state and
+kind, so the input verbs and the timeline work as for any keyboard, and the same function
+(`hid::event_reports`) turns an event into the reports the USB device and the BLE one send.
+The BLE device sends each as a notification of the input Report. It is not queued for later:
+input with no host subscribed fails with NOT_CONNECTED, because a keyboard whose host is gone
+types nothing. A host's write to the output Report is the keyboard's LEDs.
+
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
 scan and a 5.12 s inquiry by turns, and each inquiry ends on time. `bluetoothctl scan le`
 finds each peripheral with its name, service UUIDs, appearance, manufacturer data and RSSI.
+A Bluetooth keyboard and mouse are verified in an Ubuntu 24.04 guest, because WSL's kernel has
+no uhid: BlueZ pairs, makes them input devices with bus `0005`, and text typed and a mouse
+moved, clicked and scrolled arrive in evdev as sent.
 
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend

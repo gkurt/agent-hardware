@@ -5,6 +5,7 @@
 use super::att::Database;
 use super::smp::{Io, PairingConfig, Smp};
 use super::gatt::{GattSpec, Security, Uuid};
+use super::hog::HidReports;
 use super::{address_text, bluetooth_address};
 use crate::{Error, Result};
 use serde_json::{json, Value};
@@ -36,6 +37,8 @@ pub struct Peripheral {
     rssi: i8,
     gatt: Database,
     smp: Smp,
+    /// Its HID reports, if it is a HID peripheral.
+    hid: Option<HidReports>,
 }
 
 impl Peripheral {
@@ -56,7 +59,8 @@ impl Peripheral {
                 spec.source, c.uuid
             )));
         }
-        Ok(Peripheral { address, advertising_data, scan_response: scan_response(name), rssi: DEFAULT_RSSI, gatt: Database::new(spec, name), smp: Smp::new(pairing) })
+        let gatt = Database::new(spec, name);
+        Ok(Peripheral { address, advertising_data, scan_response: scan_response(name), rssi: DEFAULT_RSSI, hid: HidReports::of(&gatt), gatt, smp: Smp::new(pairing) })
     }
 
     /// Its address, most significant octet first. It is a static random address.
@@ -93,6 +97,18 @@ impl Peripheral {
     /// Both, for a frame that may go to either.
     pub fn servers(&mut self) -> (&mut Database, &mut Smp) {
         (&mut self.gatt, &mut self.smp)
+    }
+
+    /// A HID peripheral's input report, as a notification for the host, as
+    /// [`Database::notify`] makes it. `mtu` is `None` with no host connected.
+    pub fn input_report(&mut self, report: &[u8], mtu: Option<u16>) -> Result<std::result::Result<(&'static str, Vec<u8>), String>> {
+        let Some(hid) = self.hid else { return Err(Error::internal("this peripheral has no HID service")) };
+        self.gatt.notify(hid.input, Some(report), mtu)
+    }
+
+    /// A HID keyboard's output report, as the host last wrote it: its LEDs.
+    pub fn output_report(&self) -> Option<&[u8]> {
+        Some(self.gatt.value(self.hid?.output?))
     }
 
     /// How it pairs, and its bond, for `get`.

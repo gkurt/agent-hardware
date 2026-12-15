@@ -711,11 +711,10 @@ backend makes it.
 - Plug an adapter first. Without one, `plug ble` fails with NO_ADAPTER. With several, name one
   with `--adapter`.
 - `--gatt` is a preset (`heart-rate`, the default; `battery`; `thermometer`; `uart`, Nordic's
-  UART Service, to test writes) or a JSON file.
+  UART Service, to test writes) or a JSON file. API.md shows the file's format.
 - Where two services have a characteristic of the same UUID, name it `<service>/<uuid>` in
   `ble` commands, as `observed` does.
 - Not on a Mac itself: use a Linux guest.
-  API.md shows the file's format.
 - It advertises every 100 ms. The host sees its name only in an active scan, which asks for
   the scan response. `bluetoothctl scan le` is active.
 - `observed.discovered` turns true once the host has had an advertising report of it.
@@ -746,6 +745,26 @@ backend makes it.
 - `ble ble1 range out` drops the connection as walking away does. `disconnect` ends it from
   the peripheral's side.
 - Unplugging a connected peripheral times the connection out on the host.
+
+## Bluetooth keyboard and mouse
+
+`plug keyboard --via bluetooth` and `plug mouse --via bluetooth` are BLE peripherals with the
+HID service, as a Bluetooth keyboard or mouse is. They send the USB device's reports.
+
+- They need an adapter, as `plug ble` does, and take `--adapter`, `--io` and `--legacy`.
+- The host must pair before it gets input: HOGP asks for an encrypted link. Until a host is
+  connected and subscribed, `type`, `move` and the rest fail with NOT_CONNECTED. Check
+  `observed.subscribed` for `1812/2a4d#1` (keyboard) or `2a4d` (mouse).
+- BlueZ makes the input device through uhid. WSL's kernel has no uhid, so BlueZ pairs there
+  but makes no input device. Use a Linux guest: `plug bluetooth --vm vm1`, then plug the
+  keyboard. Its input device has bus `0005` in `/proc/bus/input/devices`.
+- `observed.leds` is what the host last wrote to a keyboard's output report. In an Ubuntu
+  24.04 guest (BlueZ 5.72), the kernel's own LED changes never reached the keyboard: the
+  kernel queues them, but bluetoothd does not write them. A write to the keyboard's hidraw
+  node does reach it. So don't rely on Caps Lock showing in `leds` there.
+- Its battery is a Battery service at 100%: `ble kbd1 notify 2a19 14` makes it 20%.
+  `--battery` is refused.
+- `ble <id>` works on it as on any peripheral: `range out`, `disconnect`, `forget`.
 
 ## Display
 
