@@ -127,8 +127,8 @@ serves it over usbredir, the protocol of QEMU's `usb-redir` device (defined in s
 connects to that socket, and a `device_add usb-redir` on the guest's xHCI bus. The guest
 enumerates the device on its own USB stack and binds its in-box driver. So a Windows guest
 gets real-looking hardware, with no driver signing on our side. The probe's scenarios pass in a
-Windows 11 guest for every kind but two: the display, which needs a driver Windows lacks, and
-MIDI, whose ports native apps list but Edge does not without a flag. Its README has the details.
+Windows 11 guest for every kind but the display, which needs a driver Windows lacks. Its README
+has the details.
 
 usbredir differs from USB/IP in two ways. It carries configuration and alternate-setting
 changes as their own packets. And the device pushes interrupt and isochronous IN data once
@@ -1041,8 +1041,8 @@ its changes. With ear detection, BlueZ lists the service, and a test client that
 LibrePods' two apps send gets each `wear` and battery change over an L2CAP socket. LibrePods'
 Qt app (commit 89356c0) is verified in an Ubuntu 24.04 guest: it takes the earbuds for AirPods
 and shows their battery. It pauses mpv when either earbud leaves an ear, resumes it once both
-are back, and drops the earbuds as the audio output while neither is worn. Its Rust app has
-not been run.
+are back, and drops the earbuds as the audio output while neither is worn. Its Rust app (branch
+`linux/rust`, commit 672e65a) does the same there, run with `--no-tray`.
 
 Windows 11 asks more of an adapter than BlueZ does. Found with a Windows 11 LTSC 2024 guest, by
 clearing one feature bit at a time and by the commands it stopped at:
