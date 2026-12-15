@@ -126,8 +126,9 @@ serves it over usbredir, the protocol of QEMU's `usb-redir` device (defined in s
 `usbredirproto.h`). The daemon listens on a socket. It then adds a QMP `chardev-add` that
 connects to that socket, and a `device_add usb-redir` on the guest's xHCI bus. The guest
 enumerates the device on its own USB stack and binds its in-box driver. So a Windows guest
-gets real-looking hardware, with no driver signing on our side. A keyboard, a USB stick, the
-Xbox 360 controller and the Bluetooth adapter work in a Windows 11 guest.
+gets real-looking hardware, with no driver signing on our side. The probe's scenarios pass in a
+Windows 11 guest for every kind but two: the display, which needs a driver Windows lacks, and
+MIDI, whose ports native apps list but Edge does not without a flag. Its README has the details.
 
 usbredir differs from USB/IP in two ways. It carries configuration and alternate-setting
 changes as their own packets. And the device pushes interrupt and isochronous IN data once
@@ -843,6 +844,14 @@ slowed, fetch in Chrome, and the cable pulled and put back. On macOS 27.2 it pas
 and on `tunnel`, as does network-portal on `tunnel`. `--internet nat` is verified in a guest
 whose own network is down: `apt-get update`, and HTTPS downloads at 15 MB/s.
 
+In a Windows 11 guest (26100) both scenarios pass too. With the guest's own card unplugged,
+Windows takes the default route, goes online through `--internet nat`, and loads HTTP and HTTPS
+pages. With `--portal`, it opens Edge at its redirect address, which reaches the portal's page,
+and Accept puts it online. With its own card up as well, both default routes have metric 25 and
+Windows picks one for each destination, and the window it opens misses the portal. That build's
+DHCP request does not ask for option 114, so it does not use the portal API that way. Build
+26300 asks for it, and whether it then uses the API is an open question.
+
 Windows sends every DNS query to every adapter's server. So outside its own domain, and
 unless it is the host's whole DNS, the far side answers a name it was not given with
 REFUSED, not NXDOMAIN, which Windows could cache as the name's absence.
@@ -1552,7 +1561,8 @@ process is in a job object that kills it when the daemon exits. Under WHPX the g
 QEMU 11.1 stopped before the firmware ran ("WHPX: Unexpected VP exit code 4"). This is
 verified on Windows 11 26300 with an Ubuntu 24.04 guest. A keyboard, a headset and a DualSense
 plugged with `--vm` bind their drivers, and the DualSense's input reaches evdev. Killing the
-daemon took QEMU with it.
+daemon took QEMU with it. A Windows 11 LTSC 2024 guest boots to its desktop there too, and binds
+a keyboard, a USB stick, a serial port and the Xbox 360 controller.
 
 **`install` and `setup`.** These are two commands, because they change different things.
 
@@ -2037,8 +2047,8 @@ command's words. So the CLI and the MCP tools cannot drift apart.
 
 - **The network adapter.** Each of these is settled by trying it:
   - whether macOS reads `--metered`'s DHCP option 43 (`NWPath.isExpensive`);
-  - whether Windows uses the portal API that option 114 gives (it asks for it);
-  - whether Windows' sign-in window reaches the portal when the adapter is the only network;
+  - whether Windows uses the portal API that option 114 gives (build 26300 asks for it, and
+    26100 does not);
   - the tunnel beside another VPN that is connected, and the tunnel under `--route default
     --internet nat`.
 

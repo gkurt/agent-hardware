@@ -322,7 +322,13 @@ Under `--route default` on Windows 11, NCSI finds the portal ("Hotspot detected"
 the default browser at `http://www.msftconnecttest.com/redirect`. Whether that page reaches
 the portal depends on the browser: Chrome's "always use secure connections" stops at a
 warning, and on a computer with another network up, Chrome may resolve the name through
-that network and never see the portal.
+that network and never see the portal. In a Windows 11 guest whose own network is down, the
+browser that Windows opens, Edge, reaches the portal, and its Accept button puts Windows online.
+
+In a Windows guest, `--route default` adds a default route beside the guest's own, and Windows
+gives both the same metric. It then sends some destinations through one and some through the
+other. For all of the guest's traffic to go through the adapter, disable the guest's own
+network card. `link` and `domain` leave the guest's traffic on its own card.
 
 `host` adds a name the network's DNS answers, under its domain too. Without addresses it
 gets the next free one from `.10`, and one on the IPv6 prefix. `dns` overrides what a name
@@ -797,7 +803,9 @@ The guest's own drivers bind it.
 A VM is also the place for a device that would act on the host. For example, a critical
 battery then makes the guest hibernate, not the host.
 
-This is verified with Linux guests, on Linux hosts under KVM and on Windows hosts under WHPX.
+This is verified with Linux and Windows 11 guests, on Linux hosts under KVM and on Windows hosts
+under WHPX. Every device works in a Windows guest except displays and the Xbox Series and Elite
+2 gamepads, for which Windows has no driver or wants licensed hardware. `plug` warns of these.
 
 A Windows guest needs `--os windows`. It then gets hardware that Windows has drivers for: a
 SATA disk, an Intel network card, and a serial port for the guest agent, with 4 GB of memory
@@ -816,7 +824,7 @@ so use an edition that takes that, such as Windows 11 IoT Enterprise LTSC. Once 
 installed, start the image with `--os windows`, and `--persist` to keep changes. Until an
 evaluation edition has activated itself online, it says its licence has expired. This is
 verified with Windows 11 IoT Enterprise LTSC 2024 under KVM, but without `--guest-agent`,
-which is untried.
+which is untried. The installed image also boots under WHPX on a Windows host.
 
 The website's [unkernel page](https://gkurt.com/agent-hardware/unkernel) works in a browser. It
 boots Linux compiled to WebAssembly in the tab and plugs the same USB devices into it. Its
