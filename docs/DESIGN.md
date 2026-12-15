@@ -113,6 +113,13 @@ writes to a `snapshot=on` overlay. By default, a small FAT volume labelled `CIDA
 attached. It is cloud-init's NoCloud seed. It makes a stock cloud image create an `agent`
 user and install `qemu-guest-agent` on first boot.
 
+Windows has no virtio drivers in the box, so `--os windows` changes the hardware: a SATA disk,
+an e1000e network card, and COM1 as the guest agent's channel, which `qemu-ga` can use in place
+of virtio-serial. So the guest needs no driver from outside. The seed is then a removable USB
+disk, because Windows Setup looks for `Autounattend.xml` on removable drives
+(`windows-answers.xml`). The console log is COM2, which Windows leaves empty. Ubuntu boots on
+this hardware. A Windows install is not yet tried.
+
 `plug <kind> --vm <name>` builds the same class function as `--via usb` (`UsbFunction`). It
 serves it over usbredir, the protocol of QEMU's `usb-redir` device (defined in spice's
 `usbredirproto.h`). The daemon listens on a socket. It then adds a QMP `chardev-add` that

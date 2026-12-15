@@ -794,7 +794,23 @@ A VM is also the place for a device that would act on the host. For example, a c
 battery then makes the guest hibernate, not the host.
 
 This is verified with Linux guests, on Linux hosts under KVM and on Windows hosts under WHPX.
-Windows guests should work the same way, but they are untested.
+
+A Windows guest needs `--os windows`. It then gets hardware that Windows has drivers for: a
+SATA disk, an Intel network card, and a serial port for the guest agent, with 4 GB of memory
+unless `--memory` says otherwise. To install Windows, give it an empty image and the ISO:
+
+```sh
+qemu-img create -f qcow2 ./windows.qcow2 64G
+agent-hardware vm start ./windows.qcow2 --os windows --persist --cdrom ./windows.iso --guest-agent ./qemu-ga-x86_64.msi
+```
+
+The seed disk then has an answer file, so the install asks nothing. It **wipes the image**,
+accepts Windows' licence for you, and leaves an administrator `agent`, with no password,
+signed in. `--user-data` replaces the answer file with your own. `--guest-agent` is the QEMU
+guest agent's installer, which `vm wait` and `vm exec` need. The guest has a BIOS and no TPM,
+so use an edition that takes that, such as Windows 11 IoT Enterprise LTSC. Once Windows is
+installed, start the image with `--os windows` alone. This is new, and no Windows has been
+installed with it yet.
 
 The website's [unkernel page](https://gkurt.com/agent-hardware/unkernel) works in a browser. It
 boots Linux compiled to WebAssembly in the tab and plugs the same USB devices into it. Its

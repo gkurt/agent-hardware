@@ -18,6 +18,9 @@
 //! - Unless told otherwise, a guest also gets a small FAT disk labelled `CIDATA`: cloud-init's
 //!   NoCloud seed, which makes a stock cloud image create an `agent` user and install the
 //!   guest agent on first boot. Images without cloud-init ignore it.
+//! - A Windows guest (`--os windows`) gets hardware that Windows has drivers for in the box: a
+//!   SATA disk, an Intel network card, and a serial port for the guest agent, in place of
+//!   virtio. Its seed is a removable disk with Windows Setup's answer file.
 
 use crate::paths;
 use agent_hardware_core::{
@@ -125,16 +128,95 @@ pub const MAX_WAIT_MS: u64 = 1_800_000;
 /// The guest agent's output is base64 in JSON; keep what an agent reads bounded.
 const MAX_OUTPUT: usize = 1 << 20;
 
+/// The guest's OS, which decides the hardware it gets and what its seed disk holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuestOs {
+    Linux,
+    Windows,
+}
+
+impl GuestOs {
+    pub fn parse(input: &str) -> Result<Self> {
+        match input.trim().to_ascii_lowercase().as_str() {
+            "linux" => Ok(GuestOs::Linux),
+            "windows" => Ok(GuestOs::Windows),
+            other => Err(Error::invalid(format!("unknown guest OS '{other}' (expected linux or windows)"))),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            GuestOs::Linux => "linux",
+            GuestOs::Windows => "windows",
+        }
+    }
+
+    /// The disk, network card and serial ports: `disk` is the image's `-drive` options, `ga`
+    /// the guest agent's chardev address, and `log` where the console's output goes.
+    fn hardware(self, disk: &str, ga: &str, log: &Path) -> Vec<String> {
+        match self {
+            GuestOs::Linux => vec![
+                "-drive".to_string(),
+                format!("{disk},if=virtio"),
+                "-nic".into(),
+                "user,model=virtio-net-pci".into(),
+                "-serial".into(),
+                format!("file:{}", log.display()),
+                "-chardev".into(),
+                format!("socket,id=ga,{ga},server=on,wait=off"),
+                "-device".into(),
+                "virtio-serial-pci".into(),
+                "-device".into(),
+                "virtserialport,chardev=ga,name=org.qemu.guest_agent.0".into(),
+            ],
+            GuestOs::Windows => vec![
+                "-drive".to_string(),
+                format!("{disk},if=none,id=disk"),
+                "-device".into(),
+                "ide-hd,drive=disk,bus=ide.0".into(),
+                "-nic".into(),
+                "user,model=e1000e".into(),
+                // COM1 is the guest agent's, and COM2 the console log, for what writes one.
+                "-chardev".into(),
+                format!("socket,id=ga,{ga},server=on,wait=off"),
+                "-device".into(),
+                "isa-serial,chardev=ga,index=0".into(),
+                "-chardev".into(),
+                format!("file,id=console,path={}", escape_opt(&log.display().to_string())),
+                "-device".into(),
+                "isa-serial,chardev=console,index=1".into(),
+                // Windows keeps the hardware clock in local time.
+                "-rtc".into(),
+                "base=localtime".into(),
+            ],
+        }
+    }
+
+    /// How the seed disk at `seed` is attached. Windows Setup looks for an answer file on
+    /// removable drives.
+    fn seed_drive(self, seed: &Path) -> Vec<String> {
+        let file = format!("file={},format=raw,readonly=on", escape_opt(&seed.display().to_string()));
+        match self {
+            GuestOs::Linux => vec!["-drive".into(), format!("{file},if=virtio")],
+            GuestOs::Windows => vec!["-drive".into(), format!("{file},if=none,id=seed"), "-device".into(), "usb-storage,bus=xhci.0,drive=seed,removable=on".into()],
+        }
+    }
+}
+
 /// What `vm start` was asked for.
 pub struct StartSpec {
     pub name: String,
+    pub os: GuestOs,
     pub image: PathBuf,
     pub memory_mb: u64,
     pub cpus: u32,
     /// Write to the image instead of a throwaway overlay.
     pub persist: bool,
-    /// cloud-init user-data to seed instead of the default; ignored with `seed: false`.
+    /// cloud-init user-data, or a Windows answer file, to seed instead of the default;
+    /// ignored with `seed: false`.
     pub user_data: Option<String>,
+    /// A Windows guest agent's installer, for the seed disk.
+    pub guest_agent: Option<PathBuf>,
     pub seed: bool,
     pub cdrom: Option<PathBuf>,
     /// `auto`, `kvm` or `tcg`.
@@ -228,19 +310,47 @@ fn default_user_data(name: &str) -> String {
     )
 }
 
-/// A NoCloud seed: a FAT volume labelled CIDATA holding `meta-data` and `user-data`
-/// (cloud-init docs, "NoCloud"). FAT rather than ISO 9660 because it needs no external tool.
-fn write_seed(path: &Path, name: &str, user_data: &str) -> Result<()> {
-    let io = |e: std::io::Error| Error::internal(format!("writing the cloud-init seed: {e}"));
+/// Windows Setup's answer file for a guest named `name`.
+fn default_answers(name: &str) -> String {
+    // A computer name is at most 15 characters, and takes no underscore.
+    let computer: String = name.replace('_', "-").chars().take(15).collect();
+    include_str!("windows-answers.xml").replace("<ComputerName>NAME<", &format!("<ComputerName>{computer}<"))
+}
+
+/// What the seed disk holds. For Linux it is cloud-init's `meta-data` and `user-data` (its docs,
+/// "NoCloud"); for Windows, Setup's answer file, and the guest agent's installer if given.
+fn seed_files(spec: &StartSpec) -> Result<Vec<(&'static str, Vec<u8>)>> {
+    let name = &spec.name;
+    Ok(match spec.os {
+        GuestOs::Linux => vec![
+            ("meta-data", format!("instance-id: {name}\nlocal-hostname: {name}\n").into_bytes()),
+            ("user-data", spec.user_data.clone().unwrap_or_else(|| default_user_data(name)).into_bytes()),
+        ],
+        GuestOs::Windows => {
+            let mut files = vec![("Autounattend.xml", spec.user_data.clone().unwrap_or_else(|| default_answers(name)).into_bytes())];
+            if let Some(p) = &spec.guest_agent {
+                files.push(("qemu-ga.msi", std::fs::read(p).map_err(|e| Error::from_io(&format!("reading {}", p.display()), &e))?));
+            }
+            files
+        }
+    })
+}
+
+/// A seed disk: a FAT volume labelled CIDATA, as cloud-init wants it. FAT rather than ISO 9660
+/// because it needs no external tool.
+fn write_seed(path: &Path, files: &[(&str, Vec<u8>)]) -> Result<()> {
+    let io = |e: std::io::Error| Error::internal(format!("writing the seed disk: {e}"));
+    let size: u64 = files.iter().map(|(_, body)| body.len() as u64).sum();
     let mut file = paths::private_file().read(true).write(true).create(true).truncate(true).open(path).map_err(io)?;
-    file.set_len(2 << 20).map_err(io)?;
+    // Room for the files and the file system's own tables, in whole megabytes.
+    file.set_len((size + size / 8 + (2 << 20)) >> 20 << 20).map_err(io)?;
     fatfs::format_volume(&mut file, fatfs::FormatVolumeOptions::new().volume_label(*b"CIDATA     ")).map_err(io)?;
     use std::io::Seek;
     file.rewind().map_err(io)?;
     let fs = fatfs::FileSystem::new(&mut file, fatfs::FsOptions::new()).map_err(io)?;
-    for (file_name, body) in [("meta-data", format!("instance-id: {name}\nlocal-hostname: {name}\n")), ("user-data", user_data.to_string())] {
+    for (file_name, body) in files {
         let mut f = fs.root_dir().create_file(file_name).map_err(io)?;
-        f.write_all(body.as_bytes()).map_err(io)?;
+        f.write_all(body).map_err(io)?;
     }
     fs.unmount().map_err(io)
 }
@@ -309,6 +419,9 @@ impl Vm {
             // before the firmware printed anything, with "WHPX: Unexpected VP exit code 4".
             // Without VMX (and SVM, its AMD twin) the guest boots.
             match accel {
+                // Windows paces itself by Hyper-V's clocks where it finds them, and is slow
+                // on a virtual CPU without them.
+                "kvm" if spec.os == GuestOs::Windows => "host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_vpindex,hv_synic,hv_stimer,hv_time",
                 "kvm" => "host",
                 "whpx" => "max,-vmx,-svm",
                 _ => "max",
@@ -331,30 +444,15 @@ impl Vm {
             // for its isochronous stream, and the guest gets no frames.
             "-device".into(),
             "qemu-xhci,id=xhci,p2=15,p3=15".into(),
-            "-drive".into(),
-            format!(
-                "file={},format={format},if=virtio,snapshot={}",
-                escape_opt(&spec.image.display().to_string()),
-                if spec.persist { "off" } else { "on" }
-            ),
-            "-nic".into(),
-            "user,model=virtio-net-pci".into(),
-            "-serial".into(),
-            format!("file:{}", serial_log.display()),
-            "-chardev".into(),
-            format!("socket,id=ga,{},server=on,wait=off", ga_at.chardev()),
-            "-device".into(),
-            "virtio-serial-pci".into(),
-            "-device".into(),
-            "virtserialport,chardev=ga,name=org.qemu.guest_agent.0".into(),
             "-qmp".into(),
             format!("{},server=on,wait=off", qmp_at.qmp()),
         ];
+        let disk = format!("file={},format={format},snapshot={}", escape_opt(&spec.image.display().to_string()), if spec.persist { "off" } else { "on" });
+        args.extend(spec.os.hardware(&disk, &ga_at.chardev(), &serial_log));
         if spec.seed {
             let seed = dir.join("seed.img");
-            let user_data = spec.user_data.clone().unwrap_or_else(|| default_user_data(&spec.name));
-            write_seed(&seed, &spec.name, &user_data)?;
-            args.extend(["-drive".into(), format!("file={},format=raw,if=virtio,readonly=on", seed.display())]);
+            write_seed(&seed, &seed_files(&spec)?)?;
+            args.extend(spec.os.seed_drive(&seed));
         }
         if let Some(c) = &spec.cdrom {
             args.extend(["-cdrom".into(), escape_opt(&c.display().to_string())]);
@@ -386,6 +484,7 @@ impl Vm {
 
         let mut info = json!({
             "name": spec.name,
+            "os": spec.os.name(),
             "pid": child.id(),
             "accel": accel,
             "image": spec.image,
@@ -1007,10 +1106,42 @@ mod tests {
         assert_eq!(base64(""), b"");
     }
 
+    fn spec(os: GuestOs) -> StartSpec {
+        StartSpec { name: "win_guest-of-tests".into(), os, image: "disk".into(), memory_mb: 4096, cpus: 2, persist: false, user_data: None, guest_agent: None, seed: true, cdrom: None, accel: "auto".into() }
+    }
+
+    #[test]
+    fn a_windows_seed_has_the_answer_file_and_the_guest_agent() {
+        let dir = std::env::temp_dir();
+        let (path, msi) = (dir.join(format!("ah-winseed-{}.img", std::process::id())), dir.join(format!("ah-winseed-{}.msi", std::process::id())));
+        std::fs::write(&msi, vec![7u8; 12 << 20]).unwrap();
+        let files = seed_files(&StartSpec { guest_agent: Some(msi.clone()), ..spec(GuestOs::Windows) }).unwrap();
+        write_seed(&path, &files).unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        let fs = fatfs::FileSystem::new(&mut f, fatfs::FsOptions::new()).unwrap();
+        let mut answers = String::new();
+        fs.root_dir().open_file("Autounattend.xml").unwrap().read_to_string(&mut answers).unwrap();
+        assert!(answers.contains("<ComputerName>win-guest-of-te</ComputerName>"));
+        let mut agent = Vec::new();
+        fs.root_dir().open_file("qemu-ga.msi").unwrap().read_to_end(&mut agent).unwrap();
+        assert_eq!(agent.len(), 12 << 20);
+        drop(fs);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(msi).unwrap();
+    }
+
+    #[test]
+    fn a_windows_guest_gets_no_virtio() {
+        let log = Path::new("console.log");
+        let args = |os: GuestOs| [os.hardware("file=disk", "path=ga", log), os.seed_drive(Path::new("seed.img"))].concat().join(" ");
+        assert!(args(GuestOs::Linux).contains("virtio"));
+        assert!(!args(GuestOs::Windows).contains("virt"));
+    }
+
     #[test]
     fn seed_is_a_cidata_volume() {
         let path = std::env::temp_dir().join(format!("ah-seed-test-{}.img", std::process::id()));
-        write_seed(&path, "vm1", &default_user_data("vm1")).unwrap();
+        write_seed(&path, &seed_files(&spec(GuestOs::Linux)).unwrap()).unwrap();
         let mut f = std::fs::File::open(&path).unwrap();
         let fs = fatfs::FileSystem::new(&mut f, fatfs::FsOptions::new()).unwrap();
         assert_eq!(fs.volume_label().trim_end(), "CIDATA");

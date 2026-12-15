@@ -411,7 +411,7 @@ impl Hub {
     }
 
     async fn vm_start(&self, request: Request) -> Result<Value> {
-        let Request::VmStart { name, image, memory, cpus, persist, user_data, no_seed, cdrom, accel } = request else {
+        let Request::VmStart { name, image, memory, cpus, persist, os, user_data, guest_agent, no_seed, cdrom, accel } = request else {
             return Err(Error::internal("vm_start called with another request"));
         };
         let name = match name {
@@ -433,6 +433,7 @@ impl Hub {
             let path = std::path::PathBuf::from(p);
             if path.is_absolute() { Ok(path) } else { Err(Error::invalid(format!("{p} is not an absolute path"))) }
         };
+        let os = os.as_deref().map_or(Ok(vm::GuestOs::Linux), vm::GuestOs::parse)?;
         let memory_mb = match memory {
             Some(m) => {
                 let mb = parse_bytes(&m)? >> 20;
@@ -441,11 +442,16 @@ impl Hub {
                 }
                 mb
             }
+            // What Windows 11 asks for.
+            None if os == vm::GuestOs::Windows => 4096,
             None => 2048,
         };
         let cpus = cpus.unwrap_or(2);
         if cpus == 0 || cpus > 256 {
             return Err(Error::invalid("--cpus is 1 to 256"));
+        }
+        if guest_agent.is_some() && (no_seed || os != vm::GuestOs::Windows) {
+            return Err(Error::invalid("--guest-agent goes on a Windows guest's seed disk: give --os windows, without --no-seed"));
         }
         if no_seed && user_data.is_some() {
             return Err(Error::invalid("--user-data goes on the seed disk, which --no-seed leaves out"));
@@ -459,11 +465,13 @@ impl Hub {
         };
         let spec = vm::StartSpec {
             name: name.clone(),
+            os,
             image: absolute(&image)?,
             memory_mb,
             cpus,
             persist,
             user_data,
+            guest_agent: guest_agent.as_deref().map(absolute).transpose()?,
             seed: !no_seed,
             cdrom: cdrom.as_deref().map(absolute).transpose()?,
             accel,

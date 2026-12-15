@@ -169,7 +169,7 @@ display
   record display1                # --fps 10; record display1 --stop --out ./screen.mp4
 
 virtual machine
-  vm start ./ubuntu.img          # --memory 4G --cpus 4 --persist --cdrom x.iso
+  vm start ./ubuntu.img          # --memory 4G --cpus 4 --persist --cdrom x.iso; --os windows for a Windows guest
   vm wait vm1                    # until its guest agent answers
   plug keyboard --vm vm1         # any kind, into the guest
   vm exec vm1 -- lsusb           # exit_code, stdout, stderr

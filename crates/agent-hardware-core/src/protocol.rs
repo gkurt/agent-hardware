@@ -433,10 +433,17 @@ pub enum Request {
         /// Write to the image; by default writes go to a throwaway overlay.
         #[serde(default)]
         persist: bool,
-        /// cloud-init user-data file (absolute) for the seed disk.
+        /// The guest's OS, which decides its hardware and seed disk: `linux` (default) or
+        /// `windows`.
+        #[serde(default)]
+        os: Option<String>,
+        /// cloud-init user-data file, or a Windows answer file (absolute), for the seed disk.
         #[serde(default)]
         user_data: Option<String>,
-        /// Attach no cloud-init seed disk.
+        /// Windows: the QEMU guest agent's installer (absolute), for the seed disk.
+        #[serde(default)]
+        guest_agent: Option<String>,
+        /// Attach no seed disk.
         #[serde(default)]
         no_seed: bool,
         /// An ISO for the guest's CD drive (absolute).

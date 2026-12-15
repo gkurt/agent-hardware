@@ -932,11 +932,20 @@ pub enum VmAction {
         /// Keep the guest's writes in the image.
         #[arg(long)]
         persist: bool,
+        /// The guest's OS: linux (default) or windows. A Windows guest gets hardware Windows has
+        /// drivers for, 4G of memory, and a seed disk that installs Windows unattended from
+        /// --cdrom: it wipes the image and accepts Windows' licence.
+        #[arg(long)]
+        os: Option<String>,
+        /// Windows: the QEMU guest agent's installer (qemu-ga-x86_64.msi), which the install
+        /// sets up. `vm wait` and `vm exec` need it.
+        #[arg(long)]
+        guest_agent: Option<String>,
         /// cloud-init user-data for the seed disk, instead of the default (an `agent` user,
-        /// qemu-guest-agent and usbutils installed on first boot).
+        /// qemu-guest-agent and usbutils installed on first boot). Windows: an answer file.
         #[arg(long, conflicts_with = "no_seed")]
         user_data: Option<String>,
-        /// Attach no cloud-init seed disk.
+        /// Attach no seed disk.
         #[arg(long)]
         no_seed: bool,
         /// An ISO to put in the guest's CD drive (an OS installer).
@@ -1134,12 +1143,14 @@ impl Command {
             Command::Load { device, sources, adf } => Request::Load { device: device.clone(), sources: sources.iter().map(|s| absolute_paper(s)).collect(), adf: *adf },
             Command::Scans { device, out, job } => Request::Scans { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
             Command::Vm { action } => match action {
-                VmAction::Start { image, name, memory, cpus, persist, user_data, no_seed, cdrom, accel } => Request::VmStart {
+                VmAction::Start { image, name, memory, cpus, persist, os, guest_agent, user_data, no_seed, cdrom, accel } => Request::VmStart {
                     name: name.clone(),
                     image: absolute(image),
                     memory: memory.clone(),
                     cpus: *cpus,
                     persist: *persist,
+                    os: os.clone(),
+                    guest_agent: guest_agent.as_deref().map(absolute),
                     user_data: user_data.as_deref().map(absolute),
                     no_seed: *no_seed,
                     cdrom: cdrom.as_deref().map(absolute),
