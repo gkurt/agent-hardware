@@ -427,12 +427,21 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             mark = shared.last_event();
             let words = scenario::substitute(&Value::Array(command.clone()), &devices);
             let words = words.as_array().unwrap().iter().map(arg_string).collect::<Result<Vec<_>, _>>().map_err(fail)?;
-            let data = cli.ok(&words).map_err(fail)?;
-            if let Some(pattern) = check {
+            // `tries`: run it again while what it returns does not match `check`, for state
+            // that reaches the device a moment later (what the OS writes to it).
+            let tries = tries.unwrap_or(1).max(1);
+            let mut data = Value::Null;
+            for attempt in 1..=tries {
+                data = cli.ok(&words).map_err(fail)?;
+                let Some(pattern) = check else { break };
                 let pattern = scenario::substitute(pattern, &devices);
-                if !scenario::matches(&pattern, &data) {
+                if scenario::matches(&pattern, &data) {
+                    break;
+                }
+                if attempt == tries {
                     return Err(fail(format!("`{}` returned {data}, which does not match {pattern}", words.join(" "))));
                 }
+                std::thread::sleep(Duration::from_millis(300));
             }
             if let Some(name) = alias {
                 devices.insert(name.clone(), data);

@@ -5,7 +5,9 @@
 //! or CUPS, and a scanner is scanned from through WIA or SANE. On X11, an input device is
 //! looked up in the X server, for steps that must wait until X has it. A network adapter is
 //! found by its MAC address, and used through the OS's resolver and TCP. A BLE peripheral is
-//! scanned for, connected to, read, written and subscribed to through BlueZ. A step names the
+//! scanned for, connected to, read, written and subscribed to through BlueZ or WinRT. On Linux,
+//! an input device is read through evdev, as a Bluetooth keyboard or mouse is once BlueZ has
+//! made one of it. A step names the
 //! device by the `os` object `plug` returned, so one scenario finds a COM port on Windows and
 //! a tty on Linux.
 
@@ -21,8 +23,10 @@ pub struct Native {
     ports: HashMap<String, serial::Port>,
     mounts: Vec<mount::Mounted>,
     networks: Vec<net::Configured>,
-    /// BLE notification sessions, by the characteristic's object.
-    subscriptions: HashMap<String, ble::Subscription>,
+    /// The OS's BLE sessions: notification sessions, and on Windows the devices connected.
+    ble: ble::State,
+    /// Input devices being read, by name.
+    inputs: HashMap<String, input::Reader>,
 }
 
 fn text<'a>(cmd: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -119,7 +123,23 @@ impl Native {
             "connect" => net::connect(text(cmd, "address")?, cmd["port"].as_u64().unwrap_or(80) as u16, timeout(cmd, 5000)),
             "http" => net::http(cmd, timeout(cmd, 5000)),
             "scan" => scanning::scan(text(cmd, "name")?, cmd["source"].as_str().unwrap_or("platen"), cmd["dpi"].as_u64().unwrap_or(100) as u32, &cmd["at"]),
-            ble if ble.starts_with("ble-") => ble::run(ble, cmd, &mut self.subscriptions),
+            ble if ble.starts_with("ble-") => ble::run(ble, cmd, &mut self.ble),
+            "input-open" => {
+                let name = text(cmd, "name")?;
+                let (found, reader) = input::open(name, timeout(cmd, 10_000))?;
+                self.inputs.insert(name.to_string(), reader);
+                Ok(found)
+            }
+            "input-events" => {
+                let name = text(cmd, "name")?;
+                let reader = self.inputs.get(name).ok_or_else(|| format!("{name} is not being read: an input-open step comes first"))?;
+                Ok(reader.events(cmd["count"].as_u64().unwrap_or(0) as usize, timeout(cmd, 5000)))
+            }
+            "input-led" => {
+                let name = text(cmd, "name")?;
+                let reader = self.inputs.get(name).ok_or_else(|| format!("{name} is not being read: an input-open step comes first"))?;
+                reader.led(text(cmd, "led")?, cmd["on"].as_bool().unwrap_or(true))
+            }
             other => Err(format!("unknown native command {other:?}")),
         }
     }
@@ -1199,6 +1219,162 @@ mod x_input {
     }
 }
 
+// ---- input devices ----
+
+/// An input device as a Linux app reads it: its event nodes (`/dev/input/eventN`), found by
+/// the name the kernel gave it in `/proc/bus/input/devices`. Reading them needs root or the
+/// `input` group. The events are those of linux/input-event-codes.h.
+#[cfg(target_os = "linux")]
+mod input {
+    use serde_json::{json, Value};
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    const EV_SYN: u16 = 0x00;
+    const EV_KEY: u16 = 0x01;
+    const EV_REL: u16 = 0x02;
+    const EV_LED: u16 = 0x11;
+    const REL_X: u16 = 0x00;
+    const REL_Y: u16 = 0x01;
+    const REL_WHEEL: u16 = 0x08;
+    /// Mouse buttons start at BTN_MOUSE; codes below are keys.
+    const BTN_MOUSE: u16 = 0x110;
+    /// One `struct input_event` on a 64-bit kernel: a timeval, the type, the code, the value.
+    const EVENT_LEN: usize = 24;
+
+    /// An input device's nodes, each read on its own thread, and what they gave.
+    pub struct Reader {
+        nodes: Vec<String>,
+        events: Arc<Mutex<Vec<(u16, u16, i32)>>>,
+    }
+
+    /// The input devices of this name: each one's bus and event node, from the blocks of
+    /// `/proc/bus/input/devices` (`I: Bus=0005 ...`, `N: Name="..."`, `H: Handlers=... eventN`).
+    fn find(name: &str) -> Vec<(String, String)> {
+        let text = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
+        text.split("\n\n")
+            .filter(|block| block.lines().any(|l| l.strip_prefix("N: Name=").map(|n| n.trim_matches('"')) == Some(name)))
+            .filter_map(|block| {
+                let bus = block.lines().find_map(|l| l.strip_prefix("I: Bus="))?.split_whitespace().next()?.to_string();
+                let handlers = block.lines().find_map(|l| l.strip_prefix("H: Handlers="))?;
+                let event = handlers.split_whitespace().find(|h| h.starts_with("event"))?;
+                Some((bus, format!("/dev/input/{event}")))
+            })
+            .collect()
+    }
+
+    /// Wait for the input devices named `name` and start reading them.
+    pub fn open(name: &str, timeout: Duration) -> Result<(Value, Reader), String> {
+        let start = Instant::now();
+        let found = loop {
+            let found = find(name);
+            if !found.is_empty() {
+                break found;
+            }
+            if start.elapsed() > timeout {
+                return Err(format!("the kernel has no input device named {name:?}: did the OS's Bluetooth stack make one (uhid)?"));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        for (_, node) in &found {
+            // udev grants access a moment after the node appears.
+            let file = (0..40)
+                .find_map(|_| std::fs::File::open(node).map_err(|_| std::thread::sleep(Duration::from_millis(50))).ok())
+                .ok_or_else(|| format!("cannot open {node}: reading input devices needs root or the input group"))?;
+            let into = events.clone();
+            std::thread::spawn(move || read(file, into));
+        }
+        let buses: Vec<&str> = found.iter().map(|(bus, _)| bus.as_str()).collect();
+        let nodes: Vec<String> = found.iter().map(|(_, node)| node.clone()).collect();
+        Ok((json!({ "found": true, "bus": buses[0], "nodes": nodes }), Reader { nodes, events }))
+    }
+
+    /// Read events until the device goes (ENODEV).
+    fn read(mut file: std::fs::File, into: Arc<Mutex<Vec<(u16, u16, i32)>>>) {
+        let mut buf = [0u8; EVENT_LEN * 64];
+        while let Ok(n) = file.read(&mut buf) {
+            if n == 0 {
+                return;
+            }
+            let mut events = into.lock().unwrap_or_else(|e| e.into_inner());
+            for e in buf[..n].chunks_exact(EVENT_LEN) {
+                let kind = u16::from_ne_bytes([e[16], e[17]]);
+                if kind != EV_SYN {
+                    events.push((kind, u16::from_ne_bytes([e[18], e[19]]), i32::from_ne_bytes([e[20], e[21], e[22], e[23]])));
+                }
+            }
+        }
+    }
+
+    impl Reader {
+        /// What the device gave since the last call, once it has given `count` presses and gone
+        /// quiet for 300 ms, or `timeout` is up: the keys and buttons pressed, by code, in
+        /// order, and the relative motion summed.
+        pub fn events(&self, count: usize, timeout: Duration) -> Value {
+            let start = Instant::now();
+            let presses = |e: &[(u16, u16, i32)]| e.iter().filter(|(kind, _, value)| *kind == EV_KEY && *value == 1).count();
+            let mut seen = (0, Instant::now());
+            while start.elapsed() < timeout {
+                let events = self.events.lock().unwrap_or_else(|e| e.into_inner());
+                let (len, enough) = (events.len(), presses(&events) >= count);
+                drop(events);
+                if len != seen.0 {
+                    seen = (len, Instant::now());
+                } else if len > 0 && enough && seen.1.elapsed() >= Duration::from_millis(300) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let events = std::mem::take(&mut *self.events.lock().unwrap_or_else(|e| e.into_inner()));
+            let pressed = |buttons: bool| -> Vec<u16> { events.iter().filter(|(kind, code, value)| *kind == EV_KEY && *value == 1 && (*code >= BTN_MOUSE) == buttons).map(|(_, code, _)| *code).collect() };
+            let rel = |axis: u16| -> i32 { events.iter().filter(|(kind, code, _)| *kind == EV_REL && *code == axis).map(|(_, _, value)| *value).sum() };
+            json!({ "keys": pressed(false), "buttons": pressed(true), "x": rel(REL_X), "y": rel(REL_Y), "wheel": rel(REL_WHEEL), "events": events.len() })
+        }
+
+        /// Turn an LED on or off as an app does, by writing an EV_LED event to the device's
+        /// node: the kernel sends the device its output report.
+        pub fn led(&self, led: &str, on: bool) -> Result<Value, String> {
+            let code: u16 = match led {
+                "numlock" => 0,
+                "capslock" => 1,
+                "scrolllock" => 2,
+                other => return Err(format!("unknown LED {other:?}: numlock, capslock or scrolllock")),
+            };
+            let event = |kind: u16, code: u16, value: i32| [&[0u8; 16][..], &kind.to_ne_bytes(), &code.to_ne_bytes(), &value.to_ne_bytes()].concat();
+            let node = &self.nodes[0];
+            let mut file = std::fs::OpenOptions::new().write(true).open(node).map_err(|e| format!("open {node} for writing: {e}"))?;
+            file.write_all(&[event(EV_LED, code, on as i32), event(EV_SYN, 0, 0)].concat()).map_err(|e| format!("write {node}: {e}"))?;
+            Ok(json!({ "led": led, "on": on }))
+        }
+    }
+}
+
+/// Elsewhere an input device is not read: Windows and macOS give an app no raw device's
+/// events but through the page, which the keyboard and mouse scenarios use.
+#[cfg(not(target_os = "linux"))]
+mod input {
+    use serde_json::Value;
+    use std::time::Duration;
+
+    pub struct Reader;
+
+    pub fn open(_name: &str, _timeout: Duration) -> Result<(Value, Reader), String> {
+        Err("input-open reads evdev, on Linux only".into())
+    }
+
+    impl Reader {
+        pub fn events(&self, _count: usize, _timeout: Duration) -> Value {
+            Value::Null
+        }
+
+        pub fn led(&self, _led: &str, _on: bool) -> Result<Value, String> {
+            Err("input-led writes evdev, on Linux only".into())
+        }
+    }
+}
+
 // ---- printers ----
 
 /// A printer as an app finds it and prints to it: through the spooler on Windows (where the
@@ -1782,6 +1958,9 @@ mod ble {
         values: Arc<Mutex<Vec<String>>>,
     }
 
+    /// The notification sessions, by the characteristic's object.
+    pub type State = HashMap<String, Subscription>;
+
     /// `busctl --json=short` with these arguments: its `data`, or the error BlueZ gave.
     fn busctl(args: &[&str]) -> Result<Value, String> {
         let out = Command::new("busctl").arg("--json=short").args(args).output().map_err(|e| format!("busctl: {e}"))?;
@@ -1959,7 +2138,7 @@ mod ble {
         Ok(Subscription { _monitor: monitor, _session: session, values })
     }
 
-    pub fn run(what: &str, cmd: &Value, subscriptions: &mut HashMap<String, Subscription>) -> Result<Value, String> {
+    pub fn run(what: &str, cmd: &Value, subscriptions: &mut State) -> Result<Value, String> {
         let timeout = super::timeout(cmd, 10_000);
         match what {
             "ble-scan" => scan(cmd, timeout),
@@ -2024,17 +2203,370 @@ mod ble {
     }
 }
 
-/// Elsewhere the BLE steps are not written yet: Windows' would use WinRT's Bluetooth LE API,
-/// and macOS' CoreBluetooth.
-#[cfg(not(all(unix, not(target_os = "macos"))))]
+/// A BLE peripheral as a Windows app finds and uses it: through WinRT's Bluetooth LE API
+/// (Windows.Devices.Bluetooth). An advertisement watcher scans; `BluetoothLEDevice` connects
+/// when its services are asked for, and stays connected while the app holds it, so the run
+/// keeps each device it connected and its services. Pairing is custom pairing that accepts
+/// Just Works (ConfirmOnly), as an app pairs without the Settings dialog. Windows uses its
+/// default radio, the only one there: the adapter plugs only on a Windows machine without a
+/// radio of its own, so `controller` is not needed.
+#[cfg(windows)]
+mod ble {
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use windows::core::GUID;
+    use windows::Devices::Bluetooth::Advertisement::{BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher, BluetoothLEScanningMode};
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{
+        GattCharacteristic, GattCharacteristicProperties, GattClientCharacteristicConfigurationDescriptorValue, GattCommunicationStatus, GattDeviceService, GattValueChangedEventArgs, GattWriteOption,
+    };
+    use windows::Devices::Bluetooth::{BluetoothAdapter, BluetoothCacheMode, BluetoothConnectionStatus, BluetoothLEDevice};
+    use windows::Devices::Enumeration::{DeviceInformationCustomPairing, DevicePairingKinds, DevicePairingRequestedEventArgs, DevicePairingResultStatus};
+    use windows::Devices::Radios::RadioState;
+    use windows::Foundation::{EventRegistrationToken, IReference, TypedEventHandler};
+    use windows::Storage::Streams::{DataReader, DataWriter, IBuffer};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+    /// A device the run connected, and the services it found.
+    struct Connected {
+        device: BluetoothLEDevice,
+        services: Vec<GattDeviceService>,
+    }
+
+    /// A characteristic's notification session, and the values it brought.
+    pub struct Subscription {
+        characteristic: GattCharacteristic,
+        token: EventRegistrationToken,
+        values: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Drop for Subscription {
+        fn drop(&mut self) {
+            let _ = self.characteristic.RemoveValueChanged(self.token);
+        }
+    }
+
+    #[derive(Default)]
+    pub struct State {
+        devices: HashMap<u64, Connected>,
+        subscriptions: HashMap<String, Subscription>,
+    }
+
+    fn err(what: &str) -> impl Fn(windows::core::Error) -> String + '_ {
+        move |e| format!("{what}: {}", e.message())
+    }
+
+    /// The peripheral's address as WinRT takes it: the six octets in one integer.
+    fn address(cmd: &Value) -> Result<u64, String> {
+        let text = super::text(cmd, "address")?;
+        u64::from_str_radix(&text.replace(':', ""), 16).map_err(|e| format!("address {text}: {e}"))
+    }
+
+    /// A UUID as `get` names it: a 16-bit one in its short form.
+    fn short(g: GUID) -> String {
+        let text = format!(
+            "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            g.data1, g.data2, g.data3, g.data4[0], g.data4[1], g.data4[2], g.data4[3], g.data4[4], g.data4[5], g.data4[6], g.data4[7]
+        );
+        match text.strip_suffix("-0000-1000-8000-00805f9b34fb").and_then(|u| u.strip_prefix("0000")) {
+            Some(short) => short.to_string(),
+            None => text,
+        }
+    }
+
+    /// A UUID from its short form or its full one.
+    fn guid(text: &str) -> Result<GUID, String> {
+        let full = if text.len() == 4 { format!("0000{text}00001000800000805f9b34fb") } else { text.replace('-', "") };
+        u128::from_str_radix(&full, 16).map(GUID::from_u128).map_err(|e| format!("UUID {text}: {e}"))
+    }
+
+    fn bytes(buffer: &IBuffer) -> Result<Vec<u8>, String> {
+        let reader = DataReader::FromBuffer(buffer).map_err(err("DataReader"))?;
+        let mut out = vec![0; buffer.Length().map_err(err("IBuffer"))? as usize];
+        reader.ReadBytes(&mut out).map_err(err("ReadBytes"))?;
+        Ok(out)
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// An ATT error (Core 5.4 Vol 3 Part F §3.4.1.1), worded as BlueZ words the common ones.
+    fn att_error(code: Option<IReference<u8>>) -> String {
+        let Some(code) = code.and_then(|c| c.Value().ok()) else { return "the device is unreachable".into() };
+        let name = match code {
+            0x01 => "invalid handle",
+            0x02 => "read not permitted",
+            0x03 => "write not permitted",
+            0x05 => "insufficient authentication",
+            0x06 => "request not supported",
+            0x08 => "insufficient authorization",
+            0x0D => "invalid attribute value length",
+            0x0E => "unlikely error",
+            0x0F => "insufficient encryption",
+            _ => "error",
+        };
+        format!("ATT error 0x{code:02x}: {name}")
+    }
+
+    fn wait<T>(timeout: Duration, mut done: impl FnMut() -> Option<T>) -> Option<T> {
+        let start = Instant::now();
+        loop {
+            if let Some(v) = done() {
+                return Some(v);
+            }
+            if start.elapsed() > timeout {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// The device as WinRT knows it, or None if it has never seen it.
+    fn device(state: &State, address: u64) -> Option<BluetoothLEDevice> {
+        if let Some(c) = state.devices.get(&address) {
+            return Some(c.device.clone());
+        }
+        BluetoothLEDevice::FromBluetoothAddressAsync(address).ok()?.get().ok()
+    }
+
+    fn info(state: &State, address: u64) -> Value {
+        let Some(d) = device(state, address) else { return json!({ "known": false }) };
+        let connected = d.ConnectionStatus().ok() == Some(BluetoothConnectionStatus::Connected);
+        let paired = d.DeviceInformation().and_then(|i| i.Pairing()).and_then(|p| p.IsPaired()).ok();
+        json!({
+            "known": true,
+            "connected": connected,
+            "services_resolved": connected && state.devices.get(&address).is_some_and(|c| !c.services.is_empty()),
+            "paired": paired,
+            "name": d.Name().map(|n| n.to_string()).ok(),
+        })
+    }
+
+    /// What a scan heard of the peripheral: the latest signal strength, the name from its scan
+    /// response, and every service UUID it advertised.
+    #[derive(Default)]
+    struct Heard {
+        rssi: Option<i16>,
+        name: String,
+        services: Vec<String>,
+    }
+
+    /// Scan as an app does, with an active watcher, until the peripheral's advertising and scan
+    /// response are heard. The default radio must be on first: one just plugged is Windows'
+    /// once BthUSB has started it.
+    fn scan(cmd: &Value, state: &mut State, timeout: Duration) -> Result<Value, String> {
+        let target = address(cmd)?;
+        wait(timeout, || {
+            let adapter = BluetoothAdapter::GetDefaultAsync().ok()?.get().ok()?;
+            (adapter.GetRadioAsync().ok()?.get().ok()?.State().ok()? == RadioState::On).then_some(())
+        })
+        .ok_or("Windows has no Bluetooth radio that is on: did BthUSB start the adapter?")?;
+        // A bond from an earlier run would have Windows encrypt with a key the new
+        // peripheral lacks: forget it, as a user removes a device.
+        state.devices.remove(&target);
+        if let Some(d) = device(state, target) {
+            let pairing = d.DeviceInformation().and_then(|i| i.Pairing()).map_err(err("DeviceInformation"))?;
+            if pairing.IsPaired().unwrap_or(false) {
+                pairing.UnpairAsync().map_err(err("UnpairAsync"))?.get().map_err(err("UnpairAsync"))?;
+            }
+        }
+        let heard: Arc<Mutex<Heard>> = Arc::default();
+        let into = heard.clone();
+        let watcher = BluetoothLEAdvertisementWatcher::new().map_err(err("watcher"))?;
+        watcher.SetScanningMode(BluetoothLEScanningMode::Active).map_err(err("watcher"))?;
+        let handler = TypedEventHandler::new(move |_: &Option<BluetoothLEAdvertisementWatcher>, args: &Option<BluetoothLEAdvertisementReceivedEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            if args.BluetoothAddress()? != target {
+                return Ok(());
+            }
+            let ad = args.Advertisement()?;
+            let mut h = into.lock().unwrap();
+            h.rssi = Some(args.RawSignalStrengthInDBm()?);
+            let name = ad.LocalName()?.to_string();
+            if !name.is_empty() {
+                h.name = name;
+            }
+            for uuid in ad.ServiceUuids()? {
+                let uuid = short(uuid);
+                if !h.services.contains(&uuid) {
+                    h.services.push(uuid);
+                }
+            }
+            Ok(())
+        });
+        let token = watcher.Received(&handler).map_err(err("watcher"))?;
+        watcher.Start().map_err(err("watcher"))?;
+        let found = wait(timeout, || heard.lock().unwrap().rssi);
+        // The scan response, with the name, comes just after the advertising.
+        std::thread::sleep(Duration::from_millis(500));
+        let _ = watcher.Stop();
+        let _ = watcher.RemoveReceived(token);
+        let Some(_) = found else { return Ok(json!({ "found": false })) };
+        let h = heard.lock().unwrap();
+        Ok(json!({ "found": true, "rssi": h.rssi, "name": h.name, "services": h.services }))
+    }
+
+    /// Connect, as WinRT does when an app asks for the services: uncached, so over GATT.
+    fn connect(cmd: &Value, state: &mut State, timeout: Duration) -> Result<Value, String> {
+        let target = address(cmd)?;
+        let device = BluetoothLEDevice::FromBluetoothAddressAsync(target).map_err(err("FromBluetoothAddressAsync"))?.get().map_err(err("FromBluetoothAddressAsync"))?;
+        let services = wait(timeout, || {
+            let result = device.GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached).ok()?.get().ok()?;
+            (result.Status().ok()? == GattCommunicationStatus::Success).then(|| result.Services().ok()).flatten()
+        })
+        .ok_or("Windows found no GATT services on it")?;
+        state.devices.insert(target, Connected { device, services: services.into_iter().collect() });
+        Ok(info(state, target))
+    }
+
+    /// Pair as an app does with custom pairing, accepting Just Works.
+    fn pair(cmd: &Value, state: &mut State, timeout: Duration) -> Result<Value, String> {
+        let target = address(cmd)?;
+        let d = device(state, target).ok_or("Windows does not know the device: a ble-scan step comes first")?;
+        let custom = d.DeviceInformation().and_then(|i| i.Pairing()).and_then(|p| p.Custom()).map_err(err("DeviceInformationCustomPairing"))?;
+        let accept = TypedEventHandler::new(|_: &Option<DeviceInformationCustomPairing>, args: &Option<DevicePairingRequestedEventArgs>| {
+            if let Some(args) = args {
+                args.Accept()?;
+            }
+            Ok(())
+        });
+        let token = custom.PairingRequested(&accept).map_err(err("PairingRequested"))?;
+        let result = custom.PairAsync(DevicePairingKinds::ConfirmOnly).map_err(err("PairAsync"))?.get().map_err(err("PairAsync"));
+        let _ = custom.RemovePairingRequested(token);
+        let status = result?.Status().map_err(err("PairAsync"))?;
+        if status != DevicePairingResultStatus::Paired && status != DevicePairingResultStatus::AlreadyPaired {
+            return Err(format!("pairing failed: DevicePairingResultStatus {}", status.0));
+        }
+        wait(timeout, || (info(state, target)["paired"] == true).then_some(()));
+        Ok(info(state, target))
+    }
+
+    /// The characteristic with this UUID, or `<service>/<uuid>`, of a connected device.
+    fn characteristic(cmd: &Value, state: &State) -> Result<GattCharacteristic, String> {
+        let target = address(cmd)?;
+        let name = super::text(cmd, "uuid")?;
+        let (service, uuid) = match name.split_once('/') {
+            Some((service, uuid)) => (Some(guid(service)?), guid(uuid)?),
+            None => (None, guid(name)?),
+        };
+        let connected = state.devices.get(&target).ok_or("the device is not connected: a ble-connect step comes first")?;
+        for s in connected.services.iter().filter(|s| service.is_none_or(|g| s.Uuid().ok() == Some(g))) {
+            let Ok(result) = s.GetCharacteristicsForUuidWithCacheModeAsync(uuid, BluetoothCacheMode::Uncached).and_then(|r| r.get()) else { continue };
+            if let Some(c) = result.Characteristics().ok().and_then(|cs| cs.into_iter().next()) {
+                return Ok(c);
+            }
+        }
+        Err(format!("Windows has no characteristic {name} on the device"))
+    }
+
+    fn subscribe(c: GattCharacteristic) -> Result<Subscription, String> {
+        let indicate = c.CharacteristicProperties().map_err(err("CharacteristicProperties"))?.0 & GattCharacteristicProperties::Indicate.0 != 0;
+        let values: Arc<Mutex<Vec<String>>> = Arc::default();
+        let into = values.clone();
+        let handler = TypedEventHandler::new(move |_: &Option<GattCharacteristic>, args: &Option<GattValueChangedEventArgs>| {
+            if let Some(args) = args {
+                if let Ok(value) = bytes(&args.CharacteristicValue()?) {
+                    into.lock().unwrap().push(hex(&value));
+                }
+            }
+            Ok(())
+        });
+        let token = c.ValueChanged(&handler).map_err(err("ValueChanged"))?;
+        let kind = if indicate { GattClientCharacteristicConfigurationDescriptorValue::Indicate } else { GattClientCharacteristicConfigurationDescriptorValue::Notify };
+        let status = c.WriteClientCharacteristicConfigurationDescriptorAsync(kind).map_err(err("CCCD"))?.get().map_err(err("CCCD"))?;
+        if status != GattCommunicationStatus::Success {
+            let _ = c.RemoveValueChanged(token);
+            return Err(format!("the peripheral refused the subscription: GattCommunicationStatus {}", status.0));
+        }
+        Ok(Subscription { characteristic: c, token, values })
+    }
+
+    pub fn run(what: &str, cmd: &Value, state: &mut State) -> Result<Value, String> {
+        // WinRT needs COM on the calling thread; a second call is harmless.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let timeout = super::timeout(cmd, 10_000);
+        match what {
+            "ble-scan" => scan(cmd, state, timeout),
+            "ble-connect" => connect(cmd, state, timeout),
+            "ble-pair" => pair(cmd, state, timeout),
+            "ble-info" => Ok(info(state, address(cmd)?)),
+            "ble-disconnect" => {
+                // WinRT has no disconnect: a device goes once no app holds it.
+                let target = address(cmd)?;
+                if let Some(c) = state.devices.remove(&target) {
+                    for s in c.services {
+                        let _ = s.Close();
+                    }
+                    let _ = c.device.Close();
+                }
+                state.subscriptions.retain(|key, _| !key.starts_with(&format!("{target:012x}/")));
+                wait(timeout, || (info(state, target)["connected"] == false).then_some(()));
+                Ok(info(state, target))
+            }
+            "ble-read" => {
+                let c = characteristic(cmd, state)?;
+                let result = c.ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached).map_err(err("ReadValue"))?.get().map_err(err("ReadValue"))?;
+                Ok(match result.Status().map_err(err("ReadValue"))? {
+                    GattCommunicationStatus::Success => json!({ "value": hex(&bytes(&result.Value().map_err(err("ReadValue"))?)?) }),
+                    _ => json!({ "error": att_error(result.ProtocolError().ok()) }),
+                })
+            }
+            "ble-write" => {
+                let c = characteristic(cmd, state)?;
+                let value = super::text(cmd, "value")?;
+                let data: Vec<u8> = (0..value.len() / 2).map(|i| u8::from_str_radix(&value[i * 2..i * 2 + 2], 16)).collect::<Result<_, _>>().map_err(|e| format!("value {value}: {e}"))?;
+                let writer = DataWriter::new().map_err(err("DataWriter"))?;
+                writer.WriteBytes(&data).map_err(err("DataWriter"))?;
+                let buffer = writer.DetachBuffer().map_err(err("DataWriter"))?;
+                let option = if cmd["command"] == true { GattWriteOption::WriteWithoutResponse } else { GattWriteOption::WriteWithResponse };
+                let result = c.WriteValueWithResultAndOptionAsync(&buffer, option).map_err(err("WriteValue"))?.get().map_err(err("WriteValue"))?;
+                Ok(match result.Status().map_err(err("WriteValue"))? {
+                    GattCommunicationStatus::Success => json!({ "written": true }),
+                    _ => json!({ "error": att_error(result.ProtocolError().ok()) }),
+                })
+            }
+            "ble-subscribe" => {
+                let key = format!("{:012x}/{}", address(cmd)?, super::text(cmd, "uuid")?);
+                let subscription = subscribe(characteristic(cmd, state)?)?;
+                state.subscriptions.insert(key.clone(), subscription);
+                Ok(json!({ "notifying": true, "path": key }))
+            }
+            "ble-notifications" => {
+                let key = format!("{:012x}/{}", address(cmd)?, super::text(cmd, "uuid")?);
+                let s = state.subscriptions.get(&key).ok_or_else(|| format!("{key} has no subscription: a ble-subscribe step comes first"))?;
+                let count = cmd["count"].as_u64().unwrap_or(1) as usize;
+                wait(timeout, || (s.values.lock().unwrap().len() >= count).then_some(()));
+                Ok(json!({ "values": *s.values.lock().unwrap() }))
+            }
+            other => Err(format!("unknown native command {other:?}")),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn uuids_both_ways() {
+            assert_eq!(short(guid("2a38").unwrap()), "2a38");
+            assert_eq!(short(guid("6e400001-b5a3-f393-e0a9-e50e24dcca9e").unwrap()), "6e400001-b5a3-f393-e0a9-e50e24dcca9e");
+            assert_eq!(address(&json!({ "address": "CE:A5:E3:1C:C4:4B" })).unwrap(), 0xCEA5E31CC44B);
+        }
+    }
+}
+
+/// On macOS the BLE steps have nothing to talk to: the adapter does not work on a Mac itself,
+/// since macOS has no USB/IP client and its Bluetooth stack takes no other controller.
+#[cfg(target_os = "macos")]
 mod ble {
     use serde_json::Value;
-    use std::collections::HashMap;
 
-    pub struct Subscription;
+    pub type State = ();
 
-    pub fn run(what: &str, _cmd: &Value, _subscriptions: &mut HashMap<String, Subscription>) -> Result<Value, String> {
-        Err(format!("{what} runs on Linux, through BlueZ; it is not written for this OS yet"))
+    pub fn run(what: &str, _cmd: &Value, _state: &mut State) -> Result<Value, String> {
+        Err(format!("{what}: the Bluetooth adapter does not work on a Mac itself"))
     }
 }
 

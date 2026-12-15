@@ -1,0 +1,71 @@
+{
+  "name": "ble-hid",
+  "about": "A Bluetooth keyboard and mouse (HID over GATT) reach a Linux app through BlueZ and the kernel. The host finds each by its HID service, connects, and pairs, as HID over GATT asks; BlueZ then makes an input device of it on the Bluetooth bus, through uhid. Text typed arrives as key presses in evdev, and a motion, a click and a scroll as relative events and a button press. An app turning on Caps Lock reaches the keyboard as the output report it writes.",
+  "kind": "bluetooth",
+  "skip": {
+    "wsl": "WSL's kernel has no uhid, so BlueZ pairs with the keyboard but makes no input device of it: run this in a Linux guest",
+    "windows": "its input steps read evdev, which is Linux's",
+    "macos": "the adapter does not work on a Mac itself"
+  },
+  "steps": [
+    { "plug": "bluetooth", "as": "bt" },
+    { "plug": "keyboard", "as": "kb", "args": ["--via", "bluetooth"] },
+    { "plug": "mouse", "as": "ms", "args": ["--via", "bluetooth"] },
+    {
+      "native": { "do": "ble-scan", "controller": "$bt.os.controllers.0", "address": "$kb.os.address" },
+      "check": { "found": true, "services": { "$contains": "1812" } },
+      "hint": "the keyboard advertises the HID service"
+    },
+    {
+      "native": { "do": "ble-connect", "controller": "$bt.os.controllers.0", "address": "$kb.os.address" },
+      "check": { "connected": true, "services_resolved": true }
+    },
+    {
+      "native": { "do": "ble-pair", "controller": "$bt.os.controllers.0", "address": "$kb.os.address" },
+      "check": { "paired": true },
+      "hint": "HID over GATT needs an encrypted link, so BlueZ pairs before it reads the report map"
+    },
+    {
+      "native": { "do": "input-open", "name": "$kb.name", "timeout_ms": 15000 },
+      "check": { "found": true, "bus": "0005" },
+      "hint": "BlueZ's HoG plugin reads the report map and makes a uhid device, which hid-generic binds"
+    },
+    { "run": ["type", "$kb", "hi"] },
+    {
+      "native": { "do": "input-events", "name": "$kb.name", "count": 2 },
+      "check": { "keys": [35, 23] },
+      "hint": "each key goes to the host as an input Report notification, and the kernel turns it into KEY_H and KEY_I"
+    },
+    { "native": { "do": "input-led", "name": "$kb.name", "led": "capslock", "on": true }, "check": { "on": true } },
+    {
+      "run": ["get", "$kb"],
+      "check": { "observed": { "leds": { "caps_lock": true } } },
+      "tries": 10,
+      "hint": "the kernel sends the LED as an output report, which BlueZ writes to the Report characteristic"
+    },
+    {
+      "native": { "do": "ble-scan", "controller": "$bt.os.controllers.0", "address": "$ms.os.address" },
+      "check": { "found": true, "services": { "$contains": "1812" } }
+    },
+    {
+      "native": { "do": "ble-connect", "controller": "$bt.os.controllers.0", "address": "$ms.os.address" },
+      "check": { "connected": true, "services_resolved": true }
+    },
+    {
+      "native": { "do": "ble-pair", "controller": "$bt.os.controllers.0", "address": "$ms.os.address" },
+      "check": { "paired": true }
+    },
+    {
+      "native": { "do": "input-open", "name": "$ms.name", "timeout_ms": 15000 },
+      "check": { "found": true, "bus": "0005" }
+    },
+    { "run": ["move", "$ms", "120", "-40"] },
+    { "run": ["click", "$ms", "left"] },
+    { "run": ["scroll", "$ms", "2"] },
+    {
+      "native": { "do": "input-events", "name": "$ms.name", "count": 1 },
+      "check": { "x": 120, "y": -40, "buttons": [272], "wheel": 2 },
+      "hint": "BTN_LEFT is 272"
+    }
+  ]
+}

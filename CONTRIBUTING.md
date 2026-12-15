@@ -124,7 +124,11 @@ Percentage. Switch the card to `headset-head-unit` with `wpctl set-profile <card
 (the profile's index is in `pw-dump <card id>`). Then `feed hs1 tone:1000` and `pw-record
 --target bluez_input.<address>.0 --rate 8000 --channels 1 <wav>` should give 1 kHz, and
 `record hs1` should get what `pw-play` plays to `bluez_output.<address>.1`.
-`agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API. `btmon`
+`agent-hardware-probe run --only ble` runs all of this through BlueZ's D-Bus API, and on
+Windows through WinRT. `--only ble-hid` pairs a keyboard and a mouse `--via bluetooth` and
+reads what they type and move through evdev. It needs uhid, so it skips WSL: run it as root
+on a Linux machine whose kernel has uhid, such as a guest with agent-hardware set up in it.
+`btmon`
 decodes every HCI packet, but it needs root, which `vm exec` has in a guest. To check the
 adapter in a Linux guest, use the persisted copy with `linux-modules-extra` described below
 for the gamepads, and install `bluez` and `libglib2.0-bin` in it. Never plug the adapter on a

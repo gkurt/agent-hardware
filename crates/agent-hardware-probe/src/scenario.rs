@@ -53,8 +53,8 @@ pub struct Step {
     /// What a failure of this step most likely means, added to its message.
     pub hint: Option<String>,
     /// For an `expect`: how many times to try, re-running the last `run` step before each
-    /// retry; for a `native` step, how many times to run it until its `check` matches
-    /// (default 1).
+    /// retry; for a `run` or `native` step, how many times to run it until its `check`
+    /// matches (default 1).
     pub tries: Option<u32>,
     /// Do this step only where one of these environment tags applies (`linux`, or a tag
     /// and a backend: `linux:usb`), for a workaround one platform needs and another is
@@ -98,6 +98,7 @@ const FILES: &[(&str, &str)] = scenarios![
     "network.json",
     "network-portal.json",
     "ble.json",
+    "ble-hid.json",
     "display.json",
 ];
 
