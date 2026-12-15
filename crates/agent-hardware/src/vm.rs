@@ -226,6 +226,7 @@ pub struct StartSpec {
 /// A running guest.
 pub struct Vm {
     pub name: String,
+    pub os: GuestOs,
     dir: PathBuf,
     child: Mutex<Child>,
     qmp: Mutex<Qmp>,
@@ -502,7 +503,7 @@ impl Vm {
         if let Some(w) = warning {
             info["warning"] = json!(w);
         }
-        Ok(Vm { name: spec.name, dir, child: Mutex::new(child), qmp: Mutex::new(qmp), ga: Mutex::new(()), rt, info, serial_log, ga_at })
+        Ok(Vm { name: spec.name, os: spec.os, dir, child: Mutex::new(child), qmp: Mutex::new(qmp), ga: Mutex::new(()), rt, info, serial_log, ga_at })
     }
 
     pub fn running(&self) -> bool {

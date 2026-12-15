@@ -12,9 +12,9 @@
 //!
 //! xpad matches the interface class only for vendors it lists, so a model brings
 //! Microsoft's ids; and it names the device from its own table ("Microsoft Xbox Series S|X
-//! Controller"), not from the USB strings. Windows' own GIP driver asks a controller for its
-//! metadata and authenticates it, which this device does not answer, so on Windows use the
-//! Xbox 360 model (XInput) instead.
+//! Controller"), not from the USB strings. Windows' own GIP driver gives apps a controller
+//! only once it has authenticated itself with keys that licensed hardware has, so on Windows
+//! use the Xbox 360 model (XInput) instead (docs/DESIGN.md says what was tried).
 
 use crate::descriptors::{self, Identity};
 use crate::pad::Controller;

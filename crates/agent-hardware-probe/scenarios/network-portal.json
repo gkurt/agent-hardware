@@ -50,8 +50,8 @@
     {
       "run": ["get", "$net"],
       "check": { "observed": { "lease": { "parameters": { "$contains": 114 } } } },
-      "only": ["!macos:tunnel"],
-      "hint": "the host asked DHCP for the portal's API (option 114, RFC 8910); a tunnel has no DHCP"
+      "only": ["!macos:tunnel", "!windows"],
+      "hint": "the host asked DHCP for the portal's API (option 114, RFC 8910); a tunnel has no DHCP, and whether Windows asks depends on its build (26300 does, 26100 does not)"
     },
     { "run": ["network", "$net", "portal", "closed"] },
     {

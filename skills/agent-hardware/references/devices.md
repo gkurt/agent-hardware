@@ -82,12 +82,12 @@ the controller's own driver and games see what they expect:
   `ps-controller-battery-<mac>` or `nintendo_switch_controller_battery_<id>`, in tenths or in
   levels (Full, High, Normal, Low, Critical), as the real controllers report it.
 - The Xbox models report no battery over USB, and refuse `--battery`.
-- On Windows, the Xbox Series and Elite 2 pads do not work. Windows' own Xbox controller
-  driver binds them, but it waits for a controller to announce itself and answer its identify
-  request, and these pads do neither: they speak only what Linux's xpad needs. So it never
-  powers them on, and no app sees them. `get` says so in `warning`. Use `--model xbox360` for
-  XInput games. The DualSense, DualShock 4 and Switch Pro work on Windows, with Chrome's
-  standard mapping.
+- On Windows, on the computer and in a guest, the Xbox Series and Elite 2 pads do not work.
+  Windows' own Xbox controller driver binds them, but gives apps a controller only once it has
+  authenticated itself as licensed hardware, which takes keys these pads do not have. So no
+  app sees them. `get` says so in `warning`. Use `--model xbox360` for XInput games. The
+  DualSense, DualShock 4 and Switch Pro work on Windows, with Chrome's and Edge's standard
+  mapping.
 - The Switch pad streams a report every 15 ms once hid-nintendo starts it. A change goes out
   in the next report, and changes quicker than that each get a report of their own, so a
   short tap is still seen.

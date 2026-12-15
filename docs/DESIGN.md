@@ -672,13 +672,16 @@ set (`observed`).
   is open, so each power-on drops the packets that waited and starts from the pad as it is.
   The guide button has a packet of its own. The Elite 2 reports bcdDevice below 5.0, so xpad
   reads its paddles where that firmware put them: P1 to P4 in bits 0 to 3.
-- On Windows, the GIP pads do not work. Windows' own driver for Xbox One controllers,
-  `dc1-controller`, binds them but never sends the power-on packet, so no app sees them
-  (verified on Windows 11 26300 in Chrome). It starts with GIP's announce and identify exchange: the
-  controller announces itself, and the host asks for its metadata. These pads send no
-  announce and ignore the identify request, because xpad needs neither. They implement no
-  GIP security handshake either. `plug` and `get` say so in `warning` there, and
-  `--model xbox360` is the one for XInput.
+- On Windows, the GIP pads do not work, on a computer (11 26300) or in a guest (11 26100).
+  Windows' own driver for Xbox One controllers, `dc1-controller`, waits for the controller to
+  announce itself and then asks for its metadata. xpad needs neither, so these pads do
+  neither, and Windows never powers them on. Doing both was tried in the guest, and it is not
+  enough: Windows read the metadata, powered the pad on and lit its LED, then asked it to
+  authenticate (command 0x06). It asked four times over about ten seconds, said that the
+  authentication had failed, and reset the pad. It asks the same of a pad whose metadata lists
+  no such command, and XInput lists no pad meanwhile. Only licensed hardware has the keys for
+  an answer, so the exchange was left out again. `plug` and `get` say so in `warning`, for a
+  guest started with `--os windows` too, and `--model xbox360` is the one for XInput.
 - `xbox360` is the `--xinput` controller above.
 
 Battery formats follow the controller: the PlayStation pads give a level in tenths and a
@@ -2038,6 +2041,7 @@ command's words. So the CLI and the MCP tools cannot drift apart.
   `linux-modules-extra`). Each binds its driver. Buttons, sticks, triggers, motion, touchpad
   and the extra buttons reach evdev. The batteries show as power supplies, and rumble and
   lights come back in `get`. On a Windows 11 host, the DualSense, DualShock 4 and Switch Pro
-  get Chrome's standard mapping. The GIP pads do not work there: Windows' `dc1-controller`
-  binds them but never powers them on. The PlayStation and Switch pads are untested on macOS
+  get Chrome's standard mapping, and in a Windows 11 guest Edge's. There, XInput also reads
+  the Xbox 360 pad's sticks and triggers. The GIP pads work on no Windows, which wants them
+  authenticated (above). The PlayStation and Switch pads are untested on macOS
   hosts.

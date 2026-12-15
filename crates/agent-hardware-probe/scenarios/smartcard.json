@@ -4,7 +4,12 @@
   "kind": "smartcard",
   "steps": [
     { "plug": "smartcard", "as": "card" },
-    { "native": { "do": "card-readers" }, "check": { "readers": { "$contains": { "$contains": "$card.os.reader|name" } } } },
+    {
+      "native": { "do": "card-readers" },
+      "tries": 20,
+      "check": { "readers": { "$contains": { "$contains": "$card.os.reader|name" } } },
+      "hint": "Windows starts its smart card service only when the first reader arrives, so for a moment after the plug PC/SC answers SCARD_E_NO_SERVICE (0x8010001d)"
+    },
     {
       "native": { "do": "piv-certificate", "reader": "$card.os.reader|name" },
       "tries": 10,

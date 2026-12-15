@@ -1548,12 +1548,21 @@ impl Hub {
             }
             _ => (None, None),
         };
-        // Windows' own driver for Xbox One controllers starts with GIP's announce and identify
-        // exchange, which these pads leave out (xpad needs neither), so say so on every `get`.
-        let warning = match (cfg!(windows) && backend.is_some(), model) {
-            (true, GamepadModel::XboxSeries | GamepadModel::XboxElite2) => {
-                let gip = "Windows' Xbox controller driver (GIP) waits for a controller to announce itself and answer its identify request; this pad does neither (it speaks only what Linux's xpad needs), so Windows never powers it on and apps do not see it. Plug --model xbox360 for XInput";
+        // What Windows does with the device, on this computer or in a guest.
+        let on_windows = match &target_vm {
+            Some(vm) => vm.os == crate::vm::GuestOs::Windows,
+            None => cfg!(windows) && backend.is_some(),
+        };
+        let warning = match (on_windows, kind, model) {
+            // Windows' own driver for Xbox One controllers (dc1-controller) authenticates one
+            // before any app sees it, which takes keys that only a licensed controller has.
+            (true, _, GamepadModel::XboxSeries | GamepadModel::XboxElite2) => {
+                let gip = "Windows gives apps an Xbox One or Series controller only once it has authenticated itself as licensed hardware, which this pad cannot do, so apps do not see it. Plug --model xbox360 for XInput";
                 Some(warning.map_or(gip.to_string(), |w| format!("{w}. {gip}")))
+            }
+            // On this computer the usb backend's caveat says it, with what to use instead.
+            (true, DeviceKind::Display, _) if target_vm.is_some() => {
+                Some("Windows has no driver for USB displays (GUD), so the display is there but the guest shows no monitor; displays work in Linux guests".to_string())
             }
             _ => warning,
         };
