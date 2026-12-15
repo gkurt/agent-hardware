@@ -986,6 +986,22 @@ impl Qmp {
     }
 }
 
+/// JSON in ASCII alone, every other character a `\u` escape in UTF-16 (RFC 8259 §7). A Windows
+/// guest's agent reads a serial port that drops the top bit of each byte.
+fn ascii_json(v: &Value) -> String {
+    let mut out = String::new();
+    for c in v.to_string().chars() {
+        if c.is_ascii() {
+            out.push(c);
+            continue;
+        }
+        for unit in c.encode_utf16(&mut [0; 2]) {
+            out.push_str(&format!("\\u{unit:04x}"));
+        }
+    }
+    out
+}
+
 /// The QEMU guest agent's protocol (qemu-ga, docs/interop/qemu-ga-ref): JSON commands over the
 /// virtio-serial channel. A reconnecting client first sends `guest-sync-delimited`, whose
 /// reply is preceded by a 0xFF byte, to discard anything a previous client left unread.
@@ -1023,9 +1039,8 @@ impl GuestAgent {
     }
 
     fn send(&mut self, v: &Value) -> Result<()> {
-        let mut line = serde_json::to_vec(v).expect("serializable");
-        line.push(b'\n');
-        self.stream.write_all(&line).map_err(|e| Error::from_io("writing to the guest agent", &e))
+        let line = ascii_json(v) + "\n";
+        self.stream.write_all(line.as_bytes()).map_err(|e| Error::from_io("writing to the guest agent", &e))
     }
 
     fn fill(&mut self) -> Result<()> {
@@ -1105,6 +1120,14 @@ mod tests {
         assert_eq!(base64("YQ=="), b"a");
         assert_eq!(base64("YWI="), b"ab");
         assert_eq!(base64(""), b"");
+    }
+
+    #[test]
+    fn guest_agent_commands_are_ascii() {
+        let v = json!({ "arg": "\"Ünïcode\" ş 🎧\n" });
+        let text = ascii_json(&v);
+        assert!(text.is_ascii() && text.contains("\\ud83c\\udfa7"), "{text}");
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), v);
     }
 
     fn spec(os: GuestOs) -> StartSpec {

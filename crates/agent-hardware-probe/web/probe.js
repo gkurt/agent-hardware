@@ -453,11 +453,11 @@ const b64 = (buf) =>
     .replace(/=+$/, '');
 const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
-async function webauthnCreate() {
+async function webauthnCreate(cmd) {
   const cred = await navigator.credentials.create({
     publicKey: {
       rp: { name: 'agent-hardware probe', id: location.hostname },
-      user: { id: bytes(16), name: 'probe', displayName: 'agent-hardware probe' },
+      user: { id: bytes(16), name: cmd.account || 'probe', displayName: 'agent-hardware probe' },
       challenge: bytes(32),
       pubKeyCredParams: [
         { type: 'public-key', alg: -7 },
@@ -622,7 +622,7 @@ async function handle(cmd) {
     case 'sensors':
       return watchSensors();
     case 'webauthn-create':
-      return webauthnCreate();
+      return webauthnCreate(cmd);
     case 'webauthn-get':
       return webauthnGet(cmd);
     case 'midi':

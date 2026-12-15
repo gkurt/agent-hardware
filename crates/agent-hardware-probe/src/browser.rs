@@ -133,7 +133,10 @@ impl Browser {
                 // Extra Classes"): Blink's switch makes the classes, the browser's feature
                 // lets them connect.
                 "--enable-blink-features=SensorExtraClasses",
-                "--enable-features=GenericSensorExtraClasses",
+                // MidiManagerWinrt: Web MIDI through WinRT on Windows, where Edge 159 finds no
+                // ports through WinMM. Elsewhere it does nothing. One switch has every feature,
+                // because a second one would replace the first.
+                "--enable-features=GenericSensorExtraClasses,MidiManagerWinrt",
                 // Keep polling the gamepad and sampling frames when another window covers it.
                 "--disable-background-timer-throttling",
                 "--disable-renderer-backgrounding",

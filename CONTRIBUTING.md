@@ -296,12 +296,10 @@ desktop. The printer and scanner scenarios leave a print queue on Windows. The n
 scenario adds a network adapter. On macOS, run it with `--cli` pointing at the app's CLI. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
 
 The other scenarios run in a Windows guest as the Bluetooth ones do (above), so nothing touches
-the computer itself. Three things differ there:
+the computer itself. Two things differ there:
 
 - Run the scenarios that send keys, touch or pen one at a time. The browser that the probe
   restarts does not always get the focus, and they fail without it.
-- Windows asks twice during `security-key`, at "Security key setup" and at "Passkey saved".
-  Press Enter on a virtual keyboard each time, or the scenario times out.
 - QEMU's monitor can pull the guest's own network cable (`set_link`), which makes the adapter
   the only network. A helper that the probe reaches over that cable stops answering meanwhile.
 

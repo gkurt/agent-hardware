@@ -145,11 +145,12 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
   first reader arrives. The step that lists the readers now tries again until it runs.
 - network-portal failed there at first: build 26100 does not ask for DHCP option 114, which
   26300 does. The scenario no longer expects Windows to.
-- security-key passes there only with someone to press Enter at Windows' own two dialogs,
-  "Security key setup" and "Passkey saved". Without that it times out.
-- midi fails there: Edge 159 lists no MIDI ports, also when it starts after the plug. It passes
-  with Edge started with `--enable-features=MidiManagerWinrt`. WinMM and WinRT both list the
-  ports, and a note sent through WinMM arrives, so the device itself works.
+- security-key timed out there, at two dialogs of Windows' own: "Security key setup" and
+  "Passkey saved". No site can turn them off. The probe now presses OK in both, through UI
+  Automation, and only in those of the account it registers (`src/consent.ps1`). It passes.
+- midi failed there: Edge 159 lists no MIDI ports, also when it starts after the plug. WinMM and
+  WinRT both list them. The probe now starts the browser with
+  `--enable-features=MidiManagerWinrt`, and it passes.
 
 ## What it found (2026-12-13, Windows 11 26300, Chrome 158)
 
@@ -217,7 +218,7 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
 - Chrome on Windows finds sensors only when it starts. It reads the default sensor of each
   type. So the scenario plugs the hub, then restarts the browser. Magnetometer and
   AmbientLightSensor need both `--enable-blink-features=SensorExtraClasses` and
-  `--enable-features=GenericSensorExtraClasses`. Light is rounded to 50 lux.
+  `--enable-features=GenericSensorExtraClasses` (with MidiManagerWinrt in the same switch). Light is rounded to 50 lux.
 - Windows shows the hub's 3D compass as a Compass with no raw Magnetometer. So Chrome cannot
   connect to a magnetometer. This is not checked.
 - Without WebAuthn `hints: ["security-key"]`, Windows asks whether to use a phone or a

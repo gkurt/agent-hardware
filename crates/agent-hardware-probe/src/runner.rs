@@ -170,6 +170,33 @@ fn arg_string(v: &Value) -> Result<String, String> {
     }
 }
 
+/// Confirms the dialogs Windows shows around the registration of `account`'s passkey, until it is
+/// dropped (`consent.ps1`). Other systems' browsers show none that wait.
+struct Consent(Option<std::process::Child>);
+
+impl Consent {
+    fn give(account: &str) -> Consent {
+        if !cfg!(windows) {
+            return Consent(None);
+        }
+        let script = format!("& {{ {} }} -Account '{}'", include_str!("consent.ps1"), account.replace('\'', "''"));
+        let child = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn();
+        if let Err(e) = &child {
+            eprintln!("cannot confirm Windows' security key dialogs: {e}");
+        }
+        Consent(child.ok())
+    }
+}
+
+impl Drop for Consent {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// Ask the page to do something and wait until it has.
 pub fn page(shared: &Shared, command: Value, timeout: Duration) -> Result<Value, String> {
     let mark = shared.last_event();
@@ -450,7 +477,12 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
         } else if let Some(cmd) = page_cmd {
             mark = shared.last_event();
             let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(PAGE_TIMEOUT);
-            let cmd = scenario::substitute(cmd, &devices);
+            let mut cmd = scenario::substitute(cmd, &devices);
+            // The account has the run's name, by which its dialogs are told from another site's.
+            let _consent = (cmd["do"] == "webauthn-create").then(|| {
+                cmd["account"] = json!(cli.session);
+                Consent::give(&cli.session)
+            });
             let done = page(shared, cmd.clone(), timeout).map_err(fail)?;
             if let Some(pattern) = check {
                 let pattern = scenario::substitute(pattern, &devices);

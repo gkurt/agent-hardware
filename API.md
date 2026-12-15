@@ -823,8 +823,9 @@ guest agent's installer, which `vm wait` and `vm exec` need. The guest has a BIO
 so use an edition that takes that, such as Windows 11 IoT Enterprise LTSC. Once Windows is
 installed, start the image with `--os windows`, and `--persist` to keep changes. Until an
 evaluation edition has activated itself online, it says its licence has expired. This is
-verified with Windows 11 IoT Enterprise LTSC 2024 under KVM, but without `--guest-agent`,
-which is untried. The installed image also boots under WHPX on a Windows host.
+verified with Windows 11 IoT Enterprise LTSC 2024 under KVM, with `--guest-agent` too: the
+guest answers `vm wait` about ten minutes after it starts, and `vm exec` runs programs there as
+SYSTEM. The installed image also boots under WHPX on a Windows host.
 
 The website's [unkernel page](https://gkurt.com/agent-hardware/unkernel) works in a browser. It
 boots Linux compiled to WebAssembly in the tab and plugs the same USB devices into it. Its
