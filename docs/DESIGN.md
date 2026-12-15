@@ -995,7 +995,8 @@ moved, clicked and scrolled arrive in evdev as sent.
 A Bluetooth serial port is verified in WSL: BlueZ finds it by inquiry with its class and
 Serial Port UUID, pairs by Just Works, numeric comparison and passkey entry each way, and
 bonds. `sdptool browse` reads its record, and an RFCOMM socket carries data both ways, 5000
-bytes at a time under credit-based flow control.
+bytes at a time under credit-based flow control. Through `rfcomm connect`, `/dev/rfcomm0`
+carries data both ways too, and its DCD, DSR and RI follow `signal`.
 Bluetooth earbuds are verified in WSL with PipeWire 1.0 as the source: it chooses joint
 stereo SBC at 48 kHz with bitpool 53, a tone played with `pw-play` is recorded at the level it
 was played, PipeWire's volume reaches the earbuds while it plays, and their volume buttons
