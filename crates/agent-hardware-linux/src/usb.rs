@@ -115,7 +115,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => None,
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => None,
         }
     }
 
@@ -281,6 +282,8 @@ impl UsbDevice {
                 // btusb registers an HCI controller; without the driver there is nothing to
                 // wait for.
                 DeviceKind::Bluetooth => !nodes.bluetooth.is_empty() || !sys::has_module("btusb"),
+                // Never a USB device: the USB function refuses it before it is attached.
+                DeviceKind::Ble => false,
                 DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
                     !nodes.events.is_empty()
                 }
@@ -376,6 +379,8 @@ impl Device for UsbDevice {
                 // The controller btusb registered: `hci0` for BlueZ's `hciconfig`, `btmgmt
                 // --index 0`, and the adapter's D-Bus path `/org/bluez/hci0`.
                 DeviceKind::Bluetooth => d["controllers"] = json!(f.nodes.bluetooth),
+                // Never a USB device: the USB function refuses it before it is attached.
+                DeviceKind::Ble => {}
                 DeviceKind::Serial | DeviceKind::Gps => d["tty_nodes"] = json!(f.nodes.tty),
                 DeviceKind::SecurityKey => d["hidraw_nodes"] = json!(f.nodes.hidraw),
                 DeviceKind::Sensors => {
@@ -453,6 +458,10 @@ impl Device for UsbDevice {
 
     fn network(&self) -> Option<&dyn agent_hardware_core::NetworkPort> {
         self.func.network()
+    }
+
+    fn radio(&self) -> Option<std::sync::Arc<dyn agent_hardware_core::Radio>> {
+        self.func.radio()
     }
 
     fn report(&self, state: &State) -> Result<()> {

@@ -126,7 +126,8 @@ impl Device {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => UsbFunction::new(&spec).map_err(js_error)?,
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => UsbFunction::new(&spec).map_err(js_error)?,
         };
         let function = usb.function();
         Ok(Device { usb, medium, function, state: State::new(kind), spec, speed })
@@ -260,7 +261,8 @@ impl Device {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => {
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => {
                 return Err(js_error(Error::new(ErrorCode::WrongKind, format!("a {} has no keys or buttons", self.spec.kind.name()))))
             }
         };

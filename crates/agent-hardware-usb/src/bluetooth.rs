@@ -10,7 +10,7 @@
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{address_text, HciController};
+use agent_hardware_core::{address_text, HciController, Peripheral, Radio, Result};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
@@ -121,6 +121,23 @@ impl UsbBluetooth {
             o.extend(c);
         }
         o
+    }
+}
+
+/// Peripherals put in range go on the controller's air; the next tick reports them to a scan.
+impl Radio for UsbBluetooth {
+    fn add(&self, id: &str, peripheral: Peripheral) -> Result<()> {
+        let now = self.now();
+        self.lock().controller.add_peripheral(id, peripheral, now);
+        Ok(())
+    }
+
+    fn remove(&self, id: &str) {
+        self.lock().controller.remove_peripheral(id);
+    }
+
+    fn observed(&self, id: &str) -> Option<Value> {
+        self.lock().controller.peripheral_observed(id)
     }
 }
 

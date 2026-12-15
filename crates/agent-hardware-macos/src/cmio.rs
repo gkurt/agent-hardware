@@ -764,7 +764,8 @@ impl Backend for CmioBackend {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => Err(Error::new(ErrorCode::Unsupported, format!("the camera extension cannot be a {}", spec.kind.name()))),
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => Err(Error::new(ErrorCode::Unsupported, format!("the camera extension cannot be a {}", spec.kind.name()))),
         }
     }
 }

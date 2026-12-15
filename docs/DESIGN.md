@@ -318,8 +318,8 @@ headset backend: its audio plug-in makes separate devices, and iohid has no audi
 
 A headset is not a default sound device. `plug headset --default` is refused, because the
 default role is one direction and a headset has two. Wireless earbuds, and anything else that
-needs a Bluetooth peripheral (wear detection, a Bluetooth battery), are not offered yet: the
-Bluetooth adapter has nothing in range of it so far.
+needs a Bluetooth Classic peripheral (wear detection, a Bluetooth battery), are not offered yet:
+the only peripherals so far are BLE ones, which advertise and take no connections.
 
 Storage is a USB stick. It uses the mass storage class, with Bulk-Only Transport carrying
 SCSI (SPC-2, SBC-2). Every OS's in-box driver takes it. Its medium is an image file. That is
@@ -854,12 +854,26 @@ the Bluetooth SIG keeps for testing, and its address is made from its serial, as
 controller model's is. A host keeps state per address, such as pairings and settings, so the
 same id gets the same address each time.
 
-So far nothing is in range of it. Peripherals come next, as devices of their own that a
-`plug` puts in range of an adapter.
+A BLE peripheral is a device of its own, `plug ble`, which no backend makes. The daemon puts
+it in range of an adapter through the adapter's `Device::radio`, and `unplug` takes it out
+of range. The peripheral's slot names its adapter, so unplugging the adapter unplugs its
+peripherals first. That keeps state in core and one envelope per command: the peripheral is a
+`GattSpec` and a `Peripheral` in core, and the controller holds what is in range. While the
+host scans, the controller's tick sends each peripheral's advertising as an LE Advertising
+Report at its interval, and its scan response when the scan is active. It honours the scan's
+duplicate filter and accept list, and the host's event masks. A peripheral advertises from a
+random static address made from its serial, so a host that remembers it finds it again.
+
+What it advertises is built when it is plugged, and a GATT file that would advertise more than
+31 bytes is refused then, with the bytes, rather than cut short. The name goes in the scan
+response, so the advertising data has room for UUIDs. Connections come next: LE Create
+Connection, then ATT and a GATT server over L2CAP. Until then the controller answers a connect
+with "Unknown HCI Command", and the host gives up.
 
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
-scan and a 5.12 s inquiry by turns, and each inquiry ends on time.
+scan and a 5.12 s inquiry by turns, and each inquiry ends on time. `bluetoothctl scan le`
+finds each peripheral with its name, service UUIDs, appearance, manufacturer data and RSSI.
 
 Windows' Bluetooth stack uses one radio at a time. So a second radio would go unused, and
 could unsettle the one whose keyboards and headsets the user is using. The Windows backend

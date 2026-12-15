@@ -46,7 +46,8 @@ impl AudioDirection {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => None,
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => None,
         }
     }
 

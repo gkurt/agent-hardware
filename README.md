@@ -110,6 +110,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 | MIDI | usb | usb | coremidi |
 | Network adapter | usb | usb | dext⁵, tunnel⁶, vm |
 | Bluetooth adapter | usb | usb⁷, vm | vm |
+| BLE peripheral | bluetooth⁸ | bluetooth⁸ | bluetooth⁸ |
 | Monitor | usb³ | idd | cgvirtual |
 
 ¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.
@@ -119,6 +120,7 @@ agent-hardware timeline                    # what the OS did to each device, and
 ⁵ An Ethernet adapter of a DriverKit driver, in a development build of `AgentHardware.app`: its entitlements are development-only.
 ⁶ A packet tunnel (a VPN), with an `AgentHardware.app` signed with Network Extensions.
 ⁷ Only on a computer with no Bluetooth radio of its own, since Windows uses one radio at a time.
+⁸ In range of a Bluetooth adapter the session plugged, wherever that adapter is.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),

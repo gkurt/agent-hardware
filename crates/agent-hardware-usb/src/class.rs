@@ -8,7 +8,7 @@ use crate::{
     UacDevice, UacHeadset, UacSpeaker, UsbBluetooth, UsbMidi, UsbNcm, UsbPrinter, UvcDevice, XboxPad,
 };
 use agent_hardware_core::{
-    AudioSink, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, MidiPort, Monitor, NetworkPort, PadBattery, PlugSpec, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, VideoSink,
+    AudioSink, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, MidiPort, Monitor, NetworkPort, PadBattery, PlugSpec, Printer, Radio, Recorder, Result, Scanner, SecurityKey, SerialPort, State, VideoSink,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -66,7 +66,8 @@ fn product_string(spec: &PlugSpec) -> String {
         | DeviceKind::Scanner
         // Windows describes a network adapter as "<iManufacturer> <iProduct>" too.
         | DeviceKind::Network
-        | DeviceKind::Bluetooth => short(),
+        | DeviceKind::Bluetooth
+        | DeviceKind::Ble => short(),
     }
 }
 
@@ -155,6 +156,7 @@ impl UsbFunction {
             DeviceKind::Network => (UsbFunction::Network(UsbNcm::new(identity, &spec.network, &spec.serial)), Speed::High),
             // Full speed, as USB Bluetooth adapters are: their radio is slower than the bus.
             DeviceKind::Bluetooth => (UsbFunction::Bluetooth(UsbBluetooth::new(identity, &spec.name)), Speed::Full),
+            DeviceKind::Ble => return Err(Error::internal("a BLE peripheral is on the air, in range of an adapter, not a USB device")),
         })
     }
 
@@ -507,6 +509,14 @@ impl UsbFunction {
         match self {
             UsbFunction::Network(n) => Some(n.as_ref()),
             UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Bluetooth(_) => None,
+        }
+    }
+
+    /// The radio, if it is a Bluetooth adapter.
+    pub fn radio(&self) -> Option<Arc<dyn Radio>> {
+        match self {
+            UsbFunction::Bluetooth(b) => Some(b.clone()),
+            UsbFunction::Hid(_) | UsbFunction::Uvc(_) | UsbFunction::Uac(_) | UsbFunction::Speaker(_) | UsbFunction::Msc(_) | UsbFunction::Serial(_) | UsbFunction::Fido(_) | UsbFunction::Gps(_) | UsbFunction::Sensors(_) | UsbFunction::Battery(_) | UsbFunction::Smartcard(_) | UsbFunction::Display(_) | UsbFunction::Pad(_) | UsbFunction::Printer(_) | UsbFunction::Headset(_) | UsbFunction::Midi(_) | UsbFunction::Network(_) => None,
         }
     }
 

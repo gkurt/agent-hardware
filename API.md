@@ -47,7 +47,8 @@ also read it with `agent-hardware skills get`. Its details are in
 | `scanner` | `scan1` | an eSCL scanner over USB, with a glass and a document feeder. `load` puts paper in, and `scans` reads back what apps scanned |
 | `midi` | `midi1` | a USB MIDI interface. Apps see a MIDI port both ways: `midi` and `play` send to them, and `read` and `expect` take what they send |
 | `network` | `net1` | a USB Ethernet adapter. Its cable leads to a small network the agent controls: DHCP, DNS, fake hosts, flow rules and link conditions. `record` captures it as pcapng. Linux and Windows |
-| `bluetooth` | `bt1` | a USB Bluetooth adapter, Bluetooth 4.2, which the OS's own Bluetooth stack drives. `get` shows what the host set it to. Nothing is in range of it yet, so a scan finds nobody. Linux, and Windows without a radio of its own |
+| `bluetooth` | `bt1` | a USB Bluetooth adapter, Bluetooth 4.2, which the OS's own Bluetooth stack drives. `get` shows what the host set it to. BLE peripherals plugged with `plug ble` are in range of it. Linux, and Windows without a radio of its own |
+| `ble` | `ble1` | a BLE peripheral, in range of one of the session's Bluetooth adapters. It advertises the GATT services of a preset or a JSON file, and the host's scans find it. It takes no connections yet |
 | `display` | `display1` | a monitor the OS extends its desktop onto |
 
 ## Commands
@@ -397,8 +398,8 @@ testing. Its public address comes from its serial, so the same id in the same se
 same address each time. `os.address` shows it. On Linux, `btusb` binds it and BlueZ powers it
 on; `os.controllers` is its name, `hci0`. On Windows, BthUSB binds it.
 
-Nothing is in range of it yet. An inquiry and an LE scan run and end as they should, and find
-nobody. `observed` shows what the host set the controller to: its `name` and
+The BLE peripherals the session plugged are in range of it (see below). An inquiry finds
+nobody, since there are no BR/EDR devices. `observed` shows what the host set the controller to: its `name` and
 `class_of_device`, `inquiry_scan` and `page_scan` (discoverable and connectable),
 `simple_pairing`, `le`, whether it is `inquiring`, `le_scanning` or `advertising`, the
 `random_address` it scans from, how many `resets` and `commands` it had, and
@@ -407,6 +408,63 @@ nobody. `observed` shows what the host set the controller to: its `name` and
 Windows' Bluetooth stack uses one radio at a time. On a Windows computer that has a radio
 already, `plug bluetooth` is DISRUPTIVE: the adapter would go unused, and could unsettle the
 devices paired to the radio there. Plug it into a VM instead.
+
+Unplugging an adapter unplugs its peripherals too, and `unplugged` lists them all.
+
+BLE peripherals:
+
+```sh
+agent-hardware plug ble                         # -> ble1, a heart rate sensor, in range of bt1
+agent-hardware plug ble --gatt battery          # a preset: heart-rate (default), battery, thermometer
+agent-hardware plug ble --gatt ./thermo.json    # services of your own
+agent-hardware plug ble --adapter bt2           # with more than one adapter, which one
+agent-hardware get ble1                         # its address, what it advertises, whether a scan found it
+```
+
+A BLE peripheral is not attached to the computer. It is on the air, in range of one of the
+session's Bluetooth adapters, whose controller reports it to the host's scans. Without an
+adapter, `plug ble` fails with NO_ADAPTER, whose `fix` is `agent-hardware plug bluetooth`.
+`--adapter` names the adapter, and can be left out when the session has only one. A
+peripheral in range of an adapter in a guest is in range of that guest.
+
+It advertises every 100 ms from a random static address, made from its serial, so the same id
+in the same session gets the same address each time. Its advertising data holds its flags, its
+service UUIDs, its appearance and its manufacturer data. Its scan response holds its name, so
+an active scan gets it and a passive one does not. Its name is `--name`, or else the name in
+its GATT file or preset. `os` shows its `address`, its `adapter`, and the `advertising_data`
+and `scan_response` bytes. `observed` shows its `rssi` (-50 dBm), whether a scan has
+`discovered` it, and how many advertising reports the host had (`reports_delivered`).
+
+A GATT file names the services:
+
+```json
+{
+  "name": "Lab Thermo",
+  "appearance": "0x0300",
+  "advertise": { "services": ["1809"], "manufacturer": "ffff:0102" },
+  "services": [
+    { "uuid": "1809", "characteristics": [
+      { "uuid": "2a1c", "properties": ["indicate"], "value": "00 6e 01 00 ff" }
+    ] },
+    { "uuid": "12345678-1234-5678-9abc-def012345678", "characteristics": [
+      { "uuid": "12345679-1234-5678-9abc-def012345678", "properties": ["read", "write"], "value": "00" }
+    ] }
+  ]
+}
+```
+
+- Every field is optional. UUIDs are 16-bit (`180d`), 32-bit or 128-bit.
+- Properties are `read`, `write`, `write-without-response`, `notify` and `indicate`. A value is
+  hex, at most 512 bytes.
+- `advertise.services` defaults to every service, and `advertise.manufacturer` to company
+  0xFFFF (testing) with the bytes `AH`.
+- Generic Access (`1800`) and Generic Attribute (`1801`) are added for it, so a file may not
+  name them.
+- Advertising holds 31 bytes. A file that advertises more is refused with the bytes it would
+  send. Two 128-bit UUIDs are already too many, so list fewer in `advertise.services`.
+
+It takes no connections yet. The controller does not know LE Create Connection, so a host's
+attempt to connect fails, and the adapter's `observed.unknown_commands` shows `0x200d`.
 
 Displays:
 
@@ -536,7 +594,8 @@ ipp-usb and sane-airscan's `scanimage`.
   systemd-networkd and resolved. WSL's `cdc_ncm` binds it too, but WSL leaves its interface
   down, and bringing it up takes root.
 - On Linux, the Bluetooth adapter is verified in WSL, whose kernel has `btusb`: BlueZ 5.72
-  powers it on and runs discovery on it. On Windows it is untested, and it is refused where
+  powers it on and runs discovery on it, and its scans find BLE peripherals with their names,
+  services, appearance, manufacturer data and RSSI. On Windows it is untested, and it is refused where
   the computer has a radio of its own.
 - QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 

@@ -174,7 +174,8 @@ impl Backend for IoHidBackend {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => None,
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => None,
         }
     }
 
@@ -249,7 +250,8 @@ fn through_event_system(kind: DeviceKind) -> bool {
         | DeviceKind::Midi
         | DeviceKind::Scanner
         | DeviceKind::Network
-        | DeviceKind::Bluetooth => false,
+        | DeviceKind::Bluetooth
+        | DeviceKind::Ble => false,
     }
 }
 

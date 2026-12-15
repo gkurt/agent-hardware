@@ -186,8 +186,8 @@ with its earphones. It works over `usb` and `--vm`, and on macOS over `hal`, as 
 - `--default` is refused. Pick the headset in the app, or make it the default in the OS.
 - `--battery` gives it a battery of its own, as on a gamepad (see "A gamepad's own battery").
   `battery hs1 40` sets it.
-- Wireless earbuds and other Bluetooth peripherals are not offered yet. The Bluetooth adapter
-  has nothing in range of it so far.
+- Wireless earbuds are not offered yet. The only Bluetooth peripherals so far are BLE ones
+  that advertise (see "BLE peripheral").
 
 ## Default audio devices
 
@@ -689,7 +689,9 @@ last 64 MiB.
 A Bluetooth adapter is a USB Bluetooth adapter: Bluetooth 4.2, dual mode. The OS's own
 Bluetooth stack drives it, as it would a dongle.
 
-- Nothing is in range of it yet. A scan runs and ends as it should, and finds nobody.
+- The session's BLE peripherals are in range of it, and its scans find them. An inquiry finds
+  nobody, since there are no BR/EDR devices.
+- Unplugging it unplugs its peripherals too.
 - On Linux, `btusb` binds it. `os.controllers` is its name, such as `hci0`. BlueZ powers it on
   and sets its name to the computer's. `bluetoothctl list` and `bluetoothctl show` list it.
 - On Windows, BthUSB binds it. Windows uses one Bluetooth radio at a time, so where the
@@ -698,7 +700,25 @@ Bluetooth stack drives it, as it would a dongle.
   the `name`, `class_of_device`, `inquiry_scan` (discoverable), `page_scan` (connectable),
   `simple_pairing`, `le`, and whether it is `inquiring`, `le_scanning` or `advertising`.
 - `observed.unknown_commands` lists the commands the host sent that the adapter does not know.
-  It is empty with BlueZ.
+  It is empty with BlueZ, until BlueZ tries to connect to a peripheral (`0x200d`).
+
+## BLE peripheral
+
+A BLE peripheral is on the air, in range of one of the session's Bluetooth adapters. No
+backend makes it.
+
+- Plug an adapter first. Without one, `plug ble` fails with NO_ADAPTER. With several, name one
+  with `--adapter`.
+- `--gatt` is a preset (`heart-rate`, the default; `battery`; `thermometer`) or a JSON file.
+  API.md shows the file's format.
+- It advertises every 100 ms. The host sees its name only in an active scan, which asks for
+  the scan response. `bluetoothctl scan le` is active.
+- `observed.discovered` turns true once the host has had an advertising report of it.
+  `observed.rssi` is -50 dBm.
+- What it advertises has to fit in 31 bytes. A file that does not fit is refused, and the error
+  shows the bytes.
+- It takes no connections yet. A host that tries to connect fails, so reading its
+  characteristics does not work so far.
 
 ## Display
 

@@ -33,6 +33,9 @@ pub enum ErrorCode {
     /// The command would make this computer act on itself: a battery at the OS's critical
     /// level makes it sleep, hibernate or shut down. Refused unless asked for explicitly.
     Disruptive,
+    /// A BLE peripheral needs a Bluetooth adapter to be in range of, and the session has none.
+    /// `fix` says what to plug.
+    NoAdapter,
     /// A bug or an unexpected OS answer.
     Internal,
 }

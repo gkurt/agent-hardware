@@ -118,7 +118,8 @@ impl Backend for HalBackend {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => Err(Error::new(ErrorCode::Unsupported, format!("the audio plug-in cannot make a {}", spec.kind.name()))),
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => Err(Error::new(ErrorCode::Unsupported, format!("the audio plug-in cannot make a {}", spec.kind.name()))),
         }
     }
 }

@@ -1,14 +1,32 @@
 //! Bluetooth: an adapter whose radio the daemon runs. [`HciController`] is the adapter's
 //! controller as its host sees it over HCI, whatever carries the HCI packets to the host (a USB
 //! Bluetooth function, a VM's USB redirection). The host's own Bluetooth stack (BlueZ, Windows'
-//! stack) runs above it, unchanged.
+//! stack) runs above it, unchanged. A [`Peripheral`], made from a [`GattSpec`], is a device in
+//! range of it.
 //!
 //! Nothing here keeps time by itself: the caller passes the time in microseconds, so the code
 //! builds for wasm.
 
+mod gatt;
 mod hci;
+mod peripheral;
 
+pub use gatt::{Characteristic, GattSpec, Property, Service, Uuid, PRESETS};
 pub use hci::HciController;
+pub use peripheral::Peripheral;
+
+use crate::Result;
+use serde_json::Value;
+
+/// An adapter's radio, as a peripheral plugged onto it reaches it.
+pub trait Radio: Send + Sync {
+    /// Put a peripheral in range, under its device id.
+    fn add(&self, id: &str, peripheral: Peripheral) -> Result<()>;
+    /// Take it out of range.
+    fn remove(&self, id: &str);
+    /// What the host has had of it, for its `get`; `None` once it is out of range.
+    fn observed(&self, id: &str) -> Option<Value>;
+}
 
 /// A Bluetooth address made from a device's serial: the same device gets the same address each
 /// time, and two devices different ones. A host keeps what it learned about an address (a

@@ -89,6 +89,14 @@ pub enum Request {
         /// Network adapter: its routing, subnet, IP versions, MAC address and loss seed.
         #[serde(default)]
         network: crate::NetworkArgs,
+        /// BLE peripheral: its GATT services, a preset (`heart-rate`, `battery`,
+        /// `thermometer`) or a JSON file (absolute path).
+        #[serde(default)]
+        gatt: Option<String>,
+        /// BLE peripheral: the id of the Bluetooth adapter it is in range of. Without it, the
+        /// session's only adapter.
+        #[serde(default)]
+        adapter: Option<String>,
     },
     Unplug {
         device: Option<String>,

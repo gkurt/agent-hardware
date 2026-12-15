@@ -141,7 +141,8 @@ impl Backend for UsbBackend {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => None,
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => None,
         }
     }
 
@@ -354,6 +355,8 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         // Windows 10 2004 and later have an in-box NCM host driver, UsbNcm.sys.
         DeviceKind::Network => has("UsbNcm"),
         DeviceKind::Bluetooth => has("BTHUSB"),
+        // Never a USB device: the USB function refuses it before it is attached.
+        DeviceKind::Ble => false,
     }
 }
 
@@ -442,7 +445,8 @@ impl Device for UsbDevice {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
-            | DeviceKind::Bluetooth => {}
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => {}
         }
         d["pnp"] = tree.to_json();
         d
@@ -490,6 +494,10 @@ impl Device for UsbDevice {
 
     fn network(&self) -> Option<&dyn agent_hardware_core::NetworkPort> {
         self.func.network()
+    }
+
+    fn radio(&self) -> Option<std::sync::Arc<dyn agent_hardware_core::Radio>> {
+        self.func.radio()
     }
 
     fn report(&self, state: &State) -> Result<()> {

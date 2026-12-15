@@ -815,6 +815,10 @@ impl Device for VmDevice {
         self.func.network()
     }
 
+    fn radio(&self) -> Option<std::sync::Arc<dyn agent_hardware_core::Radio>> {
+        self.func.radio()
+    }
+
     fn report(&self, state: &State) -> Result<()> {
         self.alive()?;
         self.func.report(state)

@@ -3,10 +3,10 @@
 //! open.
 
 use crate::gesture::{self, FRAME};
-use crate::{capture, disk, feed, host, midi, net, paths, serial, timeline, vm};
+use crate::{ble, capture, disk, feed, host, midi, net, paths, serial, timeline, vm};
 use agent_hardware_core::{
     check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
+    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, Peripheral, PeripheralBattery, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
     PrinterState, Result, ScannerState, Sensor, Internet, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
@@ -82,6 +82,8 @@ struct Slot {
     defaults: Mutex<Vec<AudioDefaultChange>>,
     /// Where placing a display put the user's displays, and where they were, until put back.
     layout: Mutex<Option<DisplayChange>>,
+    /// A BLE peripheral's adapter, whose unplugging takes it too.
+    adapter: Option<String>,
 }
 
 impl feed::AsVideo for Slot {
@@ -656,12 +658,26 @@ impl Hub {
                 } else {
                     let id = device.ok_or_else(|| Error::invalid("name a device to unplug, or pass --all"))?;
                     let slot = self.slot(&id)?;
-                    self.lock().remove(&id);
+                    // An adapter's peripherals go out of range with it, first.
+                    let peripherals: Vec<Arc<Slot>> = {
+                        let mut devices = self.lock();
+                        devices.remove(&id);
+                        let theirs: Vec<String> = devices.values().filter(|s| s.adapter.as_deref() == Some(&id)).map(|s| s.id.clone()).collect();
+                        theirs.iter().filter_map(|p| devices.remove(p)).collect()
+                    };
+                    let mut ids = Vec::new();
+                    for p in &peripherals {
+                        if let Err(e) = p.unplug() {
+                            eprintln!("unplugging {}: {e}", p.id);
+                        }
+                        ids.push(p.id.clone());
+                    }
                     // While the device is still there, so the default goes where we say,
                     // not where the OS falls back to.
                     let restored = self.restore(&slot);
                     slot.unplug()?;
-                    (vec![id], restored)
+                    ids.insert(0, id);
+                    (ids, restored)
                 };
                 let mut v = json!({ "unplugged": ids });
                 if !restored.is_empty() {
@@ -1266,6 +1282,26 @@ impl Hub {
         })
     }
 
+    /// The adapter a BLE peripheral goes in range of: the one named, or the session's only
+    /// one.
+    fn adapter(&self, named: Option<&str>) -> Result<Arc<Slot>> {
+        if let Some(id) = named {
+            let slot = self.slot(id)?;
+            if slot.kind != DeviceKind::Bluetooth {
+                return Err(Error::new(ErrorCode::WrongKind, format!("{id} is a {}, not a Bluetooth adapter", slot.kind.name())));
+            }
+            return Ok(slot);
+        }
+        let adapters: Vec<Arc<Slot>> = self.lock().values().filter(|s| s.kind == DeviceKind::Bluetooth).cloned().collect();
+        match adapters.as_slice() {
+            [one] => Ok(one.clone()),
+            [] => Err(Error::new(ErrorCode::NoAdapter, format!("a BLE peripheral is in range of a Bluetooth adapter, and session '{}' has none", self.session))
+                .with_fix("agent-hardware plug bluetooth")),
+            many => Err(Error::invalid(format!("session '{}' has {} Bluetooth adapters: name one with --adapter", self.session, many.len()))
+                .with_details(json!({ "adapters": many.iter().map(|s| &s.id).collect::<Vec<_>>() }))),
+        }
+    }
+
     fn status(&self) -> Value {
         json!({
             "session": self.session,
@@ -1288,12 +1324,31 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, network, default, role, placement } = request
+        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, network, default, role, placement, gatt, adapter } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
         let kind = DeviceKind::parse(&kind)?;
         let via = Via::parse_choice(&via)?;
+        // A BLE peripheral is on the air, in range of one of the session's adapters: no
+        // backend makes it.
+        let air = match kind {
+            DeviceKind::Ble => {
+                if !matches!(via, None | Some(Via::Bluetooth)) {
+                    return Err(Error::invalid("a BLE peripheral is on the air, in range of an adapter: it takes no --via"));
+                }
+                if vm.is_some() {
+                    return Err(Error::invalid("a BLE peripheral reaches a guest through an adapter: plug bluetooth --vm, then plug ble (--adapter <its id>)"));
+                }
+                Some(self.adapter(adapter.as_deref())?)
+            }
+            _ if gatt.is_some() || adapter.is_some() => return Err(Error::invalid("--gatt and --adapter are for BLE peripherals")),
+            _ => None,
+        };
+        let gatt = match air {
+            Some(_) => Some(ble::gatt(gatt).await?),
+            None => None,
+        };
         if !placement.is_empty() {
             if kind != DeviceKind::Display {
                 return Err(Error::invalid("--mode, --position, --scale, --rotate and --primary are for a display"));
@@ -1413,12 +1468,12 @@ impl Hub {
             (None, Some(Via::Vm)) => return Err(Error::invalid("name the guest: --vm <name> (see vm list)")),
             (None, _) => None,
         };
-        let (backend, warning) = match target_vm {
-            Some(_) => (None, None),
-            None => {
+        let (backend, warning) = match (&target_vm, &air) {
+            (None, None) => {
                 let (b, caveat) = self.choose_backend(kind, via, battery)?;
                 (Some(b), caveat)
             }
+            _ => (None, None),
         };
         // Windows' own driver for Xbox One controllers starts with GIP's announce and identify
         // exchange, which these pads leave out (xpad needs neither), so say so on every `get`.
@@ -1472,7 +1527,7 @@ impl Hub {
             serial,
             id: id.clone(),
             kind,
-            name: name.unwrap_or_else(|| kind.default_name(model, absolute).to_string()),
+            name: name.or_else(|| gatt.as_ref().and_then(|g| g.name.clone())).unwrap_or_else(|| kind.default_name(model, absolute).to_string()),
             // A model's driver binds by the real controller's ids, so the model brings them.
             vendor_id: vendor_id.unwrap_or(model.ids().unwrap_or(kind.default_usb_ids(absolute)).0),
             product_id: product_id.unwrap_or(model.ids().unwrap_or(kind.default_usb_ids(absolute)).1),
@@ -1493,7 +1548,13 @@ impl Hub {
         // Its sockets are pinned there only when the adapter is to take that route here.
         let way_out = (spec.network.internet == Internet::Nat).then(|| crate::nat::WayOut::of_host(target_vm.is_none() && spec.network.route == RouteMode::Default));
         // Backends block while the OS enumerates the device.
-        let plugged = {
+        let plugged: Box<dyn Device> = if let (Some(adapter), Some(gatt)) = (&air, &gatt) {
+            let peripheral = Peripheral::new(gatt, &spec.name, &spec.serial)?;
+            let radio = adapter.device.radio().ok_or_else(|| {
+                Error::new(ErrorCode::Unsupported, format!("the {} backend gives no way onto {}'s radio", adapter.via.name(), adapter.id))
+            })?;
+            Box::new(ble::BleDevice::plug(&id, &adapter.id, radio, peripheral)?)
+        } else {
             let spec = spec.clone();
             let backend = backend.clone();
             let target_vm = target_vm.clone();
@@ -1511,7 +1572,11 @@ impl Hub {
         let slot = Arc::new(Slot {
             id: id.clone(),
             kind,
-            via: backend.as_ref().map_or(Via::Vm, |b| b.via()),
+            via: match (&backend, &air) {
+                (Some(b), _) => b.via(),
+                (None, Some(_)) => Via::Bluetooth,
+                (None, None) => Via::Vm,
+            },
             name: spec.name,
             device: plugged,
             state: Mutex::new(match kind {
@@ -1523,6 +1588,7 @@ impl Hub {
                 DeviceKind::Printer if scanner => State::Printer(PrinterState { scanner: Some(ScannerState::default()), ..PrinterState::default() }),
                 // The far side starts from what it was plugged with: its subnet, route and domain.
                 DeviceKind::Network => State::Network(NetworkState::new(&spec.network)),
+                DeviceKind::Ble => State::Ble { gatt: gatt.as_ref().map(|g| g.source.clone()).unwrap_or_default() },
                 _ => rest,
             }),
             sequence: tokio::sync::Mutex::new(()),
@@ -1530,24 +1596,31 @@ impl Hub {
             feeding: Mutex::new(None),
             filming: Mutex::new(None),
             image: disk_image,
-            vm,
+            // A peripheral is wherever its adapter is.
+            vm: air.as_ref().map_or(vm, |a| a.vm.clone()),
             warning,
             serial: spec.serial.clone(),
             defaults: Mutex::new(Vec::new()),
             layout: Mutex::new(None),
+            adapter: air.as_ref().map(|a| a.id.clone()),
         });
         // In a block of its own, so the guard is gone before the await below.
-        let taken = {
+        let (taken, adapter_gone) = {
             let mut devices = self.lock();
             let taken = devices.contains_key(&id);
-            if !taken {
+            let adapter_gone = air.as_ref().is_some_and(|a| !devices.contains_key(&a.id));
+            if !taken && !adapter_gone {
                 devices.insert(id.clone(), slot.clone());
             }
-            taken
+            (taken, adapter_gone)
         };
         if taken {
             let _ = slot.device.unplug();
             return Err(Error::invalid(format!("a device '{id}' was plugged concurrently")));
+        }
+        if adapter_gone {
+            let _ = slot.device.unplug();
+            return Err(Error::new(ErrorCode::NoAdapter, "the adapter was unplugged while the peripheral was being plugged").with_fix("agent-hardware plug bluetooth"));
         }
         if default {
             let hub = Arc::clone(self);
@@ -2559,6 +2632,7 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Scanner => Err(Error::new(ErrorCode::WrongKind, "a scanner has nothing to press; use load to put paper in it, scanner to set its conditions, scans to read what it scanned")),
         DeviceKind::Network => Err(Error::new(ErrorCode::WrongKind, "a network adapter has nothing to press; use network to set its hosts, DNS, flows and link, record for a capture")),
         DeviceKind::Bluetooth => Err(Error::new(ErrorCode::WrongKind, "a Bluetooth adapter has nothing to press; get shows what the host set its controller to")),
+        DeviceKind::Ble => Err(Error::new(ErrorCode::WrongKind, "a BLE peripheral has no keys or buttons; get shows what the host's scans had of it")),
     }
 }
 

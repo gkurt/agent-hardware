@@ -34,6 +34,7 @@ pub enum DeviceKind {
     Scanner,
     Network,
     Bluetooth,
+    Ble,
 }
 
 impl DeviceKind {
@@ -60,6 +61,7 @@ impl DeviceKind {
         DeviceKind::Scanner,
         DeviceKind::Network,
         DeviceKind::Bluetooth,
+        DeviceKind::Ble,
     ];
     /// The product name the OS shows when the agent gives none: each gamepad model and an
     /// absolute mouse have their own.
@@ -90,6 +92,7 @@ impl DeviceKind {
             DeviceKind::Scanner => "agent-hardware Scanner",
             DeviceKind::Network => "agent-hardware Ethernet",
             DeviceKind::Bluetooth => "agent-hardware Bluetooth",
+            DeviceKind::Ble => "agent-hardware BLE",
         }
     }
 
@@ -129,6 +132,8 @@ impl DeviceKind {
             DeviceKind::Scanner => 0x0013,
             DeviceKind::Network => 0x0015,
             DeviceKind::Bluetooth => 0x0016,
+            // Not a USB device: it is on the air, in range of an adapter, and has no USB ids.
+            DeviceKind::Ble => 0x0000,
         };
         (PID_CODES, product)
     }
@@ -160,7 +165,8 @@ impl DeviceKind {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => false,
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => false,
         }
     }
 
@@ -192,6 +198,7 @@ impl DeviceKind {
             DeviceKind::Scanner => "scanner",
             DeviceKind::Network => "network",
             DeviceKind::Bluetooth => "bluetooth",
+            DeviceKind::Ble => "ble",
         }
     }
 
@@ -220,6 +227,7 @@ impl DeviceKind {
             DeviceKind::Scanner => "scan",
             DeviceKind::Network => "net",
             DeviceKind::Bluetooth => "bt",
+            DeviceKind::Ble => "ble",
         }
     }
 
@@ -247,6 +255,7 @@ impl DeviceKind {
             "scanner" | "scan" | "escl" | "airscan" => Ok(DeviceKind::Scanner),
             "network" | "net" | "nic" | "ethernet" | "eth" | "network-adapter" => Ok(DeviceKind::Network),
             "bluetooth" | "bt" | "bluetooth-adapter" | "hci" => Ok(DeviceKind::Bluetooth),
+            "ble" | "ble-peripheral" | "peripheral" | "gatt" => Ok(DeviceKind::Ble),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -331,6 +340,8 @@ pub enum Via {
     /// driver, an IOUserNetworkEthernet, activated from an app signed with a provisioning
     /// profile that grants DriverKit networking. Layer 2, as the USB adapter elsewhere is.
     Dext,
+    /// A BLE peripheral on the air, in range of one of the session's Bluetooth adapters.
+    Bluetooth,
 }
 
 impl Via {
@@ -359,6 +370,7 @@ impl Via {
             Via::Network => "network",
             Via::Tunnel => "tunnel",
             Via::Dext => "dext",
+            Via::Bluetooth => "bluetooth",
         }
     }
 
@@ -389,8 +401,9 @@ impl Via {
             "network" | "ipp" | "bonjour" | "airprint" => Ok(Some(Via::Network)),
             "tunnel" | "utun" | "packet-tunnel" => Ok(Some(Via::Tunnel)),
             "dext" | "driverkit" => Ok(Some(Via::Dext)),
+            "bluetooth" | "ble" | "air" => Ok(Some(Via::Bluetooth)),
             other => Err(Error::invalid(format!(
-                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi, network, tunnel, dext or vm)"
+                "unknown backend '{other}' (expected auto, usb, uinput, pty, pulse, dshow, mf, cable, com0com, idd, sendinput, pointer, diskimage, cgvirtual, hal, cgevent, ifd, iohid, cmio, coremidi, network, tunnel, dext, bluetooth or vm)"
             ))),
         }
     }
@@ -599,6 +612,12 @@ pub trait Device: Send + Sync {
         None
     }
 
+    /// Its radio, if it is a Bluetooth adapter: what a BLE peripheral plugged onto it is put
+    /// in range of.
+    fn radio(&self) -> Option<std::sync::Arc<dyn crate::Radio>> {
+        None
+    }
+
     /// The OS's id for the sound endpoint a microphone or speaker is, when the backend made
     /// that endpoint itself (a PulseAudio node, a cable's endpoint). A USB device's endpoint
     /// is the OS's to name; [`crate::HostSettings::endpoint_of_usb`] finds it.
@@ -750,6 +769,9 @@ pub enum State {
     Network(NetworkState),
     /// A Bluetooth adapter. What the host set its controller to is in `observed`.
     Bluetooth {},
+    /// A BLE peripheral: `gatt` is the preset or file it was plugged with. What the host's
+    /// scans had of it is in `observed`.
+    Ble { gatt: String },
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -811,6 +833,7 @@ impl State {
             // The daemon makes it from the plug's own NetworkSpec, which knows the subnet.
             DeviceKind::Network => State::Network(NetworkState::new(&NetworkSpec::default())),
             DeviceKind::Bluetooth => State::Bluetooth {},
+            DeviceKind::Ble => State::Ble { gatt: String::new() },
         }
     }
 
@@ -838,6 +861,7 @@ impl State {
             State::Scanner(_) => DeviceKind::Scanner,
             State::Network(_) => DeviceKind::Network,
             State::Bluetooth { .. } => DeviceKind::Bluetooth,
+            State::Ble { .. } => DeviceKind::Ble,
         }
     }
 
@@ -900,7 +924,8 @@ impl State {
             | State::Midi(_)
             | State::Scanner(_)
             | State::Network(_)
-            | State::Bluetooth { .. } => None,
+            | State::Bluetooth { .. }
+            | State::Ble { .. } => None,
         }
     }
 
@@ -952,7 +977,8 @@ impl State {
             | State::Midi(_)
             | State::Scanner(_)
             | State::Network(_)
-            | State::Bluetooth { .. } => None,
+            | State::Bluetooth { .. }
+            | State::Ble { .. } => None,
         }
     }
 
@@ -1137,7 +1163,8 @@ impl State {
             | State::Midi(_)
             | State::Scanner(_)
             | State::Network(_)
-            | State::Bluetooth { .. } => Vec::new(),
+            | State::Bluetooth { .. }
+            | State::Ble { .. } => Vec::new(),
         }
     }
 }

@@ -47,7 +47,7 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   for the gamepads below. Verify `--internet nat` there too, not with `--route default` on
   this computer.
 - WSL's kernel has `btusb` and its Ubuntu has BlueZ, so verify the Bluetooth adapter there,
-  with `bluetoothctl show` and `scan on`. Never plug it on a Windows host that has a radio of
+  with `bluetoothctl show` and `scan on`, and BLE peripherals with `scan le` and `info`. Never plug it on a Windows host that has a radio of
   its own: Windows uses one radio at a time, and the user's keyboards and headsets are paired
   to theirs. The backend refuses it there; use a Windows guest.
 - The gamepad models (`--model`) need xpad, `hid-playstation` or `hid-nintendo`. WSL lacks

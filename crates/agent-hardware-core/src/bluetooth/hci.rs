@@ -9,8 +9,12 @@
 //! sends an optional command only when the bitmap names it. So the list is what decides which
 //! commands a host sends at all.
 //!
-//! There is nothing on the air yet: an inquiry finds nobody and an LE scan reports nothing.
+//! The air holds the BLE peripherals in range ([`HciController::add_peripheral`]). While the
+//! host scans, each one's advertising comes back as LE Advertising Reports at its advertising
+//! interval, and its scan response too when the scan is active. An inquiry finds nobody: there
+//! are no BR/EDR devices.
 
+use super::peripheral::{Peripheral, ADVERTISING_INTERVAL_US};
 use super::{address_text, bluetooth_address};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -32,6 +36,14 @@ const INVALID_PARAMETERS: u8 = 0x12;
 const EV_INQUIRY_COMPLETE: u8 = 0x01;
 const EV_COMMAND_COMPLETE: u8 = 0x0E;
 const EV_COMMAND_STATUS: u8 = 0x0F;
+const EV_LE_META: u8 = 0x3E;
+// LE Meta subevents (§7.7.65).
+const LE_ADVERTISING_REPORT: u8 = 0x02;
+// Advertising report event types (§7.7.65.2).
+const ADV_IND: u8 = 0x00;
+const SCAN_RSP: u8 = 0x04;
+/// A random device address, in an advertising report or a filter accept list entry.
+const RANDOM_ADDRESS: u8 = 0x01;
 
 /// An opcode: the OpCode Group Field in its top six bits, the OpCode Command Field below
 /// (§5.4.1).
@@ -252,6 +264,12 @@ struct Settings {
     advertising_parameters: Vec<u8>,
     advertising: bool,
     scanning: bool,
+    /// Whether a scan asks for scan responses (LE Set Scan Parameters' type 1).
+    active_scan: bool,
+    /// Whether a scan reports only devices on the filter accept list (filter policy 1).
+    accept_list_only: bool,
+    /// Whether a scan reports each device once (LE Set Scan Enable's Filter_Duplicates).
+    filter_duplicates: bool,
     accept_list: Vec<(u8, [u8; 6])>,
     /// When the running inquiry ends, in the caller's microseconds.
     inquiry_until: Option<u64>,
@@ -288,6 +306,9 @@ impl Settings {
             advertising_parameters: Vec::new(),
             advertising: false,
             scanning: false,
+            active_scan: false,
+            accept_list_only: false,
+            filter_duplicates: false,
             accept_list: Vec::new(),
             inquiry_until: None,
         }
@@ -307,6 +328,23 @@ pub struct HciController {
     resets: u32,
     commands: u64,
     unknown: Vec<u16>,
+    /// The peripherals in range. A reset leaves them: they are not the controller's.
+    air: Vec<InRange>,
+}
+
+/// A peripheral in range, and what the host's scans have had of it.
+#[derive(Debug)]
+struct InRange {
+    id: String,
+    peripheral: Peripheral,
+    /// When it next advertises, in the caller's microseconds.
+    due: u64,
+    /// Whether this scan has reported its advertising, and its scan response, already: a
+    /// scan that filters duplicates reports each once (§7.8.11).
+    reported: bool,
+    responded: bool,
+    /// Advertising reports the host has had of it since it was plugged.
+    delivered: u64,
 }
 
 impl HciController {
@@ -323,6 +361,7 @@ impl HciController {
             resets: 0,
             commands: 0,
             unknown: Vec::new(),
+            air: Vec::new(),
         }
     }
 
@@ -353,12 +392,62 @@ impl HciController {
         }
     }
 
-    /// Let time pass to `now`: an inquiry that has run its length ends.
+    /// Let time pass to `now`: an inquiry that has run its length ends, and while the host
+    /// scans, each peripheral due to advertise is reported.
     pub fn tick(&mut self, now: u64) {
         if self.settings.inquiry_until.is_some_and(|end| now >= end) {
             self.settings.inquiry_until = None;
             self.event(EV_INQUIRY_COMPLETE, &[SUCCESS]);
         }
+        if !self.settings.scanning {
+            return;
+        }
+        let s = &self.settings;
+        let mut reports = Vec::new();
+        for p in self.air.iter_mut().filter(|p| p.due <= now) {
+            // From now, not from when it was due: a late tick does not make up the reports
+            // it missed in a burst.
+            p.due = now + ADVERTISING_INTERVAL_US;
+            let address = p.peripheral.address();
+            if s.accept_list_only && !s.accept_list.contains(&(RANDOM_ADDRESS, address)) {
+                continue;
+            }
+            if !(s.filter_duplicates && p.reported) {
+                reports.push(report(ADV_IND, &p.peripheral, p.peripheral.advertising_data()));
+                p.reported = true;
+                p.delivered += 1;
+            }
+            if s.active_scan && !(s.filter_duplicates && p.responded) {
+                reports.push(report(SCAN_RSP, &p.peripheral, p.peripheral.scan_response()));
+                p.responded = true;
+            }
+        }
+        for r in reports {
+            self.le_event(LE_ADVERTISING_REPORT, &r);
+        }
+    }
+
+    /// Put a peripheral in range, advertising from `now`.
+    pub fn add_peripheral(&mut self, id: &str, peripheral: Peripheral, now: u64) {
+        self.remove_peripheral(id);
+        self.air.push(InRange { id: id.to_string(), peripheral, due: now, reported: false, responded: false, delivered: 0 });
+    }
+
+    /// Take a peripheral out of range.
+    pub fn remove_peripheral(&mut self, id: &str) {
+        self.air.retain(|p| p.id != id);
+    }
+
+    /// What the host's scans have had of a peripheral, for its `get`.
+    pub fn peripheral_observed(&self, id: &str) -> Option<Value> {
+        let p = self.air.iter().find(|p| p.id == id)?;
+        Some(json!({
+            "advertising": true,
+            "rssi": p.peripheral.rssi(),
+            // Whether the host has heard it advertise at all.
+            "discovered": p.delivered > 0,
+            "reports_delivered": p.delivered,
+        }))
     }
 
     /// The next event for the host (§5.4.4): its code, parameter length and parameters.
@@ -385,6 +474,15 @@ impl HciController {
             "random_address": s.random_address.map(|a| address_text(&a)),
             "unknown_commands": self.unknown.iter().map(|op| format!("0x{op:04x}")).collect::<Vec<_>>(),
         })
+    }
+
+    /// An LE Meta event the host's masks let through: the LE Meta event in Event_Mask (bit
+    /// 61), and the subevent in LE_Event_Mask (bit n is subevent n + 1, §7.8.1).
+    fn le_event(&mut self, subevent: u8, params: &[u8]) {
+        if self.settings.le_event_mask & (1 << (subevent - 1)) == 0 {
+            return;
+        }
+        self.event(EV_LE_META, &[&[subevent][..], params].concat());
     }
 
     /// An event the host's event mask lets through (§7.3.1: bit n is event code n + 1).
@@ -609,14 +707,24 @@ impl HciController {
                 s.advertising = p[0] == 1;
                 ok(&[])
             }
-            LE_SET_SCAN_PARAMETERS if sized(7) => {
+            // Type, interval, window, own address type, filter policy (§7.8.10).
+            LE_SET_SCAN_PARAMETERS if sized(7) && p[0] <= 1 => {
                 if s.scanning {
                     return fail(DISALLOWED);
                 }
+                s.active_scan = p[0] == 1;
+                s.accept_list_only = p[6] & 1 == 1;
                 ok(&[])
             }
             LE_SET_SCAN_ENABLE if sized(2) && p[0] <= 1 && p[1] <= 1 => {
+                // A scan starting afresh reports every device again, starting now.
+                if p[0] == 1 && !s.scanning {
+                    for r in &mut self.air {
+                        (r.reported, r.responded, r.due) = (false, false, now);
+                    }
+                }
                 s.scanning = p[0] == 1;
+                s.filter_duplicates = p[1] == 1;
                 ok(&[])
             }
             LE_READ_ACCEPT_LIST_SIZE if sized(0) => ok(&[ACCEPT_LIST_SIZE as u8]),
@@ -666,6 +774,17 @@ fn supported_commands() -> [u8; 64] {
         bits[octet as usize] |= 1 << bit;
     }
     bits
+}
+
+/// One LE Advertising Report (§7.7.65.2) of one device: its event type, a random address,
+/// the data and its signal strength.
+fn report(kind: u8, peripheral: &Peripheral, data: &[u8]) -> Vec<u8> {
+    let mut r = vec![1, kind, RANDOM_ADDRESS];
+    r.extend_from_slice(&reversed(peripheral.address()));
+    r.push(data.len() as u8);
+    r.extend_from_slice(data);
+    r.push(peripheral.rssi() as u8);
+    r
 }
 
 fn reversed(mut a: [u8; 6]) -> [u8; 6] {
@@ -815,6 +934,122 @@ mod tests {
         }
         assert_eq!(complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, 9, 0, 0, 0, 0, 0]), [MEMORY_EXCEEDED]);
         assert_eq!(complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, 0, 0, 0, 0, 0, 0]), [SUCCESS], "already there");
+    }
+
+    /// LE Set Event Mask and Set Event Mask as BlueZ leaves them: LE Meta and the LE
+    /// Advertising Report let through.
+    fn unmask_le(c: &mut HciController) {
+        complete(c, SET_EVENT_MASK, &(DEFAULT_EVENT_MASK | 1 << 61).to_le_bytes());
+        complete(c, LE_SET_EVENT_MASK, &0x1Fu64.to_le_bytes());
+    }
+
+    fn heart_rate() -> Peripheral {
+        let spec = crate::GattSpec::preset("heart-rate").unwrap();
+        Peripheral::new(&spec, "agent-hardware Heart Rate", "AH0001-ble1").unwrap()
+    }
+
+    /// Scan with `active` and `duplicates` filtering, from time 0.
+    fn scan(c: &mut HciController, active: bool, duplicates: bool) {
+        complete(c, LE_SET_SCAN_PARAMETERS, &[active as u8, 0x10, 0, 0x10, 0, 0, 0]);
+        complete(c, LE_SET_SCAN_ENABLE, &[1, duplicates as u8]);
+    }
+
+    fn reports(c: &mut HciController) -> Vec<Vec<u8>> {
+        std::iter::from_fn(|| c.take_event()).collect()
+    }
+
+    #[test]
+    fn an_active_scan_reports_advertising_and_the_scan_response() {
+        let mut c = controller();
+        unmask_le(&mut c);
+        c.add_peripheral("ble1", heart_rate(), 0);
+        scan(&mut c, true, true);
+        c.tick(0);
+        let r = reports(&mut c);
+        assert_eq!(r.len(), 2);
+        let p = heart_rate();
+        let mut address = p.address();
+        address.reverse();
+        // LE Meta, subevent 2, one report, ADV_IND from a random address, the data, RSSI.
+        assert_eq!(&r[0][..5], &[EV_LE_META, (r[0].len() - 2) as u8, LE_ADVERTISING_REPORT, 1, ADV_IND]);
+        assert_eq!(r[0][5], RANDOM_ADDRESS);
+        assert_eq!(&r[0][6..12], &address);
+        assert_eq!(r[0][12] as usize, p.advertising_data().len());
+        assert_eq!(&r[0][13..13 + p.advertising_data().len()], p.advertising_data());
+        assert_eq!(*r[0].last().unwrap() as i8, p.rssi());
+        assert_eq!(r[1][4], SCAN_RSP);
+        assert_eq!(c.peripheral_observed("ble1").unwrap()["discovered"], true);
+    }
+
+    #[test]
+    fn a_scan_that_filters_duplicates_reports_each_device_once() {
+        let mut c = controller();
+        unmask_le(&mut c);
+        c.add_peripheral("ble1", heart_rate(), 0);
+        scan(&mut c, false, true);
+        c.tick(0);
+        assert_eq!(reports(&mut c).len(), 1, "a passive scan asks for no scan response");
+        c.tick(ADVERTISING_INTERVAL_US);
+        assert!(reports(&mut c).is_empty());
+        // Scanning again starts over.
+        complete(&mut c, LE_SET_SCAN_ENABLE, &[0, 0]);
+        complete(&mut c, LE_SET_SCAN_ENABLE, &[1, 1]);
+        c.tick(2 * ADVERTISING_INTERVAL_US);
+        assert_eq!(reports(&mut c).len(), 1);
+    }
+
+    #[test]
+    fn without_filtering_a_device_is_reported_each_interval() {
+        let mut c = controller();
+        unmask_le(&mut c);
+        c.add_peripheral("ble1", heart_rate(), 0);
+        scan(&mut c, false, false);
+        c.tick(0);
+        c.tick(ADVERTISING_INTERVAL_US / 2);
+        c.tick(ADVERTISING_INTERVAL_US);
+        assert_eq!(reports(&mut c).len(), 2);
+        assert_eq!(c.peripheral_observed("ble1").unwrap()["reports_delivered"], 2);
+    }
+
+    #[test]
+    fn nothing_is_reported_without_a_scan_or_after_the_device_goes() {
+        let mut c = controller();
+        unmask_le(&mut c);
+        c.add_peripheral("ble1", heart_rate(), 0);
+        c.tick(0);
+        assert!(reports(&mut c).is_empty(), "no scan");
+        c.remove_peripheral("ble1");
+        scan(&mut c, true, false);
+        c.tick(0);
+        assert!(reports(&mut c).is_empty());
+        assert!(c.peripheral_observed("ble1").is_none());
+    }
+
+    #[test]
+    fn an_accept_list_scan_reports_only_listed_devices() {
+        let mut c = controller();
+        unmask_le(&mut c);
+        c.add_peripheral("ble1", heart_rate(), 0);
+        complete(&mut c, LE_SET_SCAN_PARAMETERS, &[0, 0x10, 0, 0x10, 0, 0, 1]);
+        complete(&mut c, LE_SET_SCAN_ENABLE, &[1, 0]);
+        c.tick(0);
+        assert!(reports(&mut c).is_empty());
+        complete(&mut c, LE_SET_SCAN_ENABLE, &[0, 0]);
+        let mut entry = vec![RANDOM_ADDRESS];
+        entry.extend(reversed(heart_rate().address()));
+        complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &entry);
+        complete(&mut c, LE_SET_SCAN_ENABLE, &[1, 0]);
+        c.tick(ADVERTISING_INTERVAL_US);
+        assert_eq!(reports(&mut c).len(), 1);
+    }
+
+    #[test]
+    fn reports_wait_for_the_le_meta_event_to_be_unmasked() {
+        let mut c = controller();
+        c.add_peripheral("ble1", heart_rate(), 0);
+        scan(&mut c, false, false);
+        c.tick(0);
+        assert!(reports(&mut c).is_empty(), "the default event mask leaves LE Meta out");
     }
 
     #[test]

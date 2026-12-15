@@ -35,7 +35,7 @@ pub enum Command {
     /// reader with a PIV card), display (a monitor), printer, scanner or midi (a USB MIDI
     /// interface).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | scanner | midi | network | bluetooth
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | scanner | midi | network | bluetooth | ble
         kind: String,
         /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | sendinput |
         /// pointer | diskimage | cgvirtual | hal | cgevent | coremidi | dext | tunnel | vm. `usb` is an emulated USB device the OS's own driver binds to;
@@ -152,6 +152,14 @@ pub enum Command {
         placement: PlacementFlags,
         #[command(flatten)]
         network: NetworkFlags,
+        /// BLE peripheral: its GATT services and what it advertises. A preset (heart-rate,
+        /// the default; battery; thermometer) or a JSON file.
+        #[arg(long)]
+        gatt: Option<String>,
+        /// BLE peripheral: the Bluetooth adapter it is in range of (an id, as bt1). Without
+        /// it, the session's only adapter.
+        #[arg(long)]
+        adapter: Option<String>,
     },
 
     /// Unplug a device, or every device in the session.
@@ -996,6 +1004,8 @@ impl Command {
                 role,
                 placement,
                 network,
+                gatt,
+                adapter,
             } => Request::Plug {
                 kind: kind.clone(),
                 via: via.clone(),
@@ -1025,6 +1035,8 @@ impl Command {
                 role: role.clone(),
                 placement: placement.args(),
                 network: network.args(),
+                gatt: gatt.as_deref().map(absolute_gatt),
+                adapter: adapter.clone(),
             },
             Command::Configure { device, default, role, reset, placement } => Request::Configure {
                 device: device.clone(),
@@ -1237,6 +1249,16 @@ fn absolute_body_files(words: &[String]) -> Vec<String> {
 }
 
 /// A scanner's paper: `test-page` and `blank` pass through; a path is made absolute.
+/// A GATT preset passes through, and so does a word that names no file, for the daemon to
+/// refuse with the presets' names; a file's path is made absolute.
+fn absolute_gatt(choice: &str) -> String {
+    let path = std::path::Path::new(choice);
+    if agent_hardware_core::GattSpec::preset(choice).is_some() || (!path.exists() && path.components().count() == 1 && path.extension().is_none()) {
+        return choice.to_string();
+    }
+    absolute(choice)
+}
+
 fn absolute_paper(source: &str) -> String {
     match source {
         "test-page" | "test" | "blank" | "white" => source.to_string(),

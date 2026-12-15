@@ -158,7 +158,8 @@ impl Backend for CgEventBackend {
             | DeviceKind::Midi
             | DeviceKind::Scanner
             | DeviceKind::Network
-            | DeviceKind::Bluetooth => {
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("posted events cannot make a {}", spec.kind.name())))
             }
         }

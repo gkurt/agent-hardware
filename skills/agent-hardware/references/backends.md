@@ -29,6 +29,8 @@ administrator has to install.
   bind it. On macOS it is `dext` or `tunnel`, below.
 - A Bluetooth adapter is USB only. Linux's `btusb` and Windows' BthUSB bind it. On Windows it
   is refused while the computer has a radio of its own, since Windows uses one at a time.
+- A BLE peripheral has no backend. Its `via` is `bluetooth`: it is in range of an adapter, on
+  whatever backend that adapter is.
 - On Linux and Windows, a MIDI device is USB only. Linux's snd-usb-audio and Windows'
   usbaudio.sys bind it. macOS uses `coremidi` instead.
 - Windows has no driver for USB displays. `plug display --via usb` warns, and nothing draws on
