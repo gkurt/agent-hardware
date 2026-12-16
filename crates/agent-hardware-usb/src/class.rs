@@ -101,7 +101,7 @@ impl UsbFunction {
             DeviceKind::Gamepad if !spec.model.is_generic() => {
                 let pad: Arc<dyn Controller> = match spec.model {
                     GamepadModel::Xbox360 => XboxPad::new(identity),
-                    GamepadModel::XboxSeries | GamepadModel::XboxElite2 => GipPad::new(identity, &pad),
+                    GamepadModel::XboxSeries | GamepadModel::XboxElite2 => GipPad::new(spec.model, identity, &pad),
                     GamepadModel::DualSense => PlayStationPad::new(Sony::DualSense, identity, &pad),
                     GamepadModel::DualShock4 => PlayStationPad::new(Sony::DualShock4, identity, &pad),
                     GamepadModel::SwitchPro => SwitchPro::new(identity, &pad),

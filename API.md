@@ -806,8 +806,8 @@ A VM is also the place for a device that would act on the host. For example, a c
 battery then makes the guest hibernate, not the host.
 
 This is verified with Linux and Windows 11 guests, on Linux hosts under KVM and on Windows hosts
-under WHPX. Every device works in a Windows guest except displays and the Xbox Series and Elite
-2 gamepads, for which Windows has no driver or wants licensed hardware. `plug` warns of these.
+under WHPX. Every device works in a Windows guest except displays, for which Windows has no
+driver. `plug` warns of that.
 
 A Windows guest needs `--os windows`. It then gets hardware that Windows has drivers for: a
 SATA disk, an Intel network card, and a serial port for the guest agent, with 4 GB of memory

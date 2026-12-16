@@ -1,0 +1,44 @@
+{
+  "name": "gamepad-xbox-series",
+  "about": "An Xbox Series controller (--model xbox-series) gets the browser's standard mapping: A is button 0, view (back) button 8, the d-pad's up button 12, the left stick axes 0 and 1 (+y down), the right trigger button 7. On Windows, this takes the whole exchange with Windows' own Xbox controller driver.",
+  "kind": "gamepad",
+  "via": ["usb"],
+  "skip": {
+    "wsl:usb": "WSL's kernel has no xpad driver, so nothing binds the controller and no input device appears (plug still succeeds, with no event_nodes)."
+  },
+  "steps": [
+    {
+      "restart_browser": "Chrome 158 on Windows exposes no XInput pad plugged after a HID gamepad has come and gone in the same browser, though XInputGetState reads it (seen 2026-12-08); Windows.Gaming.Input also wants the window focused."
+    },
+    { "plug": "gamepad", "as": "pad", "args": ["--model", "xbox-series"] },
+    { "page": { "do": "focus-text" } },
+    { "expect": { "type": "done", "has_focus": true }, "timeout_ms": 100 },
+    { "run": ["hold", "$pad", "a"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [0] }, "timeout_ms": 10000 },
+    { "run": ["release", "$pad"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [] } },
+    { "run": ["hold", "$pad", "back"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [8] } },
+    { "run": ["release", "$pad"] },
+    { "run": ["hold", "$pad", "up"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [12] } },
+    { "run": ["release", "$pad"] },
+    { "expect": { "type": "gamepad", "mapping": "standard", "pressed": [] } },
+    { "run": ["stick", "$pad", "left", "1", "0"] },
+    {
+      "expect": {
+        "type": "gamepad",
+        "axes": [{ "$near": [1, 0.05] }, { "$near": [0, 0.05] }, { "$near": [0, 0.05] }, { "$near": [0, 0.05] }]
+      }
+    },
+    { "run": ["stick", "$pad", "left", "0", "1"] },
+    {
+      "expect": {
+        "type": "gamepad",
+        "axes": [{ "$near": [0, 0.05] }, { "$near": [-1, 0.05] }, { "$near": [0, 0.05] }, { "$near": [0, 0.05] }]
+      }
+    },
+    { "run": ["trigger", "$pad", "rt", "1"] },
+    { "expect": { "type": "gamepad", "buttons": { "$contains": { "$near": [1, 0.02] } }, "pressed": [7] } }
+  ]
+}

@@ -220,7 +220,7 @@ timer.
 |---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
 | mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
-| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualShock 4, Switch Pro; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 for XInput (xusb22); the HID models | iohid (the HID gamepad, entitled builds only; no `--model`) |
+| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualShock 4, Switch Pro; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid (the HID gamepad, entitled builds only; no `--model`) |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
 | pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
@@ -676,16 +676,20 @@ set (`observed`).
   is open, so each power-on drops the packets that waited and starts from the pad as it is.
   The guide button has a packet of its own. The Elite 2 reports bcdDevice below 5.0, so xpad
   reads its paddles where that firmware put them: P1 to P4 in bits 0 to 3.
-- On Windows, the GIP pads do not work, on a computer (11 26300) or in a guest (11 26100).
-  Windows' own driver for Xbox One controllers, `dc1-controller`, waits for the controller to
-  announce itself and then asks for its metadata. xpad needs neither, so these pads do
-  neither, and Windows never powers them on. Doing both was tried in the guest, and it is not
-  enough: Windows read the metadata, powered the pad on and lit its LED, then asked it to
-  authenticate (command 0x06). It asked four times over about ten seconds, said that the
-  authentication had failed, and reset the pad. It asks the same of a pad whose metadata lists
-  no such command, and XInput lists no pad meanwhile. Only licensed hardware has the keys for
-  an answer, so the exchange was left out again. `plug` and `get` say so in `warning`, for a
-  guest started with `--os windows` too, and `--model xbox360` is the one for XInput.
+- On Windows, `dc1-controller` drives the GIP pads. The exchange follows Microsoft's open
+  specification, MS-GIPUSB. The pad says hello every 500 ms. Windows asks for its metadata,
+  which lists its messages and interfaces, and then starts it. Windows next authenticates a
+  controller as licensed hardware, with keys these pads do not have. But the specification
+  (5.1) has controllers for a PC list an interface in their metadata that opts out of this over
+  USB, and these pads list it. Windows then says at once that the authentication succeeded.
+  Without that interface it asks four times over about ten seconds and resets the pad. The
+  specification gives the opt-out for a PC, not for an Xbox console.
+- The metadata says what the input report holds. The Series lists the console function map,
+  where share is, and the "dynamic latency input" after it, which puts share where xpad looks
+  for it. The Elite 2 lists its paddles. Windows keeps both from apps: Windows.Gaming.Input
+  showed nothing for any byte after the sticks, nor did Windows ask a pad with newer Elite
+  firmware for its separate paddle reports. By the specification, Windows may cache metadata
+  by the ids and firmware version until it restarts.
 - `xbox360` is the `--xinput` controller above.
 
 Battery formats follow the controller: the PlayStation pads give a level in tenths and a
@@ -2066,6 +2070,8 @@ command's words. So the CLI and the MCP tools cannot drift apart.
   and the extra buttons reach evdev. The batteries show as power supplies, and rumble and
   lights come back in `get`. On a Windows 11 host, the DualSense, DualShock 4 and Switch Pro
   get Chrome's standard mapping, and in a Windows 11 guest Edge's. There, XInput also reads
-  the Xbox 360 pad's sticks and triggers. The GIP pads work on no Windows, which wants them
-  authenticated (above). The PlayStation and Switch pads are untested on macOS
+  the Xbox 360 pad's sticks and triggers. On the host, XInput
+  reads every button, stick and trigger of the GIP pads, and in the guest the guide button
+  too. Chrome gives them the standard mapping, and all four motors reach them. Their `share`
+  and paddles reach no app on Windows. The PlayStation and Switch pads are untested on macOS
   hosts.
