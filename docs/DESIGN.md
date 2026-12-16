@@ -119,7 +119,9 @@ of virtio-serial. So the guest needs no driver from outside. The seed is then a 
 disk, because Windows Setup looks for `Autounattend.xml` on removable drives
 (`windows-answers.xml`). The console log is COM2, which Windows leaves empty. Windows 11
 IoT Enterprise LTSC 2024 installs to the desktop this way in under ten minutes under KVM,
-asking nothing. The guest agent's installer, and `qemu-ga` on COM1, are not yet tried.
+asking nothing. With `--guest-agent` it installs `qemu-ga` too, which answers on COM1 and runs
+`vm exec` as SYSTEM. That serial port drops the top bit of each byte, so commands go to it as
+ASCII JSON.
 
 `plug <kind> --vm <name>` builds the same class function as `--via usb` (`UsbFunction`). It
 serves it over usbredir, the protocol of QEMU's `usb-redir` device (defined in spice's
