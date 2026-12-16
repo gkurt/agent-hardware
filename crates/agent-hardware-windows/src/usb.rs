@@ -339,7 +339,33 @@ fn disks(tree: &Node) -> Vec<(u32, Vec<String>)> {
 /// How long Windows may take to let a detached Bluetooth adapter go.
 const RADIO_GONE: Duration = Duration::from_secs(10);
 
+/// How long Windows must leave a smart card reader alone before it is unplugged, and how long
+/// that may take. Windows reads a card within a second or two of its arrival.
+const CARD_QUIET: Duration = Duration::from_millis(200);
+const CARD_LIMIT: Duration = Duration::from_secs(3);
+
 impl UsbDevice {
+    /// Before a smart card reader's detach: take the card out, and wait until Windows has
+    /// finished with it. A reader that goes in the middle of a command leaves Windows waiting 60
+    /// seconds for the answer. It keeps the reader that long, and configures no other device on
+    /// usbip-win2's hub.
+    fn let_card_go(&self) {
+        let UsbFunction::Smartcard(reader) = &self.func else { return };
+        if !reader.configured() {
+            return;
+        }
+        reader.insert(false);
+        let start = Instant::now();
+        let (mut last, mut since) = (None, start);
+        while start.elapsed() < CARD_LIMIT && (last.is_none() || since.elapsed() < CARD_QUIET) {
+            std::thread::sleep(Duration::from_millis(10));
+            let now = reader.settled();
+            if now != last {
+                (last, since) = (now, Instant::now());
+            }
+        }
+    }
+
     /// After a Bluetooth adapter's detach: wait until Windows no longer has the radio. Its stack
     /// closes the connections first, and an adapter plugged before that ends would be refused
     /// for this one. Any other device is never among the radios.
@@ -582,6 +608,7 @@ impl Device for UsbDevice {
     }
 
     fn unplug(&self) -> Result<()> {
+        self.let_card_go();
         let task = self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
         // Detach first: dropping the connection alone makes usbip-win2 try to reattach.
         let detached = if self.brokered {

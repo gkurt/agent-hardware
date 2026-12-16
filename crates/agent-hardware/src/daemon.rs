@@ -28,15 +28,21 @@ pub fn run(session: &str) -> i32 {
         eprintln!("{e}");
         return 2;
     }
-    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
-        Ok(rt) => rt,
+    // The devices answer the OS on threads of their own. A request may block its thread on the
+    // OS, which may in turn be waiting for a device: asking Windows for a USB stick's drive
+    // letter waits for its disk. Were both on one runtime, the device's task could be queued
+    // behind the blocked request, and neither would ever go on.
+    let runtime = || tokio::runtime::Builder::new_multi_thread().enable_all().build();
+    let (rt, devices) = match runtime().and_then(|rt| Ok((rt, runtime()?))) {
+        Ok(both) => both,
         Err(e) => {
             eprintln!("starting the runtime: {e}");
             return 1;
         }
     };
     let session = session.to_string();
-    let served = move || rt.block_on(serve(session));
+    let device_rt = devices.handle().clone();
+    let served = move || rt.block_on(serve(session, device_rt));
     // macOS: the main thread runs the CFRunLoop that keeps CoreGraphics' view of the displays
     // current, so the server runs beside it.
     #[cfg(target_os = "macos")]
@@ -105,6 +111,8 @@ impl Slot {
 struct Hub {
     session: String,
     backends: Vec<Arc<dyn Backend>>,
+    /// The runtime that devices answer the OS on, apart from the requests' (see `run`).
+    device_rt: tokio::runtime::Handle,
     devices: Mutex<BTreeMap<String, Arc<Slot>>>,
     vms: Mutex<BTreeMap<String, Arc<vm::Vm>>>,
     last_activity: Mutex<Instant>,
@@ -128,7 +136,7 @@ fn sample_forever(hub: std::sync::Weak<Hub>) {
     }
 }
 
-async fn serve(session: String) -> std::io::Result<()> {
+async fn serve(session: String, device_rt: tokio::runtime::Handle) -> std::io::Result<()> {
     paths::ensure_runtime_dir()?;
     let Some(mut listener) = listen::Listener::bind(&session).await? else {
         eprintln!("a daemon is already serving session '{session}'");
@@ -138,7 +146,8 @@ async fn serve(session: String) -> std::io::Result<()> {
 
     let hub = Arc::new(Hub {
         session,
-        backends: backends(),
+        backends: backends(&device_rt),
+        device_rt,
         devices: Mutex::new(BTreeMap::new()),
         vms: Mutex::new(BTreeMap::new()),
         last_activity: Mutex::new(Instant::now()),
@@ -342,14 +351,16 @@ mod listen {
     }
 }
 
-fn backends() -> Vec<Arc<dyn Backend>> {
+/// The backends of this OS, whose devices run on `rt`.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(unused_variables))]
+fn backends(rt: &tokio::runtime::Handle) -> Vec<Arc<dyn Backend>> {
     #[cfg(target_os = "linux")]
     {
-        agent_hardware_linux::backends(tokio::runtime::Handle::current()).into_iter().map(Arc::from).collect()
+        agent_hardware_linux::backends(rt.clone()).into_iter().map(Arc::from).collect()
     }
     #[cfg(windows)]
     {
-        agent_hardware_windows::backends(tokio::runtime::Handle::current()).into_iter().map(Arc::from).collect()
+        agent_hardware_windows::backends(rt.clone()).into_iter().map(Arc::from).collect()
     }
     #[cfg(target_os = "macos")]
     {
@@ -477,7 +488,7 @@ impl Hub {
             accel,
         };
         let session = self.session.clone();
-        let rt = tokio::runtime::Handle::current();
+        let rt = self.device_rt.clone();
         let started = tokio::task::spawn_blocking(move || vm::Vm::start(&session, spec, rt))
             .await
             .map_err(|e| Error::internal(format!("start task failed: {e}")))??;
@@ -1663,7 +1674,7 @@ impl Hub {
             .map_err(|e| Error::internal(format!("plug task failed: {e}")))??
         };
         if let (Some(way), Some(port)) = (way_out, plugged.network()) {
-            port.set_uplink(Box::new(crate::nat::Nat::new(tokio::runtime::Handle::current(), way, spec.network.subnet, spec.network.prefix6)));
+            port.set_uplink(Box::new(crate::nat::Nat::new(self.device_rt.clone(), way, spec.network.subnet, spec.network.prefix6)));
         }
         let slot = Arc::new(Slot {
             id: id.clone(),

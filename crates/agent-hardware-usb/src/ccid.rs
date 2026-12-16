@@ -253,6 +253,13 @@ impl CardReader {
         self.ready.notify_one();
     }
 
+    /// How many messages the host has sent, if it has taken everything there is for it: the
+    /// count stands still once it has finished with the card.
+    pub fn settled(&self) -> Option<u64> {
+        let r = self.lock();
+        (r.partial.is_empty() && r.responses.is_empty() && r.notices.is_empty()).then_some(r.messages)
+    }
+
     pub fn view(&self) -> Value {
         let r = self.lock();
         let mut v = json!({
@@ -432,7 +439,9 @@ mod tests {
         }
         assert_eq!(whole[10..], reply[10..]);
 
+        assert_eq!(r.settled(), Some(3));
         r.insert(false);
+        assert_eq!(r.settled(), None, "the host has yet to hear of it");
         assert_eq!(r.poll_in(3, 8).unwrap(), vec![NOTIFY_SLOT_CHANGE, 0b10]);
         r.bulk_out(2, &message(XFR_BLOCK, 4, &select));
         let reply = r.poll_in(1, 512).unwrap();

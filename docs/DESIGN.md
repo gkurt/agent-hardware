@@ -37,6 +37,10 @@ These principles are agent-hardware's own:
    client. It starts the daemon on first use. It sends the daemon one request per
    connection, over a 0600 Unix socket. If the daemon dies, the OS removes its devices,
    because the uinput fd and the USB/IP socket close. So devices never leak.
+   Devices answer the OS on threads of their own, apart from the requests'. A request may
+   wait for the OS, which may be waiting for a device: Windows tells a USB stick's drive
+   letter only once its disk has answered. On shared threads, the two once waited for each
+   other.
 8. **State lives in core, not in backends.** The daemon applies every `InputEvent` to the
    device's `State`. Only then does it hand both to the backend. It commits the new state
    only if the backend succeeded. So `get` reports the same state whichever backend renders
@@ -1346,10 +1350,11 @@ retries a dropped connection. It attaches with `--receive-mode low-latency`, in 
 driver copies what the device sends. In its default mode, usbip-win2 0.9.8.1 gives a transfer's
 buffer back while its pages are still locked, and Windows stopped once with PFN_LIST_CORRUPT
 here ([its issue 209](https://github.com/vadimgrn/usbip-win2/issues/209), fixed after 0.9.8.1).
-In either mode, a plug right after a smart card reader's unplug sometimes finds the port stuck:
-Windows configures nothing on it for about a minute.
-Attaching needs an administrator. So an unelevated daemon has
-the broker attach and detach for it.
+A smart card reader loses its card before it is detached, and is detached once Windows has
+finished with it. Windows reads a card as soon as it arrives, and a reader that goes in the
+middle of a command leaves Windows waiting 60 seconds for the answer. It keeps the reader that
+long, and configures no other device on usbip-win2's hub. Attaching needs an administrator. So
+an unelevated daemon has the broker attach and detach for it.
 
 **`sendinput` and `pointer`.** These give input without a driver, as `uinput` and `cgevent`
 do on Linux and macOS. They are used where usbip-win2 is missing, or where the daemon can
