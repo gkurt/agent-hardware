@@ -279,7 +279,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)" \
             || echo "::warning::no linux-modules-extra package for kernel $(uname -r)"
           for m in vhci-hcd uinput usbhid hid-generic hid-multitouch xpad hid-sensor-hub hid-sensor-accel-3d \
-                   gud uvcvideo snd-usb-audio snd-seq usb-storage cdc-acm usblp; do
+                   gud uvcvideo snd-usb-audio snd-seq usb-storage cdc-acm usblp btusb; do
             if modinfo "$m" > /dev/null 2>&1; then echo "module $m: yes"; else echo "module $m: MISSING"; fi
           done
           sudo apt-get install -y --no-install-recommends \
@@ -291,11 +291,17 @@ jobs:
           # find them. Their services start on install and when the device appears.
           sudo apt-get install -y --no-install-recommends \
             avahi-daemon cups cups-client ipp-usb sane-utils sane-airscan
+          # The Bluetooth stack a desktop runs: bluetoothd takes the adapter btusb binds, powers
+          # it (AutoEnable), and is what the BLE scenarios scan, connect and pair through.
+          sudo apt-get install -y --no-install-recommends bluez
+          sudo systemctl start bluetooth
+          systemctl is-active bluetooth
       - name: agent-hardware setup
         run: |
           sudo target/debug/agent-hardware setup --pcsc
-          # A desktop grants the seat's user sound and video devices through uaccess.
-          sudo usermod -aG audio,video "$USER"
+          # A desktop grants the seat's user sound and video devices through uaccess, and
+          # BlueZ's D-Bus API to its console user; a runner has no seat, so groups do.
+          sudo usermod -aG audio,video,bluetooth "$USER"
           lsmod | grep -E "vhci|uinput" || true
       - name: X server with libinput input
         run: |
@@ -317,7 +323,9 @@ jobs:
           grep -E "Adding input device|Using input driver" "$RUNNER_TEMP/Xorg.log" | tail -40 || true
           # What the drivers said about the devices: binds, a driver's errors, disconnects.
           echo "--- kernel log (HID, USB, input)"
-          sudo dmesg | grep -E "hid|usb |input|playstation|xpad|nintendo" | tail -150 || true
+          sudo dmesg | grep -E "hid|usb |input|playstation|xpad|nintendo|Bluetooth" | tail -150 || true
+          echo "--- bluetoothd"
+          sudo journalctl -u bluetooth --no-pager | tail -40 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
