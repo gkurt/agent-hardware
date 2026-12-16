@@ -438,6 +438,24 @@ impl GamepadModel {
     pub fn usb_only(self) -> bool {
         !self.is_generic()
     }
+
+    /// Whether the controller has a HID form, which a backend that makes only HID devices
+    /// (macOS's `iohid`) can make: its USB one, or the Xbox Series and Elite 2's Bluetooth
+    /// one. The Xbox 360 pad's protocol was never HID, and the Switch 2 pad's driver needs a
+    /// second interface.
+    pub fn has_hid_form(self) -> bool {
+        match self {
+            GamepadModel::Xbox360 | GamepadModel::Switch2Pro => false,
+            GamepadModel::Generic
+            | GamepadModel::XboxSeries
+            | GamepadModel::XboxElite2
+            | GamepadModel::DualSense
+            | GamepadModel::DualSenseEdge
+            | GamepadModel::DualShock4
+            | GamepadModel::SwitchPro
+            | GamepadModel::SteamController => true,
+        }
+    }
 }
 
 /// The most fingers a gamepad's touchpad tracks at once.

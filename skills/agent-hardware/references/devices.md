@@ -71,7 +71,8 @@ the controller's own driver and games see what they expect:
 - A button the model lacks is refused, with the list of the ones it has. The generic gamepad
   has `share`, `mic`, `touchpad` and `p1` to `p4` as buttons 17 and up.
 - The models use the real controllers' vendor and product ids, because their drivers match
-  only those. They are USB devices: `--via usb` or `--vm`.
+  only those. They are USB devices: `--via usb` or `--vm`. On macOS, `iohid` makes most of
+  them as HID devices; `xbox360` and `switch2-pro`, which have no HID form, are `usb` there.
 - `sensor pad1 accel x y z` (m/s², or a pose such as `flat`) and `sensor pad1 gyro x y z`
   (°/s) set the motion sensors, in the axes a sensor hub uses: x to the right, y away from the
   player, z up out of the face. `state.motion` shows them. Linux shows them as a separate

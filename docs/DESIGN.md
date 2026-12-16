@@ -2090,29 +2090,42 @@ own virtual devices. They are made as the user, except for one step of `setup`.
   - The kernel and the controller exchange 16-byte messages
     (IOUSBHostControllerInterfaceDefinitions.h). Each command is answered through the state
     machine Apple provides for its controller, port, device or endpoint. A command the state
-    machine refuses is still answered, with an error, because the kernel takes the controller
+    machine refuses is still answered, with an error: through the state machine, or, where it
+    sends nothing, with an interrupt of the controller's own. The kernel takes the controller
     down when a command times out.
   - A doorbell says an endpoint's ring has transfers. Each is a message that points at a
     buffer in the daemon. A control transfer is a setup message, a normal message for its
     data stage, and a status message. A bulk or interrupt transfer is one normal message.
   - An IN transfer with nothing to send waits, as a device NAKs. The pump looks at the
     endpoint again whenever the function has data, as `serve` does over USB/IP.
-  - The controller tells the kernel the bus's frame number every 100 ms, and never the same
-    one twice. usbip-macos found that the kernel takes a controller down on a repeated frame.
+  - The controller tells the kernel the bus's frame number every 100 ms, with the
+    `mach_absolute_time()` at which that frame began. The kernel measures the 1 ms frame from
+    these, allows it 1%, and takes the controller down beyond that. An update is skipped while
+    the bus is still on the frame last given: usbip-macos found that a repeated frame takes
+    the controller down too.
+  - When macOS cancels a transfer, it pauses the endpoint and completes the transfer itself
+    (usbip-macos's finding). So an IN transfer that waits for data is left alone: the pump
+    serves an endpoint only while it is active.
+  - A PortStatus command is a question. The answer gives the link as it is, so a port the
+    kernel suspended stays suspended.
   - The kernel says through the interest callback when it takes a controller down
     (`kUSBHostMessageControllerException`, with why) or removes it. The header says the
     callback's refCon is the controller, and that the controller must then be destroyed. So
     the pump destroys it, `send` fails with DEVICE_GONE, and `get` gives the reason as
     `lost`.
-  - A stick's disk is found by its serial number, which IOUSBHostDevice carries as "USB
-    Serial Number" above the disk's IOMedia. `get` gives `block_nodes` and `mount_points` as
+  - A stick's disk is found by its serial number, which its IOUSBHostDevice carries as "USB
+    Serial Number": the first BSD name below that device is the whole disk's. `get` gives `block_nodes` and `mount_points` as
     `diskimage` does. `unplug` ejects the disk first, by force as `diskimage` does, then
     disconnects the port. So macOS does not warn that the disk was pulled out.
   - Isochronous transfers are not served, because they are reported not to work through
     this interface (usbip-macos). So cameras and audio devices stay on `cmio` and `hal`.
     Only the gamepad and the USB stick are offered, until macOS is seen binding the others.
-  - `auto` keeps `iohid` and `diskimage` for those kinds, because `usb` is untested (its
-    caveat says so). `--via usb` chooses it.
+  - `auto` prefers `iohid` and `diskimage` for those kinds, because `usb` is untested (its
+    caveat says so). `--via usb` chooses it. A `--model` with no HID form (`xbox360`,
+    `switch2-pro`) asks for `usb` there, as it does on the other OSes.
+  - A test checks every message the backend sends against the types the runtime gives the
+    method. objc2 checks them in debug builds and panics on a mismatch, inside IOUSBHost's
+    callbacks, which would abort the daemon. The enums there are C `int`s.
   - macOS opens the controller only for a process signed with
     `com.apple.developer.usb.host-controller-interface`. Apple grants it on request, through
     Feedback Assistant (macOS > USB), in a provisioning profile; it is not in the developer

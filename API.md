@@ -781,7 +781,7 @@ differs from a real device's.
 | `network` | printer, scanner | an IPP Everywhere printer or eSCL scanner on a localhost port, announced with Bonjour. Adding a printer's queue takes the `_lpadmin` group |
 | `dext` | network | an Ethernet adapter (`enN`) of agent-hardware's DriverKit driver. Needs a development build of `AgentHardware.app` with DriverKit networking |
 | `tunnel` | network | a packet tunnel (a VPN, `utunN`) of agent-hardware's network extension. Needs a signed `AgentHardware.app` with Network Extensions |
-| `usb` | gamepad, storage | the USB device the other OSes get, on a USB host controller of agent-hardware's own (`IOUSBHostControllerInterface`). Needs a signed `AgentHardware.app` with the USB host controller entitlement, which Apple grants on request. Untested: `auto` passes over it |
+| `usb` | gamepad, storage | the USB device the other OSes get, on a USB host controller of agent-hardware's own (`IOUSBHostControllerInterface`). Needs a signed `AgentHardware.app` with the USB host controller entitlement, which Apple grants on request. Untested: `auto` takes it only where `iohid` or `diskimage` can't, as for `--model xbox360` and `switch2-pro` |
 
 [references/backends.md](skills/agent-hardware/references/backends.md) says what each
 backend reports in `get`, and its limits.

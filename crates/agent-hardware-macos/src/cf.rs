@@ -341,6 +341,39 @@ pub fn user_ethernet(mac: &[u8; 6]) -> Option<Option<String>> {
     }
 }
 
+/// The whole disk (`disk6`) of the USB device with this serial number: the first BSD name
+/// below its IOUSBHostDevice, which is the whole disk's IOMedia, since a partition's is a
+/// child of it and the search goes depth first.
+pub fn usb_disk(serial: &str) -> Option<String> {
+    let matching = Owned::dictionary(&[
+        ("IOProviderClass", &Owned::string("IOUSBHostDevice")),
+        (
+            "IOPropertyMatch",
+            &Owned::dictionary(&[("USB Serial Number", &Owned::string(serial))]),
+        ),
+    ]);
+    // SAFETY: IOServiceGetMatchingService consumes one reference to the matching dictionary,
+    // given up here; the service found is +1 and released; the property copy is +1.
+    unsafe {
+        let raw = matching.as_ptr();
+        std::mem::forget(matching);
+        let service = IOServiceGetMatchingService(0, raw);
+        if service == 0 {
+            return None;
+        }
+        let k = Owned::string("BSD Name");
+        let found = IORegistryEntrySearchCFProperty(
+            service,
+            c"IOService".as_ptr(),
+            k.as_ptr(),
+            std::ptr::null(),
+            kIORegistryIterateRecursively,
+        );
+        IOObjectRelease(service);
+        Owned::from_create(found).and_then(|n| n.to_string())
+    }
+}
+
 /// A property of a BSD disk (`disk6`) or of the first of its ancestors that has it: what the
 /// disk image driver says of the image behind it, or the block driver's statistics.
 pub fn disk_property(bsd_name: &str, key: &str) -> Option<Owned> {

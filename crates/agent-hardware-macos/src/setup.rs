@@ -72,7 +72,7 @@ pub fn requirements() -> Vec<Requirement> {
             installed: Some(crate::cmio::probe().is_ok_and(|p| p.slots.iter().any(|s| s.sink))),
             install: Install::Manual {
                 url: "https://developer.apple.com/account/resources/profiles/list",
-                steps: "make a provisioning profile with the System Extension capability, build AgentHardware.app with                         `packaging/macos/build-app.sh --identity ... --profile ...`, run its                         `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup` (which copies it to /Applications), and allow the extension in                         System Settings > General > Login Items & Extensions",
+                steps: "make a provisioning profile with the System Extension capability, build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ...`, run its `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup` (which copies it to /Applications), and allow the extension in System Settings > General > Login Items & Extensions",
             },
             note: Some(format!("adds {} cameras, black until a camera is plugged", crate::cmio::SLOT_UIDS.len())),
         },
@@ -97,6 +97,28 @@ pub fn requirements() -> Vec<Requirement> {
                 steps: "give the app's id the System Extension capability, and register its id + \".ethernet\" with DriverKit, DriverKit Family Networking and DriverKit Allow Any UserClient; make a development provisioning profile for each (Apple grants DriverKit networking to development profiles); build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ... --ethernet-profile ...`, run its `sudo AgentHardware.app/Contents/MacOS/agent-hardware setup` (which copies it to /Applications), and allow the driver in System Settings > General > Login Items & Extensions > Driver Extensions",
             },
             note: None,
+        },
+        Requirement {
+            name: "hid-virtual-device",
+            purpose: "--via iohid: keyboards, mice, gamepads and the other HID kinds as HID devices",
+            needs: format!("AgentHardware.app (packaging/macos/build-app.sh) signed with a provisioning profile granting {}", crate::iohid::ENTITLEMENT),
+            installed: Some(crate::cf::entitled(crate::iohid::ENTITLEMENT)),
+            install: Install::Manual {
+                url: "https://developer.apple.com/account/resources/identifiers/list",
+                steps: "give the app's id the HID Virtual Device capability (development only, unless Apple grants it), make a provisioning profile for it, and build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ...`; run agent-hardware from the app",
+            },
+            note: Some("without it, keyboards and mice are posted input (`cgevent`), and the other HID kinds are refused".into()),
+        },
+        Requirement {
+            name: "usb-host-controller",
+            purpose: "--via usb: gamepads and USB sticks as USB devices (untested)",
+            needs: format!("AgentHardware.app (packaging/macos/build-app.sh) signed with a provisioning profile granting {}", crate::usbhost::ENTITLEMENT),
+            installed: Some(crate::cf::entitled(crate::usbhost::ENTITLEMENT)),
+            install: Install::Manual {
+                url: "https://feedbackassistant.apple.com",
+                steps: "ask Apple for the entitlement for the app's id in Feedback Assistant (macOS > USB); once granted, make a provisioning profile for it and build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ...`; run agent-hardware from the app. Never turn off SIP instead",
+            },
+            note: Some("the developer portal has no capability for it: Apple grants it on request".into()),
         },
         Requirement {
             name: "lpadmin",

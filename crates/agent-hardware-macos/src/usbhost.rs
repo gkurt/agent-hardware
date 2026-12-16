@@ -21,7 +21,7 @@
 //! macOS opens the controller only for a process signed with the
 //! `com.apple.developer.usb.host-controller-interface` entitlement, which Apple grants on
 //! request, in a provisioning profile. Without it the controller is refused with
-//! kIOReturnNotOpen (seen on macOS 27.2 with SIP on), and `status` says the backend is
+//! kIOReturnNotOpen (seen on macOS 27.2.1 with SIP on), and `status` says the backend is
 //! unavailable and why.
 #![allow(non_upper_case_globals)]
 
@@ -61,6 +61,7 @@ extern "C" {}
 
 extern "C" {
     fn mach_absolute_time() -> u64;
+    fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
 }
 
 /// `IOUSBHostCIMessage`: a capability, command, transfer or event, as the kernel and the
@@ -119,22 +120,24 @@ const TYPE_NORMAL_TRANSFER: u32 = 0x39;
 const TYPE_STATUS_TRANSFER: u32 = 0x3A;
 const TYPE_ISOCHRONOUS_TRANSFER: u32 = 0x3B;
 
-// IOUSBHostCIMessageStatus.
-const STATUS_SUCCESS: u32 = 1;
-const STATUS_NO_RESOURCES: u32 = 6;
-const STATUS_STALL: u32 = 11;
-const STATUS_ERROR: u32 = 13;
+// IOUSBHostCIMessageStatus. The enums are C `int`s, as the methods that take them are typed:
+// objc2 checks each message's types in debug builds, and panics on a mismatch.
+type CiEnum = std::ffi::c_int;
+const STATUS_SUCCESS: CiEnum = 1;
+const STATUS_NO_RESOURCES: CiEnum = 6;
+const STATUS_STALL: CiEnum = 11;
+const STATUS_ERROR: CiEnum = 13;
 
 // IOUSBHostCILinkState and IOUSBHostCIDeviceSpeed (kIOUSBHostConnectionSpeed*).
-const LINK_U0: u32 = 0;
-const LINK_U3: u32 = 3;
-const LINK_DISABLED: u32 = 4;
-const SPEED_FULL: u32 = 1;
-const SPEED_HIGH: u32 = 3;
+const LINK_U0: CiEnum = 0;
+const LINK_U3: CiEnum = 3;
+const LINK_DISABLED: CiEnum = 4;
+const SPEED_FULL: CiEnum = 1;
+const SPEED_HIGH: CiEnum = 3;
 
 // IOUSBHostCIEndpointState and IOUSBHostCIControllerState.
-const ENDPOINT_ACTIVE: usize = 3;
-const CONTROLLER_ACTIVE: usize = 2;
+const ENDPOINT_ACTIVE: CiEnum = 3;
+const CONTROLLER_ACTIVE: CiEnum = 2;
 
 /// The controller's capabilities: one port, a 2-second command timeout (1 = 2^1 s), and 4 ms
 /// to hand a transfer to the device (2 = 2^2 ms), as Apple's header example has it.
@@ -262,7 +265,7 @@ impl Backend for UsbHostBackend {
             function: Arc::clone(&served),
             speed,
             state: Mutex::new(Controller::default()),
-            started: Instant::now(),
+            clock: Clock::start(),
             lost: Mutex::new(None),
         });
         let controller = create(&shared)?;
@@ -312,10 +315,10 @@ impl Backend for UsbHostBackend {
 struct Shared {
     function: Arc<dyn Function>,
     /// The device's IOUSBHostCIDeviceSpeed.
-    speed: u32,
+    speed: CiEnum,
     state: Mutex<Controller>,
-    /// When the controller started: its frame number counts milliseconds from here.
-    started: Instant,
+    /// The bus's frame clock.
+    clock: Clock,
     /// Why macOS took the controller down, once it has.
     lost: Mutex<Option<String>>,
 }
@@ -338,6 +341,12 @@ type Live = Vec<(usize, Weak<Shared>)>;
 fn live() -> MutexGuard<'static, Live> {
     static LIVE: Mutex<Live> = Mutex::new(Vec::new());
     LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Stop routing the interest callback's messages to a controller about to be destroyed: a
+/// controller made later may get its address.
+fn forget(address: usize) {
+    live().retain(|(at, s)| *at != address && s.strong_count() > 0);
 }
 
 // IOUSBHostFamilyDefinitions.h and IOMessage.h: iokit_usbhost_msg(0x02) and
@@ -410,15 +419,82 @@ struct Controller {
 unsafe impl Send for Controller {}
 
 impl Controller {
-    /// The frame the bus is on, one a millisecond since the controller started, and never
-    /// one given before: the kernel takes the controller down when two frame updates carry
-    /// the same frame (usbip-macos's finding).
-    fn next_frame(&mut self, started: Instant) -> u64 {
-        let now = started.elapsed().as_millis() as u64;
-        let frame = self.frame.map_or(now, |last| now.max(last + 1));
+    /// The frame the bus is on, and the mach_absolute_time() at which it began, if the bus
+    /// has moved on since the last one given. The kernel measures each 1 ms frame from these
+    /// pairs, allows it 1% (IOUSBHostCIControllerStateMachine.h), and takes the controller
+    /// down beyond that, or on a frame given twice (usbip-macos's finding).
+    fn frame(&mut self, clock: &Clock) -> Option<(u64, u64)> {
+        let (frame, began) = clock.now();
+        if self.frame == Some(frame) {
+            return None;
+        }
         self.frame = Some(frame);
-        frame
+        Some((frame, began))
     }
+
+    /// A frame not given before, waiting for the next if the last was this one: a frame
+    /// number command must be answered with one.
+    fn new_frame(&mut self, clock: &Clock) -> (u64, u64) {
+        loop {
+            if let Some(pair) = self.frame(clock) {
+                return pair;
+            }
+            std::thread::sleep(Duration::from_micros(100));
+        }
+    }
+}
+
+/// The bus's frame clock: 1 ms frames counted from when the controller started, in
+/// mach_absolute_time() ticks.
+struct Clock {
+    origin: u64,
+    numer: u64,
+    denom: u64,
+}
+
+#[repr(C)]
+struct MachTimebaseInfo {
+    numer: u32,
+    denom: u32,
+}
+
+impl Clock {
+    fn start() -> Clock {
+        let mut info = MachTimebaseInfo { numer: 0, denom: 0 };
+        // SAFETY: fills the struct it is given.
+        unsafe { mach_timebase_info(&mut info) };
+        Clock::at(
+            mach_now(),
+            u64::from(info.numer.max(1)),
+            u64::from(info.denom.max(1)),
+        )
+    }
+
+    fn at(origin: u64, numer: u64, denom: u64) -> Clock {
+        Clock {
+            origin,
+            numer,
+            denom,
+        }
+    }
+
+    fn now(&self) -> (u64, u64) {
+        self.frame_at(mach_now())
+    }
+
+    /// The frame `ticks` falls in, and the ticks at which that frame began.
+    fn frame_at(&self, ticks: u64) -> (u64, u64) {
+        let elapsed = u128::from(ticks.saturating_sub(self.origin));
+        let (numer, denom) = (u128::from(self.numer), u128::from(self.denom));
+        let frame = elapsed * numer / denom / 1_000_000;
+        let began = self.origin as u128 + (frame * 1_000_000 * denom).div_ceil(numer);
+        (frame as u64, began as u64)
+    }
+}
+
+fn mach_now() -> u64 {
+    // SAFETY: reads the clock.
+    unsafe { mach_absolute_time() }
 }
 
 struct Endpoint {
@@ -544,7 +620,8 @@ fn on_command(shared: &Shared, controller: &AnyObject, command: &Message) {
             let Some(machine) = state.devices.get(&address).cloned() else {
                 return fail(controller, command, STATUS_ERROR);
             };
-            if respond(&machine, command, STATUS_SUCCESS) && kind_of(command) == TYPE_DEVICE_DESTROY
+            if answer(controller, &machine, command, STATUS_SUCCESS)
+                && kind_of(command) == TYPE_DEVICE_DESTROY
             {
                 state.devices.remove(&address);
                 state.endpoints.retain(|(device, _), _| *device != address);
@@ -565,7 +642,7 @@ fn on_command(shared: &Shared, controller: &AnyObject, command: &Message) {
                 endpoint.reply = None;
             }
             let machine = endpoint.machine.clone();
-            if respond(&machine, command, STATUS_SUCCESS)
+            if answer(controller, &machine, command, STATUS_SUCCESS)
                 && kind_of(command) == TYPE_ENDPOINT_DESTROY
             {
                 state.endpoints.remove(&key);
@@ -575,28 +652,50 @@ fn on_command(shared: &Shared, controller: &AnyObject, command: &Message) {
     }
 }
 
-/// Inspect `command` with `machine`, and answer it with `status` if the machine takes it, or
-/// with an error if not: the kernel waits for an answer to every command, and takes the
-/// controller down when one times out.
-fn respond(machine: &AnyObject, command: &Message, status: u32) -> bool {
-    // SAFETY: an IOUSBHostCI*StateMachine and a message valid for the calls.
+/// Whether `machine`, an IOUSBHostCI*StateMachine, takes `command` in its state.
+fn inspect(machine: &AnyObject, command: &Message) -> bool {
+    // SAFETY: a state machine and a message valid for the call.
     unsafe {
         let mut error: *mut AnyObject = std::ptr::null_mut();
         let ok: Bool =
             msg_send![machine, inspectCommand: command as *const Message, error: &mut error];
-        let status = if ok.as_bool() { status } else { STATUS_ERROR };
-        let done: Bool = msg_send![machine, respondToCommand: command as *const Message, status: status, error: &mut error];
-        ok.as_bool() && done.as_bool()
+        ok.as_bool()
     }
+}
+
+/// Answer `command` with `status` through `machine`, or, where the machine sends no answer
+/// (the header promises one only for a command it took), with an interrupt of our own: the
+/// kernel waits for an answer to every command, and takes the controller down when one
+/// times out.
+fn reply(controller: &AnyObject, machine: &AnyObject, command: &Message, status: CiEnum) -> bool {
+    // SAFETY: a state machine and a message valid for the call.
+    let sent: Bool = unsafe {
+        let mut error: *mut AnyObject = std::ptr::null_mut();
+        msg_send![machine, respondToCommand: command as *const Message, status: status, error: &mut error]
+    };
+    if !sent.as_bool() {
+        fail(controller, command, STATUS_ERROR);
+    }
+    sent.as_bool() && status == STATUS_SUCCESS
+}
+
+/// Answer `command` through `machine`: with `status` if the machine takes it, with an error
+/// if not. Whether it was taken and answered with success.
+fn answer(controller: &AnyObject, machine: &AnyObject, command: &Message, status: CiEnum) -> bool {
+    if !inspect(machine, command) {
+        reply(controller, machine, command, STATUS_ERROR);
+        return false;
+    }
+    reply(controller, machine, command, status)
 }
 
 /// Answer a command no state machine took, as the header says to: with an interrupt
 /// carrying the command back with its status.
-fn fail(controller: &AnyObject, command: &Message, status: u32) {
+fn fail(controller: &AnyObject, command: &Message, status: CiEnum) {
     let reply = Message {
         control: (command.control & !(CONTROL_STATUS | CONTROL_NO_RESPONSE))
             | CONTROL_VALID
-            | (status << CONTROL_STATUS_SHIFT),
+            | ((status as u32) << CONTROL_STATUS_SHIFT),
         ..*command
     };
     // SAFETY: a message valid for the call, which copies it.
@@ -620,23 +719,24 @@ fn controller_command(
             return;
         };
         if kind_of(command) != TYPE_CONTROLLER_FRAME_NUMBER {
-            respond(machine, command, STATUS_SUCCESS);
+            answer(controller, machine, command, STATUS_SUCCESS);
             return;
         }
+        if !inspect(machine, command) {
+            reply(controller, machine, command, STATUS_ERROR);
+            return;
+        }
+        let (frame, timestamp) = state.new_frame(&shared.clock);
         let mut error: *mut AnyObject = std::ptr::null_mut();
-        let ok: Bool =
-            msg_send![machine, inspectCommand: command as *const Message, error: &mut error];
-        if !ok.as_bool() {
-            let _: Bool = msg_send![machine, respondToCommand: command as *const Message, status: STATUS_ERROR, error: &mut error];
-            return;
+        let sent: Bool = msg_send![machine, respondToCommand: command as *const Message, status: STATUS_SUCCESS, frame: frame, timestamp: timestamp, error: &mut error];
+        if !sent.as_bool() {
+            fail(controller, command, STATUS_ERROR);
         }
-        let frame = state.next_frame(shared.started);
-        let _: Bool = msg_send![machine, respondToCommand: command as *const Message, status: STATUS_SUCCESS, frame: frame, timestamp: mach_absolute_time(), error: &mut error];
     }
 }
 
 /// Power, reset, suspend and resume the port. The device is connected as soon as the port
-/// has power, and its link is in U0 whenever the port is enabled.
+/// has power, and its link is in U0 once the port is reset or resumed.
 fn port_command(shared: &Shared, controller: &AnyObject, command: &Message) {
     // SAFETY: the port's state machine, owned by the controller.
     unsafe {
@@ -645,13 +745,11 @@ fn port_command(shared: &Shared, controller: &AnyObject, command: &Message) {
         let Some(port) = port.as_ref() else {
             return fail(controller, command, STATUS_ERROR);
         };
-        let ok: Bool =
-            msg_send![port, inspectCommand: command as *const Message, error: &mut error];
-        if !ok.as_bool() {
-            let _: Bool = msg_send![port, respondToCommand: command as *const Message, status: STATUS_ERROR, error: &mut error];
+        if !inspect(port, command) {
+            reply(controller, port, command, STATUS_ERROR);
             return;
         }
-        let link = |state: u32| {
+        let link = |state: CiEnum| {
             let mut error: *mut AnyObject = std::ptr::null_mut();
             let _: Bool = msg_send![port, updateLinkState: state, speed: shared.speed, inhibitLinkStateChange: Bool::NO, error: &mut error];
         };
@@ -663,12 +761,18 @@ fn port_command(shared: &Shared, controller: &AnyObject, command: &Message) {
             TYPE_PORT_POWER_OFF => {
                 let _: () = msg_send![port, setPowered: Bool::NO];
             }
-            TYPE_PORT_RESET | TYPE_PORT_RESUME | TYPE_PORT_STATUS => link(LINK_U0),
+            TYPE_PORT_RESET | TYPE_PORT_RESUME => link(LINK_U0),
+            // A question: the header asks for the link's conditions to be captured, as they
+            // are, before the answer. Moving it to U0 would wake a port the kernel suspended.
+            TYPE_PORT_STATUS => {
+                let current: CiEnum = msg_send![port, linkState];
+                link(current);
+            }
             TYPE_PORT_SUSPEND => link(LINK_U3),
             TYPE_PORT_DISABLE => link(LINK_DISABLED),
             _ => {}
         }
-        let _: Bool = msg_send![port, respondToCommand: command as *const Message, status: STATUS_SUCCESS, error: &mut error];
+        reply(controller, port, command, STATUS_SUCCESS);
         if kind == TYPE_PORT_POWER_ON {
             // Plugged in: the port reports a connect change, and the kernel resets it.
             let _: () = msg_send![port, setConnected: Bool::YES];
@@ -694,9 +798,10 @@ fn device_create(state: &mut Controller, controller: &AnyObject, command: &Messa
             return fail(controller, command, STATUS_NO_RESOURCES);
         };
         let ok: Bool = msg_send![&*machine, respondToCommand: command as *const Message, status: STATUS_SUCCESS, deviceAddress: address as usize, error: &mut error];
-        if ok.as_bool() {
-            state.devices.insert(address, machine);
+        if !ok.as_bool() {
+            return fail(controller, command, STATUS_ERROR);
         }
+        state.devices.insert(address, machine);
     }
 }
 
@@ -712,17 +817,17 @@ fn endpoint_create(state: &mut Controller, controller: &AnyObject, command: &Mes
         let Some(machine) = Retained::from_raw(machine) else {
             return fail(controller, command, STATUS_NO_RESOURCES);
         };
-        let ok: Bool = msg_send![&*machine, respondToCommand: command as *const Message, status: STATUS_SUCCESS, error: &mut error];
-        if ok.as_bool() {
-            state.endpoints.insert(
-                selector(command.data0),
-                Endpoint {
-                    machine,
-                    setup: None,
-                    reply: None,
-                },
-            );
+        if !reply(controller, &machine, command, STATUS_SUCCESS) {
+            return;
         }
+        state.endpoints.insert(
+            selector(command.data0),
+            Endpoint {
+                machine,
+                setup: None,
+                reply: None,
+            },
+        );
     }
 }
 
@@ -752,7 +857,7 @@ fn service(function: &dyn Function, address: u8, endpoint: &mut Endpoint) {
         // SAFETY: the state machine's current message, valid while the endpoint is active;
         // its buffer is this process's memory, of the length the message gives.
         unsafe {
-            let active: usize = msg_send![&*endpoint.machine, endpointState];
+            let active: CiEnum = msg_send![&*endpoint.machine, endpointState];
             if active != ENDPOINT_ACTIVE {
                 return;
             }
@@ -853,7 +958,7 @@ fn service(function: &dyn Function, address: u8, endpoint: &mut Endpoint) {
 
 /// Report a transfer message done, which moves the state machine to the next. A message
 /// the kernel wants no completion for (NoResponse) is passed over by the same call.
-fn complete(endpoint: &Endpoint, message: &Message, status: u32, length: usize) -> bool {
+fn complete(endpoint: &Endpoint, message: &Message, status: CiEnum, length: usize) -> bool {
     // SAFETY: `message` is the state machine's current message.
     unsafe {
         let mut error: *mut AnyObject = std::ptr::null_mut();
@@ -887,13 +992,17 @@ impl Frames {
             let Some(machine) = machine.as_ref() else {
                 return;
             };
-            let running: usize = msg_send![machine, controllerState];
+            let running: CiEnum = msg_send![machine, controllerState];
             if running != CONTROLLER_ACTIVE {
                 return;
             }
-            let frame = state.next_frame(shared.started);
+            // Skipped while the bus is still on the last frame given.
+            let Some((frame, began)) = state.frame(&shared.clock) else {
+                return;
+            };
             let mut error: *mut AnyObject = std::ptr::null_mut();
-            let _: Bool = msg_send![machine, enqueueUpdatedFrame: frame, timestamp: mach_absolute_time(), error: &mut error];
+            let _: Bool =
+                msg_send![machine, enqueueUpdatedFrame: frame, timestamp: began, error: &mut error];
         }
     }
 }
@@ -919,7 +1028,9 @@ fn pump(shared: &Shared, frames: &Frames, held: &Held, stop: &AtomicBool) {
             if shared.lost().is_some() {
                 // The header says a controller the kernel took down must be destroyed.
                 // Taken out first: destroying waits for the handlers, which take `state`.
-                drop(take(held));
+                if let Some(controller) = take(held) {
+                    forget(controller.address());
+                }
                 return;
             }
             let ready = shared.function.ready().notified();
@@ -960,18 +1071,12 @@ impl UsbHostDevice {
         }
     }
 
-    /// A USB stick's whole disk (`disk6`), found by its serial number, which IOUSBHostDevice
-    /// carries as "USB Serial Number" above the disk's IOMedia.
+    /// A USB stick's whole disk (`disk6`), found by its serial number.
     fn disk(&self) -> Option<String> {
         if self.kind != DeviceKind::Storage {
             return None;
         }
-        (0..64).map(|n| format!("disk{n}")).find(|bsd| {
-            crate::cf::disk_property(bsd, "USB Serial Number")
-                .and_then(|s| s.to_string())
-                .as_deref()
-                == Some(self.serial.as_str())
-        })
+        crate::cf::usb_disk(&self.serial)
     }
 }
 
@@ -1021,7 +1126,7 @@ impl Device for UsbHostDevice {
             self.stop_pump();
             return Ok(());
         };
-        live().retain(|(at, s)| *at != controller.address() && s.strong_count() > 0);
+        forget(controller.address());
         // Pulled out: the port reports a disconnect, and macOS tears the device down
         // (destroying its endpoints and the device) before the controller goes.
         {
@@ -1111,7 +1216,7 @@ mod tests {
             .expect("a HID kind"),
             speed: SPEED_FULL,
             state: Mutex::new(Controller::default()),
-            started: Instant::now(),
+            clock: Clock::start(),
             lost: Mutex::new(None),
         });
         let error = create(&shared)
@@ -1131,7 +1236,7 @@ mod tests {
             .expect("a HID kind"),
             speed: SPEED_FULL,
             state: Mutex::new(Controller::default()),
-            started: Instant::now(),
+            clock: Clock::start(),
             lost: Mutex::new(None),
         });
         // An address no real controller has: a message about another controller is ignored.
@@ -1160,6 +1265,140 @@ mod tests {
             Some("macOS took down agent-hardware's USB host controller: a command timed out")
         );
         live().retain(|(at, _)| *at != ours);
+    }
+
+    /// Every message the backend sends to the IOUSBHost classes, with the types it sends,
+    /// against the types the runtime gives the methods: objc2 checks them in debug builds,
+    /// and a mismatch would panic in a callback on IOUSBHost's queue, aborting the daemon.
+    #[test]
+    fn messages_match_the_runtime_types() {
+        use objc2::runtime::Sel;
+        type Out = *mut *mut AnyObject;
+        type Msg = *const Message;
+        let class =
+            |name: &std::ffi::CStr| AnyClass::get(name).unwrap_or_else(|| panic!("no {name:?}"));
+        let ci = class(c"IOUSBHostControllerInterface");
+        let controller = class(c"IOUSBHostCIControllerStateMachine");
+        let port = class(c"IOUSBHostCIPortStateMachine");
+        let device = class(c"IOUSBHostCIDeviceStateMachine");
+        let endpoint = class(c"IOUSBHostCIEndpointStateMachine");
+        let sel = |name: &std::ffi::CStr| Sel::register(name);
+        let check =
+            |cls: &AnyClass,
+             name: &std::ffi::CStr,
+             result: std::result::Result<(), objc2::runtime::VerificationError>| {
+                if let Err(e) = result {
+                    panic!(
+                        "-[{} {}]: {e}",
+                        cls.name().to_string_lossy(),
+                        name.to_string_lossy()
+                    );
+                }
+            };
+        macro_rules! verify {
+            ($cls:expr, $name:literal, ($($a:ty),*), $r:ty) => {
+                check($cls, $name, $cls.verify_sel::<($($a,)*), $r>(sel($name)))
+            };
+        }
+        verify!(ci, c"initWithCapabilities:queue:interruptRateHz:error:commandHandler:doorbellHandler:interestHandler:",
+            (&AnyObject, *mut AnyObject, usize, Out, &block2::Block<dyn Fn(*mut AnyObject, Message)>,
+             &block2::Block<dyn Fn(*mut AnyObject, *mut u32, u32)>, InterestCallback), *mut AnyObject);
+        verify!(ci, c"destroy", (), ());
+        verify!(ci, c"enqueueInterrupt:error:", (Msg, Out), Bool);
+        verify!(ci, c"controllerStateMachine", (), *mut AnyObject);
+        verify!(
+            ci,
+            c"getPortStateMachineForCommand:error:",
+            (Msg, Out),
+            *mut AnyObject
+        );
+        verify!(
+            ci,
+            c"getPortStateMachineForPort:error:",
+            (usize, Out),
+            *mut AnyObject
+        );
+        for cls in [controller, port, device, endpoint] {
+            verify!(cls, c"inspectCommand:error:", (Msg, Out), Bool);
+            verify!(
+                cls,
+                c"respondToCommand:status:error:",
+                (Msg, CiEnum, Out),
+                Bool
+            );
+        }
+        verify!(
+            controller,
+            c"respondToCommand:status:frame:timestamp:error:",
+            (Msg, CiEnum, u64, u64, Out),
+            Bool
+        );
+        verify!(
+            controller,
+            c"enqueueUpdatedFrame:timestamp:error:",
+            (u64, u64, Out),
+            Bool
+        );
+        verify!(controller, c"controllerState", (), CiEnum);
+        verify!(port, c"setPowered:", (Bool), ());
+        verify!(port, c"setConnected:", (Bool), ());
+        verify!(port, c"linkState", (), CiEnum);
+        verify!(
+            port,
+            c"updateLinkState:speed:inhibitLinkStateChange:error:",
+            (CiEnum, CiEnum, Bool, Out),
+            Bool
+        );
+        verify!(
+            device,
+            c"initWithInterface:command:error:",
+            (&AnyObject, Msg, Out),
+            *mut AnyObject
+        );
+        verify!(
+            device,
+            c"respondToCommand:status:deviceAddress:error:",
+            (Msg, CiEnum, usize, Out),
+            Bool
+        );
+        verify!(
+            endpoint,
+            c"initWithInterface:command:error:",
+            (&AnyObject, Msg, Out),
+            *mut AnyObject
+        );
+        verify!(endpoint, c"processDoorbell:error:", (u32, Out), Bool);
+        verify!(endpoint, c"endpointState", (), CiEnum);
+        verify!(endpoint, c"currentTransferMessage", (), Msg);
+        verify!(
+            endpoint,
+            c"enqueueTransferCompletionForMessage:status:transferLength:error:",
+            (Msg, CiEnum, usize, Out),
+            Bool
+        );
+    }
+
+    #[test]
+    fn frames_are_timed_from_their_start() {
+        // A 24 MHz timebase (Apple silicon's): 125/3 ns a tick, 24,000 ticks a millisecond.
+        let clock = Clock::at(1_000, 125, 3);
+        assert_eq!(clock.frame_at(1_000), (0, 1_000));
+        // 1.5 ms in: frame 1, which began 1 ms in, not now.
+        assert_eq!(clock.frame_at(1_000 + 36_000), (1, 1_000 + 24_000));
+        assert_eq!(clock.frame_at(1_000 + 2_400_000), (100, 1_000 + 2_400_000));
+        // A nanosecond timebase (Intel Macs).
+        assert_eq!(Clock::at(0, 1, 1).frame_at(2_999_999), (2, 2_000_000));
+    }
+
+    #[test]
+    fn a_frame_is_given_once() {
+        let clock = Clock::at(mach_now(), 1, 1);
+        let mut state = Controller::default();
+        let (first, _) = state.new_frame(&clock);
+        // The same frame is not given again: the next is the one after.
+        let (next, began) = state.new_frame(&clock);
+        assert!(next > first);
+        assert_eq!(began, clock.origin + next * 1_000_000);
     }
 
     fn test_identity() -> agent_hardware_usb::descriptors::Identity {

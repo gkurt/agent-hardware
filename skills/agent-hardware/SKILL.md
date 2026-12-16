@@ -42,7 +42,7 @@ mouse
 gamepad
   plug gamepad                   # a HID gamepad; --model xbox360 is what most Windows games read
   plug gamepad --model dualsense # or dualsense-edge, dualshock4, switch-pro, switch2-pro,
-                                 # steam-controller, xbox-series, xbox-elite2; USB only
+                                 # steam-controller, xbox-series, xbox-elite2; USB (or iohid on macOS)
   press pad1 a                   # a b x y lb rb back start guide ls rs up down left right
                                  # share mic touchpad p1..p4 fn1 fn2 c qam left-pad right-pad,
                                  # on the models that have them
@@ -207,7 +207,7 @@ that works on the host.
 | macOS | `hal`, `cmio`, `ifd` | microphone, speaker; camera; smart card |
 | macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi`, `network` | serial, gps; storage; display; midi; printer, scanner |
 | macOS | `dext`, `tunnel` | network (an Ethernet adapter, development builds only; a packet tunnel, a VPN, with Network Extensions) |
-| macOS | `usb` | gamepad, storage (an entitled app only; untested, so never `auto`) |
+| macOS | `usb` | gamepad, storage (an entitled app only; untested, so `auto` takes it only where `iohid` or `diskimage` can't) |
 
 `install`, `setup`, `uninstall` and `teardown` change the host. Run them only when the user
 asks. Add `--print` to see what they would do without doing it.

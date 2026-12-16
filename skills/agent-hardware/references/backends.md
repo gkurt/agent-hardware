@@ -15,8 +15,8 @@ administrator has to install. On macOS it is a USB host controller of agent-hard
 (`IOUSBHostControllerInterface`), for gamepads and USB sticks only. It works only from an
 `AgentHardware.app` signed with a profile that grants
 `com.apple.developer.usb.host-controller-interface`, which Apple grants on request. Without
-it, `status` says why `usb` is unavailable. It is untested there, so `auto` keeps `iohid` and
-`diskimage`, and `plug` warns (`caveat`) when `--via usb` chooses it. There, a stick's `get`
+it, `status` says why `usb` is unavailable. It is untested there, so `auto` prefers `iohid` and
+`diskimage`, takes `usb` only where they can't (`--model xbox360` and `switch2-pro`), and `plug` warns (`caveat`) when `--via usb` chooses it. There, a stick's `get`
 has `block_nodes` and `mount_points`, and `unplug` ejects it first. If macOS takes the
 controller down, `send` fails with `DEVICE_GONE` and `get` says why, as `lost`.
 

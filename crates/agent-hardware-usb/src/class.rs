@@ -257,10 +257,13 @@ impl UsbFunction {
                 Ok(UsbFunction::Pad(pad))
             }
             // XInput's protocol has no HID form: the 360 pad was never a Bluetooth one.
-            GamepadModel::Xbox360 => Err(Error::new(ErrorCode::Unsupported, "an xbox360 controller is no HID device, wired or not, and this backend makes only HID ones: plug it into a VM")),
+            GamepadModel::Xbox360 => Err(Error::new(
+                ErrorCode::Unsupported,
+                "an xbox360 controller is no HID device, wired or not, and this backend makes only HID ones: use --via usb, or plug it into a VM",
+            )),
             GamepadModel::Switch2Pro => Err(Error::new(
                 ErrorCode::Unsupported,
-                "a Switch 2 Pro Controller takes its driver's commands on a second USB interface, and this backend makes only the HID one: plug it into a VM",
+                "a Switch 2 Pro Controller takes its driver's commands on a second USB interface, and this backend makes only the HID one: use --via usb, or plug it into a VM",
             )),
             GamepadModel::Generic | GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro | GamepadModel::SteamController => Ok(Self::new(spec)?.0),
         }
@@ -896,15 +899,13 @@ mod tests {
 
     #[test]
     fn hid_only_refuses_the_pads_with_no_hid_form() {
-        for model in [GamepadModel::Xbox360, GamepadModel::Switch2Pro] {
-            assert_eq!(
-                UsbFunction::hid_only(&pad(model, None))
-                    .err()
-                    .map(|e| e.code),
-                Some(ErrorCode::Unsupported),
-                "{model:?}"
-            );
+        // The daemon asks GamepadModel which models have one, to send the others to usb.
+        for &model in GamepadModel::ALL {
+            let made = UsbFunction::hid_only(&pad(model, None));
+            assert_eq!(made.is_ok(), model.has_hid_form(), "{model:?}");
+            if let Err(e) = made {
+                assert_eq!(e.code, ErrorCode::Unsupported, "{model:?}");
+            }
         }
-        assert!(UsbFunction::hid_only(&pad(GamepadModel::DualSense, None)).is_ok());
     }
 }
