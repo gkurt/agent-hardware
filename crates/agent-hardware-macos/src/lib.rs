@@ -86,8 +86,9 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
             .unwrap_or(backends.len());
         backends.insert(at, Box::new(iohid::IoHidBackend));
     }
-    // A development build carries the Ethernet driver; a release does not.
-    if sysext::embedded(sysext::Extension::Ethernet).is_some() {
+    // A development build carries the Ethernet driver signed with its own profile. A release
+    // has no driver, and an ad hoc build one it cannot activate, unsigned, for its layout.
+    if sysext::provisioned(sysext::Extension::Ethernet) {
         // Before tunnel: an Ethernet adapter is what the other OSes get, where a tunnel is a VPN.
         let at = backends
             .iter()

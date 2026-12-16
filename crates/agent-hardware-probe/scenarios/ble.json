@@ -2,6 +2,9 @@
   "name": "ble",
   "about": "An app finds BLE peripherals through the OS's Bluetooth stack and uses them while the agent changes them: BlueZ's D-Bus API on Linux, WinRT on Windows. A heart-rate monitor and a thermometer are in range of one adapter. The app scans and finds the monitor by its name, service and signal strength, and hears the new strength the agent sets. It connects, reads a characteristic, reads the value the agent sets, and is refused while the agent makes it fail. It pairs with the monitor, by Just Works, and reads over the encrypted link. It subscribes to the heart rate and receives each value the agent notifies. The agent disconnects it. Then the app subscribes to the thermometer's indications, receives one, and confirms it. Last, it writes to a UART peripheral (Nordic's UART Service), with and without a response, is refused while the agent makes writes fail, and receives what the peripheral sends back.",
   "kind": "bluetooth",
+  "skip": {
+    "ci:usb": "the CI runner's kernel (7.0.0-1018-aws, seen 2026-12-16) has no btusb module, so nothing takes the Bluetooth adapter and BlueZ has no controller to scan with."
+  },
   "steps": [
     { "plug": "bluetooth", "as": "bt" },
     { "plug": "ble", "as": "hr", "args": ["--gatt", "heart-rate"] },

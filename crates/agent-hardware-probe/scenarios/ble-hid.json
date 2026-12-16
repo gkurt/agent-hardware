@@ -5,7 +5,8 @@
   "skip": {
     "wsl": "WSL's kernel has no uhid, so BlueZ pairs with the keyboard but makes no input device of it: run this in a Linux guest",
     "windows": "its input steps read evdev, which is Linux's",
-    "macos": "the adapter does not work on a Mac itself"
+    "macos": "the adapter does not work on a Mac itself",
+    "ci:usb": "the CI runner's kernel (7.0.0-1018-aws, seen 2026-12-16) has no btusb module, so nothing takes the Bluetooth adapter and BlueZ has no controller to scan with."
   },
   "steps": [
     { "plug": "bluetooth", "as": "bt" },

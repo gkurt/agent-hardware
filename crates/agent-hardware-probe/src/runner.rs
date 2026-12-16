@@ -911,6 +911,25 @@ mod tests {
     }
 
     #[test]
+    fn ble_scenarios_skip_on_the_ci_runner_kernel_only() {
+        // The runner's kernel has no btusb, so nothing takes the adapter there.
+        let ble: Vec<Scenario> = crate::scenario::all()
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.name.starts_with("ble"))
+            .collect();
+        assert_eq!(ble.len(), 2);
+        let status = json!({"backends": [
+            {"via": "usb", "available": true, "kinds": ["bluetooth"]},
+        ]});
+        let (runs, skipped) = plan(&ble, &status, &["linux", "ci"], &[]);
+        assert!(runs.is_empty(), "ran {} on CI", runs.len());
+        assert_eq!(skipped.len(), 2);
+        let (runs, _) = plan(&ble, &status, &["linux"], &[]);
+        assert_eq!(runs.len(), 2, "both run on a Linux desktop");
+    }
+
+    #[test]
     fn plan_expands_per_available_backend_and_says_why_not() {
         let scenarios: Vec<Scenario> = serde_json::from_value(json!([
             {"name": "cam", "about": "", "kind": "camera", "steps": []},

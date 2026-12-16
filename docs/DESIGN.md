@@ -1696,7 +1696,8 @@ own virtual devices. They are made as the user, except for one step of `setup`.
 Three backends are developers': `iohid`, `dext` and `usb` need entitlements Apple grants to
 development builds only, or has not granted yet. So each is registered only in a build that
 has what it needs: `iohid` and `usb` where the process is signed with their entitlement,
-`dext` where the app carries the Ethernet driver, which only a development build does. A
+`dext` where the app carries the Ethernet driver signed with its own profile, which only a
+development build does (an ad hoc build carries it unsigned, for its layout). A
 release's `status`, `plug` errors and `auto` do not know them, and `install` does not list
 what they need, which no user can get. The user documents give them a short hint, pointing to
 the skill's references/development-builds.md, where their notes are.
