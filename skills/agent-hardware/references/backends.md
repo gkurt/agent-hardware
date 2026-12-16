@@ -26,7 +26,7 @@ administrator has to install.
   usbaudio and HidUsb take it under usbccgp, and Windows names its endpoints "Headset
   Earphone" and "Headset Microphone". On macOS `hal` makes its sound half.
 - A network adapter is USB on Linux and Windows. Linux's `cdc_ncm` and Windows' `UsbNcm`
-  bind it. On macOS it is `dext` or `tunnel`, below.
+  bind it. On macOS it is `tunnel`, below.
 - A Bluetooth adapter is USB only. Linux's `btusb` and Windows' BthUSB bind it. On Windows it
   is refused while the computer has a radio of its own, since Windows uses one at a time.
 - A BLE peripheral has no backend. Its `via` is `bluetooth`: it is in range of an adapter, on
@@ -189,6 +189,10 @@ A display as a monitor on agent-hardware's Indirect Display driver.
 
 ## macOS
 
+A development build of `AgentHardware.app` has three more backends (`iohid`, `dext` and
+`usb`), which wait on entitlements Apple has not granted to releases. If you need them, see
+development-builds.md.
+
 ### `pty`
 
 The only backend for serial ports and GPS receivers. It works as on Linux, except that
@@ -242,30 +246,6 @@ and no battery: `plug` warns, and `press` fails with `UNSUPPORTED`.
 - If coreaudiod restarts, the daemon adds its devices again and makes them the defaults they
   were. `observed.readded` counts this.
 
-### `iohid`
-
-Keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and batteries as HID
-devices. They send the same reports as over USB. A gamepad `--model` of a PlayStation or
-Switch pad works (devices.md says how far). The Xbox Series and Elite 2 are as they are over
-Bluetooth, since their wired protocol is not HID. `xbox360` and `switch2-pro` are refused.
-
-It works only from an `AgentHardware.app` (built by `packaging/macos/build-app.sh`) signed with
-a profile that grants `com.apple.developer.hid.virtual.device`. Apple grants that only to
-development builds, so released apps don't have it. Then `status` says why `iohid` is
-unavailable. Keyboards and mice use `cgevent` instead, and the other kinds fail with
-`BACKEND_UNAVAILABLE`.
-
-- `observed.reports_sent` counts the reports IOKit accepted.
-- macOS has no touchscreen support and no sensor API. A touchscreen or sensor hub reaches only
-  apps that read HID devices directly.
-- macOS treats a battery as a UPS (see `pmset -g ps`). Chrome's Battery Status API ignores
-  it.
-- An unplugged UPS becomes the Mac's power source. macOS alerts that it runs on UPS power and
-  applies its UPS settings. These often include sleeping after a minute idle (see
-  `pmset -g ups`).
-- A pen points, hovers and draws on the main display. But apps read its pressure and tilt as
-  0.
-
 ### `cmio`
 
 A camera from agent-hardware's camera extension. Apps list it as "agent-hardware Camera 1" or
@@ -313,39 +293,6 @@ off the Mac can reach them. Image Capture and Preview scan from the scanner.
   connections. A scanner's `os.escl` is its eSCL address.
 - When the daemon exits, the announcement and the port go at once. A killed daemon's queue
   stays until the next `plug printer` deletes it.
-
-### `dext`
-
-The first backend for network adapters on macOS. The adapter is an Ethernet interface
-(`enN`) of agent-hardware's DriverKit driver, configured by macOS as a USB adapter is: DHCP
-and the router advertisement. The network behind it is the same as over USB.
-
-It works only once the driver is active:
-
-1. A development build of `AgentHardware.app`, with `--ethernet-profile`: the driver's
-   entitlements are development-only, so release builds have none.
-2. Its `sudo ... setup` run, which activates the driver.
-3. The driver allowed in System Settings > General > Login Items & Extensions > Driver
-   Extensions.
-
-`status` says which is missing, and says so when an earlier build of the driver still runs
-until the Mac restarts.
-
-- `os.interface` is the `enN`, `os.mac` its MAC address, and `os.addresses` what macOS
-  gave it. `observed.lease` is the DHCP lease, as over USB.
-- `observed.driver` counts frames the driver dropped (`tx_dropped`, `rx_dropped`) and those
-  waiting for the stack (`rx_waiting`).
-- `down` makes the link inactive, as a cable pulled out does; macOS lets the lease go.
-- Several adapters can run at once, each on a subnet of its own.
-- Without `--mac`, an adapter takes the first free one of a few MAC addresses
-  (`02:41:48:ee:00:NN`), whatever its id or session. macOS lists each in System Settings >
-  Network ("Ethernet Adapter (enN)") and keeps it after unplug, for the next adapter in that
-  slot. `teardown` forgets them.
-- While the screen is locked, macOS names no interface it has not seen before: a new
-  `--mac`, or a slot never used, is PERMISSION_DENIED then.
-- Under `--route domain`, macOS keeps the network's DNS server but uses it for no lookup:
-  names resolve only when asked of the gateway itself. Use `tunnel` for that.
-- When the daemon exits, even when killed, the adapter goes.
 
 ### `tunnel`
 

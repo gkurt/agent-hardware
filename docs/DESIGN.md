@@ -1693,6 +1693,14 @@ macOS has no USB/IP client. A process can be a USB host controller, and can make
 device, but only with an entitlement Apple grants per app. So most macOS devices are the OS's
 own virtual devices. They are made as the user, except for one step of `setup`.
 
+Three backends are developers': `iohid`, `dext` and `usb` need entitlements Apple grants to
+development builds only, or has not granted yet. So each is registered only in a build that
+has what it needs: `iohid` and `usb` where the process is signed with their entitlement,
+`dext` where the app carries the Ethernet driver, which only a development build does. A
+release's `status`, `plug` errors and `auto` do not know them, and `install` does not list
+what they need, which no user can get. The user documents give them a short hint, pointing to
+the skill's references/development-builds.md, where their notes are.
+
 - **`pty`**: serial ports and GPS receivers are pseudo-terminals (`/dev/ttysNNN` in
   `os.tty_nodes`), as on Linux. A macOS pty refuses `tcgetattr` on the agent's end until an
   app has opened the other end. It resets its settings on every fresh open, as a real
@@ -1832,8 +1840,8 @@ own virtual devices. They are made as the user, except for one step of `setup`.
     with one. `packaging/macos/build-app.sh --identity … --profile …` builds
     `AgentHardware.app`, whose `Contents/MacOS/agent-hardware` is the CLI.
   - Without the entitlement, `IOHIDUserDeviceCreateWithProperties` returns NULL (verified
-    unsigned). `status` then lists `iohid` as unavailable, with that reason. The keyboard
-    and mouse fall back to `cgevent`. The other kinds are refused with that reason.
+    unsigned). So a build without it has no `iohid` backend: the keyboard and mouse are
+    `cgevent`, and the other HID kinds have no backend.
   - Verified entitled. A development profile grants the entitlement with no request to
     Apple. The probe's keyboard-text, keyboard-modifiers, mouse, gamepad and security-key
     scenarios pass in Chrome. battery-native reads the battery where macOS lists it, as a
@@ -2136,10 +2144,8 @@ own virtual devices. They are made as the user, except for one step of `setup`.
     be turned off, which is the other way to open the controller.
   - Not yet seen working. Apple had not granted the entitlement when the backend was
     written, so no Mac has enumerated one of its devices.
-  - So it is a developer's backend until Apple grants the entitlement: it is registered only
-    in a build signed with it. Without it, `status`, `plug`'s errors and `auto` do not know it,
-    and the user documents (README.md, API.md, the skill) leave it out. An entitlement no
-    user can get is no requirement of theirs either, so `install` does not list it.
+  - So it is a developer's backend until Apple grants the entitlement, as `iohid` and `dext`
+    are (see [macOS](#macos)).
 
 ## Layout
 

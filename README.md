@@ -97,30 +97,29 @@ agent-hardware timeline                    # what the OS did to each device, and
 
 | Device | Linux | Windows | macOS |
 |---|---|---|---|
-| Keyboard, mouse | usb, uinput | usb, sendinput | iohid¹, cgevent |
-| Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹ |
+| Keyboard, mouse | usb, uinput | usb, sendinput | cgevent |
+| Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | —¹ |
 | Webcam | usb | usb, mf, dshow | cmio¹ |
 | Microphone, speaker | usb, pulse | usb, cable | hal |
 | Headset | usb | usb | hal⁴ |
 | USB stick | usb | usb | diskimage |
 | Serial port, GPS receiver | usb, pty | usb, com0com | pty |
-| Security key, sensors, battery | usb | usb | iohid¹ |
+| Security key, sensors, battery | usb | usb | —¹ |
 | Smart card reader | usb | usb | ifd |
 | Printer, scanner | usb | usb | network |
 | MIDI | usb | usb | coremidi |
-| Network adapter | usb | usb | dext⁵, tunnel⁶, vm |
-| Bluetooth adapter | usb | usb⁷, vm | vm |
-| BLE peripheral; keyboard, mouse, serial port or earbuds over Bluetooth | bluetooth⁸ | bluetooth⁸ | bluetooth⁸ |
+| Network adapter | usb | usb | tunnel⁵, vm |
+| Bluetooth adapter | usb | usb⁶, vm | vm |
+| BLE peripheral; keyboard, mouse, serial port or earbuds over Bluetooth | bluetooth⁷ | bluetooth⁷ | bluetooth⁷ |
 | Monitor | usb³ | idd | cgvirtual |
 
-¹ Needs a signed `AgentHardware.app`; release builds have the cameras, not yet the HID devices.
+¹ Waiting on an entitlement Apple grants only to development builds. If you need them, a development build of `AgentHardware.app` has them: see [development builds](https://github.com/gkurt/agent-hardware/blob/main/skills/agent-hardware/references/development-builds.md).
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
-⁴ Its sound only: macOS gets no call buttons or battery without the HID entitlement.
-⁵ An Ethernet adapter of a DriverKit driver, in a development build of `AgentHardware.app`: its entitlements are development-only.
-⁶ A packet tunnel (a VPN), with an `AgentHardware.app` signed with Network Extensions.
-⁷ Only on a computer with no Bluetooth radio of its own, since Windows uses one radio at a time.
-⁸ In range of a Bluetooth adapter the session plugged, wherever that adapter is.
+⁴ Its sound only, without call buttons or battery.
+⁵ A packet tunnel (a VPN), with an `AgentHardware.app` signed with Network Extensions.
+⁶ Only on a computer with no Bluetooth radio of its own, since Windows uses one radio at a time.
+⁷ In range of a Bluetooth adapter the session plugged, wherever that adapter is.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),

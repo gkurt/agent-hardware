@@ -71,8 +71,7 @@ the controller's own driver and games see what they expect:
 - A button the model lacks is refused, with the list of the ones it has. The generic gamepad
   has `share`, `mic`, `touchpad` and `p1` to `p4` as buttons 17 and up.
 - The models use the real controllers' vendor and product ids, because their drivers match
-  only those. They are USB devices: `--via usb` or `--vm`. On macOS, `iohid` makes most of
-  them as HID devices; `xbox360` and `switch2-pro`, which have no HID form, need a VM there.
+  only those. They are USB devices: `--via usb` or `--vm`.
 - `sensor pad1 accel x y z` (m/s², or a pose such as `flat`) and `sensor pad1 gyro x y z`
   (°/s) set the motion sensors, in the axes a sensor hub uses: x to the right, y away from the
   player, z up out of the face. `state.motion` shows them. Linux shows them as a separate
@@ -114,22 +113,8 @@ the controller's own driver and games see what they expect:
 - The Switch pad streams a report every 15 ms once hid-nintendo starts it. A change goes out
   in the next report, and changes quicker than that each get a report of their own, so a
   short tap is still seen.
-- On macOS, the PlayStation and Switch pads work over `iohid` (which `auto` chooses; an
-  entitled `AgentHardware.app` only). The GameController framework, which Chrome and games use there,
-  takes each for the real controller (`GCDualSenseGamepad`, `GCDualShockGamepad`, a Switch
-  Pro Controller). It names buttons by place, so `b` on the Switch pad is its "A Button".
-  The DualSense Edge and the Steam Controller are untested there, and
-  `iohid` refuses the Switch 2 pad, whose driver needs a second USB interface. macOS sets the
-  lightbar and player LEDs when the pad connects, and `get` shows them. The
-  Switch pad's sticks have a real one's dead zone there: half a push reads about 0.44.
-- On macOS, `iohid` makes the Xbox Series and Elite 2 pads what they are over Bluetooth, since
-  their wired protocol is not HID: 045e:0b13 and 045e:0b05, unless `--vendor-id` and
-  `--product-id` say otherwise, and `get` shows `protocol` `xbox-bluetooth-hid`. GameController
-  takes each for the real controller, with every control (the Series' `share` and the Elite's
-  paddles too), and drives the rumble of both grips and both triggers, which `get` shows.
-  Its sticks have a dead zone: half a push reads about 0.44. The Xbox button opens the Games
-  app, as a real one's does, and apps do not see it. `iohid` refuses the Xbox 360 pad, which
-  was never HID.
+- On macOS, a release has no gamepad. A development build has them, the models too: see
+  development-builds.md.
 
 ## Touchscreen and pen
 
@@ -622,10 +607,7 @@ discovery, and DNS. Nothing goes past it, unless it is plugged with `--internet 
   `status`. `os.network` is the network Windows took it to be: its `name`, `category` and
   `remembered` (known from an earlier plug). Under `--route link` and `domain` it is the
   shared "Unidentified network", public, since DHCP gives no router to know it by.
-- On macOS it is an Ethernet adapter of agent-hardware's DriverKit driver (`--via dext`), in
-  a development build of `AgentHardware.app`: an `enN` that macOS configures with DHCP, which
-  `os.interface` names. Under `--route domain` macOS keeps the network's DNS server but
-  uses it for no lookup. Otherwise it is a packet tunnel (`--via tunnel`): a VPN, "agent-hardware network",
+- On macOS it is a packet tunnel (`--via tunnel`): a VPN, "agent-hardware network",
   on a `utunN` interface, which `os.interface` names. It needs `AgentHardware.app` built
   with Network Extensions.
   There is no DHCP: the tunnel's settings (`os.settings`) give the host `.100` and

@@ -53,7 +53,7 @@ use std::io::{IsTerminal, Read, Write};
 const GUIDE: &str = include_str!("../../../skills/agent-hardware/SKILL.md");
 /// The guide's references, `skills get <topic>`: the files beside SKILL.md, for agents that
 /// have only the binary.
-const REFERENCES: [(&str, &str); 3] = [
+const REFERENCES: [(&str, &str); 4] = [
     (
         "devices",
         include_str!("../../../skills/agent-hardware/references/devices.md"),
@@ -65,6 +65,10 @@ const REFERENCES: [(&str, &str); 3] = [
     (
         "commands",
         include_str!("../../../skills/agent-hardware/references/commands.md"),
+    ),
+    (
+        "development-builds",
+        include_str!("../../../skills/agent-hardware/references/development-builds.md"),
     ),
 ];
 

@@ -84,7 +84,7 @@ extern "C" {
 }
 
 /// Whether this process is signed with [`ENTITLEMENT`].
-fn entitled() -> bool {
+pub(crate) fn entitled() -> bool {
     crate::cf::entitled(ENTITLEMENT)
 }
 

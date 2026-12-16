@@ -169,7 +169,8 @@ jobs:
           import json, sys
           b = {x['via']: x for x in json.load(sys.stdin)['data']['backends']}
           assert not b['cmio']['available'] and 'camera extension' in b['cmio']['reason'], b['cmio']
-          assert not b['iohid']['available'], b['iohid']
+          # Developer backends (iohid, dext, usb) are not there at all without their entitlements.
+          assert not {'iohid', 'dext', 'usb'} & set(b), sorted(b)
           "
           "$app/Contents/MacOS/agent-hardware" stop
 

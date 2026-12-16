@@ -42,7 +42,7 @@ mouse
 gamepad
   plug gamepad                   # a HID gamepad; --model xbox360 is what most Windows games read
   plug gamepad --model dualsense # or dualsense-edge, dualshock4, switch-pro, switch2-pro,
-                                 # steam-controller, xbox-series, xbox-elite2; USB (or iohid on macOS)
+                                 # steam-controller, xbox-series, xbox-elite2; USB only
   press pad1 a                   # a b x y lb rb back start guide ls rs up down left right
                                  # share mic touchpad p1..p4 fn1 fn2 c qam left-pad right-pad,
                                  # on the models that have them
@@ -137,7 +137,7 @@ midi                             # USB MIDI 1.0 (Linux, Windows); CoreMIDI ports
   release midi1                  # note-off for every held note
   expect midi1 "note-on A4"      # what the app sent; read midi1 --wait-ms 500
 
-network                          # a USB Ethernet adapter on a network you control; Linux, Windows, --vm; macOS: dext or tunnel
+network                          # a USB Ethernet adapter on a network you control; Linux, Windows, --vm; macOS: tunnel
   plug network                   # --route link|domain|default, --internet nat, --portal, --metered, --subnet, --ip v4|v6|dual
   network net1 host api          # api and api.net1.test resolve; or host api 198.18.0.20
   network net1 dns x.example nxdomain   # servfail, timeout, or addresses
@@ -203,10 +203,10 @@ that works on the host.
 | Windows | `sendinput`, `pointer` | keyboard, mouse; touchscreen, pen (injected, no driver) |
 | Windows | `dshow`, `mf` | camera |
 | Windows | `cable`, `com0com`, `idd` | microphone, speaker; serial, gps; display |
-| macOS | `cgevent`, `iohid` | keyboard, mouse; HID kinds (development builds only) |
+| macOS | `cgevent` | keyboard, mouse |
 | macOS | `hal`, `cmio`, `ifd` | microphone, speaker; camera; smart card |
 | macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi`, `network` | serial, gps; storage; display; midi; printer, scanner |
-| macOS | `dext`, `tunnel` | network (an Ethernet adapter, development builds only; a packet tunnel, a VPN, with Network Extensions) |
+| macOS | `tunnel` | network (a packet tunnel, a VPN, with Network Extensions) |
 
 `install`, `setup`, `uninstall` and `teardown` change the host. Run them only when the user
 asks. Add `--print` to see what they would do without doing it.
@@ -259,3 +259,5 @@ The details are in `references/`. You can also print them with
 - `backends`: how each backend behaves and what it can't do. Also what `install`, `setup`,
   `uninstall` and `teardown` do.
 - `commands`: sessions, `batch`, `wait`, `timeline` and `mcp`.
+- `development-builds`: the macOS backends that wait on Apple's entitlements, for a
+  development build of `AgentHardware.app`.

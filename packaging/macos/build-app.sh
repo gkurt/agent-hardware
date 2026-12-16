@@ -33,8 +33,8 @@
 # /Applications (macOS activates system extensions only from there) and activates from that copy.
 #
 # Ad hoc (no identity), the bundle is built and signed without them: macOS kills a process
-# that claims a restricted entitlement no profile grants. Such an app shows the layout, and
-# `status` says why iohid and cmio are unavailable.
+# that claims a restricted entitlement no profile grants. Such an app shows the layout:
+# `status` says why cmio is unavailable, and has no iohid, dext or usb, which are developers'.
 #
 # Options: --identity NAME, --profile FILE, --extension-profile FILE (the camera extension's own
 # profile, where the team requires one), --tunnel-profile FILE (the network extension's own
@@ -52,9 +52,9 @@
 # Gatekeeper's verdict checked, and AgentHardware-VERSION.zip written beside it. Notarized,
 # the camera extension inside is covered by the app's ticket. HID Virtual Device is a
 # development capability unless Apple grants it, so a Developer ID profile usually grants
-# only System Extensions: such a build has cameras, and `status` says why iohid is not there.
-# USB Host Controller Interface is granted only on request (Feedback Assistant, macOS > USB);
-# without it `status` says why usb is not there.
+# only System Extensions: such a build has cameras, and no iohid. USB Host Controller
+# Interface is granted only on request (Feedback Assistant, macOS > USB); without it a build
+# has no usb.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)

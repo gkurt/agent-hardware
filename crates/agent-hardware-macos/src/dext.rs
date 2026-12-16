@@ -165,12 +165,6 @@ fn service() -> Option<IoObject> {
     (service != 0).then_some(service)
 }
 
-/// Whether the Ethernet driver this app carries is running, for `requirements()`.
-pub(crate) fn available() -> bool {
-    sysext::embedded(Extension::Ethernet).is_some_and(|id| sysext::active(&id))
-        && service().inspect(|&s| release(s)).is_some()
-}
-
 fn release(object: IoObject) {
     // SAFETY: an object IOKit handed us, released once.
     unsafe { IOObjectRelease(object) };

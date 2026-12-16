@@ -1019,8 +1019,8 @@ pub enum VmAction {
 pub enum SkillsAction {
     /// Print the agent guide, or one of its references.
     Get {
-        /// A reference: devices, backends or commands.
-        #[arg(value_parser = ["devices", "backends", "commands"])]
+        /// A reference: devices, backends, commands or development-builds.
+        #[arg(value_parser = ["devices", "backends", "commands", "development-builds"])]
         topic: Option<String>,
     },
 }

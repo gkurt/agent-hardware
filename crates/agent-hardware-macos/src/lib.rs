@@ -55,7 +55,7 @@ pub mod sysext;
 mod tunnel;
 mod usbhost;
 
-use agent_hardware_core::{Backend, HostSettings};
+use agent_hardware_core::{Backend, HostSettings, Via};
 
 pub use sys::{
     default_interface, ipv4_routes, keyboard_layout, platform, process_started, with_main_run_loop,
@@ -68,21 +68,36 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(diskimage::DiskImageBackend),
         Box::new(cgvirtual::CgVirtualBackend),
         Box::new(hal::HalBackend),
-        // Before cgevent: a keyboard or mouse that is a device, where the build is entitled.
-        Box::new(iohid::IoHidBackend),
         Box::new(cgevent::CgEventBackend),
         Box::new(ifd::IfdBackend),
         Box::new(cmio::CmioBackend),
         Box::new(coremidi::CoreMidiBackend),
         Box::new(network::NetworkBackend),
-        // Before tunnel: an Ethernet adapter is what the other OSes get, where a tunnel is a VPN.
-        Box::new(dext::DextBackend),
         Box::new(tunnel::TunnelBackend),
     ];
-    // Only in a build Apple has entitled, which none is yet: a developer's backend until then,
-    // so a release's `status`, errors and `auto` do not know it. Last: a gamepad and a USB
-    // stick have backends that are known to work, and `auto` keeps them; `--via usb`
-    // chooses this one.
+    // Developer backends: each needs what Apple grants to development builds only, or not
+    // yet at all, so a release has none of them, and its `status`, `plug` errors and `auto`
+    // do not know them. A build that has what one needs gets it, in its place.
+    if iohid::entitled() {
+        // Before cgevent: a keyboard or mouse that is a device.
+        let at = backends
+            .iter()
+            .position(|b| b.via() == Via::CgEvent)
+            .unwrap_or(backends.len());
+        backends.insert(at, Box::new(iohid::IoHidBackend));
+    }
+    // A development build carries the Ethernet driver; a release does not.
+    if sysext::embedded(sysext::Extension::Ethernet).is_some() {
+        // Before tunnel: an Ethernet adapter is what the other OSes get, where a tunnel is a VPN.
+        let at = backends
+            .iter()
+            .position(|b| b.via() == Via::Tunnel)
+            .unwrap_or(backends.len());
+        backends.insert(at, Box::new(dext::DextBackend));
+    }
+    // Only in a build Apple has entitled, which none is yet. Last: a gamepad and a USB stick
+    // have backends that are known to work, and `auto` keeps them; `--via usb` chooses this
+    // one.
     if usbhost::entitled() {
         backends.push(Box::new(usbhost::UsbHostBackend));
     }
@@ -92,4 +107,20 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
 /// The default microphone and speaker, through CoreAudio.
 pub fn host_settings() -> Box<dyn HostSettings> {
     Box::new(host::MacHost)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn releases_have_no_developer_backends() {
+        // Test binaries are signed with no entitlement and carry no driver, as releases.
+        let vias: Vec<Via> = backends().iter().map(|b| b.via()).collect();
+        for via in [Via::IoHid, Via::Dext, Via::Usb] {
+            assert!(!vias.contains(&via), "{via:?} in {vias:?}");
+        }
+        // Keyboards and mice still have posted input, and network adapters a tunnel.
+        assert!(vias.contains(&Via::CgEvent) && vias.contains(&Via::Tunnel));
+    }
 }

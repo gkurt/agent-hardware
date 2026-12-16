@@ -1202,13 +1202,6 @@ mod tests {
     }
 
     #[test]
-    fn unentitled_builds_have_no_usb_backend() {
-        // Test binaries are not entitled, as no release is yet.
-        assert!(!entitled());
-        assert!(crate::backends().iter().all(|b| b.via() != Via::Usb));
-    }
-
-    #[test]
     fn a_controller_macos_takes_down_is_lost() {
         let shared = Arc::new(Shared {
             function: agent_hardware_usb::HidDevice::new(

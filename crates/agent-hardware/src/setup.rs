@@ -549,7 +549,7 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
     }) else {
         return all(json!({
             "outcome": "not_in_this_build",
-            "message": "this agent-hardware is not in AgentHardware.app, which carries the camera and network extensions and the Ethernet driver: cameras, `--via tunnel` and `--via dext` need packaging/macos/build-app.sh's signed app",
+            "message": "this agent-hardware is not in AgentHardware.app, which carries the camera and network extensions: cameras and `--via tunnel` need packaging/macos/build-app.sh's signed app",
         }));
     };
     let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| u != "root") else {
