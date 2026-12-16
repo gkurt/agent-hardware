@@ -227,11 +227,16 @@ impl GamepadModel {
         *self == GamepadModel::Generic
     }
 
-    /// The vendor and product ids the model's driver matches, or `None` for agent-hardware's
-    /// own (pid.codes 0x1209, which xpad lists for the Xbox 360 class).
+    /// The vendor and product ids the model's driver matches, or `None` for the generic pad's,
+    /// which are the kind's.
     pub fn ids(self) -> Option<(u16, u16)> {
         match self {
-            GamepadModel::Generic | GamepadModel::Xbox360 => None,
+            GamepadModel::Generic => None,
+            // agent-hardware's own: xpad and Windows bind the controller by its class and
+            // compatible id, and xpad lists pid.codes' 0x1209 for that class. The product id
+            // must not be the generic pad's. Windows keeps what it knows of a device per id,
+            // and browsers did not see the controller where a generic pad had been before.
+            GamepadModel::Xbox360 => Some((0x1209, 0x0017)),
             // xpad.c's device table: "Xbox Series S|X Controller" and "Xbox Elite Series 2".
             GamepadModel::XboxSeries => Some((0x045e, 0x0b12)),
             GamepadModel::XboxElite2 => Some((0x045e, 0x0b00)),

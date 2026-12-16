@@ -111,8 +111,7 @@ impl DeviceKind {
             // quirks and settings per id.
             DeviceKind::Mouse if absolute => 0x0010,
             DeviceKind::Mouse => 0x0002,
-            // The Xbox 360 controller as well: xpad and Windows bind it by its class and
-            // compatible id, not by this id.
+            // The HID pad's; each other model has ids of its own (`GamepadModel::ids`).
             DeviceKind::Gamepad => 0x0003,
             DeviceKind::Camera => 0x0004,
             DeviceKind::Microphone => 0x0005,

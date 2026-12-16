@@ -646,7 +646,9 @@ request. So it needs no Microsoft vendor id. Linux's xpad takes the same interfa
 for any vendor, 0x1209 included, and reports it as "Generic X-Box pad". In a Linux guest,
 xpad reads the buttons, sticks and triggers, and lights the player LED. It also passes a
 game's force-feedback rumble back to the device, and `get` shows it. Windows' xusb22 binds it
-too, on a host and in a guest, and XInputGetState reads it.
+too, on a host and in a guest, and XInputGetState reads it. Its product id is 0x0017, not the
+HID gamepad's 0x0003. With one id for both, browsers in a Windows 11 guest did not see a
+controller plugged after a HID gamepad, though XInput did.
 
 `--model` makes a gamepad a real controller, so that the driver written for it binds: games
 and SDL treat these pads by name, read their motion sensors and touchpads, and set their
