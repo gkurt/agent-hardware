@@ -919,10 +919,10 @@ Cloud sandboxes for agents run your code on a kernel you can't change. Some are 
 whose kernel is built without module support, and others are containers or gVisor, where no
 device module can be loaded at all. So what works depends on what the provider built in.
 
-The chart sums the matrix up, with your own computer for comparison. A kind on the host counts
-1, and one only in a QEMU guest counts 0.5 with KVM, or 0.25 emulated.
+The chart sums the matrix up, with your own computer for comparison: how many of the 23 kinds
+plug in on the computer itself, and how many only in a QEMU guest, with KVM or emulated.
 
-![How many device kinds each platform can plug: on the host, or in a QEMU guest](docs/images/platform-support.svg)
+![Which devices agent-hardware supports, by platform: how many of its 23 kinds plug in on the computer itself, and how many only in a VM](docs/images/platform-support.svg)
 
 Each column is a group of features, by the kernel support it needs:
 
