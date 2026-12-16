@@ -21,7 +21,10 @@ impl Identity {
     /// From a compositor that reports the serial string, not the EDID.
     pub fn serial(serial: &str) -> Self {
         let serial = serial.trim();
-        Identity { serial: (!serial.is_empty()).then(|| serial.to_string()), ..Default::default() }
+        Identity {
+            serial: (!serial.is_empty()).then(|| serial.to_string()),
+            ..Default::default()
+        }
     }
 }
 
@@ -33,14 +36,22 @@ pub(crate) fn parse(edid: &[u8]) -> Option<Identity> {
     if edid.len() < 128 || edid[..8] != [0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00] {
         return None;
     }
-    let mut id = Identity { number: Some(u32::from_le_bytes([edid[12], edid[13], edid[14], edid[15]])), ..Default::default() };
+    let mut id = Identity {
+        number: Some(u32::from_le_bytes([edid[12], edid[13], edid[14], edid[15]])),
+        ..Default::default()
+    };
     for at in [54, 72, 90, 108] {
         let d = &edid[at..at + 18];
         if d[..3] != [0, 0, 0] {
             continue; // a detailed timing
         }
         let text = String::from_utf8_lossy(&d[5..18]);
-        let text = text.split('\n').next().unwrap_or_default().trim_end().to_string();
+        let text = text
+            .split('\n')
+            .next()
+            .unwrap_or_default()
+            .trim_end()
+            .to_string();
         match d[3] {
             0xFC if !text.is_empty() => id.name = Some(text),
             0xFF if !text.is_empty() => id.serial = Some(text),
@@ -55,13 +66,21 @@ pub(crate) fn parse(edid: &[u8]) -> Option<Identity> {
 /// was read the numeric serial (a hash of the whole serial) must match too. A compositor that
 /// finds no text serial reports the number as `0x%08X` (wlroots, Mutter), so that counts too.
 pub(crate) fn is_ours(serial: &str, found: &Identity) -> bool {
-    let Some(want) = parse(&agent_hardware_usb::gud::edid(DisplayMode::default(), serial)) else { return false };
+    let Some(want) = parse(&agent_hardware_usb::gud::edid(
+        DisplayMode::default(),
+        serial,
+    )) else {
+        return false;
+    };
     let number = want.number.unwrap_or_default();
     if found.number.is_some_and(|n| n != number) {
         return false;
     }
     match &found.serial {
-        Some(text) => want.serial.as_deref() == Some(text.as_str()) || text.eq_ignore_ascii_case(&format!("0x{number:08x}")),
+        Some(text) => {
+            want.serial.as_deref() == Some(text.as_str())
+                || text.eq_ignore_ascii_case(&format!("0x{number:08x}"))
+        }
         None => found.number.is_some(),
     }
 }
@@ -95,7 +114,14 @@ mod tests {
     use super::*;
 
     fn ours(serial: &str) -> Vec<u8> {
-        agent_hardware_usb::gud::edid(DisplayMode { width: 1280, height: 720, refresh: 60 }, serial)
+        agent_hardware_usb::gud::edid(
+            DisplayMode {
+                width: 1280,
+                height: 720,
+                refresh: 60,
+            },
+            serial,
+        )
     }
 
     #[test]
@@ -109,14 +135,26 @@ mod tests {
     #[test]
     fn finds_ours_by_the_serial_whatever_the_compositor_reports() {
         let edid = parse(&ours("AH2412768-display1")).unwrap();
-        assert!(is_ours("AH2412768-display1", &edid), "the whole EDID, as RandR and KWin give it");
-        assert!(is_ours("AH2412768-display1", &Identity::serial("2768-display1")), "the text, as Mutter and wlroots give it");
+        assert!(
+            is_ours("AH2412768-display1", &edid),
+            "the whole EDID, as RandR and KWin give it"
+        );
+        assert!(
+            is_ours("AH2412768-display1", &Identity::serial("2768-display1")),
+            "the text, as Mutter and wlroots give it"
+        );
         // Another daemon whose serial ends the same: the text matches, the number does not.
         assert!(!is_ours("AH9992768-display1", &edid));
-        assert!(!is_ours("AH2412768-display2", &Identity::serial("2768-display1")));
+        assert!(!is_ours(
+            "AH2412768-display2",
+            &Identity::serial("2768-display1")
+        ));
         assert!(!is_ours("AH2412768-display1", &Identity::default()));
         let number = edid.number.unwrap();
-        assert!(is_ours("AH2412768-display1", &Identity::serial(&format!("0x{number:08X}"))));
+        assert!(is_ours(
+            "AH2412768-display1",
+            &Identity::serial(&format!("0x{number:08X}"))
+        ));
     }
 
     #[test]
@@ -130,8 +168,16 @@ mod tests {
             const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
             edid.chunks(3)
                 .flat_map(|c| {
-                    let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-                    (0..4).map(move |i| if i <= c.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' })
+                    let n = (c[0] as u32) << 16
+                        | (*c.get(1).unwrap_or(&0) as u32) << 8
+                        | *c.get(2).unwrap_or(&0) as u32;
+                    (0..4).map(move |i| {
+                        if i <= c.len() {
+                            ABC[(n >> (18 - 6 * i) & 63) as usize] as char
+                        } else {
+                            '='
+                        }
+                    })
                 })
                 .collect()
         };

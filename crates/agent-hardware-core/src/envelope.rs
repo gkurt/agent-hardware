@@ -25,11 +25,23 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl Envelope {
     pub fn ok(command: &str, data: Value) -> Self {
-        Self { version: VERSION.into(), ok: true, command: command.into(), data: Some(data), error: None }
+        Self {
+            version: VERSION.into(),
+            ok: true,
+            command: command.into(),
+            data: Some(data),
+            error: None,
+        }
     }
 
     pub fn err(command: &str, error: Error) -> Self {
-        Self { version: VERSION.into(), ok: false, command: command.into(), data: None, error: Some(error) }
+        Self {
+            version: VERSION.into(),
+            ok: false,
+            command: command.into(),
+            data: None,
+            error: Some(error),
+        }
     }
 
     pub fn from_result(command: &str, result: crate::Result<Value>) -> Self {

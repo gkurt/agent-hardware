@@ -83,8 +83,11 @@ impl Drop for Take {
 
 fn ffmpeg_missing(e: std::io::Error, what: &str) -> Error {
     match e.kind() {
-        std::io::ErrorKind::NotFound => Error::new(ErrorCode::Unsupported, format!("{what} needs ffmpeg, which is not installed"))
-            .with_fix("`agent-hardware install ffmpeg` (sudo on Linux); screenshot needs none"),
+        std::io::ErrorKind::NotFound => Error::new(
+            ErrorCode::Unsupported,
+            format!("{what} needs ffmpeg, which is not installed"),
+        )
+        .with_fix("`agent-hardware install ffmpeg` (sudo on Linux); screenshot needs none"),
         _ => Error::from_io("starting ffmpeg", &e),
     }
 }
@@ -129,7 +132,9 @@ fn drain_stderr(child: &mut Child) -> Arc<Mutex<Vec<u8>>> {
 }
 
 fn stderr_text(tail: &Mutex<Vec<u8>>) -> String {
-    String::from_utf8_lossy(&tail.lock().unwrap_or_else(|e| e.into_inner())).trim().to_string()
+    String::from_utf8_lossy(&tail.lock().unwrap_or_else(|e| e.into_inner()))
+        .trim()
+        .to_string()
 }
 
 /// Start filming a display whose panel is `native`, `fps` frames a second.
@@ -147,12 +152,27 @@ pub fn start(native: DisplayMode, fps: u32, source: Source) -> Result<Filming> {
     let (size, rate, gop) = (format!("{w}x{h}"), fps.to_string(), (fps * 2).to_string());
     // H.264 in 4:2:0 needs even sides; a mode's height may be odd.
     let pad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
-    let mut args: Vec<&str> = vec!["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &size, "-r", &rate, "-i", "-", "-vf", pad];
+    let mut args: Vec<&str> = vec![
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &size, "-r", &rate, "-i", "-", "-vf", pad,
+    ];
     // ultrafast keeps up with a 4K screen on one core; a keyframe every 2 s keeps it seekable.
     if has_encoder("libx264") {
-        args.extend(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-g", &gop, "-pix_fmt", "yuv420p"]);
+        args.extend([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "20",
+            "-g",
+            &gop,
+            "-pix_fmt",
+            "yuv420p",
+        ]);
     } else {
-        args.extend(["-c:v", "mpeg4", "-q:v", "3", "-g", &gop, "-pix_fmt", "yuv420p"]);
+        args.extend([
+            "-c:v", "mpeg4", "-q:v", "3", "-g", &gop, "-pix_fmt", "yuv420p",
+        ]);
     }
     let out = file.to_string_lossy().into_owned();
     args.extend(["-y", &out]);
@@ -171,7 +191,11 @@ pub fn start(native: DisplayMode, fps: u32, source: Source) -> Result<Filming> {
         .name("display-recording".into())
         .spawn(move || film(native, fps, source, child, stdin, &flag))
         .map_err(|e| Error::internal(format!("starting the recording thread: {e}")))?;
-    Ok(Filming { stop, thread: Some(thread), file })
+    Ok(Filming {
+        stop,
+        thread: Some(thread),
+        file,
+    })
 }
 
 impl Filming {
@@ -179,7 +203,9 @@ impl Filming {
     pub fn stop(mut self) -> Result<Take> {
         self.stop.store(true, Ordering::Relaxed);
         let thread = self.thread.take().expect("running");
-        let summary = thread.join().map_err(|_| Error::internal("the recording thread panicked"))??;
+        let summary = thread
+            .join()
+            .map_err(|_| Error::internal("the recording thread panicked"))??;
         // Hand the file to the take, which deletes it in its turn.
         let file = std::mem::take(&mut self.file);
         Ok(Take { summary, file })
@@ -187,7 +213,14 @@ impl Filming {
 }
 
 /// Sample the picture on the frame clock and write each frame to ffmpeg until stopped.
-fn film(native: DisplayMode, fps: u32, source: Source, mut child: Child, mut stdin: ChildStdin, stop: &AtomicBool) -> Result<Summary> {
+fn film(
+    native: DisplayMode,
+    fps: u32,
+    source: Source,
+    mut child: Child,
+    mut stdin: ChildStdin,
+    stop: &AtomicBool,
+) -> Result<Summary> {
     let tail = drain_stderr(&mut child);
     let (w, h) = (native.width, native.height);
     let mut frame = vec![0u8; (w * h * 3) as usize];
@@ -251,12 +284,18 @@ fn film(native: DisplayMode, fps: u32, source: Source, mut child: Child, mut std
             break;
         }
         let next = start + period.mul_f64(written as f64);
-        std::thread::sleep(next.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)));
+        std::thread::sleep(
+            next.saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1)),
+        );
     }
     drop(stdin);
-    let status = child.wait().map_err(|e| Error::from_io("waiting for ffmpeg", &e))?;
+    let status = child
+        .wait()
+        .map_err(|e| Error::from_io("waiting for ffmpeg", &e))?;
     if failed.is_some() || !status.success() {
-        return Err(Error::internal("ffmpeg stopped encoding the recording").with_details(serde_json::json!({ "ffmpeg": stderr_text(&tail) })));
+        return Err(Error::internal("ffmpeg stopped encoding the recording")
+            .with_details(serde_json::json!({ "ffmpeg": stderr_text(&tail) })));
     }
     let ms = |frames: u64| frames * 1000 / fps as u64;
     Ok(Summary {
@@ -288,7 +327,11 @@ fn fit(p: &Picture, w: u32, h: u32, out: &mut [u8]) {
     out.fill(0);
     let (w, h) = (w as usize, h as usize);
     // The larger of the two fits that stays inside the frame.
-    let (dw, dh) = if pw * h <= ph * w { ((pw * h / ph).max(1), h) } else { (w, (ph * w / pw).max(1)) };
+    let (dw, dh) = if pw * h <= ph * w {
+        ((pw * h / ph).max(1), h)
+    } else {
+        (w, (ph * w / pw).max(1))
+    };
     let (ox, oy) = ((w - dw) / 2, (h - dh) / 2);
     let xs: Vec<usize> = (0..dw).map(|x| x * pw / dw).collect();
     for y in 0..dh {
@@ -302,12 +345,24 @@ fn fit(p: &Picture, w: u32, h: u32, out: &mut [u8]) {
 
 /// Check `path` names a format a recording can be saved as, before the recording is ended.
 pub fn check_out(path: &Path) -> Result<()> {
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
     if !FORMATS.contains(&ext.as_str()) {
-        return Err(Error::invalid(format!("{} is not a video file: end it in .{}", path.display(), FORMATS.join(", ."))));
+        return Err(Error::invalid(format!(
+            "{} is not a video file: end it in .{}",
+            path.display(),
+            FORMATS.join(", .")
+        )));
     }
     if ext == "webm" && !has_encoder("libvpx-vp9") {
-        return Err(Error::new(ErrorCode::Unsupported, "this ffmpeg has no VP9 encoder (libvpx-vp9) for webm").with_fix("save as .mp4, .mkv or .mov"));
+        return Err(Error::new(
+            ErrorCode::Unsupported,
+            "this ffmpeg has no VP9 encoder (libvpx-vp9) for webm",
+        )
+        .with_fix("save as .mp4, .mkv or .mov"));
     }
     Ok(())
 }
@@ -315,7 +370,11 @@ pub fn check_out(path: &Path) -> Result<()> {
 impl Take {
     /// Save the recording as `path`, in the format its extension names.
     pub fn save(&self, path: &Path) -> Result<()> {
-        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
         let src = self.file.to_string_lossy().into_owned();
         let dst = path.to_string_lossy().into_owned();
         // GIF has 256 colours a frame and no inter-frame compression: a palette made from the
@@ -328,7 +387,20 @@ impl Take {
             "mkv" => vec!["-c", "copy"],
             // faststart puts the index first, so a browser plays it before it has it all.
             "mp4" | "mov" => vec!["-c", "copy", "-movflags", "+faststart"],
-            "webm" => vec!["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-crf", "32", "-b:v", "0"],
+            "webm" => vec![
+                "-c:v",
+                "libvpx-vp9",
+                "-deadline",
+                "realtime",
+                "-cpu-used",
+                "8",
+                "-row-mt",
+                "1",
+                "-crf",
+                "32",
+                "-b:v",
+                "0",
+            ],
             "gif" => vec!["-filter_complex", &gif, "-loop", "0"],
             _ => return check_out(path),
         };
@@ -342,9 +414,12 @@ impl Take {
             .spawn()
             .map_err(|e| ffmpeg_missing(e, "saving a recording"))?;
         let tail = drain_stderr(&mut child);
-        let status = child.wait().map_err(|e| Error::from_io("waiting for ffmpeg", &e))?;
+        let status = child
+            .wait()
+            .map_err(|e| Error::from_io("waiting for ffmpeg", &e))?;
         if !status.success() {
-            return Err(Error::internal(format!("ffmpeg could not write {dst}")).with_details(serde_json::json!({ "ffmpeg": stderr_text(&tail) })));
+            return Err(Error::internal(format!("ffmpeg could not write {dst}"))
+                .with_details(serde_json::json!({ "ffmpeg": stderr_text(&tail) })));
         }
         Ok(())
     }
@@ -355,7 +430,15 @@ mod tests {
     use super::*;
 
     fn picture(width: u32, height: u32, rgb: Vec<u8>) -> Picture {
-        Picture { width, height, rgb, updates: 1, since_update: None, last_rect: None, on: true }
+        Picture {
+            width,
+            height,
+            rgb,
+            updates: 1,
+            since_update: None,
+            last_rect: None,
+            on: true,
+        }
     }
 
     #[test]
@@ -366,7 +449,15 @@ mod tests {
         fit(&p, 4, 4, &mut out);
         let px = |x: usize, y: usize| &out[(y * 4 + x) * 3..(y * 4 + x) * 3 + 3];
         assert_eq!((px(0, 0), px(3, 3)), (&[0, 0, 0][..], &[0, 0, 0][..]));
-        assert_eq!((px(0, 1), px(1, 2), px(2, 1), px(3, 2)), (&[255, 0, 0][..], &[255, 0, 0][..], &[0, 255, 0][..], &[0, 255, 0][..]));
+        assert_eq!(
+            (px(0, 1), px(1, 2), px(2, 1), px(3, 2)),
+            (
+                &[255, 0, 0][..],
+                &[255, 0, 0][..],
+                &[0, 255, 0][..],
+                &[0, 255, 0][..]
+            )
+        );
     }
 
     #[test]

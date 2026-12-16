@@ -34,7 +34,9 @@ impl Removal {
 
 /// Whether a requirement's own check says it is installed.
 fn in_place(name: &str) -> bool {
-    requirements().iter().any(|r| r.name.eq_ignore_ascii_case(name) && r.installed == Some(true))
+    requirements()
+        .iter()
+        .any(|r| r.name.eq_ignore_ascii_case(name) && r.installed == Some(true))
 }
 
 /// An NSIS uninstaller run in place (`_?=<dir>`, so it can be waited for) cannot delete itself;
@@ -102,8 +104,13 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         let requirement = current.iter().find(|r| r.name.eq_ignore_ascii_case(name));
         if let Some(Install::Download { url, uninstall, .. }) = requirement.map(|r| &r.install) {
             let file = Install::download_name(url);
-            for p in ledger.packages.iter().filter(|p| p.requirement.eq_ignore_ascii_case(name)) {
-                let entry = json!({ "requirement": name, "manager": p.manager, "package": p.package });
+            for p in ledger
+                .packages
+                .iter()
+                .filter(|p| p.requirement.eq_ignore_ascii_case(name))
+            {
+                let entry =
+                    json!({ "requirement": name, "manager": p.manager, "package": p.package });
                 if p.manager != DOWNLOAD || p.package != file {
                     let mut entry = entry;
                     entry["why"] = json!("not the download this agent-hardware installs; remove it yourself if you want it gone");
@@ -111,7 +118,12 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
                 } else if !in_place(name) {
                     gone.push(entry);
                 } else if let Some(command) = uninstall {
-                    removals.push(Removal { requirement: name.clone(), manager: None, packages: vec![p.package.clone()], command: command.clone() });
+                    removals.push(Removal {
+                        requirement: name.clone(),
+                        manager: None,
+                        packages: vec![p.package.clone()],
+                        command: command.clone(),
+                    });
                 } else {
                     let mut entry = entry;
                     entry["why"] = json!("installed, but its uninstaller is not where its installer puts it; remove it from Windows' Installed apps");
@@ -121,14 +133,22 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
             continue;
         }
         let own: Option<(Manager, &Vec<String>)> = requirement.and_then(|r| match &r.install {
-            Install::Package { manager, packages, .. } => Manager::named(manager).map(|m| (m, packages)),
+            Install::Package {
+                manager, packages, ..
+            } => Manager::named(manager).map(|m| (m, packages)),
             Install::Download { .. } | Install::Setup | Install::Manual { .. } => None,
         });
         let mut by_manager: Vec<(Manager, Vec<String>)> = Vec::new();
-        for p in ledger.packages.iter().filter(|p| p.requirement.eq_ignore_ascii_case(name)) {
+        for p in ledger
+            .packages
+            .iter()
+            .filter(|p| p.requirement.eq_ignore_ascii_case(name))
+        {
             let manager = Manager::named(&p.manager);
             let theirs = match (own, manager) {
-                (Some((m, packages)), Some(recorded)) => m == recorded && packages.contains(&p.package),
+                (Some((m, packages)), Some(recorded)) => {
+                    m == recorded && packages.contains(&p.package)
+                }
                 _ => false,
             };
             let Some(manager) = manager.filter(|_| theirs) else {
@@ -139,7 +159,9 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
                 continue;
             };
             if present(manager, &p.package) == Some(false) {
-                gone.push(json!({ "requirement": name, "manager": p.manager, "package": p.package }));
+                gone.push(
+                    json!({ "requirement": name, "manager": p.manager, "package": p.package }),
+                );
                 continue;
             }
             match by_manager.iter_mut().find(|(m, _)| *m == manager) {
@@ -149,10 +171,19 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         }
         for (manager, packages) in by_manager {
             // winget and dism take one package a command.
-            let groups: Vec<Vec<String>> = if manager.uninstall(&packages).is_some() { vec![packages] } else { packages.into_iter().map(|p| vec![p]).collect() };
+            let groups: Vec<Vec<String>> = if manager.uninstall(&packages).is_some() {
+                vec![packages]
+            } else {
+                packages.into_iter().map(|p| vec![p]).collect()
+            };
             for packages in groups {
                 if let Some(command) = manager.uninstall(&packages) {
-                    removals.push(Removal { requirement: name.clone(), manager: Some(manager), packages, command });
+                    removals.push(Removal {
+                        requirement: name.clone(),
+                        manager: Some(manager),
+                        packages,
+                        command,
+                    });
                 }
             }
         }
@@ -163,7 +194,10 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         .map(|r| json!({ "name": r.requirement, "manager": r.manager_name(), "packages": r.packages, "command": r.command }))
         .collect();
     if print_only {
-        return Envelope::ok("uninstall", json!({ "ran": false, "plan": plan, "gone_already": gone, "kept": kept, "ledger": path }));
+        return Envelope::ok(
+            "uninstall",
+            json!({ "ran": false, "plan": plan, "gone_already": gone, "kept": kept, "ledger": path }),
+        );
     }
     for r in &removals {
         if let Err(e) = may_run(r.manager_name(), "removing") {

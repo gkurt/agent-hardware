@@ -42,7 +42,10 @@ pub fn module_missing(module: &str) -> (String, &'static str) {
     if loads_modules() {
         (format!("the {module} kernel module is not loaded"), FIX)
     } else {
-        (format!("this kernel has no {module} built in and cannot load modules"), NO_MODULES_FIX)
+        (
+            format!("this kernel has no {module} built in and cannot load modules"),
+            NO_MODULES_FIX,
+        )
     }
 }
 
@@ -57,16 +60,29 @@ pub fn modules_out_of_reach() -> Vec<&'static str> {
     if loads_modules() {
         return Vec::new();
     }
-    [("uinput", UINPUT), ("vhci-hcd", VHCI)].into_iter().filter(|(_, path)| !Path::new(path).exists()).map(|(m, _)| m).collect()
+    [("uinput", UINPUT), ("vhci-hcd", VHCI)]
+        .into_iter()
+        .filter(|(_, path)| !Path::new(path).exists())
+        .map(|(m, _)| m)
+        .collect()
 }
 
 /// What the OS is, for `status`.
 pub fn platform() -> Value {
-    let read = |p: &str| std::fs::read_to_string(p).map(|s| s.trim().to_string()).ok();
+    let read = |p: &str| {
+        std::fs::read_to_string(p)
+            .map(|s| s.trim().to_string())
+            .ok()
+    };
     let release = read("/proc/sys/kernel/osrelease");
-    let wsl = release.as_deref().is_some_and(|r| r.to_ascii_lowercase().contains("microsoft"));
+    let wsl = release
+        .as_deref()
+        .is_some_and(|r| r.to_ascii_lowercase().contains("microsoft"));
     let distro = read("/etc/os-release").and_then(|s| {
-        s.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))
+        s.lines().find_map(|l| {
+            l.strip_prefix("PRETTY_NAME=")
+                .map(|v| v.trim_matches('"').to_string())
+        })
     });
     json!({ "os": "linux", "kernel": release, "distro": distro, "wsl": wsl })
 }
@@ -93,14 +109,21 @@ pub fn ipv4_routes() -> Vec<agent_hardware_core::Subnet> {
 }
 
 fn parse_routes(table: &str) -> Vec<agent_hardware_core::Subnet> {
-    let hex = |s: &str| u32::from_str_radix(s, 16).ok().map(|n| std::net::Ipv4Addr::from(n.swap_bytes()));
+    let hex = |s: &str| {
+        u32::from_str_radix(s, 16)
+            .ok()
+            .map(|n| std::net::Ipv4Addr::from(n.swap_bytes()))
+    };
     table
         .lines()
         .skip(1)
         .filter_map(|line| {
             let cols: Vec<&str> = line.split_whitespace().collect();
             let (destination, mask) = (hex(cols.get(1)?)?, hex(cols.get(7)?)?);
-            Some(agent_hardware_core::Subnet::new(destination, u32::from(mask).count_ones() as u8))
+            Some(agent_hardware_core::Subnet::new(
+                destination,
+                u32::from(mask).count_ones() as u8,
+            ))
         })
         .collect()
 }
@@ -130,7 +153,8 @@ fn parse_default_interface(v4: &str, v6: &str) -> Option<String> {
     from_v4.or_else(|| {
         v6.lines().find_map(|line| {
             let cols: Vec<&str> = line.split_whitespace().collect();
-            let default = *cols.first()? == "00000000000000000000000000000000" && *cols.get(1)? == "00";
+            let default =
+                *cols.first()? == "00000000000000000000000000000000" && *cols.get(1)? == "00";
             (default && *cols.get(9)? != "lo").then(|| cols[9].to_string())
         })
     })
@@ -138,15 +162,22 @@ fn parse_default_interface(v4: &str, v6: &str) -> Option<String> {
 
 fn upower_policy(conf: &str) -> agent_hardware_core::CriticalPolicy {
     let value = |key: &str| {
-        conf.lines().map(str::trim).filter(|l| !l.starts_with('#')).find_map(|l| {
-            let (k, v) = l.split_once('=')?;
-            (k.trim() == key).then(|| v.trim().to_string())
-        })
+        conf.lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .find_map(|l| {
+                let (k, v) = l.split_once('=')?;
+                (k.trim() == key).then(|| v.trim().to_string())
+            })
     };
     // UPower's defaults (etc/UPower.conf in its source).
     let by_percent = value("UsePercentageForPolicy").as_deref() != Some("false");
-    let level = value("PercentageAction").and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0);
-    let seconds = value("TimeAction").and_then(|v| v.parse::<u32>().ok()).unwrap_or(120);
+    let level = value("PercentageAction")
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(2.0);
+    let seconds = value("TimeAction")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(120);
     agent_hardware_core::CriticalPolicy {
         level: level.clamp(0.0, 100.0) as u8,
         minutes: (!by_percent).then_some(seconds / 60),
@@ -161,22 +192,33 @@ mod route_tests {
     // and the /20 with its own.
     #[test]
     fn reads_the_route_table() {
-        let table = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+        let table =
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
                      eth0\t00000000\t011018AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n\
                      eth0\t000018AC\t00000000\t0001\t0\t0\t0\t00F0FFFF\t0\t0\t0\n";
-        let routes: Vec<String> = super::parse_routes(table).iter().map(|r| r.to_string()).collect();
+        let routes: Vec<String> = super::parse_routes(table)
+            .iter()
+            .map(|r| r.to_string())
+            .collect();
         assert_eq!(routes, ["0.0.0.0/0", "172.24.0.0/20"]);
     }
 
     #[test]
     fn finds_the_default_interface() {
-        let v4 = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+        let v4 =
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
                   wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
                   eth0\t00000000\t011018AC\t0003\t0\t0\t100\t00000000\t0\t0\t0\n";
-        assert_eq!(super::parse_default_interface(v4, "").as_deref(), Some("eth0"));
+        assert_eq!(
+            super::parse_default_interface(v4, "").as_deref(),
+            Some("eth0")
+        );
         let v6 = "00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 ffffffff 00000001 00000000 00200200       lo\n\
                   00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003     eth1\n";
-        assert_eq!(super::parse_default_interface("Iface\n", v6).as_deref(), Some("eth1"));
+        assert_eq!(
+            super::parse_default_interface("Iface\n", v6).as_deref(),
+            Some("eth1")
+        );
     }
 }
 
@@ -184,29 +226,48 @@ mod route_tests {
 mod upower_tests {
     #[test]
     fn reads_upower_policy_with_its_defaults() {
-        let p = super::upower_policy("[UPower]\n# PercentageAction=9\nCriticalPowerAction=PowerOff\n");
-        assert_eq!((p.level, p.minutes, p.action.as_str()), (2, None, "PowerOff"));
-        let p = super::upower_policy("[UPower]\nUsePercentageForPolicy=false\nTimeAction=300\nPercentageAction=4\n");
-        assert_eq!((p.level, p.minutes, p.action.as_str()), (4, Some(5), "HybridSleep"));
+        let p =
+            super::upower_policy("[UPower]\n# PercentageAction=9\nCriticalPowerAction=PowerOff\n");
+        assert_eq!(
+            (p.level, p.minutes, p.action.as_str()),
+            (2, None, "PowerOff")
+        );
+        let p = super::upower_policy(
+            "[UPower]\nUsePercentageForPolicy=false\nTimeAction=300\nPercentageAction=4\n",
+        );
+        assert_eq!(
+            (p.level, p.minutes, p.action.as_str()),
+            (4, Some(5), "HybridSleep")
+        );
     }
 }
 
 /// Whether the running kernel has a driver module, loaded, built in or loadable on demand.
 /// `name` as modprobe spells it (`hid-multitouch`).
 pub fn has_module(name: &str) -> bool {
-    if Path::new("/sys/module").join(name.replace('-', "_")).exists() {
+    if Path::new("/sys/module")
+        .join(name.replace('-', "_"))
+        .exists()
+    {
         return true;
     }
-    let Some(dir) = modules_dir() else { return false };
+    let Some(dir) = modules_dir() else {
+        return false;
+    };
     let file = format!("/{name}.ko");
     ["modules.dep", "modules.builtin"].iter().any(|list| {
-        std::fs::read_to_string(dir.join(list)).is_ok_and(|s| s.lines().any(|l| l.split(':').next().is_some_and(|m| m.contains(&file))))
+        std::fs::read_to_string(dir.join(list)).is_ok_and(|s| {
+            s.lines()
+                .any(|l| l.split(':').next().is_some_and(|m| m.contains(&file)))
+        })
     })
 }
 
 /// `access(2)` for writing, as the calling user.
 pub fn writable(path: &Path) -> bool {
-    let Ok(c) = CString::new(path.as_os_str().as_encoded_bytes()) else { return false };
+    let Ok(c) = CString::new(path.as_os_str().as_encoded_bytes()) else {
+        return false;
+    };
     // SAFETY: `c` is a valid NUL-terminated path for the duration of the call.
     unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
 }
@@ -263,7 +324,8 @@ pub struct Nodes {
 
 /// `name` is `prefix` followed by a number.
 fn numbered(name: &str, prefix: &str) -> bool {
-    name.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    name.strip_prefix(prefix)
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Find the input, hidraw, V4L2, ALSA, block and tty nodes under a sysfs device directory.
@@ -277,38 +339,90 @@ pub fn device_nodes(sysfs: &Path) -> Nodes {
             nodes.hidraw.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "hiddev") {
             nodes.hiddev.push(PathBuf::from("/dev/usb").join(name));
-        } else if numbered(name, "lp") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "usbmisc") {
+        } else if numbered(name, "lp")
+            && path
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|p| p == "usbmisc")
+        {
             nodes.lp.push(PathBuf::from("/dev/usb").join(name));
         } else if numbered(name, "iio:device") {
             nodes.iio.push(PathBuf::from("/dev").join(name));
-        } else if numbered(name, "card") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "drm") {
+        } else if numbered(name, "card")
+            && path
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|p| p == "drm")
+        {
             // A DRM device is "card<N>" too, under "drm" where an ALSA card is under "sound".
             nodes.drm.push(PathBuf::from("/dev/dri").join(name));
-        } else if numbered(name, "fb") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "graphics") {
+        } else if numbered(name, "fb")
+            && path
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|p| p == "graphics")
+        {
             nodes.fb.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "card") {
-            let id = std::fs::read_to_string(path.join("id")).map(|s| s.trim().to_string()).unwrap_or_default();
+            let id = std::fs::read_to_string(path.join("id"))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
             nodes.cards.push((name[4..].parse().unwrap_or(0), id));
         } else if name.starts_with("pcmC") && (name.ends_with('c') || name.ends_with('p')) {
             nodes.pcm.push(PathBuf::from("/dev/snd").join(name));
-        } else if name.starts_with("midiC") && name[5..].split_once('D').is_some_and(|(c, d)| numbered(c, "") && numbered(d, "")) {
+        } else if name.starts_with("midiC")
+            && name[5..]
+                .split_once('D')
+                .is_some_and(|(c, d)| numbered(c, "") && numbered(d, ""))
+        {
             nodes.midi.push(PathBuf::from("/dev/snd").join(name));
-        } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "block") {
+        } else if path
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|p| p == "block")
+        {
             nodes.block.push(PathBuf::from("/dev").join(name));
-        } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "net") {
+        } else if path
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|p| p == "net")
+        {
             nodes.net.push(name.to_string());
-        } else if numbered(name, "hci") && path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "bluetooth") {
+        } else if numbered(name, "hci")
+            && path
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|p| p == "bluetooth")
+        {
             nodes.bluetooth.push(name.to_string());
-        } else if path.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "tty") {
+        } else if path
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|p| p == "tty")
+        {
             nodes.tty.push(PathBuf::from("/dev").join(name));
         } else if numbered(name, "video") {
-            let index = std::fs::read_to_string(path.join("index")).ok().and_then(|s| s.trim().parse().ok());
+            let index = std::fs::read_to_string(path.join("index"))
+                .ok()
+                .and_then(|s| s.trim().parse().ok());
             video.push((index.unwrap_or(u32::MAX), PathBuf::from("/dev").join(name)));
         }
     });
     nodes.cards.sort();
     nodes.cards.dedup();
-    for list in [&mut nodes.events, &mut nodes.hidraw, &mut nodes.pcm, &mut nodes.midi, &mut nodes.block, &mut nodes.tty, &mut nodes.iio, &mut nodes.hiddev, &mut nodes.drm, &mut nodes.fb, &mut nodes.lp] {
+    for list in [
+        &mut nodes.events,
+        &mut nodes.hidraw,
+        &mut nodes.pcm,
+        &mut nodes.midi,
+        &mut nodes.block,
+        &mut nodes.tty,
+        &mut nodes.iio,
+        &mut nodes.hiddev,
+        &mut nodes.drm,
+        &mut nodes.fb,
+        &mut nodes.lp,
+    ] {
         list.sort();
         list.dedup();
     }
@@ -326,7 +440,9 @@ fn walk(dir: &Path, depth: usize, visit: &mut dyn FnMut(&str, &Path)) {
     if depth > 6 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
         // Real directories only: sysfs is full of symlinks back up the tree.
@@ -476,13 +592,28 @@ pub fn teardown_found() -> Vec<String> {
             found.push(format!("the file {path}"));
         }
     }
-    let group = std::process::Command::new("getent").args(["group", GROUP]).output();
+    let group = std::process::Command::new("getent")
+        .args(["group", GROUP])
+        .output();
     if let Some(out) = group.ok().filter(|o| o.status.success()) {
-        let members = String::from_utf8_lossy(&out.stdout).trim().rsplit(':').next().unwrap_or("").to_string();
-        found.push(if members.is_empty() { format!("the {GROUP} group") } else { format!("the {GROUP} group (members: {members})") });
+        let members = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .rsplit(':')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        found.push(if members.is_empty() {
+            format!("the {GROUP} group")
+        } else {
+            format!("the {GROUP} group (members: {members})")
+        });
     }
-    if std::fs::read_to_string(CCID_PLIST).is_ok_and(|s| s.contains("agent-hardware Smart Card Reader")) {
-        found.push(format!("agent-hardware's reader in libccid's list ({CCID_PLIST})"));
+    if std::fs::read_to_string(CCID_PLIST)
+        .is_ok_and(|s| s.contains("agent-hardware Smart Card Reader"))
+    {
+        found.push(format!(
+            "agent-hardware's reader in libccid's list ({CCID_PLIST})"
+        ));
     }
     found
 }
@@ -515,9 +646,16 @@ mod tests {
 
     /// The libccid part of a script, run on a copy of a plist instead of the real one.
     fn run_on(script: &str, plist: &Path) {
-        let part = &script[script.find("# >>> libccid").unwrap()..script.find("# <<< libccid").unwrap()];
-        let part = part.replace(CCID_PLIST, &plist.display().to_string()).replace("systemctl", "true");
-        let status = std::process::Command::new("sh").arg("-c").arg(format!("set -eu\n{part}")).status().unwrap();
+        let part =
+            &script[script.find("# >>> libccid").unwrap()..script.find("# <<< libccid").unwrap()];
+        let part = part
+            .replace(CCID_PLIST, &plist.display().to_string())
+            .replace("systemctl", "true");
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("set -eu\n{part}"))
+            .status()
+            .unwrap();
         assert!(status.success());
     }
 
@@ -537,12 +675,20 @@ mod tests {
         let listed = std::fs::read_to_string(&plist).unwrap();
         assert!(listed.contains("<array>\n\t\t<string>agent-hardware Smart Card Reader</string>\n\t\t<string>Some Reader</string>"), "{listed}");
         run_on(&setup_script(None, false), &plist);
-        assert_eq!(std::fs::read_to_string(&plist).unwrap(), listed, "setup lists it once");
+        assert_eq!(
+            std::fs::read_to_string(&plist).unwrap(),
+            listed,
+            "setup lists it once"
+        );
 
         run_on(&teardown_script(), &plist);
         assert_eq!(std::fs::read_to_string(&plist).unwrap(), original);
         run_on(&teardown_script(), &plist);
-        assert_eq!(std::fs::read_to_string(&plist).unwrap(), original, "a second teardown changes nothing");
+        assert_eq!(
+            std::fs::read_to_string(&plist).unwrap(),
+            original,
+            "a second teardown changes nothing"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -556,22 +702,47 @@ mod tests {
         let lines: Vec<&str> = script.lines().filter(|l| l.contains("modprobe")).collect();
         assert_eq!(lines.len(), 2, "{script}");
         let missing = "/nonexistent/agent-hardware";
-        let disabled = std::env::temp_dir().join(format!("agent-hardware-modules-disabled-{}", std::process::id()));
+        let disabled = std::env::temp_dir().join(format!(
+            "agent-hardware-modules-disabled-{}",
+            std::process::id()
+        ));
         std::fs::write(&disabled, "1\n").unwrap();
-        let part = lines.join("\n").replace(UINPUT, missing).replace(VHCI, missing);
+        let part = lines
+            .join("\n")
+            .replace(UINPUT, missing)
+            .replace(VHCI, missing);
         let run_in = |proc_modules: &str, modules_disabled: &str, lib_modules: &str| {
             let part = part
                 .replace("/proc/modules", proc_modules)
                 .replace(MODULES_DISABLED, modules_disabled)
                 .replace("/lib/modules/\"$(uname -r)\"", lib_modules);
             let part = format!("set -eu\nmodprobe() {{ return 1; }}\n{part}");
-            std::process::Command::new("sh").arg("-c").arg(part).status().unwrap().success()
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(part)
+                .status()
+                .unwrap()
+                .success()
         };
-        let run = |proc_modules: &str, modules_disabled: &str| run_in(proc_modules, modules_disabled, "/");
-        assert!(run(missing, missing), "no /proc/modules: nothing to modprobe");
-        assert!(run("/", disabled.to_str().unwrap()), "modules_disabled at 1: nothing to modprobe");
-        assert!(run_in("/", missing, missing), "no /lib/modules/<release>: nothing to modprobe");
-        assert!(!run("/", missing), "with /proc/modules, a missing module is still modprobed (and its failure stops setup)");
+        let run = |proc_modules: &str, modules_disabled: &str| {
+            run_in(proc_modules, modules_disabled, "/")
+        };
+        assert!(
+            run(missing, missing),
+            "no /proc/modules: nothing to modprobe"
+        );
+        assert!(
+            run("/", disabled.to_str().unwrap()),
+            "modules_disabled at 1: nothing to modprobe"
+        );
+        assert!(
+            run_in("/", missing, missing),
+            "no /lib/modules/<release>: nothing to modprobe"
+        );
+        assert!(
+            !run("/", missing),
+            "with /proc/modules, a missing module is still modprobed (and its failure stops setup)"
+        );
         let _ = std::fs::remove_file(&disabled);
     }
 
@@ -582,7 +753,10 @@ mod tests {
         for path in [UDEV_RULES_PATH, MODULES_LOAD_PATH, PCSC_RULE_PATH] {
             assert!(setup.contains(path) && teardown.contains(path), "{path}");
         }
-        assert!(setup.contains(&format!("groupadd -f -r {GROUP}")) && teardown.contains(&format!("groupdel {GROUP}")));
+        assert!(
+            setup.contains(&format!("groupadd -f -r {GROUP}"))
+                && teardown.contains(&format!("groupdel {GROUP}"))
+        );
     }
 }
 
@@ -608,7 +782,8 @@ pub fn keyboard_layout() -> Option<(String, String)> {
         text.lines()
             .find_map(|l| {
                 let mut words = l.split('"').map(str::trim).filter(|w| !w.is_empty());
-                (words.next()? == "Option" && words.next()? == name).then(|| words.next().unwrap_or("").to_string())
+                (words.next()? == "Option" && words.next()? == name)
+                    .then(|| words.next().unwrap_or("").to_string())
             })
             .unwrap_or_default()
     };
@@ -618,5 +793,10 @@ pub fn keyboard_layout() -> Option<(String, String)> {
 /// The first of XKB's comma-separated layouts, with its variant.
 fn first_layout(layouts: &str, variants: &str) -> Option<(String, String)> {
     let layout = layouts.split(',').next()?.trim();
-    (!layout.is_empty()).then(|| (layout.to_string(), variants.split(',').next().unwrap_or("").trim().to_string()))
+    (!layout.is_empty()).then(|| {
+        (
+            layout.to_string(),
+            variants.split(',').next().unwrap_or("").trim().to_string(),
+        )
+    })
 }

@@ -62,7 +62,10 @@ const STICK_RANGE: f32 = 1500.0;
 /// (spi_flash_notes.md) give a real one's. Linux's hid-nintendo reads none of them, but
 /// macOS's GameController does: erased (0xFF) parameters read as a dead zone over the whole
 /// stick, and the sticks stayed at 0 (seen on macOS 27.2).
-const STICK_PARAMETERS: [u8; 18] = [0x0F, 0x30, 0x61, 0x96, 0x30, 0xF3, 0xD4, 0x14, 0x54, 0x41, 0x15, 0x54, 0xC7, 0x79, 0x9C, 0x33, 0x36, 0x63];
+const STICK_PARAMETERS: [u8; 18] = [
+    0x0F, 0x30, 0x61, 0x96, 0x30, 0xF3, 0xD4, 0x14, 0x54, 0x41, 0x15, 0x54, 0xC7, 0x79, 0x9C, 0x33,
+    0x36, 0x63,
+];
 const SENSOR_OFFSETS: [u8; 6] = [0x50, 0xFD, 0x00, 0x00, 0xC6, 0x0F];
 /// IMU scaling with the factory calibration the flash holds (offset 0, accelerometer scale
 /// 16384, gyroscope scale 13371): the driver's 4096 counts a g (`JC_IMU_ACCEL_RES_PER_G`)
@@ -73,9 +76,12 @@ const GYRO_PER_DPS: f32 = 14.247;
 /// The rumble amplitudes the high-frequency amplitude code stands for, code / 2 indexing it,
 /// out of 1003 (`joycon_rumble_amplitudes`).
 const RUMBLE_AMPLITUDES: [u16; 101] = [
-    0, 10, 12, 14, 17, 20, 24, 28, 33, 40, 47, 56, 67, 80, 95, 112, 117, 123, 128, 134, 140, 146, 152, 159, 166, 173, 181, 189, 198, 206, 215, 225, 230, 235, 240, 245, 251, 256, 262, 268, 273, 279,
-    286, 292, 298, 305, 311, 318, 325, 332, 340, 347, 355, 362, 370, 378, 387, 395, 404, 413, 422, 431, 440, 450, 460, 470, 480, 491, 501, 512, 524, 535, 547, 559, 571, 584, 596, 609, 623, 636,
-    650, 665, 679, 694, 709, 725, 741, 757, 773, 790, 808, 825, 843, 862, 881, 900, 920, 940, 960, 981, 1003,
+    0, 10, 12, 14, 17, 20, 24, 28, 33, 40, 47, 56, 67, 80, 95, 112, 117, 123, 128, 134, 140, 146,
+    152, 159, 166, 173, 181, 189, 198, 206, 215, 225, 230, 235, 240, 245, 251, 256, 262, 268, 273,
+    279, 286, 292, 298, 305, 311, 318, 325, 332, 340, 347, 355, 362, 370, 378, 387, 395, 404, 413,
+    422, 431, 440, 450, 460, 470, 480, 491, 501, 512, 524, 535, 547, 559, 571, 584, 596, 609, 623,
+    636, 650, 665, 679, 694, 709, 725, 741, 757, 773, 790, 808, 825, 843, 862, 881, 900, 920, 940,
+    960, 981, 1003,
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -113,7 +119,12 @@ impl SwitchPro {
             mac: bluetooth_address(&identity.serial),
             // Release 2.00, an 8 ms polling interval, as the controller.
             shell: HidShell::with_out(identity, report_descriptor(), 8, 0x0200),
-            inner: Mutex::new(Inner { outputs: Outputs::default(), bodies: Changes::new(body(rest)), timer: 0, streaming: false }),
+            inner: Mutex::new(Inner {
+                outputs: Outputs::default(),
+                bodies: Changes::new(body(rest)),
+                timer: 0,
+                streaming: false,
+            }),
         })
     }
 
@@ -155,12 +166,33 @@ impl SwitchPro {
         let range = STICK_RANGE as u16;
         // Factory stick calibration: the left stick's is above-centre, centre, below-centre;
         // the right's centre, below, above (`joycon_read_stick_calibration`).
-        let left: Vec<u8> = [pack_12_bits(range, range), pack_12_bits(STICK_CENTER, STICK_CENTER), pack_12_bits(range, range)].concat();
-        let right: Vec<u8> = [pack_12_bits(STICK_CENTER, STICK_CENTER), pack_12_bits(range, range), pack_12_bits(range, range)].concat();
+        let left: Vec<u8> = [
+            pack_12_bits(range, range),
+            pack_12_bits(STICK_CENTER, STICK_CENTER),
+            pack_12_bits(range, range),
+        ]
+        .concat();
+        let right: Vec<u8> = [
+            pack_12_bits(STICK_CENTER, STICK_CENTER),
+            pack_12_bits(range, range),
+            pack_12_bits(range, range),
+        ]
+        .concat();
         // Factory IMU calibration: accelerometer offset and scale, gyroscope offset and
         // scale, x y z each.
-        let imu: Vec<u8> = [[0i16; 3], [16384; 3], [0; 3], [13371; 3]].iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
-        let factory = [(0x603D, left), (0x6046, right), (0x6020, imu), (0x6080, SENSOR_OFFSETS.to_vec()), (0x6086, STICK_PARAMETERS.to_vec()), (0x6098, STICK_PARAMETERS.to_vec())];
+        let imu: Vec<u8> = [[0i16; 3], [16384; 3], [0; 3], [13371; 3]]
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let factory = [
+            (0x603D, left),
+            (0x6046, right),
+            (0x6020, imu),
+            (0x6080, SENSOR_OFFSETS.to_vec()),
+            (0x6086, STICK_PARAMETERS.to_vec()),
+            (0x6098, STICK_PARAMETERS.to_vec()),
+        ];
         for (start, data) in factory {
             for (i, b) in data.iter().enumerate() {
                 let at = start + i as u32;
@@ -182,10 +214,22 @@ impl SwitchPro {
                     Some(echo(*cmd, &[]))
                 }
                 // Connection status: the controller's type and its address, last octet first.
-                USB_CMD_CONN_STATUS => Some(echo(*cmd, &[0x00, TYPE_PRO, self.mac[5], self.mac[4], self.mac[3], self.mac[2], self.mac[1], self.mac[0]])),
+                USB_CMD_CONN_STATUS => Some(echo(
+                    *cmd,
+                    &[
+                        0x00,
+                        TYPE_PRO,
+                        self.mac[5],
+                        self.mac[4],
+                        self.mac[3],
+                        self.mac[2],
+                        self.mac[1],
+                        self.mac[0],
+                    ],
+                )),
                 _ => None,
             },
-            [OUTPUT_RUMBLE_AND_SUBCMD, _, rumble @ .., ] if data.len() >= 11 => {
+            [OUTPUT_RUMBLE_AND_SUBCMD, _, rumble @ ..] if data.len() >= 11 => {
                 inner.outputs.rumble = decode_rumble(&rumble[..8]).or(inner.outputs.rumble);
                 let (subcmd, args) = (data[10], &data[11..]);
                 Some(self.subcommand(&mut inner, subcmd, args))
@@ -215,7 +259,10 @@ impl SwitchPro {
             SUBCMD_SPI_FLASH_READ => {
                 let addr = u32::from_le_bytes([arg(0), arg(1), arg(2), arg(3)]);
                 let len = usize::from(arg(4)).min(0x1D);
-                let mut data = args.get(..5).map(<[u8]>::to_vec).unwrap_or_else(|| vec![0; 5]);
+                let mut data = args
+                    .get(..5)
+                    .map(<[u8]>::to_vec)
+                    .unwrap_or_else(|| vec![0; 5]);
                 data.resize(5, 0);
                 data.extend(self.flash(addr, len));
                 self.reply(inner, 0x90, subcmd, &data)
@@ -269,7 +316,17 @@ fn decode_rumble(data: &[u8]) -> Option<[u16; 2]> {
 /// sticks, the rumble byte, then three identical IMU samples.
 fn body(state: &State) -> [u8; REPORT_LEN] {
     let mut r = [0u8; REPORT_LEN];
-    let State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, motion, battery, .. } = state else {
+    let State::Gamepad {
+        held,
+        left_stick,
+        right_stick,
+        left_trigger,
+        right_trigger,
+        motion,
+        battery,
+        ..
+    } = state
+    else {
         return r;
     };
     r[2] = battery_byte(&battery.unwrap_or_default());
@@ -294,8 +351,18 @@ fn body(state: &State) -> [u8; REPORT_LEN] {
             GamepadButton::DpadLeft => 19,
             GamepadButton::LeftBumper => 22,
             // Not on a Pro Controller: core refuses them for this model.
-            GamepadButton::MicMute | GamepadButton::Touchpad | GamepadButton::Paddle1 | GamepadButton::Paddle2 | GamepadButton::Paddle3 | GamepadButton::Paddle4 => continue,
-            GamepadButton::Fn1 | GamepadButton::Fn2 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => continue,
+            GamepadButton::MicMute
+            | GamepadButton::Touchpad
+            | GamepadButton::Paddle1
+            | GamepadButton::Paddle2
+            | GamepadButton::Paddle3
+            | GamepadButton::Paddle4 => continue,
+            GamepadButton::Fn1
+            | GamepadButton::Fn2
+            | GamepadButton::C
+            | GamepadButton::QuickAccess
+            | GamepadButton::LeftPad
+            | GamepadButton::RightPad => continue,
         };
         bits |= 1 << bit;
     }
@@ -309,7 +376,8 @@ fn body(state: &State) -> [u8; REPORT_LEN] {
     r[3..6].copy_from_slice(&bits.to_le_bytes()[..3]);
     for (at, stick) in [(6, left_stick), (9, right_stick)] {
         // Up is a larger raw y: the driver negates it into evdev's down-is-positive.
-        let raw = |v: f32| (f32::from(STICK_CENTER) + v.clamp(-1.0, 1.0) * STICK_RANGE).round() as u16;
+        let raw =
+            |v: f32| (f32::from(STICK_CENTER) + v.clamp(-1.0, 1.0) * STICK_RANGE).round() as u16;
         r[at..at + 3].copy_from_slice(&pack_12_bits(raw(stick[0]), raw(stick[1])));
     }
     r[12] = 0x80;
@@ -347,12 +415,32 @@ fn battery_byte(b: &PeripheralBattery) -> u8 {
 
 fn report_descriptor() -> Vec<u8> {
     let mut d = Items::default();
-    d.usage_page(0x01).usage(0x05).collection(APPLICATION).usage_page(0xFF00);
-    for (usage, id) in [(0x21, INPUT_SUBCMD_REPLY), (0x30, INPUT_IMU_DATA), (0x31, 0x31), (0x81, INPUT_USB_RESPONSE)] {
-        d.report_id(id).usage(usage).logical(0, 255).fields(8, (REPORT_LEN - 1) as u8).input(DATA_VAR);
+    d.usage_page(0x01)
+        .usage(0x05)
+        .collection(APPLICATION)
+        .usage_page(0xFF00);
+    for (usage, id) in [
+        (0x21, INPUT_SUBCMD_REPLY),
+        (0x30, INPUT_IMU_DATA),
+        (0x31, 0x31),
+        (0x81, INPUT_USB_RESPONSE),
+    ] {
+        d.report_id(id)
+            .usage(usage)
+            .logical(0, 255)
+            .fields(8, (REPORT_LEN - 1) as u8)
+            .input(DATA_VAR);
     }
-    for (usage, id) in [(0x01, OUTPUT_RUMBLE_AND_SUBCMD), (0x10, OUTPUT_RUMBLE_ONLY), (0x11, 0x11), (0x80, OUTPUT_USB_CMD)] {
-        d.report_id(id).usage(usage).fields(8, (REPORT_LEN - 1) as u8).output(DATA_VAR);
+    for (usage, id) in [
+        (0x01, OUTPUT_RUMBLE_AND_SUBCMD),
+        (0x10, OUTPUT_RUMBLE_ONLY),
+        (0x11, 0x11),
+        (0x80, OUTPUT_USB_CMD),
+    ] {
+        d.report_id(id)
+            .usage(usage)
+            .fields(8, (REPORT_LEN - 1) as u8)
+            .output(DATA_VAR);
     }
     d.end();
     d.0
@@ -406,7 +494,11 @@ impl Controller for SwitchPro {
 impl Function for SwitchPro {
     fn control(&self, setup: Setup, data: &[u8]) -> ControlReply {
         self.shell.control(setup, data, |request| match request {
-            ReportRequest::Set { kind: ReportKind::Output, data, .. } => {
+            ReportRequest::Set {
+                kind: ReportKind::Output,
+                data,
+                ..
+            } => {
                 self.output(data);
                 ControlReply::Ack
             }
@@ -468,7 +560,14 @@ mod tests {
 
     fn pad() -> (Arc<SwitchPro>, State) {
         let state = State::gamepad(GamepadModel::SwitchPro, false).unwrap();
-        let identity = Identity { vendor_id: 0x057e, product_id: 0x2009, bcd_device: 0x0200, manufacturer: "agent-hardware".into(), product: "Pro Controller".into(), serial: "AH-sw".into() };
+        let identity = Identity {
+            vendor_id: 0x057e,
+            product_id: 0x2009,
+            bcd_device: 0x0200,
+            manufacturer: "agent-hardware".into(),
+            product: "Pro Controller".into(),
+            serial: "AH-sw".into(),
+        };
         (SwitchPro::new(identity, &state), state)
     }
 
@@ -477,7 +576,19 @@ mod tests {
     }
 
     fn subcmd(p: &SwitchPro, id: u8, args: &[u8]) -> Vec<u8> {
-        let mut o = vec![OUTPUT_RUMBLE_AND_SUBCMD, 0, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40, id];
+        let mut o = vec![
+            OUTPUT_RUMBLE_AND_SUBCMD,
+            0,
+            0x00,
+            0x01,
+            0x40,
+            0x40,
+            0x00,
+            0x01,
+            0x40,
+            0x40,
+            id,
+        ];
         o.extend_from_slice(args);
         p.bulk_out(2, &o);
         take(p)
@@ -492,16 +603,28 @@ mod tests {
         p.bulk_out(2, &[OUTPUT_USB_CMD, 0x04]);
         assert!(p.shell.poll_in(1, 64).is_none(), "no timeout: no reply");
         let info = subcmd(&p, SUBCMD_REQ_DEV_INFO, &[]);
-        assert_eq!((info[0], info[13], info[14], info[15 + 2]), (INPUT_SUBCMD_REPLY, 0x82, SUBCMD_REQ_DEV_INFO, TYPE_PRO));
+        assert_eq!(
+            (info[0], info[13], info[14], info[15 + 2]),
+            (INPUT_SUBCMD_REPLY, 0x82, SUBCMD_REQ_DEV_INFO, TYPE_PRO)
+        );
         assert_eq!(&info[15 + 4..15 + 10], &p.mac);
         // No user calibration, then the factory's for the left stick.
         let magic = subcmd(&p, SUBCMD_SPI_FLASH_READ, &[0x10, 0x80, 0, 0, 2]);
         assert_eq!(&magic[20..22], &[0xFF, 0xFF]);
         let cal = subcmd(&p, SUBCMD_SPI_FLASH_READ, &[0x3D, 0x60, 0, 0, 9]);
-        let field = |i: usize, shift: u32| (u16::from_le_bytes([cal[20 + i], cal[21 + i]]) >> shift) & 0xFFF;
-        assert_eq!((field(0, 0), field(3, 0), field(4, 4), field(6, 0)), (1500, 2048, 2048, 1500));
+        let field = |i: usize, shift: u32| {
+            (u16::from_le_bytes([cal[20 + i], cal[21 + i]]) >> shift) & 0xFFF
+        };
+        assert_eq!(
+            (field(0, 0), field(3, 0), field(4, 4), field(6, 0)),
+            (1500, 2048, 2048, 1500)
+        );
         let imu = subcmd(&p, SUBCMD_SPI_FLASH_READ, &[0x20, 0x60, 0, 0, 24]);
-        assert_eq!(i16::from_le_bytes([imu[20 + 6], imu[21 + 6]]), 16384, "accelerometer scale");
+        assert_eq!(
+            i16::from_le_bytes([imu[20 + 6], imu[21 + 6]]),
+            16384,
+            "accelerometer scale"
+        );
         // The stick parameters and sensor offsets, read in one go as macOS reads them.
         let params = subcmd(&p, SUBCMD_SPI_FLASH_READ, &[0x80, 0x60, 0, 0, 24]);
         assert_eq!(&params[20..26], &SENSOR_OFFSETS);
@@ -510,33 +633,80 @@ mod tests {
         assert_eq!(&right[20..38], &STICK_PARAMETERS);
         assert_eq!(subcmd(&p, 0x03, &[0x30])[13], 0x80);
         subcmd(&p, SUBCMD_SET_PLAYER_LIGHTS, &[0x01]);
-        assert_eq!(p.observed()["player_leds"], json!(["on", "off", "off", "off"]));
+        assert_eq!(
+            p.observed()["player_leds"],
+            json!(["on", "off", "off", "off"])
+        );
     }
 
     #[test]
     fn the_stream_carries_buttons_sticks_motion_and_battery() {
         let (p, mut s) = pad();
         p.tick();
-        assert!(p.shell.poll_in(1, 64).is_none(), "no stream before report mode 0x30");
+        assert!(
+            p.shell.poll_in(1, 64).is_none(),
+            "no stream before report mode 0x30"
+        );
         subcmd(&p, 0x03, &[0x30]);
         p.tick();
         let rest = take(&p);
-        assert_eq!((rest[0], rest[2]), (INPUT_IMU_DATA, 0x80), "full, on battery");
-        assert_eq!(i16::from_le_bytes([rest[17], rest[18]]), 4096, "face up: +1 g on z");
-        s.apply(&InputEvent::PadButton { button: GamepadButton::A, down: true }).unwrap();
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Share, down: true }).unwrap();
-        s.apply(&InputEvent::Stick { stick: Stick::Left, x: 1.0, y: 1.0 }).unwrap();
-        s.apply(&InputEvent::Motion(Motion { accel: [0.0, 0.0, -G], gyro: [0.0, 100.0, 0.0] })).unwrap();
-        s.set_battery(PeripheralBattery { level: 40, plugged: true, charging: true }).unwrap();
+        assert_eq!(
+            (rest[0], rest[2]),
+            (INPUT_IMU_DATA, 0x80),
+            "full, on battery"
+        );
+        assert_eq!(
+            i16::from_le_bytes([rest[17], rest[18]]),
+            4096,
+            "face up: +1 g on z"
+        );
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::A,
+            down: true,
+        })
+        .unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::Share,
+            down: true,
+        })
+        .unwrap();
+        s.apply(&InputEvent::Stick {
+            stick: Stick::Left,
+            x: 1.0,
+            y: 1.0,
+        })
+        .unwrap();
+        s.apply(&InputEvent::Motion(Motion {
+            accel: [0.0, 0.0, -G],
+            gyro: [0.0, 100.0, 0.0],
+        }))
+        .unwrap();
+        s.set_battery(PeripheralBattery {
+            level: 40,
+            plugged: true,
+            charging: true,
+        })
+        .unwrap();
         p.push(&s);
-        assert!(p.shell.poll_in(1, 64).is_none(), "a change waits for the stream's next report");
+        assert!(
+            p.shell.poll_in(1, 64).is_none(),
+            "a change waits for the stream's next report"
+        );
         p.tick();
         let r = take(&p);
-        assert_eq!((r[2], r[3], r[4]), (0x51, 0x04, 0x20), "medium and charging; B; capture");
+        assert_eq!(
+            (r[2], r[3], r[4]),
+            (0x51, 0x04, 0x20),
+            "medium and charging; B; capture"
+        );
         let x = u16::from(r[6]) | u16::from(r[7] & 0x0F) << 8;
         let y = u16::from(r[7] >> 4) | u16::from(r[8]) << 4;
         assert_eq!((x, y), (3548, 3548));
-        assert_eq!(i16::from_le_bytes([r[19], r[20]]), 1425, "100 °/s toward the triggers is the controller's x");
+        assert_eq!(
+            i16::from_le_bytes([r[19], r[20]]),
+            1425,
+            "100 °/s toward the triggers is the controller's x"
+        );
         p.tick();
         assert_eq!(take(&p)[3], 0x04, "the stream repeats the state");
     }
@@ -546,7 +716,11 @@ mod tests {
         let (p, mut s) = pad();
         subcmd(&p, 0x03, &[0x30]);
         for down in [true, false] {
-            s.apply(&InputEvent::PadButton { button: GamepadButton::A, down }).unwrap();
+            s.apply(&InputEvent::PadButton {
+                button: GamepadButton::A,
+                down,
+            })
+            .unwrap();
             p.push(&s);
         }
         p.tick();
@@ -558,7 +732,21 @@ mod tests {
     #[test]
     fn rumble_decodes_each_sides_amplitude() {
         let (p, _) = pad();
-        p.bulk_out(2, &[OUTPUT_RUMBLE_ONLY, 0, 0x00, 0x01 + 0xC8, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40]);
+        p.bulk_out(
+            2,
+            &[
+                OUTPUT_RUMBLE_ONLY,
+                0,
+                0x00,
+                0x01 + 0xC8,
+                0x40,
+                0x40,
+                0x00,
+                0x01,
+                0x40,
+                0x40,
+            ],
+        );
         assert_eq!(p.observed()["rumble"], json!({ "left": 1.0, "right": 0.0 }));
     }
 }

@@ -19,7 +19,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Parser)]
-#[command(name = "agent-hardware-probe", version, about = "End-to-end checks for agent-hardware, from a browser's side")]
+#[command(
+    name = "agent-hardware-probe",
+    version,
+    about = "End-to-end checks for agent-hardware, from a browser's side"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -82,7 +86,11 @@ fn main() {
     browser::close_on_signals();
     let code = match Cli::parse().command {
         Cmd::List => list(),
-        Cmd::Serve { port, open, browser } => serve(port, open, browser),
+        Cmd::Serve {
+            port,
+            open,
+            browser,
+        } => serve(port, open, browser),
         Cmd::Run(args) => run(args),
         Cmd::Guest(args) => print(guest::run(args)),
     };
@@ -105,10 +113,14 @@ fn list() -> i32 {
 }
 
 fn listen(port: u16) -> Result<(Arc<server::Shared>, String, TcpListener), String> {
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
     // localhost, not 127.0.0.1: WebAuthn takes no IP address as a site's id. Chrome resolves
     // localhost to loopback itself, trying 127.0.0.1 when ::1 refuses.
-    let url = format!("http://localhost:{}/", listener.local_addr().map_err(|e| e.to_string())?.port());
+    let url = format!(
+        "http://localhost:{}/",
+        listener.local_addr().map_err(|e| e.to_string())?.port()
+    );
     Ok((Arc::new(server::Shared::default()), url, listener))
 }
 
@@ -141,7 +153,9 @@ fn run(args: RunArgs) -> i32 {
         Err(e) => return fail(&e),
     };
     let report = report_of(args, relay.clone());
-    let Some(relay) = relay else { return print(report) };
+    let Some(relay) = relay else {
+        return print(report);
+    };
     let sent = relay.report(&report.unwrap_or_else(|e| json!({ "error": e })));
     sent.map_or_else(|e| fail(&e), |_| 0)
 }
@@ -151,15 +165,33 @@ fn print(report: Result<Value, String>) -> i32 {
     match report {
         Ok(report) => {
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
-            if report["ok"] == true { 0 } else { 1 }
+            if report["ok"] == true {
+                0
+            } else {
+                1
+            }
         }
         Err(e) => fail(&e),
     }
 }
 
 fn report_of(args: RunArgs, relay: Option<guest::Relay>) -> Result<Value, String> {
-    let RunArgs { only, via, cli, relay: _, browser: browser_path, no_browser, port, file, verbose } = args;
-    let loaded = if file.is_empty() { scenario::all() } else { file.iter().map(|f| scenario::load(f)).collect() };
+    let RunArgs {
+        only,
+        via,
+        cli,
+        relay: _,
+        browser: browser_path,
+        no_browser,
+        port,
+        file,
+        verbose,
+    } = args;
+    let loaded = if file.is_empty() {
+        scenario::all()
+    } else {
+        file.iter().map(|f| scenario::load(f)).collect()
+    };
     let scenarios = scenario::select(loaded?, &only)?;
 
     let session = "probe".to_string();
@@ -167,7 +199,9 @@ fn report_of(args: RunArgs, relay: Option<guest::Relay>) -> Result<Value, String
         Some(relay) => runner::Cli::on_host(relay, session),
         None => runner::Cli::find(cli, session),
     };
-    let status = cli.ok(&["status".to_string()]).map_err(|e| format!("{} status: {e}", cli.name()))?;
+    let status = cli
+        .ok(&["status".to_string()])
+        .map_err(|e| format!("{} status: {e}", cli.name()))?;
     let _ = cli.envelope(&["stop".to_string()]);
     let env = cli.environment();
     let (runs, skipped) = runner::plan(&scenarios, &status, &env, &via);
@@ -189,7 +223,10 @@ fn report_of(args: RunArgs, relay: Option<guest::Relay>) -> Result<Value, String
         let mark = shared.last_event();
         let wait = match &exe {
             Some(exe) => {
-                *browser = Some(browser::Browser::launch(exe, &url).map_err(|e| format!("cannot launch {}: {e}", exe.display()))?);
+                *browser = Some(
+                    browser::Browser::launch(exe, &url)
+                        .map_err(|e| format!("cannot launch {}: {e}", exe.display()))?,
+                );
                 Duration::from_secs(60)
             }
             None => {
@@ -197,12 +234,16 @@ fn report_of(args: RunArgs, relay: Option<guest::Relay>) -> Result<Value, String
                 Duration::from_secs(600)
             }
         };
-        runner::wait_ready(&shared, mark, wait).ok_or_else(|| format!("no page connected to {url} within {wait:?}"))
+        runner::wait_ready(&shared, mark, wait)
+            .ok_or_else(|| format!("no page connected to {url} within {wait:?}"))
     };
     let page = needs_page.then(|| launch(&mut browser)).transpose()?;
     if let Some(p) = &page {
         eprintln!("page: {}", p["ua"].as_str().unwrap_or("?"));
-        eprintln!("page: device pixel ratio {}, keyboard layout {}", p["device_pixel_ratio"], p["keyboard_layout"]);
+        eprintln!(
+            "page: device pixel ratio {}, keyboard layout {}",
+            p["device_pixel_ratio"], p["keyboard_layout"]
+        );
     }
 
     let mut restart = || launch(&mut browser).map(|_| ());

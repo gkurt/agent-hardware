@@ -117,7 +117,10 @@ impl Hfp {
     }
 
     fn indicator(&self, name: &str) -> u8 {
-        self.indicators.iter().find(|(n, _)| n == name).map_or(0, |(_, v)| *v)
+        self.indicators
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or(0, |(_, v)| *v)
     }
 
     /// One RFCOMM frame from the AG: the frames to answer with, AT commands among them.
@@ -135,8 +138,15 @@ impl Hfp {
             // Only the channel closed: the host may open it again on the same multiplexer.
             self.hang_up();
         }
-        while let Some(end) = self.inbox.unread().iter().position(|b| *b == b'\r' || *b == b'\n') {
-            let line = String::from_utf8_lossy(&self.inbox.unread()[..end]).trim().to_string();
+        while let Some(end) = self
+            .inbox
+            .unread()
+            .iter()
+            .position(|b| *b == b'\r' || *b == b'\n')
+        {
+            let line = String::from_utf8_lossy(&self.inbox.unread()[..end])
+                .trim()
+                .to_string();
             self.inbox.consume(end + 1);
             if !line.is_empty() {
                 self.line(&line);
@@ -174,12 +184,20 @@ impl Hfp {
             }
             return;
         }
-        let (name, value) = line.split_once(':').or_else(|| line.split_once('=')).map_or((line, ""), |(n, v)| (n.trim(), v.trim()));
+        let (name, value) = line
+            .split_once(':')
+            .or_else(|| line.split_once('='))
+            .map_or((line, ""), |(n, v)| (n.trim(), v.trim()));
         match name {
             "+BRSF" => self.ag_features = value.parse().unwrap_or(0),
             // The test form lists names and ranges, the read form values (§4.34.2).
             "+CIND" if value.starts_with('(') => {
-                self.indicators = value.split("(\"").skip(1).filter_map(|s| s.split('"').next()).map(|n| (n.to_string(), 0)).collect();
+                self.indicators = value
+                    .split("(\"")
+                    .skip(1)
+                    .filter_map(|s| s.split('"').next())
+                    .map(|n| (n.to_string(), 0))
+                    .collect();
             }
             "+CIND" => {
                 for (i, v) in value.split(',').enumerate() {
@@ -191,7 +209,10 @@ impl Hfp {
             "+CIEV" => {
                 let mut parts = value.split(',').map(|p| p.trim().parse::<usize>().ok());
                 if let (Some(Some(index)), Some(Some(v))) = (parts.next(), parts.next()) {
-                    if let Some(ind) = index.checked_sub(1).and_then(|i| self.indicators.get_mut(i)) {
+                    if let Some(ind) = index
+                        .checked_sub(1)
+                        .and_then(|i| self.indicators.get_mut(i))
+                    {
                         ind.1 = v as u8;
                     }
                 }
@@ -202,7 +223,10 @@ impl Hfp {
             // +BIND's test form lists the indicators the AG takes; its read form says which
             // are enabled (§4.36.1).
             "+BIND" if value.starts_with('(') => {
-                self.battery_indicator = value.trim_matches(|c| c == '(' || c == ')').split(',').any(|v| v.trim() == "2");
+                self.battery_indicator = value
+                    .trim_matches(|c| c == '(' || c == ')')
+                    .split(',')
+                    .any(|v| v.trim() == "2");
             }
             "+BIND" => {
                 let mut parts = value.split(',').map(str::trim);
@@ -212,7 +236,12 @@ impl Hfp {
             }
             "RING" => self.rings += 1,
             "+CLIP" => self.caller = value.split('"').nth(1).map(str::to_string),
-            "+VGS" => self.speaker_gain = value.parse::<u8>().unwrap_or(self.speaker_gain).min(MAX_GAIN),
+            "+VGS" => {
+                self.speaker_gain = value
+                    .parse::<u8>()
+                    .unwrap_or(self.speaker_gain)
+                    .min(MAX_GAIN)
+            }
             "+VGM" => self.mic_gain = value.parse::<u8>().unwrap_or(self.mic_gain).min(MAX_GAIN),
             // Apple's answer to AT+XAPL: the AG takes accessory reports.
             "+XAPL" => self.battery_way = BatteryWay::Apple,
@@ -228,7 +257,10 @@ impl Hfp {
             Step::IndicatorNames => Some((Step::IndicatorValues, "AT+CIND?".to_string())),
             Step::IndicatorValues => Some((Step::EventReporting, "AT+CMER=3,0,0,1".to_string())),
             // HF indicators, when both sides have them (§4.2.1.4).
-            Step::EventReporting if self.ag_features & AG_HF_INDICATORS != 0 => Some((Step::EnableIndicators, format!("AT+BIND={BATTERY_INDICATOR}"))),
+            Step::EventReporting if self.ag_features & AG_HF_INDICATORS != 0 => Some((
+                Step::EnableIndicators,
+                format!("AT+BIND={BATTERY_INDICATOR}"),
+            )),
             Step::EnableIndicators => Some((Step::SupportedIndicators, "AT+BIND=?".to_string())),
             Step::SupportedIndicators => Some((Step::EnabledIndicators, "AT+BIND?".to_string())),
             Step::EventReporting | Step::EnabledIndicators => {
@@ -254,7 +286,8 @@ impl Hfp {
     /// The Service Level Connection is up: caller ID, the gains, and the battery.
     fn established(&mut self) {
         self.queue.push_back("AT+CLIP=1".to_string());
-        self.queue.push_back(format!("AT+VGS={}", self.speaker_gain));
+        self.queue
+            .push_back(format!("AT+VGS={}", self.speaker_gain));
         self.queue.push_back(format!("AT+VGM={}", self.mic_gain));
         if self.battery.is_none() {
             return;
@@ -271,9 +304,14 @@ impl Hfp {
     fn report_battery(&mut self) {
         let Some(b) = self.battery else { return };
         match self.battery_way {
-            BatteryWay::Indicator => self.queue.push_back(format!("AT+BIEV={BATTERY_INDICATOR},{}", b.level)),
+            BatteryWay::Indicator => self
+                .queue
+                .push_back(format!("AT+BIEV={BATTERY_INDICATOR},{}", b.level)),
             // Level 0 to 9 (Apple's Accessory Design Guidelines, §31.1.2).
-            BatteryWay::Apple => self.queue.push_back(format!("AT+IPHONEACCEV=1,1,{}", (u32::from(b.level) * 9 + 50) / 100)),
+            BatteryWay::Apple => self.queue.push_back(format!(
+                "AT+IPHONEACCEV=1,1,{}",
+                (u32::from(b.level) * 9 + 50) / 100
+            )),
             BatteryWay::None => {}
         }
     }
@@ -283,7 +321,9 @@ impl Hfp {
         if self.waiting.is_some() || !self.rfcomm.connected() {
             return Vec::new();
         }
-        let Some(command) = self.queue.pop_front() else { return Vec::new() };
+        let Some(command) = self.queue.pop_front() else {
+            return Vec::new();
+        };
         let frames = self.rfcomm.send(format!("{command}\r").as_bytes());
         self.waiting = Some(command);
         frames
@@ -303,7 +343,11 @@ impl Hfp {
         if !self.connected() {
             return Err(Error::new(ErrorCode::NotConnected, "no host has connected the earbuds' hands-free profile (HFP): connect them from the host first"));
         }
-        let (call, setup, held) = (self.indicator("call"), self.indicator("callsetup"), self.indicator("callheld"));
+        let (call, setup, held) = (
+            self.indicator("call"),
+            self.indicator("callsetup"),
+            self.indicator("callheld"),
+        );
         let command = match (button, down) {
             // Off hook: answer the incoming call, or call the last number back (§4.13, §4.20).
             (HeadsetButton::Hook, true) if setup == 1 => Some("ATA"),
@@ -312,7 +356,9 @@ impl Hfp {
             (HeadsetButton::Hook, false) if call == 1 || setup >= 2 => Some("AT+CHUP"),
             // Flash swaps the active and the held call (§4.22).
             (HeadsetButton::Flash, true) if call == 1 || held > 0 => Some("AT+CHLD=2"),
-            (HeadsetButton::Flash, true) => return Err(Error::invalid("flash swaps calls, and there is no call")),
+            (HeadsetButton::Flash, true) => {
+                return Err(Error::invalid("flash swaps calls, and there is no call"))
+            }
             (HeadsetButton::Mute, true) => {
                 // Earbuds mute their own microphone: the AG is not told (§4.28).
                 self.muted = !self.muted;
@@ -320,15 +366,22 @@ impl Hfp {
             }
             _ => None,
         };
-        let Some(command) = command else { return Ok((json!({ "sent": null }), Vec::new())) };
+        let Some(command) = command else {
+            return Ok((json!({ "sent": null }), Vec::new()));
+        };
         self.queue.push_back(command.to_string());
         Ok((json!({ "sent": command }), self.next()))
     }
 
     /// A volume button during a call: the speaker gain steps, and the AG hears of it (§4.29.2).
     pub fn step_volume(&mut self, up: bool) -> Vec<Vec<u8>> {
-        self.speaker_gain = if up { (self.speaker_gain + 1).min(MAX_GAIN) } else { self.speaker_gain.saturating_sub(1) };
-        self.queue.push_back(format!("AT+VGS={}", self.speaker_gain));
+        self.speaker_gain = if up {
+            (self.speaker_gain + 1).min(MAX_GAIN)
+        } else {
+            self.speaker_gain.saturating_sub(1)
+        };
+        self.queue
+            .push_back(format!("AT+VGS={}", self.speaker_gain));
         self.next()
     }
 
@@ -397,7 +450,11 @@ mod tests {
         frames
             .iter()
             .filter(|f| f[0] >> 2 == 2 && f[1] & !0x10 == 0xEF)
-            .map(|f| String::from_utf8_lossy(&f[3..f.len() - 1]).trim().to_string())
+            .map(|f| {
+                String::from_utf8_lossy(&f[3..f.len() - 1])
+                    .trim()
+                    .to_string()
+            })
             .collect()
     }
 
@@ -406,23 +463,43 @@ mod tests {
         assert_eq!(open(h), ["AT+BRSF=276"]);
         assert_eq!(ag(h, "\r\n+BRSF: 1639\r\n\r\nOK\r\n"), ["AT+CIND=?"]);
         assert_eq!(ag(h, "\r\n+CIND: (\"service\",(0,1)),(\"call\",(0,1)),(\"callsetup\",(0-3)),(\"callheld\",(0-2))\r\n\r\nOK\r\n"), ["AT+CIND?"]);
-        assert_eq!(ag(h, "\r\n+CIND: 1,0,0,0\r\n\r\nOK\r\n"), ["AT+CMER=3,0,0,1"]);
+        assert_eq!(
+            ag(h, "\r\n+CIND: 1,0,0,0\r\n\r\nOK\r\n"),
+            ["AT+CMER=3,0,0,1"]
+        );
         assert_eq!(ag(h, "\r\nOK\r\n"), ["AT+BIND=2"]);
         assert_eq!(ag(h, "\r\nOK\r\n"), ["AT+BIND=?"]);
         assert_eq!(ag(h, "\r\n+BIND: (1,2)\r\n\r\nOK\r\n"), ["AT+BIND?"]);
-        assert_eq!(ag(h, "\r\n+BIND: 1,1\r\n+BIND: 2,1\r\n\r\nOK\r\n"), ["AT+CLIP=1"]);
+        assert_eq!(
+            ag(h, "\r\n+BIND: 1,1\r\n+BIND: 2,1\r\n\r\nOK\r\n"),
+            ["AT+CLIP=1"]
+        );
         assert!(h.connected());
     }
 
     #[test]
     fn the_service_level_connection_comes_up_and_reports_the_battery() {
-        let mut h = Hfp::new(1, Some(PeripheralBattery { level: 80, plugged: false, charging: false }));
+        let mut h = Hfp::new(
+            1,
+            Some(PeripheralBattery {
+                level: 80,
+                plugged: false,
+                charging: false,
+            }),
+        );
         connect(&mut h);
         assert_eq!(ag(&mut h, "\r\nOK\r\n"), ["AT+VGS=10"]);
         assert_eq!(ag(&mut h, "\r\nOK\r\n"), ["AT+VGM=10"]);
         assert_eq!(ag(&mut h, "\r\nOK\r\n"), ["AT+BIEV=2,80"]);
         assert_eq!(ag(&mut h, "\r\nOK\r\n"), Vec::<String>::new());
-        assert_eq!(commands(h.set_battery(PeripheralBattery { level: 40, plugged: false, charging: false })), ["AT+BIEV=2,40"]);
+        assert_eq!(
+            commands(h.set_battery(PeripheralBattery {
+                level: 40,
+                plugged: false,
+                charging: false
+            })),
+            ["AT+BIEV=2,40"]
+        );
         assert_eq!(h.observed()["battery_reports"], "hf-indicator");
     }
 
@@ -432,13 +509,19 @@ mod tests {
         open(&mut h);
         // An AG without HF indicators (bit 10).
         ag(&mut h, "\r\n+BRSF: 615\r\n\r\nOK\r\n");
-        ag(&mut h, "\r\n+CIND: (\"call\",(0,1)),(\"callsetup\",(0-3))\r\n\r\nOK\r\n");
+        ag(
+            &mut h,
+            "\r\n+CIND: (\"call\",(0,1)),(\"callsetup\",(0-3))\r\n\r\nOK\r\n",
+        );
         ag(&mut h, "\r\n+CIND: 0,0\r\n\r\nOK\r\n");
         assert_eq!(ag(&mut h, "\r\nOK\r\n"), ["AT+CLIP=1"]);
         ag(&mut h, "\r\nOK\r\n");
         ag(&mut h, "\r\nOK\r\n");
         assert_eq!(ag(&mut h, "\r\nOK\r\n"), ["AT+XAPL=1209-0016-0100,2"]);
-        assert_eq!(ag(&mut h, "\r\n+XAPL=iPhone,2\r\n\r\nOK\r\n"), ["AT+IPHONEACCEV=1,1,9"]);
+        assert_eq!(
+            ag(&mut h, "\r\n+XAPL=iPhone,2\r\n\r\nOK\r\n"),
+            ["AT+IPHONEACCEV=1,1,9"]
+        );
     }
 
     #[test]
@@ -449,17 +532,29 @@ mod tests {
             ag(&mut h, "\r\nOK\r\n");
         }
         // An incoming call.
-        ag(&mut h, "\r\n+CIEV: 3,1\r\n\r\nRING\r\n\r\n+CLIP: \"+15550100\",145\r\n");
+        ag(
+            &mut h,
+            "\r\n+CIEV: 3,1\r\n\r\nRING\r\n\r\n+CLIP: \"+15550100\",145\r\n",
+        );
         assert_eq!(h.leds()["ring"], true);
         assert_eq!(h.observed()["caller"], "+15550100");
         let (done, frames) = h.button(HeadsetButton::Hook, true).unwrap();
-        assert_eq!((done["sent"].as_str(), commands(frames)), (Some("ATA"), vec!["ATA".to_string()]));
+        assert_eq!(
+            (done["sent"].as_str(), commands(frames)),
+            (Some("ATA"), vec!["ATA".to_string()])
+        );
         ag(&mut h, "\r\nOK\r\n\r\n+CIEV: 2,1\r\n\r\n+CIEV: 3,0\r\n");
-        assert_eq!((h.leds()["off_hook"].as_bool(), h.leds()["ring"].as_bool()), (Some(true), Some(false)));
+        assert_eq!(
+            (h.leds()["off_hook"].as_bool(), h.leds()["ring"].as_bool()),
+            (Some(true), Some(false))
+        );
         let (_, frames) = h.button(HeadsetButton::Hook, false).unwrap();
         assert_eq!(commands(frames), ["AT+CHUP"]);
         // Mute is the earbuds' own.
-        assert_eq!(h.button(HeadsetButton::Mute, true).unwrap().0["muted"], true);
+        assert_eq!(
+            h.button(HeadsetButton::Mute, true).unwrap().0["muted"],
+            true
+        );
         assert!(h.muted());
     }
 
@@ -482,6 +577,9 @@ mod tests {
     #[test]
     fn buttons_wait_for_the_service_level_connection() {
         let mut h = Hfp::new(1, None);
-        assert_eq!(h.button(HeadsetButton::Hook, true).unwrap_err().code, ErrorCode::NotConnected);
+        assert_eq!(
+            h.button(HeadsetButton::Hook, true).unwrap_err().code,
+            ErrorCode::NotConnected
+        );
     }
 }

@@ -20,7 +20,10 @@ pub fn send(session: &str, request: &Request) -> Envelope {
         Some(s) => s,
         // `stop` with no daemon running has nothing to stop.
         None if matches!(request, Request::Stop) => {
-            return Envelope::ok(command, serde_json::json!({ "stopped": false, "unplugged": [] }));
+            return Envelope::ok(
+                command,
+                serde_json::json!({ "stopped": false, "unplugged": [] }),
+            );
         }
         None => match start_daemon(session) {
             Ok(s) => s,
@@ -44,7 +47,11 @@ fn connect(session: &str) -> Option<Stream> {
     // Every instance busy: another client is between connecting and the daemon making the
     // next instance. Wait for one, briefly, as WaitNamedPipe is meant to be used.
     for _ in 0..50 {
-        match std::fs::OpenOptions::new().read(true).write(true).open(&name) {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+        {
             Ok(f) => return Some(f),
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
                 let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
@@ -59,18 +66,27 @@ fn connect(session: &str) -> Option<Stream> {
 
 fn start_daemon(session: &str) -> Result<Stream, Error> {
     let unavailable = |msg: String| {
-        Error::new(ErrorCode::DaemonUnavailable, msg).with_details(serde_json::json!({ "log": paths::log(session) }))
+        Error::new(ErrorCode::DaemonUnavailable, msg)
+            .with_details(serde_json::json!({ "log": paths::log(session) }))
     };
-    paths::ensure_runtime_dir().map_err(|e| unavailable(format!("creating {}: {e}", paths::runtime_dir().display())))?;
-    let exe = std::env::current_exe().map_err(|e| unavailable(format!("locating this executable: {e}")))?;
+    paths::ensure_runtime_dir()
+        .map_err(|e| unavailable(format!("creating {}: {e}", paths::runtime_dir().display())))?;
+    let exe = std::env::current_exe()
+        .map_err(|e| unavailable(format!("locating this executable: {e}")))?;
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(paths::log(session))
         .map_err(|e| unavailable(format!("opening the daemon log: {e}")))?;
-    let log_err = log.try_clone().map_err(|e| unavailable(format!("opening the daemon log: {e}")))?;
+    let log_err = log
+        .try_clone()
+        .map_err(|e| unavailable(format!("opening the daemon log: {e}")))?;
     let mut command = std::process::Command::new(exe);
-    command.args(["--session", session, "daemon"]).stdin(std::process::Stdio::null()).stdout(log).stderr(log_err);
+    command
+        .args(["--session", session, "daemon"])
+        .stdin(std::process::Stdio::null())
+        .stdout(log)
+        .stderr(log_err);
     spawn_detached(command).map_err(|e| unavailable(format!("starting the daemon: {e}")))?;
 
     let start = Instant::now();
@@ -80,7 +96,9 @@ fn start_daemon(session: &str) -> Result<Stream, Error> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    Err(unavailable("the daemon did not start within 5 seconds; see its log".into()))
+    Err(unavailable(
+        "the daemon did not start within 5 seconds; see its log".into(),
+    ))
 }
 
 /// Start the daemon so that it outlives this process and the agent's shell.
@@ -107,11 +125,19 @@ fn spawn_detached(mut command: std::process::Command) -> std::io::Result<()> {
     // would never see EOF. This process never spawns anything else that needs them.
     {
         use std::os::windows::io::AsRawHandle;
-        use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT};
-        let std_handles = [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()];
+        use windows::Win32::Foundation::{
+            SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT,
+        };
+        let std_handles = [
+            std::io::stdin().as_raw_handle(),
+            std::io::stdout().as_raw_handle(),
+            std::io::stderr().as_raw_handle(),
+        ];
         for handle in std_handles {
             // A detached or redirected-to-nothing handle just fails; nothing to undo then.
-            let _ = unsafe { SetHandleInformation(HANDLE(handle), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+            let _ = unsafe {
+                SetHandleInformation(HANDLE(handle), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0))
+            };
         }
     }
     command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB);
@@ -122,7 +148,12 @@ fn spawn_detached(mut command: std::process::Command) -> std::io::Result<()> {
 }
 
 fn exchange(mut stream: Stream, request: &Request) -> Result<Envelope, Error> {
-    let io = |e: std::io::Error| Error::new(ErrorCode::DaemonUnavailable, format!("talking to the daemon: {e}"));
+    let io = |e: std::io::Error| {
+        Error::new(
+            ErrorCode::DaemonUnavailable,
+            format!("talking to the daemon: {e}"),
+        )
+    };
     let mut line = serde_json::to_vec(request).map_err(|e| Error::internal(e.to_string()))?;
     line.push(b'\n');
     stream.write_all(&line).map_err(io)?;
@@ -135,8 +166,12 @@ fn exchange(mut stream: Stream, request: &Request) -> Result<Envelope, Error> {
         let _ = reader.read_to_end(&mut Vec::new());
     }
     if reply.is_empty() {
-        return Err(Error::new(ErrorCode::DaemonUnavailable, "the daemon closed the connection without answering")
-            .unsafe_retry());
+        return Err(Error::new(
+            ErrorCode::DaemonUnavailable,
+            "the daemon closed the connection without answering",
+        )
+        .unsafe_retry());
     }
-    serde_json::from_str(&reply).map_err(|e| Error::internal(format!("unreadable reply from the daemon: {e}")))
+    serde_json::from_str(&reply)
+        .map_err(|e| Error::internal(format!("unreadable reply from the daemon: {e}")))
 }

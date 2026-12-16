@@ -22,7 +22,9 @@ fn events_json(events: &[MidiEvent]) -> Value {
 /// Take what the host played, waiting up to `wait_ms` for the first message.
 pub async fn read(port: &dyn MidiPort, wait_ms: u64, max: Option<usize>) -> Result<Value> {
     if wait_ms > MAX_WAIT_MS {
-        return Err(Error::invalid(format!("--wait is at most {MAX_WAIT_MS} ms")));
+        return Err(Error::invalid(format!(
+            "--wait is at most {MAX_WAIT_MS} ms"
+        )));
     }
     let max = match max {
         Some(0) => return Err(Error::invalid("--max must be at least 1")),
@@ -35,7 +37,9 @@ pub async fn read(port: &dyn MidiPort, wait_ms: u64, max: Option<usize>) -> Resu
             let mut inbox = port.inbox();
             if !inbox.is_empty() || Instant::now() >= deadline {
                 let taken = inbox.take(max);
-                return Ok(json!({ "messages": events_json(&taken), "count": taken.len(), "remaining": inbox.len() }));
+                return Ok(
+                    json!({ "messages": events_json(&taken), "count": taken.len(), "remaining": inbox.len() }),
+                );
             }
         }
         tokio::time::sleep(POLL).await;
@@ -44,12 +48,29 @@ pub async fn read(port: &dyn MidiPort, wait_ms: u64, max: Option<usize>) -> Resu
 
 /// Wait until the host plays a message whose text matches `pattern`; consume through it. A
 /// literal ignores case, so `note-on c4` finds `note-on C4 100 channel=1`.
-pub async fn expect(port: &dyn MidiPort, pattern: &str, regex: bool, timeout_ms: u64) -> Result<Value> {
+pub async fn expect(
+    port: &dyn MidiPort,
+    pattern: &str,
+    regex: bool,
+    timeout_ms: u64,
+) -> Result<Value> {
     if timeout_ms > MAX_WAIT_MS {
-        return Err(Error::invalid(format!("--timeout-ms is at most {MAX_WAIT_MS}")));
+        return Err(Error::invalid(format!(
+            "--timeout-ms is at most {MAX_WAIT_MS}"
+        )));
     }
-    let matcher = if regex { Matcher::new(pattern, true)? } else { Matcher::new(&pattern.to_ascii_lowercase(), false)? };
-    let line = |e: &MidiEvent| if regex { e.line() } else { e.line().to_ascii_lowercase() };
+    let matcher = if regex {
+        Matcher::new(pattern, true)?
+    } else {
+        Matcher::new(&pattern.to_ascii_lowercase(), false)?
+    };
+    let line = |e: &MidiEvent| {
+        if regex {
+            e.line()
+        } else {
+            e.line().to_ascii_lowercase()
+        }
+    };
     let started = Instant::now();
     let deadline = started + Duration::from_millis(timeout_ms);
     // The next message to search, counted from the first the host sent: readers take turns,
@@ -63,7 +84,16 @@ pub async fn expect(port: &dyn MidiPort, pattern: &str, regex: bool, timeout_ms:
             let from = next.saturating_sub(first) as usize;
             if from < inbox.len() {
                 next = inbox.received();
-                let found = inbox.unread().iter().enumerate().skip(from).find_map(|(i, e)| matcher.find(line(e).as_bytes()).map(|(_, _, groups)| (i, groups)));
+                let found = inbox
+                    .unread()
+                    .iter()
+                    .enumerate()
+                    .skip(from)
+                    .find_map(|(i, e)| {
+                        matcher
+                            .find(line(e).as_bytes())
+                            .map(|(_, _, groups)| (i, groups))
+                    });
                 if let Some((i, groups)) = found {
                     let mut taken = inbox.take(i + 1);
                     let matched = taken.pop().expect("the match is taken");
@@ -80,7 +110,14 @@ pub async fn expect(port: &dyn MidiPort, pattern: &str, regex: bool, timeout_ms:
                 }
             }
             if Instant::now() >= deadline {
-                let unread: Vec<MidiEvent> = inbox.unread().iter().rev().take(TAIL).rev().cloned().collect();
+                let unread: Vec<MidiEvent> = inbox
+                    .unread()
+                    .iter()
+                    .rev()
+                    .take(TAIL)
+                    .rev()
+                    .cloned()
+                    .collect();
                 return Err(Error::new(ErrorCode::Timeout, format!("the host played nothing matching '{pattern}' within {timeout_ms} ms"))
                     .with_details(json!({ "unread": unread.iter().map(MidiEvent::line).collect::<Vec<_>>(), "unread_messages": inbox.len() })));
             }
@@ -107,7 +144,11 @@ mod tests {
         }
         fn send(&self, port: u8, messages: &[MidiMessage]) -> Result<()> {
             for m in messages {
-                self.inbox().push(MidiEvent { ms: 0, port, message: m.clone() });
+                self.inbox().push(MidiEvent {
+                    ms: 0,
+                    port,
+                    message: m.clone(),
+                });
             }
             Ok(())
         }
@@ -117,24 +158,56 @@ mod tests {
     }
 
     fn on(note: u8) -> MidiMessage {
-        MidiMessage::NoteOn { channel: 0, note, velocity: 100 }
+        MidiMessage::NoteOn {
+            channel: 0,
+            note,
+            velocity: 100,
+        }
     }
 
     #[tokio::test]
     async fn expect_consumes_through_the_match() {
         let port = Loop::default();
-        port.send(1, &[MidiMessage::Clock, on(60), MidiMessage::ControlChange { channel: 3, controller: 7, value: 99 }]).unwrap();
+        port.send(
+            1,
+            &[
+                MidiMessage::Clock,
+                on(60),
+                MidiMessage::ControlChange {
+                    channel: 3,
+                    controller: 7,
+                    value: 99,
+                },
+            ],
+        )
+        .unwrap();
         let v = expect(&port, "NOTE-ON c4", false, 0).await.unwrap();
-        assert_eq!((v["matched"]["note"].as_u64(), v["before"][0]["type"].as_str(), v["remaining"].as_u64()), (Some(60), Some("clock"), Some(1)));
-        let v = expect(&port, r"cc (\d+) (\d+) channel=4", true, 0).await.unwrap();
+        assert_eq!(
+            (
+                v["matched"]["note"].as_u64(),
+                v["before"][0]["type"].as_str(),
+                v["remaining"].as_u64()
+            ),
+            (Some(60), Some("clock"), Some(1))
+        );
+        let v = expect(&port, r"cc (\d+) (\d+) channel=4", true, 0)
+            .await
+            .unwrap();
         assert_eq!(v["groups"], json!(["7", "99"]));
 
         port.send(2, &[on(62)]).unwrap();
         let e = expect(&port, "note-on E4", false, 30).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Timeout);
-        assert_eq!(e.details.unwrap()["unread"][0], "note-on D4 100 channel=1 port=2");
+        assert_eq!(
+            e.details.unwrap()["unread"][0],
+            "note-on D4 100 channel=1 port=2"
+        );
         let v = read(&port, 0, None).await.unwrap();
-        assert_eq!((v["count"].as_u64(), v["messages"][0]["port"].as_u64()), (Some(1), Some(2)), "a timed-out expect consumes nothing");
+        assert_eq!(
+            (v["count"].as_u64(), v["messages"][0]["port"].as_u64()),
+            (Some(1), Some(2)),
+            "a timed-out expect consumes nothing"
+        );
     }
 
     #[tokio::test]
@@ -146,7 +219,9 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             player.send(1, &[on(64)]).unwrap();
         });
-        let v = expect(port.as_ref(), "note-on e4", false, 2000).await.unwrap();
+        let v = expect(port.as_ref(), "note-on e4", false, 2000)
+            .await
+            .unwrap();
         assert_eq!(v["before"].as_array().unwrap().len(), 2);
         assert_eq!(read(port.as_ref(), 0, Some(5)).await.unwrap()["count"], 0);
     }

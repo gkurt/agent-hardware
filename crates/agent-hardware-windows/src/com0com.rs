@@ -27,8 +27,8 @@
 
 use crate::sys;
 use agent_hardware_core::{
-    travel, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Fix, GpsState, Inbox, InputEvent, LineEvent, ModemLines, PlugSpec, Result,
-    SerialPort, State, Via, MAX_UNREAD,
+    travel, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Fix, GpsState, Inbox,
+    InputEvent, LineEvent, ModemLines, PlugSpec, Result, SerialPort, State, Via, MAX_UNREAD,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -37,11 +37,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::PCWSTR;
 use windows::Win32::Devices::Communication::{
-    ClearCommBreak, GetCommModemStatus, SetCommBreak, SetCommState, SetCommTimeouts, SetupComm, COMMTIMEOUTS, DCB, MODEM_STATUS_FLAGS, MS_CTS_ON, MS_DSR_ON,
-    MS_RING_ON, MS_RLSD_ON,
+    ClearCommBreak, GetCommModemStatus, SetCommBreak, SetCommState, SetCommTimeouts, SetupComm,
+    COMMTIMEOUTS, DCB, MODEM_STATUS_FLAGS, MS_CTS_ON, MS_DSR_ON, MS_RING_ON, MS_RLSD_ON,
 };
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
-use windows::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING,
+};
 use windows::Win32::System::IO::DeviceIoControl;
 
 const PARAMETERS: &str = r"SYSTEM\CurrentControlSet\Services\com0com\Parameters";
@@ -58,7 +60,9 @@ const READ_WAIT_MS: u32 = 20;
 // windows crate rather than written out: CTL_CODE(FILE_DEVICE_SERIAL_PORT, 37 and 38,
 // METHOD_BUFFERED, FILE_ANY_ACCESS), 0x1B0094 and 0x1B0098 (25 and 26 are SET_HANDFLOW and
 // GET_MODEMSTATUS, which a hand-written pair once sent instead).
-use windows::Win32::Devices::SerialCommunication::{IOCTL_SERIAL_GET_MODEM_CONTROL, IOCTL_SERIAL_SET_MODEM_CONTROL};
+use windows::Win32::Devices::SerialCommunication::{
+    IOCTL_SERIAL_GET_MODEM_CONTROL, IOCTL_SERIAL_SET_MODEM_CONTROL,
+};
 const MCR_DTR: u32 = 0x01;
 const MCR_RTS: u32 = 0x02;
 const MCR_OUT1: u32 = 0x04;
@@ -74,7 +78,10 @@ impl Com0comBackend {
 
 /// Pair numbers whose two ports are present (`COM0COM\PORT\CNCA<n>` and `...\CNCB<n>`).
 fn pairs() -> Vec<u32> {
-    let ids: Vec<String> = sys::instance_ids("COM0COM").into_iter().map(|s| s.to_ascii_uppercase()).collect();
+    let ids: Vec<String> = sys::instance_ids("COM0COM")
+        .into_iter()
+        .map(|s| s.to_ascii_uppercase())
+        .collect();
     let mut pairs: Vec<u32> = ids
         .iter()
         .filter_map(|id| id.strip_prefix(r"COM0COM\PORT\CNCA")?.parse().ok())
@@ -86,7 +93,9 @@ fn pairs() -> Vec<u32> {
 
 /// The name a port of a pair is opened by: its `COMx` name if it has one, else `CNCA<n>`.
 fn port_name(port: &str) -> String {
-    sys::device_parameter(&format!(r"COM0COM\PORT\{port}"), "PortName").filter(|n| !n.is_empty() && n != "-").unwrap_or_else(|| port.to_string())
+    sys::device_parameter(&format!(r"COM0COM\PORT\{port}"), "PortName")
+        .filter(|n| !n.is_empty() && n != "-")
+        .unwrap_or_else(|| port.to_string())
 }
 
 /// What one of a port's input lines follows (com0com's `ReadMe.txt`, "pin" settings).
@@ -111,8 +120,15 @@ impl Wiring {
     /// Read a port's settings, with com0com's defaults for those not set: `cts=rrts`,
     /// `dsr=rdtr`, `dcd=rdtr`, `ri=!on` (always off).
     fn of(port: &str) -> Wiring {
-        let read = |name: &str, default: &str| parse_source(&pin_setting(port, name).unwrap_or_else(|| default.to_string()));
-        Wiring { dcd: read("dcd", "rdtr"), dsr: read("dsr", "rdtr"), ri: read("ri", "!on"), cts: read("cts", "rrts") }
+        let read = |name: &str, default: &str| {
+            parse_source(&pin_setting(port, name).unwrap_or_else(|| default.to_string()))
+        };
+        Wiring {
+            dcd: read("dcd", "rdtr"),
+            dsr: read("dsr", "rdtr"),
+            ri: read("ri", "!on"),
+            cts: read("cts", "rrts"),
+        }
     }
 }
 
@@ -163,10 +179,22 @@ fn parse_source(text: &str) -> Source {
         None => (false, t.as_str()),
     };
     match name {
-        "rdtr" => Source::Output { bit: MCR_DTR, inverted },
-        "rrts" => Source::Output { bit: MCR_RTS, inverted },
-        "rout1" => Source::Output { bit: MCR_OUT1, inverted },
-        "rout2" => Source::Output { bit: MCR_OUT2, inverted },
+        "rdtr" => Source::Output {
+            bit: MCR_DTR,
+            inverted,
+        },
+        "rrts" => Source::Output {
+            bit: MCR_RTS,
+            inverted,
+        },
+        "rout1" => Source::Output {
+            bit: MCR_OUT1,
+            inverted,
+        },
+        "rout2" => Source::Output {
+            bit: MCR_OUT2,
+            inverted,
+        },
         "on" => Source::Fixed(Some(!inverted)),
         _ => Source::Fixed(None),
     }
@@ -176,7 +204,11 @@ fn parse_source(text: &str) -> Source {
 /// why the pair's wiring cannot.
 fn mcr_for(wiring: &Wiring, mcr: u32, lines: ModemLines) -> std::result::Result<u32, String> {
     let mut want: Vec<(u32, bool, &str)> = Vec::new();
-    for (name, source, level) in [("dcd", wiring.dcd, lines.dcd), ("dsr", wiring.dsr, lines.dsr), ("ri", wiring.ri, lines.ri)] {
+    for (name, source, level) in [
+        ("dcd", wiring.dcd, lines.dcd),
+        ("dsr", wiring.dsr, lines.dsr),
+        ("ri", wiring.ri, lines.ri),
+    ] {
         match source {
             Source::Output { bit, inverted } => {
                 let set = level != inverted;
@@ -188,10 +220,15 @@ fn mcr_for(wiring: &Wiring, mcr: u32, lines: ModemLines) -> std::result::Result<
                 want.push((bit, set, name));
             }
             Source::Fixed(Some(fixed)) if fixed == level => {}
-            Source::Fixed(_) => return Err(format!("this pair does not let the daemon drive {name}")),
+            Source::Fixed(_) => {
+                return Err(format!("this pair does not let the daemon drive {name}"))
+            }
         }
     }
-    Ok(want.iter().fold(mcr, |m, (bit, set, _)| if *set { m | bit } else { m & !bit }))
+    Ok(want.iter().fold(
+        mcr,
+        |m, (bit, set, _)| if *set { m | bit } else { m & !bit },
+    ))
 }
 
 impl Backend for Com0comBackend {
@@ -204,7 +241,9 @@ impl Backend for Com0comBackend {
     }
 
     fn status(&self) -> BackendStatus {
-        let reason = pairs().is_empty().then(|| "com0com is not installed, or has no port pairs".to_string());
+        let reason = pairs()
+            .is_empty()
+            .then(|| "com0com is not installed, or has no port pairs".to_string());
         BackendStatus {
             via: Via::Com0com,
             available: reason.is_none(),
@@ -216,11 +255,17 @@ impl Backend for Com0comBackend {
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         if !matches!(spec.kind, DeviceKind::Serial | DeviceKind::Gps) {
-            return Err(Error::new(ErrorCode::Unsupported, format!("a com0com port cannot be a {}", spec.kind.name())));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("a com0com port cannot be a {}", spec.kind.name()),
+            ));
         }
         let all = pairs();
         if all.is_empty() {
-            return Err(Error::new(ErrorCode::BackendUnavailable, "com0com has no port pairs").with_fix(INSTALL_FIX));
+            return Err(
+                Error::new(ErrorCode::BackendUnavailable, "com0com has no port pairs")
+                    .with_fix(INSTALL_FIX),
+            );
         }
         // Serial ports open exclusively, so a pair whose B end will not open is in use: by
         // another daemon, or by a program that took the wrong end.
@@ -249,18 +294,25 @@ impl Backend for Com0comBackend {
                             .spawn(move || port.pump())
                             .map_err(|e| Error::from_io("starting the serial thread", &e))?
                     };
-                    let device = ComDevice { port, pump: Mutex::new(Some(pump)) };
+                    let device = ComDevice {
+                        port,
+                        pump: Mutex::new(Some(pump)),
+                    };
                     if spec.kind == DeviceKind::Gps {
                         return Ok(Box::new(Receiver::start(device, &spec.id)?));
                     }
                     return Ok(Box::new(device));
                 }
-                Err(e) => busy.push(json!({ "pair": n, "port": port_name(&theirs), "error": e.to_string() })),
+                Err(e) => busy
+                    .push(json!({ "pair": n, "port": port_name(&theirs), "error": e.to_string() })),
             }
         }
-        Err(Error::new(ErrorCode::BackendUnavailable, "every com0com pair is in use")
-            .with_fix("run `agent-hardware setup` from an elevated PowerShell to add a pair")
-            .with_details(json!({ "pairs": busy })))
+        Err(Error::new(
+            ErrorCode::BackendUnavailable,
+            "every com0com pair is in use",
+        )
+        .with_fix("run `agent-hardware setup` from an elevated PowerShell to add a pair")
+        .with_details(json!({ "pairs": busy })))
     }
 }
 
@@ -311,7 +363,15 @@ impl Port {
         let path = sys::wide(&format!(r"\\.\{name}"));
         // SAFETY: `path` is NUL-terminated; exclusive (share mode 0), as serial ports open.
         let h = unsafe {
-            CreateFileW(PCWSTR(path.as_ptr()), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_MODE(0), None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None)
+            CreateFileW(
+                PCWSTR(path.as_ptr()),
+                (GENERIC_READ | GENERIC_WRITE).0,
+                FILE_SHARE_MODE(0),
+                None,
+                OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                None,
+            )
         }
         .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))?;
         Ok(Handle(h))
@@ -319,12 +379,24 @@ impl Port {
 
     /// Raw 8N1 with no flow control, short reads, and every output low.
     fn init(&self) -> Result<()> {
-        let fail = |what: &str, e: windows::core::Error| Error::internal(format!("{what} on {}: {e}", self.ours));
-        let mut dcb = DCB { DCBlength: std::mem::size_of::<DCB>() as u32, BaudRate: 115_200, ByteSize: 8, ..Default::default() };
+        let fail = |what: &str, e: windows::core::Error| {
+            Error::internal(format!("{what} on {}: {e}", self.ours))
+        };
+        let mut dcb = DCB {
+            DCBlength: std::mem::size_of::<DCB>() as u32,
+            BaudRate: 115_200,
+            ByteSize: 8,
+            ..Default::default()
+        };
         // fBinary (bit 0) is the only mode Windows supports; every flow control bit off.
         dcb._bitfield = 1;
         // A read returns what has arrived within READ_WAIT_MS, or nothing.
-        let timeouts = COMMTIMEOUTS { ReadIntervalTimeout: u32::MAX, ReadTotalTimeoutMultiplier: u32::MAX, ReadTotalTimeoutConstant: READ_WAIT_MS, ..Default::default() };
+        let timeouts = COMMTIMEOUTS {
+            ReadIntervalTimeout: u32::MAX,
+            ReadTotalTimeoutMultiplier: u32::MAX,
+            ReadTotalTimeoutConstant: READ_WAIT_MS,
+            ..Default::default()
+        };
         // SAFETY: the handle is open; the structs are initialized and outlive the calls.
         unsafe {
             SetupComm(self.handle.0, 64 * 1024, 64 * 1024).map_err(|e| fail("SetupComm", e))?;
@@ -338,16 +410,48 @@ impl Port {
         let mut mcr = 0u32;
         let mut got = 0u32;
         // SAFETY: a 4-byte output buffer, as the IOCTL defines.
-        unsafe { DeviceIoControl(self.handle.0, IOCTL_SERIAL_GET_MODEM_CONTROL, None, 0, Some(&mut mcr as *mut _ as *mut _), 4, Some(&mut got), None) }
-            .map_err(|e| Error::internal(format!("reading the modem control register of {}: {e}", self.ours)))?;
+        unsafe {
+            DeviceIoControl(
+                self.handle.0,
+                IOCTL_SERIAL_GET_MODEM_CONTROL,
+                None,
+                0,
+                Some(&mut mcr as *mut _ as *mut _),
+                4,
+                Some(&mut got),
+                None,
+            )
+        }
+        .map_err(|e| {
+            Error::internal(format!(
+                "reading the modem control register of {}: {e}",
+                self.ours
+            ))
+        })?;
         Ok(mcr)
     }
 
     fn set_mcr(&self, mcr: u32) -> Result<()> {
         let mut got = 0u32;
         // SAFETY: a 4-byte input buffer, as the IOCTL defines.
-        unsafe { DeviceIoControl(self.handle.0, IOCTL_SERIAL_SET_MODEM_CONTROL, Some(&mcr as *const _ as *const _), 4, None, 0, Some(&mut got), None) }
-            .map_err(|e| Error::internal(format!("setting the modem control register of {}: {e}", self.ours)))
+        unsafe {
+            DeviceIoControl(
+                self.handle.0,
+                IOCTL_SERIAL_SET_MODEM_CONTROL,
+                Some(&mcr as *const _ as *const _),
+                4,
+                None,
+                0,
+                Some(&mut got),
+                None,
+            )
+        }
+        .map_err(|e| {
+            Error::internal(format!(
+                "setting the modem control register of {}: {e}",
+                self.ours
+            ))
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -365,7 +469,8 @@ impl Port {
     /// Whether a program has the port open: known only when the daemon's DCD follows the
     /// other end's open state (`dcd=ropen` on the B end).
     fn open_known(&self) -> bool {
-        pin_setting(&format!("CNCB{}", self.pair), "dcd").is_some_and(|s| s.eq_ignore_ascii_case("ropen"))
+        pin_setting(&format!("CNCB{}", self.pair), "dcd")
+            .is_some_and(|s| s.eq_ignore_ascii_case("ropen"))
     }
 
     fn program_open(&self, modem: u32) -> Option<bool> {
@@ -384,7 +489,10 @@ impl Port {
             if read.is_err() {
                 std::thread::sleep(Duration::from_millis(READ_WAIT_MS as u64));
             } else if got > 0 {
-                self.inbox.lock().unwrap_or_else(|e| e.into_inner()).push(&buf[..got as usize]);
+                self.inbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(&buf[..got as usize]);
             }
             let mut modem = MODEM_STATUS_FLAGS(0);
             // SAFETY: an out-parameter for an open handle.
@@ -399,7 +507,9 @@ impl Port {
                 let chunk = &front[..front.len().min(16 * 1024)];
                 let mut wrote = 0u32;
                 // SAFETY: writing from a slice of the length given.
-                if unsafe { WriteFile(self.handle.0, Some(chunk), Some(&mut wrote), None) }.is_ok() && wrote > 0 {
+                if unsafe { WriteFile(self.handle.0, Some(chunk), Some(&mut wrote), None) }.is_ok()
+                    && wrote > 0
+                {
                     inner.outbox.drain(..wrote as usize);
                     inner.delivered += wrote as u64;
                 }
@@ -439,7 +549,10 @@ impl SerialPort for Port {
             match event {
                 LineEvent::Break => {}
                 LineEvent::Framing | LineEvent::Parity | LineEvent::Overrun => {
-                    return Err(unsupported(format!("a com0com pair cannot carry a {} error to the other end", event.name())))
+                    return Err(unsupported(format!(
+                        "a com0com pair cannot carry a {} error to the other end",
+                        event.name()
+                    )))
                 }
             }
         }
@@ -451,10 +564,12 @@ impl SerialPort for Port {
                 // passes the state across, and the program's driver reports CE_BREAK.
                 LineEvent::Break => {
                     // SAFETY: the handle is open.
-                    unsafe { SetCommBreak(self.handle.0) }.map_err(|e| Error::internal(format!("SetCommBreak: {e}")))?;
+                    unsafe { SetCommBreak(self.handle.0) }
+                        .map_err(|e| Error::internal(format!("SetCommBreak: {e}")))?;
                     std::thread::sleep(Duration::from_millis(10));
                     // SAFETY: as above.
-                    unsafe { ClearCommBreak(self.handle.0) }.map_err(|e| Error::internal(format!("ClearCommBreak: {e}")))?;
+                    unsafe { ClearCommBreak(self.handle.0) }
+                        .map_err(|e| Error::internal(format!("ClearCommBreak: {e}")))?;
                 }
                 LineEvent::Framing | LineEvent::Parity | LineEvent::Overrun => {}
             }
@@ -470,7 +585,10 @@ struct ComDevice {
 
 impl Device for ComDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a serial port takes no input events"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a serial port takes no input events",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -531,7 +649,8 @@ impl Track {
     fn now(&self) -> (Option<Fix>, bool) {
         match &self.state.fix {
             Some(fix) => {
-                let (at, arrived) = travel(fix, &self.state.route, self.since.elapsed().as_secs_f64());
+                let (at, arrived) =
+                    travel(fix, &self.state.route, self.since.elapsed().as_secs_f64());
                 (Some(at), arrived)
             }
             None => (None, false),
@@ -541,7 +660,14 @@ impl Track {
 
 impl Receiver {
     fn start(com: ComDevice, id: &str) -> Result<Receiver> {
-        let track = Arc::new(Mutex::new(Track { state: GpsState { fix: None, route: Vec::new() }, since: Instant::now(), epochs: 0 }));
+        let track = Arc::new(Mutex::new(Track {
+            state: GpsState {
+                fix: None,
+                route: Vec::new(),
+            },
+            since: Instant::now(),
+            epochs: 0,
+        }));
         let stop = Arc::new(AtomicBool::new(false));
         let (port, t, halt) = (Arc::clone(&com.port), Arc::clone(&track), Arc::clone(&stop));
         std::thread::Builder::new()
@@ -549,11 +675,19 @@ impl Receiver {
             .spawn(move || {
                 // At the top of each UTC second, as a receiver's epochs are.
                 while !halt.load(Ordering::Relaxed) {
-                    let into = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos();
-                    std::thread::sleep(Duration::from_secs(1).saturating_sub(Duration::from_nanos(into as u64)));
+                    let into = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .subsec_nanos();
+                    std::thread::sleep(
+                        Duration::from_secs(1).saturating_sub(Duration::from_nanos(into as u64)),
+                    );
                     let mut t = t.lock().unwrap_or_else(|e| e.into_inner());
                     let (fix, _) = t.now();
-                    port.replace_pending(agent_hardware_usb::gps::sentences(fix.as_ref(), SystemTime::now()).as_bytes());
+                    port.replace_pending(
+                        agent_hardware_usb::gps::sentences(fix.as_ref(), SystemTime::now())
+                            .as_bytes(),
+                    );
                     t.epochs += 1;
                 }
             })
@@ -568,7 +702,10 @@ impl Receiver {
 
 impl Device for Receiver {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a GPS receiver takes no input events; use position"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a GPS receiver takes no input events; use position",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -581,7 +718,13 @@ impl Device for Receiver {
         let t = self.lock();
         let (fix, arrived) = t.now();
         let round = |v: f64, places: i32| (v * 10f64.powi(places)).round() / 10f64.powi(places);
-        let fix = fix.map(|f| Fix { lat: round(f.lat, 7), lon: round(f.lon, 7), speed: round(f.speed, 2), heading: f.heading.map(|h| round(h, 1)), ..f });
+        let fix = fix.map(|f| Fix {
+            lat: round(f.lat, 7),
+            lon: round(f.lon, 7),
+            speed: round(f.speed, 2),
+            heading: f.heading.map(|h| round(h, 1)),
+            ..f
+        });
         let mut v = json!({ "open": serial["open"], "epochs": t.epochs, "delivered": serial["delivered"], "position": fix });
         if !t.state.route.is_empty() {
             v["arrived"] = json!(arrived);
@@ -591,7 +734,10 @@ impl Device for Receiver {
 
     fn report(&self, state: &State) -> Result<()> {
         let State::Gps(gps) = state else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("a GPS receiver cannot report a {}", state.kind().name())));
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                format!("a GPS receiver cannot report a {}", state.kind().name()),
+            ));
         };
         let mut t = self.lock();
         t.state = gps.clone();
@@ -611,21 +757,56 @@ mod tests {
 
     #[test]
     fn default_wiring_couples_dcd_and_dsr() {
-        let w = Wiring { dcd: parse_source("rdtr"), dsr: parse_source("rdtr"), ri: parse_source("!on"), cts: parse_source("rrts") };
+        let w = Wiring {
+            dcd: parse_source("rdtr"),
+            dsr: parse_source("rdtr"),
+            ri: parse_source("!on"),
+            cts: parse_source("rrts"),
+        };
         let lines = |dcd, dsr, ri| ModemLines { dcd, dsr, ri };
         assert_eq!(mcr_for(&w, 0, lines(true, true, false)), Ok(MCR_DTR));
-        assert_eq!(mcr_for(&w, MCR_DTR | MCR_RTS, lines(false, false, false)), Ok(MCR_RTS), "other bits are kept");
-        assert!(mcr_for(&w, 0, lines(true, false, false)).is_err(), "one output, two levels");
-        assert!(mcr_for(&w, 0, lines(false, false, true)).is_err(), "ri is always off");
+        assert_eq!(
+            mcr_for(&w, MCR_DTR | MCR_RTS, lines(false, false, false)),
+            Ok(MCR_RTS),
+            "other bits are kept"
+        );
+        assert!(
+            mcr_for(&w, 0, lines(true, false, false)).is_err(),
+            "one output, two levels"
+        );
+        assert!(
+            mcr_for(&w, 0, lines(false, false, true)).is_err(),
+            "ri is always off"
+        );
     }
 
     #[test]
     fn setup_wiring_is_independent() {
-        let w = Wiring { dcd: parse_source("rout1"), dsr: parse_source("rdtr"), ri: parse_source("rout2"), cts: parse_source("rrts") };
-        let all = mcr_for(&w, 0, ModemLines { dcd: true, dsr: false, ri: true }).unwrap();
+        let w = Wiring {
+            dcd: parse_source("rout1"),
+            dsr: parse_source("rdtr"),
+            ri: parse_source("rout2"),
+            cts: parse_source("rrts"),
+        };
+        let all = mcr_for(
+            &w,
+            0,
+            ModemLines {
+                dcd: true,
+                dsr: false,
+                ri: true,
+            },
+        )
+        .unwrap();
         assert_eq!(all, MCR_OUT1 | MCR_OUT2);
-        let inverted = Wiring { dcd: parse_source("!rout1"), ..w };
-        assert_eq!(mcr_for(&inverted, 0, ModemLines::default()).unwrap(), MCR_OUT1);
+        let inverted = Wiring {
+            dcd: parse_source("!rout1"),
+            ..w
+        };
+        assert_eq!(
+            mcr_for(&inverted, 0, ModemLines::default()).unwrap(),
+            MCR_OUT1
+        );
     }
 
     /// What setupc 3.0.0.0 stored for setup's pair on a real machine (CNCA0: dsr=2, dcd=4,
@@ -638,8 +819,15 @@ mod tests {
         assert_eq!(pin_name(0x80), "ropen");
         assert_eq!(pin_name(0x9000_0000), "!on");
         assert_eq!(pin_name(0x8000_0004), "!rout1");
-        assert_eq!(pin_name(0x6), "?", "two sources at once is not something setupc writes");
-        assert!(matches!(parse_source(&pin_name(0x9000_0000)), Source::Fixed(Some(false))));
+        assert_eq!(
+            pin_name(0x6),
+            "?",
+            "two sources at once is not something setupc writes"
+        );
+        assert!(matches!(
+            parse_source(&pin_name(0x9000_0000)),
+            Source::Fixed(Some(false))
+        ));
         assert!(matches!(parse_source("?"), Source::Fixed(None)));
     }
 }

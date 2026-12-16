@@ -73,7 +73,10 @@ impl Default for Timeline {
     fn default() -> Self {
         Timeline {
             start: Instant::now(),
-            start_unix_ms: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+            start_unix_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
             entries: VecDeque::new(),
             next: 1,
             last: HashMap::new(),
@@ -90,7 +93,11 @@ fn flatten(v: &Value) -> BTreeMap<String, Value> {
                     if LEFT_OUT.contains(&k.as_str()) {
                         continue;
                     }
-                    let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                    let path = if prefix.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{prefix}.{k}")
+                    };
                     walk(v, &path, out);
                 }
             }
@@ -108,7 +115,9 @@ fn flatten(v: &Value) -> BTreeMap<String, Value> {
 /// Shorten long strings, so one `type` of a page of text doesn't fill the timeline.
 fn clip(v: Value) -> Value {
     match v {
-        Value::String(s) if s.chars().count() > MAX_TEXT => Value::String(format!("{}…", s.chars().take(MAX_TEXT).collect::<String>())),
+        Value::String(s) if s.chars().count() > MAX_TEXT => {
+            Value::String(format!("{}…", s.chars().take(MAX_TEXT).collect::<String>()))
+        }
         Value::Array(a) => Value::Array(a.into_iter().map(clip).collect()),
         Value::Object(m) => Value::Object(m.into_iter().map(|(k, v)| (k, clip(v))).collect()),
         other => other,
@@ -212,8 +221,15 @@ impl Timeline {
     /// Mark an agent's command as failed: it was logged as it started.
     pub fn finished(&mut self, seq: u64, result: &Result<Value>) {
         let Err(e) = result else { return };
-        let front = self.entries.front().and_then(|e| e["seq"].as_u64()).unwrap_or(seq);
-        if let Some(entry) = seq.checked_sub(front).and_then(|i| self.entries.get_mut(i as usize)) {
+        let front = self
+            .entries
+            .front()
+            .and_then(|e| e["seq"].as_u64())
+            .unwrap_or(seq);
+        if let Some(entry) = seq
+            .checked_sub(front)
+            .and_then(|i| self.entries.get_mut(i as usize))
+        {
             entry["error"] = json!(e.code);
         }
     }
@@ -221,7 +237,9 @@ impl Timeline {
     /// Log a plug once it has an id, and take what the OS had done by then as the device's
     /// starting point.
     pub fn plugged(&mut self, request: &Request, described: &Value) {
-        let Some(id) = described["id"].as_str() else { return };
+        let Some(id) = described["id"].as_str() else {
+            return;
+        };
         let mut args = match serde_json::to_value(request) {
             Ok(Value::Object(m)) => m,
             _ => Map::new(),
@@ -229,7 +247,9 @@ impl Timeline {
         args.remove("command");
         args.retain(|_, v| !matches!(v, Value::Null | Value::Bool(false)));
         self.push(json!({ "device": id, "by": "agent", "command": "plug", "args": clip(Value::Object(args)) }));
-        self.last.entry(id.to_string()).or_insert_with(|| flatten(&described["observed"]));
+        self.last
+            .entry(id.to_string())
+            .or_insert_with(|| flatten(&described["observed"]));
     }
 
     /// Compare each device's `observed` with its last sample and log what changed. Devices
@@ -244,7 +264,8 @@ impl Timeline {
                 self.last.insert(id, now);
                 continue;
             };
-            let paths: std::collections::BTreeSet<&String> = before.keys().chain(now.keys()).collect();
+            let paths: std::collections::BTreeSet<&String> =
+                before.keys().chain(now.keys()).collect();
             let changes: Vec<Value> = paths
                 .into_iter()
                 .filter_map(|p| {
@@ -261,9 +282,16 @@ impl Timeline {
 
     /// Entries after `since` (a seq; 0 for all), for one device or all.
     pub fn read(&self, device: Option<&str>, since: u64) -> Value {
-        let oldest = self.entries.front().and_then(|e| e["seq"].as_u64()).unwrap_or(self.next);
-        let entries: Vec<&Value> =
-            self.entries.iter().filter(|e| e["seq"].as_u64() > Some(since) && device.is_none_or(|d| e["device"] == d)).collect();
+        let oldest = self
+            .entries
+            .front()
+            .and_then(|e| e["seq"].as_u64())
+            .unwrap_or(self.next);
+        let entries: Vec<&Value> = self
+            .entries
+            .iter()
+            .filter(|e| e["seq"].as_u64() > Some(since) && device.is_none_or(|d| e["device"] == d))
+            .collect();
         let mut v = json!({
             "entries": entries,
             // Pass as --since to get only what comes after.
@@ -294,18 +322,43 @@ mod tests {
         let mut t = Timeline::default();
         let obs = |caps: bool, reports: u64, rumble: Value| json!({ "configured": true, "reports_delivered": reports, "leds": { "caps_lock": caps }, "rumble": rumble });
         t.sample(vec![("kbd1".into(), obs(false, 0, Value::Null))]);
-        assert!(t.read(None, 0)["entries"].as_array().unwrap().is_empty(), "the first sample is the starting point");
+        assert!(
+            t.read(None, 0)["entries"].as_array().unwrap().is_empty(),
+            "the first sample is the starting point"
+        );
         t.sample(vec![("kbd1".into(), obs(false, 5, Value::Null))]);
-        assert!(t.read(None, 0)["entries"].as_array().unwrap().is_empty(), "a counter moving is not news");
-        t.sample(vec![("kbd1".into(), obs(true, 9, json!({ "left": 0.5, "right": 0.25 })))]);
+        assert!(
+            t.read(None, 0)["entries"].as_array().unwrap().is_empty(),
+            "a counter moving is not news"
+        );
+        t.sample(vec![(
+            "kbd1".into(),
+            obs(true, 9, json!({ "left": 0.5, "right": 0.25 })),
+        )]);
         let got = t.read(None, 0);
         let entries = got["entries"].as_array().unwrap();
-        let paths: Vec<_> = entries.iter().map(|e| (e["path"].as_str().unwrap(), e["from"].clone(), e["to"].clone())).collect();
+        let paths: Vec<_> = entries
+            .iter()
+            .map(|e| {
+                (
+                    e["path"].as_str().unwrap(),
+                    e["from"].clone(),
+                    e["to"].clone(),
+                )
+            })
+            .collect();
         assert_eq!(
             paths,
-            [("leds.caps_lock", json!(false), json!(true)), ("rumble.left", Value::Null, json!(0.5)), ("rumble.right", Value::Null, json!(0.25))]
+            [
+                ("leds.caps_lock", json!(false), json!(true)),
+                ("rumble.left", Value::Null, json!(0.5)),
+                ("rumble.right", Value::Null, json!(0.25))
+            ]
         );
-        assert_eq!((entries[0]["by"].as_str(), got["next"].as_u64()), (Some("os"), Some(3)));
+        assert_eq!(
+            (entries[0]["by"].as_str(), got["next"].as_u64()),
+            (Some("os"), Some(3))
+        );
         assert!(t.read(None, 3)["entries"].as_array().unwrap().is_empty());
         // A device that goes is forgotten; one that comes back starts afresh.
         t.sample(vec![]);
@@ -321,9 +374,19 @@ mod tests {
         let seq = t.agent("kbd1", &press);
         t.finished(seq, &Err(Error::invalid("no")));
         let e = &t.read(Some("kbd1"), 0)["entries"][0];
-        assert_eq!((e["command"].as_str(), e["args"]["target"].as_str(), e["error"].as_str()), (Some("press"), Some("capslock"), Some("INVALID_ARGS")));
+        assert_eq!(
+            (
+                e["command"].as_str(),
+                e["args"]["target"].as_str(),
+                e["error"].as_str()
+            ),
+            (Some("press"), Some("capslock"), Some("INVALID_ARGS"))
+        );
         assert!(e["args"].get("device").is_none());
-        assert!(t.read(Some("mouse1"), 0)["entries"].as_array().unwrap().is_empty());
+        assert!(t.read(Some("mouse1"), 0)["entries"]
+            .as_array()
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -333,6 +396,12 @@ mod tests {
             t.sample(vec![("pad1".into(), json!({ "led": i }))]);
         }
         let got = t.read(None, 0);
-        assert_eq!((got["entries"].as_array().unwrap().len(), got["dropped"].as_u64()), (CAPACITY, Some(4)));
+        assert_eq!(
+            (
+                got["entries"].as_array().unwrap().len(),
+                got["dropped"].as_u64()
+            ),
+            (CAPACITY, Some(4))
+        );
     }
 }

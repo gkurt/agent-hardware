@@ -47,7 +47,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::core::{implement, Interface, Result, GUID, HRESULT};
-use windows::Win32::Foundation::{BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, S_FALSE, S_OK};
+use windows::Win32::Foundation::{
+    BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, S_FALSE, S_OK,
+};
 use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
 
 pub mod activate;
@@ -115,7 +117,12 @@ struct Factory {
 }
 
 impl IClassFactory_Impl for Factory_Impl {
-    fn CreateInstance(&self, punkouter: Option<&windows::core::IUnknown>, riid: *const GUID, ppvobject: *mut *mut c_void) -> Result<()> {
+    fn CreateInstance(
+        &self,
+        punkouter: Option<&windows::core::IUnknown>,
+        riid: *const GUID,
+        ppvobject: *mut *mut c_void,
+    ) -> Result<()> {
         if punkouter.is_some() {
             return Err(CLASS_E_NOAGGREGATION.into());
         }
@@ -150,7 +157,11 @@ impl IClassFactory_Impl for Factory_Impl {
 // COM's names, which are not snake case.
 #[allow(non_snake_case)]
 #[export_name = "agent_hardware_mfcam_DllGetClassObject"]
-pub unsafe extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+pub unsafe extern "system" fn DllGetClassObject(
+    rclsid: *const GUID,
+    riid: *const GUID,
+    ppv: *mut *mut c_void,
+) -> HRESULT {
     if rclsid.is_null() || riid.is_null() || ppv.is_null() {
         return E_POINTER;
     }
@@ -158,7 +169,11 @@ pub unsafe extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *cons
     let Some(slot) = slot_of(&*rclsid) else {
         return CLASS_E_CLASSNOTAVAILABLE;
     };
-    let factory: IClassFactory = Factory { slot, _alive: Alive::new() }.into();
+    let factory: IClassFactory = Factory {
+        slot,
+        _alive: Alive::new(),
+    }
+    .into();
     factory.query(riid, ppv)
 }
 
@@ -207,7 +222,10 @@ mod tests {
             assert_eq!(slot_of(&clsid(slot)), Some(slot));
         }
         assert_eq!(slot_of(&clsid(SLOTS)), None, "past the registered slots");
-        assert_eq!(slot_of(&GUID::from_u128(0x7a1e_4c2d_93b8_4f06_0000_0000_0000_0001)), None);
+        assert_eq!(
+            slot_of(&GUID::from_u128(0x7a1e_4c2d_93b8_4f06_0000_0000_0000_0001)),
+            None
+        );
         assert_eq!(braced(&clsid(3)), "{5D3C8A41-E7F2-4B19-A6D0-4D4600000003}");
     }
 }

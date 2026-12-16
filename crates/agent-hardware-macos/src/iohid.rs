@@ -19,7 +19,8 @@
 
 use crate::cf::{CFTypeRef, Owned};
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, SecurityKey, State, Via,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result,
+    SecurityKey, State, Via,
 };
 use agent_hardware_usb::hid_bridge::{HidBridge, ReportType};
 use agent_hardware_usb::UsbFunction;
@@ -57,20 +58,23 @@ type CancelBlock = block2::Block<dyn Fn()>;
 
 #[link(name = "IOKit", kind = "framework")]
 extern "C" {
-    fn IOHIDUserDeviceCreateWithProperties(allocator: *const c_void, properties: CFTypeRef, options: u32) -> IOHIDUserDeviceRef;
+    fn IOHIDUserDeviceCreateWithProperties(
+        allocator: *const c_void,
+        properties: CFTypeRef,
+        options: u32,
+    ) -> IOHIDUserDeviceRef;
     fn IOHIDUserDeviceRegisterSetReportBlock(device: IOHIDUserDeviceRef, block: &SetReportBlock);
     fn IOHIDUserDeviceRegisterGetReportBlock(device: IOHIDUserDeviceRef, block: &GetReportBlock);
     fn IOHIDUserDeviceSetDispatchQueue(device: IOHIDUserDeviceRef, queue: *mut c_void);
     fn IOHIDUserDeviceSetCancelHandler(device: IOHIDUserDeviceRef, handler: &CancelBlock);
     fn IOHIDUserDeviceActivate(device: IOHIDUserDeviceRef);
     fn IOHIDUserDeviceCancel(device: IOHIDUserDeviceRef);
-    fn IOHIDUserDeviceHandleReportWithTimeStamp(device: IOHIDUserDeviceRef, timestamp: u64, report: *const u8, len: isize) -> IOReturn;
-}
-
-#[link(name = "Security", kind = "framework")]
-extern "C" {
-    fn SecTaskCreateFromSelf(allocator: *const c_void) -> CFTypeRef;
-    fn SecTaskCopyValueForEntitlement(task: CFTypeRef, entitlement: CFTypeRef, error: *mut CFTypeRef) -> CFTypeRef;
+    fn IOHIDUserDeviceHandleReportWithTimeStamp(
+        device: IOHIDUserDeviceRef,
+        timestamp: u64,
+        report: *const u8,
+        len: isize,
+    ) -> IOReturn;
 }
 
 extern "C" {
@@ -81,15 +85,7 @@ extern "C" {
 
 /// Whether this process is signed with [`ENTITLEMENT`].
 fn entitled() -> bool {
-    // SAFETY: both copies are owned and released by `Owned`; a NULL error out-parameter is
-    // allowed.
-    unsafe {
-        let Some(task) = Owned::from_create(SecTaskCreateFromSelf(std::ptr::null())) else { return false };
-        let name = Owned::string(ENTITLEMENT);
-        Owned::from_create(SecTaskCopyValueForEntitlement(task.as_ptr(), name.as_ptr(), std::ptr::null_mut()))
-            .and_then(|v| v.to_bool())
-            .unwrap_or(false)
-    }
+    crate::cf::entitled(ENTITLEMENT)
 }
 
 fn unentitled() -> String {
@@ -184,7 +180,10 @@ impl Backend for IoHidBackend {
         // The Xbox Series and Elite 2 pads are their Bluetooth HID form; the pads with no HID
         // form are refused.
         let function = UsbFunction::hid_only(spec)?;
-        let bridge = Arc::new(HidBridge::new(function.function()).map_err(|e| Error::internal(format!("enumerating the {}: {e}", spec.kind.name())))?);
+        let bridge =
+            Arc::new(HidBridge::new(function.function()).map_err(|e| {
+                Error::internal(format!("enumerating the {}: {e}", spec.kind.name()))
+            })?);
         let id = function.identity().clone();
         let properties = Owned::dictionary(&[
             ("ReportDescriptor", &Owned::data(bridge.report_descriptor())),
@@ -204,7 +203,13 @@ impl Backend for IoHidBackend {
         let stop = Arc::new(AtomicBool::new(false));
         let sent = Arc::new(AtomicU64::new(0));
         let pump = {
-            let (device, bridge, stop, sent, kind) = (Arc::clone(&device), Arc::clone(&bridge), Arc::clone(&stop), Arc::clone(&sent), spec.kind);
+            let (device, bridge, stop, sent, kind) = (
+                Arc::clone(&device),
+                Arc::clone(&bridge),
+                Arc::clone(&stop),
+                Arc::clone(&sent),
+                spec.kind,
+            );
             std::thread::Builder::new()
                 .name(format!("iohid {}", spec.id))
                 .spawn(move || pump(kind, &device, &bridge, &stop, &sent))
@@ -214,11 +219,19 @@ impl Backend for IoHidBackend {
             // Input sent before the event system opens the device reaches no app: a pen
             // hovered at once after plugging moved nothing. So plug returns once it is open.
             let deadline = std::time::Instant::now() + OPEN_TIMEOUT;
-            while !crate::cf::hid_event_service_open(&id.serial) && std::time::Instant::now() < deadline {
+            while !crate::cf::hid_event_service_open(&id.serial)
+                && std::time::Instant::now() < deadline
+            {
                 std::thread::sleep(Duration::from_millis(25));
             }
         }
-        Ok(Box::new(IoHidDevice { function, device: Mutex::new(Some(device)), stop, sent, pump: Mutex::new(Some(pump)) }))
+        Ok(Box::new(IoHidDevice {
+            function,
+            device: Mutex::new(Some(device)),
+            stop,
+            sent,
+            pump: Mutex::new(Some(pump)),
+        }))
     }
 }
 
@@ -230,7 +243,11 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 /// the others reach apps through their own frameworks (FIDO, UPS, sensors) or HID itself.
 fn through_event_system(kind: DeviceKind) -> bool {
     match kind {
-        DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => true,
+        DeviceKind::Keyboard
+        | DeviceKind::Mouse
+        | DeviceKind::Gamepad
+        | DeviceKind::Touchscreen
+        | DeviceKind::Pen => true,
         DeviceKind::SecurityKey | DeviceKind::Sensors | DeviceKind::Battery => false,
         DeviceKind::Camera
         | DeviceKind::Microphone
@@ -259,8 +276,19 @@ const PEN_TIP_THRESHOLD: f32 = 0.75;
 /// keeps time of its own. A pen's reports carry its
 /// touch in their pressure as well, the one way macOS reads it, and a touch that does not
 /// move is nudged, as macOS drops it otherwise.
-fn pump(kind: DeviceKind, device: &UserDevice, bridge: &HidBridge, stop: &AtomicBool, sent: &AtomicU64) {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_time().build() else { return };
+fn pump(
+    kind: DeviceKind,
+    device: &UserDevice,
+    bridge: &HidBridge,
+    stop: &AtomicBool,
+    sent: &AtomicU64,
+) {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+    else {
+        return;
+    };
     runtime.block_on(async {
         let mut last_pen: Option<Vec<u8>> = None;
         // A function that sends reports on a timer of its own (a Switch Pro's stream) is
@@ -278,8 +306,14 @@ fn pump(kind: DeviceKind, device: &UserDevice, bridge: &HidBridge, stop: &Atomic
             for mut report in bridge.take_input() {
                 if kind == DeviceKind::Pen {
                     let as_made = report.clone();
-                    agent_hardware_usb::hid::pen_report_nudge_if_still(&mut report, last_pen.as_deref());
-                    agent_hardware_usb::hid::pen_report_tip_by_pressure(&mut report, PEN_TIP_THRESHOLD);
+                    agent_hardware_usb::hid::pen_report_nudge_if_still(
+                        &mut report,
+                        last_pen.as_deref(),
+                    );
+                    agent_hardware_usb::hid::pen_report_tip_by_pressure(
+                        &mut report,
+                        PEN_TIP_THRESHOLD,
+                    );
                     last_pen = Some(as_made);
                 }
                 if device.handle_report(&report) {
@@ -313,41 +347,58 @@ unsafe impl Sync for UserDevice {}
 
 impl UserDevice {
     fn create(properties: &Owned, bridge: Arc<HidBridge>, id: &str) -> Result<UserDevice> {
-        let label = CString::new(format!("agent-hardware hid {id}")).map_err(|_| Error::invalid("a device id with a NUL"))?;
+        let label = CString::new(format!("agent-hardware hid {id}"))
+            .map_err(|_| Error::invalid("a device id with a NUL"))?;
         // SAFETY: a +1 device or NULL; the blocks are copied by IOKit when registered (they
         // are RcBlocks, heap blocks), and the device is cancelled and released in `Drop`.
         unsafe {
-            let device = IOHIDUserDeviceCreateWithProperties(std::ptr::null(), properties.as_ptr(), CREATE_ON_ACTIVATE);
+            let device = IOHIDUserDeviceCreateWithProperties(
+                std::ptr::null(),
+                properties.as_ptr(),
+                CREATE_ON_ACTIVATE,
+            );
             if device.is_null() {
                 return Err(Error::new(ErrorCode::BackendUnavailable, unentitled()));
             }
             let queue = dispatch_queue_create(label.as_ptr(), std::ptr::null());
             let set = {
                 let bridge = Arc::clone(&bridge);
-                RcBlock::new(move |kind: u32, id: u32, report: *const u8, len: isize| -> IOReturn {
-                    let Some(kind) = report_type(kind) else { return kIOReturnUnsupported };
-                    let bytes = if report.is_null() || len <= 0 { &[][..] } else { std::slice::from_raw_parts(report, len as usize) };
-                    if bridge.set_report(kind, id as u8, &with_id(id as u8, bytes)) {
-                        kIOReturnSuccess
-                    } else {
-                        kIOReturnError
-                    }
-                })
+                RcBlock::new(
+                    move |kind: u32, id: u32, report: *const u8, len: isize| -> IOReturn {
+                        let Some(kind) = report_type(kind) else {
+                            return kIOReturnUnsupported;
+                        };
+                        let bytes = if report.is_null() || len <= 0 {
+                            &[][..]
+                        } else {
+                            std::slice::from_raw_parts(report, len as usize)
+                        };
+                        if bridge.set_report(kind, id as u8, &with_id(id as u8, bytes)) {
+                            kIOReturnSuccess
+                        } else {
+                            kIOReturnError
+                        }
+                    },
+                )
             };
-            let get = RcBlock::new(move |kind: u32, id: u32, report: *mut u8, len: *mut isize| -> IOReturn {
-                let Some(kind) = report_type(kind) else { return kIOReturnUnsupported };
-                if report.is_null() || len.is_null() || *len <= 0 {
-                    return kIOReturnError;
-                }
-                match bridge.get_report(kind, id as u8, *len as usize) {
-                    Some(data) => {
-                        std::ptr::copy_nonoverlapping(data.as_ptr(), report, data.len());
-                        *len = data.len() as isize;
-                        kIOReturnSuccess
+            let get = RcBlock::new(
+                move |kind: u32, id: u32, report: *mut u8, len: *mut isize| -> IOReturn {
+                    let Some(kind) = report_type(kind) else {
+                        return kIOReturnUnsupported;
+                    };
+                    if report.is_null() || len.is_null() || *len <= 0 {
+                        return kIOReturnError;
                     }
-                    None => kIOReturnUnsupported,
-                }
-            });
+                    match bridge.get_report(kind, id as u8, *len as usize) {
+                        Some(data) => {
+                            std::ptr::copy_nonoverlapping(data.as_ptr(), report, data.len());
+                            *len = data.len() as isize;
+                            kIOReturnSuccess
+                        }
+                        None => kIOReturnUnsupported,
+                    }
+                },
+            );
             let (done, cancelled) = mpsc::channel();
             let done = Mutex::new(Some(done));
             let on_cancel = RcBlock::new(move || {
@@ -360,13 +411,24 @@ impl UserDevice {
             IOHIDUserDeviceSetCancelHandler(device, &on_cancel);
             IOHIDUserDeviceSetDispatchQueue(device, queue);
             IOHIDUserDeviceActivate(device);
-            Ok(UserDevice { device, queue, cancelled: Mutex::new(Some(cancelled)) })
+            Ok(UserDevice {
+                device,
+                queue,
+                cancelled: Mutex::new(Some(cancelled)),
+            })
         }
     }
 
     fn handle_report(&self, report: &[u8]) -> bool {
         // SAFETY: a live device and a report of the length given.
-        unsafe { IOHIDUserDeviceHandleReportWithTimeStamp(self.device, mach_absolute_time(), report.as_ptr(), report.len() as isize) == kIOReturnSuccess }
+        unsafe {
+            IOHIDUserDeviceHandleReportWithTimeStamp(
+                self.device,
+                mach_absolute_time(),
+                report.as_ptr(),
+                report.len() as isize,
+            ) == kIOReturnSuccess
+        }
     }
 }
 
@@ -377,7 +439,11 @@ impl Drop for UserDevice {
         // under IOKit; the queue is released after the device stops using it.
         unsafe {
             IOHIDUserDeviceCancel(self.device);
-            let cancelled = self.cancelled.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let cancelled = self
+                .cancelled
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             if cancelled.is_some_and(|c| c.recv_timeout(CANCEL_WAIT).is_ok()) {
                 drop(Owned::from_create(self.device.cast_const()));
                 dispatch_release(self.queue);
@@ -432,7 +498,10 @@ impl Device for IoHidDevice {
     fn observed(&self) -> Value {
         let mut o = self.function.observed();
         if let Value::Object(map) = &mut o {
-            map.insert("reports_sent".into(), json!(self.sent.load(Ordering::Relaxed)));
+            map.insert(
+                "reports_sent".into(),
+                json!(self.sent.load(Ordering::Relaxed)),
+            );
         }
         o
     }
@@ -484,10 +553,14 @@ mod tests {
             product: "Keyboard".into(),
             serial: "AH-test".into(),
         };
-        let keyboard = agent_hardware_usb::HidDevice::new(DeviceKind::Keyboard, identity, None).unwrap();
+        let keyboard =
+            agent_hardware_usb::HidDevice::new(DeviceKind::Keyboard, identity, None).unwrap();
         let bridge = Arc::new(HidBridge::new(keyboard).unwrap());
-        let properties = Owned::dictionary(&[("ReportDescriptor", &Owned::data(bridge.report_descriptor()))]);
-        let refused = UserDevice::create(&properties, bridge, "kbd1").err().expect("an unsigned process gets no HID device");
+        let properties =
+            Owned::dictionary(&[("ReportDescriptor", &Owned::data(bridge.report_descriptor()))]);
+        let refused = UserDevice::create(&properties, bridge, "kbd1")
+            .err()
+            .expect("an unsigned process gets no HID device");
         assert_eq!(refused.code, ErrorCode::BackendUnavailable);
     }
 }

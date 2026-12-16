@@ -13,11 +13,11 @@ mod avdtp;
 mod avrcp;
 mod classic;
 mod command;
-mod earbuds;
 pub mod crypto;
+mod earbuds;
 mod gatt;
-mod hfp;
 mod hci;
+mod hfp;
 mod hog;
 mod l2cap;
 mod peripheral;
@@ -27,12 +27,12 @@ mod sbc;
 mod sdp;
 mod smp;
 
-pub use command::{att_error_name, BleCommand, CharacteristicName, ATT_ERRORS};
-pub use gatt::{Characteristic, Descriptor, GattSpec, Property, Security, Service, Uuid, PRESETS};
-pub use hog::{HidProfile, HidReports, HidRole};
-pub use hci::HciController;
 pub use classic::ClassicPeripheral;
+pub use command::{att_error_name, BleCommand, CharacteristicName, ATT_ERRORS};
 pub use earbuds::EarbudsSpec;
+pub use gatt::{Characteristic, Descriptor, GattSpec, Property, Security, Service, Uuid, PRESETS};
+pub use hci::HciController;
+pub use hog::{HidProfile, HidReports, HidRole};
 pub use peripheral::Peripheral;
 pub use smp::{Io, PairingConfig};
 
@@ -79,12 +79,18 @@ pub fn bluetooth_address(serial: &str) -> [u8; 6] {
 
 /// FNV-1a, 64-bit: stable across builds and platforms, unlike std's hasher.
 fn fnv1a(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// An address as it is printed: `02:1A:...`, most significant octet first.
 pub fn address_text(address: &[u8; 6]) -> String {
-    address.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+    address
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 /// RFCOMM's frame check, for the controller's tests.
@@ -107,6 +113,9 @@ mod tests {
 
     #[test]
     fn address_prints_first_octet_first() {
-        assert_eq!(address_text(&[0x02, 0x1a, 0x00, 0xff, 0x10, 0x01]), "02:1A:00:FF:10:01");
+        assert_eq!(
+            address_text(&[0x02, 0x1a, 0x00, 0xff, 0x10, 0x01]),
+            "02:1A:00:FF:10:01"
+        );
     }
 }

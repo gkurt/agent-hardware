@@ -48,20 +48,28 @@ pub struct SetupRecord {
 }
 
 pub fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Where the ledger lives on this OS.
 pub fn path() -> PathBuf {
     #[cfg(windows)]
     {
-        let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let base = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
         base.join("agent-hardware").join("ledger.json")
     }
     // Homebrew installs as the user, never as root, so the ledger is the user's too.
     #[cfg(target_os = "macos")]
     {
-        let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
         home.join("Library/Application Support/agent-hardware/ledger.json")
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -89,27 +97,39 @@ impl Ledger {
     pub fn save(&self, path: &Path) -> Result<()> {
         if self.packages.is_empty() && self.setup.is_empty() {
             return match std::fs::remove_file(path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::from_io(&format!("deleting the ledger {}", path.display()), &e)),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::from_io(
+                    &format!("deleting the ledger {}", path.display()),
+                    &e,
+                )),
                 _ => Ok(()),
             };
         }
-        let io = |what: &str, e: std::io::Error| Error::from_io(&format!("{what} the ledger {}", path.display()), &e);
+        let io = |what: &str, e: std::io::Error| {
+            Error::from_io(&format!("{what} the ledger {}", path.display()), &e)
+        };
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| io("making the directory of", e))?;
         }
         let temporary = path.with_extension("json.new");
-        let text = serde_json::to_vec_pretty(self).map_err(|e| Error::internal(format!("serializing the ledger: {e}")))?;
+        let text = serde_json::to_vec_pretty(self)
+            .map_err(|e| Error::internal(format!("serializing the ledger: {e}")))?;
         std::fs::write(&temporary, text).map_err(|e| io("writing", e))?;
         std::fs::rename(&temporary, path).map_err(|e| io("replacing", e))
     }
 
     pub fn record_package(&mut self, requirement: &str, manager: &str, package: &str) {
         self.forget_package(manager, package);
-        self.packages.push(Package { requirement: requirement.into(), manager: manager.into(), package: package.into(), installed_at: now() });
+        self.packages.push(Package {
+            requirement: requirement.into(),
+            manager: manager.into(),
+            package: package.into(),
+            installed_at: now(),
+        });
     }
 
     pub fn forget_package(&mut self, manager: &str, package: &str) {
-        self.packages.retain(|p| !(p.manager == manager && p.package == package));
+        self.packages
+            .retain(|p| !(p.manager == manager && p.package == package));
     }
 
     /// The requirement names with recorded packages, in the order they were first installed.
@@ -127,7 +147,11 @@ impl Ledger {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn record_setup(&mut self, step: &str, detail: Value) {
         self.setup.retain(|s| s.step != step);
-        self.setup.push(SetupRecord { step: step.into(), detail, at: now() });
+        self.setup.push(SetupRecord {
+            step: step.into(),
+            detail,
+            at: now(),
+        });
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -141,7 +165,10 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("agent-hardware-ledger-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "agent-hardware-ledger-{}-{name}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("nested").join("ledger.json")
     }
@@ -163,9 +190,16 @@ mod tests {
         ledger.save(&path).unwrap();
         let read = Ledger::load(&path).unwrap();
         assert_eq!(read, ledger);
-        assert_eq!(read.packages.len(), 3, "recording a package twice keeps one entry");
+        assert_eq!(
+            read.packages.len(),
+            3,
+            "recording a package twice keeps one entry"
+        );
         assert_eq!(read.requirements(), vec!["pcscd", "ffmpeg"]);
-        assert_eq!(read.setup_record("com0com-pair").unwrap().detail["pairs"][0], 3);
+        assert_eq!(
+            read.setup_record("com0com-pair").unwrap().detail["pairs"][0],
+            3
+        );
 
         let mut emptied = read;
         for p in emptied.packages.clone() {

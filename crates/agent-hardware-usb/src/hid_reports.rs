@@ -20,9 +20,16 @@ pub enum ReportKind {
 /// A GET_REPORT or SET_REPORT for the function to answer.
 #[derive(Debug)]
 pub enum ReportRequest<'a> {
-    Get { kind: ReportKind, id: u8 },
+    Get {
+        kind: ReportKind,
+        id: u8,
+    },
     /// `data` starts with the report ID, as a numbered report does on the wire.
-    Set { kind: ReportKind, id: u8, data: &'a [u8] },
+    Set {
+        kind: ReportKind,
+        id: u8,
+        data: &'a [u8],
+    },
 }
 
 /// A HID report descriptor, item by item (HID 1.11 §6.2.2). Each method appends one short
@@ -106,7 +113,8 @@ impl Items {
     /// A power of ten, as a two's complement nibble: what Windows reads, and Linux accepts
     /// beside the plain integer the spec's wording suggests (hid-core.c, Unit Exponent).
     pub fn unit_exponent(&mut self, e: i8) -> &mut Self {
-        self.0.extend_from_slice(&[UNIT_EXPONENT | 1, (e as u8) & 0x0F]);
+        self.0
+            .extend_from_slice(&[UNIT_EXPONENT | 1, (e as u8) & 0x0F]);
         self
     }
     pub fn unit(&mut self, unit: u32) -> &mut Self {
@@ -114,7 +122,8 @@ impl Items {
     }
     /// Size in bits and count of the fields that follow.
     pub fn fields(&mut self, size: u8, count: u8) -> &mut Self {
-        self.0.extend_from_slice(&[REPORT_SIZE | 1, size, REPORT_COUNT | 1, count]);
+        self.0
+            .extend_from_slice(&[REPORT_SIZE | 1, size, REPORT_COUNT | 1, count]);
         self
     }
     pub fn report_id(&mut self, id: u8) -> &mut Self {
@@ -164,22 +173,44 @@ pub struct HidShell {
 
 impl HidShell {
     /// `interval` is the endpoint's polling interval in milliseconds (full speed frames).
-    pub fn new(identity: Identity, report_descriptor: Vec<u8>, interval: u8, strings: Vec<String>) -> Self {
+    pub fn new(
+        identity: Identity,
+        report_descriptor: Vec<u8>,
+        interval: u8,
+        strings: Vec<String>,
+    ) -> Self {
         Self::build(identity, report_descriptor, interval, strings, None)
     }
 
     /// A shell with interrupt OUT endpoint [`OUT_ENDPOINT`] too, whose transfers the function
     /// takes in its own [`crate::Function::bulk_out`]: a game controller's, whose driver
     /// sends rumble and lights there and nowhere else.
-    pub fn with_out(identity: Identity, report_descriptor: Vec<u8>, interval: u8, bcd_device: u16) -> Self {
-        let mut shell = Self::build(identity, report_descriptor, interval, Vec::new(), Some(OUT_ENDPOINT));
+    pub fn with_out(
+        identity: Identity,
+        report_descriptor: Vec<u8>,
+        interval: u8,
+        bcd_device: u16,
+    ) -> Self {
+        let mut shell = Self::build(
+            identity,
+            report_descriptor,
+            interval,
+            Vec::new(),
+            Some(OUT_ENDPOINT),
+        );
         shell.device_descriptor[12..14].copy_from_slice(&bcd_device.to_le_bytes());
         shell
     }
 
     /// A shell whose HID interface is one of several: the device and configuration descriptors
     /// are the function's own, and name interrupt endpoint `endpoint` both IN and OUT for it.
-    pub fn composite(identity: Identity, report_descriptor: Vec<u8>, endpoint: u8, device_descriptor: Vec<u8>, configuration: Vec<u8>) -> Self {
+    pub fn composite(
+        identity: Identity,
+        report_descriptor: Vec<u8>,
+        endpoint: u8,
+        device_descriptor: Vec<u8>,
+        configuration: Vec<u8>,
+    ) -> Self {
         let mut shell = Self::build(identity, report_descriptor, 1, Vec::new(), Some(endpoint));
         shell.interface.endpoint = endpoint;
         shell.device_descriptor = device_descriptor;
@@ -187,7 +218,13 @@ impl HidShell {
         shell
     }
 
-    fn build(identity: Identity, report_descriptor: Vec<u8>, interval: u8, strings: Vec<String>, out_endpoint: Option<u8>) -> Self {
+    fn build(
+        identity: Identity,
+        report_descriptor: Vec<u8>,
+        interval: u8,
+        strings: Vec<String>,
+        out_endpoint: Option<u8>,
+    ) -> Self {
         let interface = HidInterface {
             subclass: 0,
             protocol: 0,
@@ -204,7 +241,11 @@ impl HidShell {
             interface,
             report_descriptor,
             strings,
-            pipe: Mutex::new(Pipe { configured: false, queue: VecDeque::new(), delivered: 0 }),
+            pipe: Mutex::new(Pipe {
+                configured: false,
+                queue: VecDeque::new(),
+                delivered: 0,
+            }),
             ready: Notify::new(),
         }
     }
@@ -269,12 +310,19 @@ impl HidShell {
     }
 
     pub fn has_out(&self, ep: u32) -> bool {
-        self.interface.out_endpoint.is_some_and(|out| u32::from(out) == ep)
+        self.interface
+            .out_endpoint
+            .is_some_and(|out| u32::from(out) == ep)
     }
 
     /// Answer a control transfer: descriptors, configuration and the HID class requests here,
     /// GET_REPORT and SET_REPORT by `reports`.
-    pub fn control(&self, setup: Setup, data: &[u8], reports: impl FnOnce(ReportRequest) -> ControlReply) -> ControlReply {
+    pub fn control(
+        &self,
+        setup: Setup,
+        data: &[u8],
+        reports: impl FnOnce(ReportRequest) -> ControlReply,
+    ) -> ControlReply {
         const SET_CONFIGURATION: u8 = 0x09;
         const GET_DESCRIPTOR: u8 = 0x06;
         if let Some(reply) = class_request(setup, data, &self.report_descriptor, reports) {
@@ -285,19 +333,30 @@ impl HidShell {
                 self.lock().configured = setup.value == 1;
                 ControlReply::Ack
             }
-            (0, 0, GET_DESCRIPTOR) if setup.value.to_le_bytes()[1] == descriptors::DT_STRING && setup.value.to_le_bytes()[0] > 3 => {
+            (0, 0, GET_DESCRIPTOR)
+                if setup.value.to_le_bytes()[1] == descriptors::DT_STRING
+                    && setup.value.to_le_bytes()[0] > 3 =>
+            {
                 let index = setup.value.to_le_bytes()[0] as usize - 4;
                 match self.strings.get(index) {
                     Some(text) => {
                         let units: Vec<u16> = text.encode_utf16().take(126).collect();
                         let mut d = vec![(2 + units.len() * 2) as u8, descriptors::DT_STRING];
-                        units.iter().for_each(|u| d.extend_from_slice(&u.to_le_bytes()));
+                        units
+                            .iter()
+                            .for_each(|u| d.extend_from_slice(&u.to_le_bytes()));
                         ControlReply::Data(d)
                     }
                     None => ControlReply::Stall,
                 }
             }
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -335,7 +394,12 @@ impl HidShell {
 /// A request to a HID interface (HID 1.11 §7): its class descriptors and the class requests,
 /// with GET_REPORT and SET_REPORT answered by `reports`. `None` for any other request, which
 /// the device answers itself (it may hold more interfaces than this one: the headset).
-pub fn class_request(setup: Setup, data: &[u8], report_descriptor: &[u8], reports: impl FnOnce(ReportRequest) -> ControlReply) -> Option<ControlReply> {
+pub fn class_request(
+    setup: Setup,
+    data: &[u8],
+    report_descriptor: &[u8],
+    reports: impl FnOnce(ReportRequest) -> ControlReply,
+) -> Option<ControlReply> {
     const GET_DESCRIPTOR: u8 = 0x06;
     const GET_REPORT: u8 = 0x01;
     const GET_IDLE: u8 = 0x02;
@@ -352,15 +416,24 @@ pub fn class_request(setup: Setup, data: &[u8], report_descriptor: &[u8], report
     Some(match (setup.kind(), setup.recipient(), setup.request) {
         (0, 1, GET_DESCRIPTOR) => match setup.value.to_le_bytes()[1] {
             descriptors::DT_HID_REPORT => ControlReply::Data(report_descriptor.to_vec()),
-            descriptors::DT_HID => ControlReply::Data(descriptors::hid_descriptor(report_descriptor.len() as u16).to_vec()),
+            descriptors::DT_HID => ControlReply::Data(
+                descriptors::hid_descriptor(report_descriptor.len() as u16).to_vec(),
+            ),
             _ => ControlReply::Stall,
         },
         (1, 1, GET_REPORT) => match kind(setup.value) {
-            Some(k) => reports(ReportRequest::Get { kind: k, id: setup.value.to_le_bytes()[0] }),
+            Some(k) => reports(ReportRequest::Get {
+                kind: k,
+                id: setup.value.to_le_bytes()[0],
+            }),
             None => ControlReply::Stall,
         },
         (1, 1, SET_REPORT) => match kind(setup.value) {
-            Some(k) => reports(ReportRequest::Set { kind: k, id: setup.value.to_le_bytes()[0], data }),
+            Some(k) => reports(ReportRequest::Set {
+                kind: k,
+                id: setup.value.to_le_bytes()[0],
+                data,
+            }),
             None => ControlReply::Stall,
         },
         (1, 1, GET_IDLE) => ControlReply::Data(vec![0]),
@@ -377,7 +450,12 @@ mod tests {
     #[test]
     fn items_take_the_fewest_bytes() {
         let mut i = Items::default();
-        i.usage_page(0x20).usage(0x0453).logical(0, 255).logical(-1, i32::MAX).unit_exponent(-3).unit(0x1001);
+        i.usage_page(0x20)
+            .usage(0x0453)
+            .logical(0, 255)
+            .logical(-1, i32::MAX)
+            .unit_exponent(-3)
+            .unit(0x1001);
         assert_eq!(
             i.0,
             vec![

@@ -67,7 +67,8 @@ impl Message {
 
 pub fn parse(data: &[u8]) -> Option<Message> {
     // A BOOTREQUEST over Ethernet: op 1, htype 1, hlen 6 (RFC 2131 table 1).
-    if data.len() < 240 || data[0] != 1 || data[1] != 1 || data[2] != 6 || data[236..240] != COOKIE {
+    if data.len() < 240 || data[0] != 1 || data[1] != 1 || data[2] != 6 || data[236..240] != COOKIE
+    {
         return None;
     }
     let mut m = Message {
@@ -83,7 +84,11 @@ pub fn parse(data: &[u8]) -> Option<Message> {
         client_id: None,
         parameters: Vec::new(),
     };
-    let text = |v: &[u8]| String::from_utf8_lossy(v).trim_end_matches('\0').to_string();
+    let text = |v: &[u8]| {
+        String::from_utf8_lossy(v)
+            .trim_end_matches('\0')
+            .to_string()
+    };
     let address = |v: &[u8]| <[u8; 4]>::try_from(v).ok().map(Ipv4Addr::from);
     let mut at = 240;
     while at < data.len() {

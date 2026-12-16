@@ -118,7 +118,9 @@ fn cell(view: &View, index: usize) -> &Cell {
 
 fn slot(view: &View, frame_bytes: usize, index: usize) -> (&AtomicU32, *mut u8) {
     let at = unsafe { view.base().add(SLOTS_AT + index * slot_stride(frame_bytes)) };
-    (unsafe { &*(at as *const AtomicU32) }, unsafe { at.add(LINE) })
+    (unsafe { &*(at as *const AtomicU32) }, unsafe {
+        at.add(LINE)
+    })
 }
 
 /// How long a seat's stamp may stand still and still count: a second, or three frames at
@@ -160,7 +162,11 @@ impl Writer {
             (*raw).frame_bytes = frame_bytes as u32;
             (*raw).owner_pid = GetCurrentProcessId();
         }
-        Ok(Self { view, frame_bytes, fps })
+        Ok(Self {
+            view,
+            frame_bytes,
+            fps,
+        })
     }
 
     /// Publish one YUY2 frame of exactly the section's size, top row first. Never blocks: a
@@ -202,10 +208,15 @@ impl Writer {
                 continue;
             }
             if now.saturating_sub(cell.beat.load(Ordering::Acquire)) <= fresh {
-                out.push(Viewer { pid: cell.pid.load(Ordering::Acquire), subtype: Subtype::from_code(cell.subtype.load(Ordering::Acquire)) });
+                out.push(Viewer {
+                    pid: cell.pid.load(Ordering::Acquire),
+                    subtype: Subtype::from_code(cell.subtype.load(Ordering::Acquire)),
+                });
             } else {
                 // Compared, not stored: the holder may have re-claimed between the loads.
-                let _ = cell.cookie.compare_exchange(cookie, 0, Ordering::AcqRel, Ordering::Relaxed);
+                let _ =
+                    cell.cookie
+                        .compare_exchange(cookie, 0, Ordering::AcqRel, Ordering::Relaxed);
             }
         }
         out
@@ -246,7 +257,12 @@ impl Reader {
             return Err(Error::from(E_FAIL));
         }
         let (width, height) = (h.width, h.height);
-        Ok(Self { view, width, height, frame_bytes })
+        Ok(Self {
+            view,
+            width,
+            height,
+            frame_bytes,
+        })
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -275,7 +291,13 @@ impl Reader {
                 continue;
             }
             let published = header.published.load(Ordering::Acquire);
-            unsafe { std::ptr::copy_nonoverlapping(pixels as *const u8, out.as_mut_ptr(), self.frame_bytes) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    pixels as *const u8,
+                    out.as_mut_ptr(),
+                    self.frame_bytes,
+                )
+            };
             if seq.load(Ordering::Acquire) == before {
                 return Some(published);
             }
@@ -299,7 +321,11 @@ impl Reader {
             cell.beat.store(now, Ordering::Release);
             cell.pid.store(pid, Ordering::Release);
             cell.subtype.store(subtype.code(), Ordering::Release);
-            if cell.cookie.compare_exchange(0, cookie, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+            if cell
+                .cookie
+                .compare_exchange(0, cookie, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
                 return Some(Seat { index, cookie });
             }
         }
@@ -314,13 +340,21 @@ impl Reader {
         if cell.cookie.load(Ordering::Acquire) != seat.cookie {
             return false;
         }
-        cell.beat.store(unsafe { GetTickCount64() }, Ordering::Release);
-        feedback(&self.view).delivered.fetch_add(1, Ordering::AcqRel);
+        cell.beat
+            .store(unsafe { GetTickCount64() }, Ordering::Release);
+        feedback(&self.view)
+            .delivered
+            .fetch_add(1, Ordering::AcqRel);
         true
     }
 
     pub fn release(&self, seat: Seat) {
-        let _ = cell(&self.view, seat.index).cookie.compare_exchange(seat.cookie, 0, Ordering::AcqRel, Ordering::Relaxed);
+        let _ = cell(&self.view, seat.index).cookie.compare_exchange(
+            seat.cookie,
+            0,
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -329,7 +363,10 @@ mod tests {
     use super::*;
 
     fn name(tag: &str) -> String {
-        format!(r"Local\agent-hardware-camera-test-{}-{tag}", std::process::id())
+        format!(
+            r"Local\agent-hardware-camera-test-{}-{tag}",
+            std::process::id()
+        )
     }
 
     #[test]
@@ -350,7 +387,13 @@ mod tests {
         let seat = reader.claim(Subtype::Rgb24).unwrap();
         assert!(reader.beat(&seat));
         let viewers = writer.viewers();
-        assert_eq!(viewers, vec![Viewer { pid: std::process::id(), subtype: Some(Subtype::Rgb24) }]);
+        assert_eq!(
+            viewers,
+            vec![Viewer {
+                pid: std::process::id(),
+                subtype: Some(Subtype::Rgb24)
+            }]
+        );
         assert_eq!(writer.delivered(), 1);
         reader.release(seat);
         assert!(writer.viewers().is_empty());

@@ -99,7 +99,15 @@ pub struct Avdtp {
 impl Avdtp {
     /// A sink whose sound goes to `tape`.
     pub fn new(tape: Arc<Mutex<Tape>>) -> Self {
-        Avdtp { state: State::Idle, config: None, decoder: Decoder::default(), resampler: None, tape, frames: 0, bad_frames: 0 }
+        Avdtp {
+            state: State::Idle,
+            config: None,
+            decoder: Decoder::default(),
+            resampler: None,
+            tape,
+            frames: 0,
+            bad_frames: 0,
+        }
     }
 
     /// Whether a second AVDTP channel would be the media channel: the stream is open and has
@@ -129,7 +137,9 @@ impl Avdtp {
     /// One signaling message: the answer. Fragmented messages are not expected, since every
     /// command a source sends fits one packet, and are rejected.
     pub fn signal(&mut self, message: &[u8]) -> Option<Vec<u8>> {
-        let &[head, id, ref params @ ..] = message else { return None };
+        let &[head, id, ref params @ ..] = message else {
+            return None;
+        };
         let label = head >> 4;
         if head & 0b11 != COMMAND {
             // Answers to commands this side never sends.
@@ -148,7 +158,9 @@ impl Avdtp {
                 let in_use = u8::from(self.state != State::Idle) << 1;
                 accept(&[SEID << 2 | in_use, 0x08])
             }
-            GET_CAPABILITIES | GET_ALL_CAPABILITIES if seid == Some(SEID) => accept(&capabilities(&SBC_CAPABILITIES)),
+            GET_CAPABILITIES | GET_ALL_CAPABILITIES if seid == Some(SEID) => {
+                accept(&capabilities(&SBC_CAPABILITIES))
+            }
             GET_CAPABILITIES | GET_ALL_CAPABILITIES => reject(&[BAD_ACP_SEID]),
             SET_CONFIGURATION => {
                 if seid != Some(SEID) {
@@ -196,7 +208,11 @@ impl Avdtp {
                 _ => reject(&[BAD_ACP_SEID]),
             },
             START | SUSPEND => {
-                let (from, to) = if id == START { (State::Open, State::Streaming) } else { (State::Streaming, State::Open) };
+                let (from, to) = if id == START {
+                    (State::Open, State::Streaming)
+                } else {
+                    (State::Streaming, State::Open)
+                };
                 match (seid, self.state) {
                     (Some(SEID), s) if s == from => {
                         self.state = to;
@@ -233,7 +249,9 @@ impl Avdtp {
         if self.state != State::Streaming {
             return;
         }
-        let Some(&[v, ..]) = packet.first_chunk::<1>() else { return };
+        let Some(&[v, ..]) = packet.first_chunk::<1>() else {
+            return;
+        };
         // Version 2; CSRCs; an extension header.
         if v >> 6 != 2 {
             self.bad_frames += 1;
@@ -241,7 +259,9 @@ impl Avdtp {
         }
         let mut at = 12 + 4 * usize::from(v & 0x0F);
         if v & 0x10 != 0 {
-            let Some(&[_, _, l0, l1]) = packet.get(at..).and_then(|p| p.first_chunk::<4>()) else { return };
+            let Some(&[_, _, l0, l1]) = packet.get(at..).and_then(|p| p.first_chunk::<4>()) else {
+                return;
+            };
             at += 4 + 4 * usize::from(u16::from_be_bytes([l0, l1]));
         }
         let Some(&count) = packet.get(at) else { return };
@@ -252,7 +272,11 @@ impl Avdtp {
             return;
         }
         let slow = self.config.is_some_and(|c| c[0] & SBC_44100 != 0);
-        let rate = if slow { 44_100 } else { crate::audio::SAMPLE_RATE };
+        let rate = if slow {
+            44_100
+        } else {
+            crate::audio::SAMPLE_RATE
+        };
         let mut data = &packet[at + 1..];
         let mut pcm = Vec::new();
         for _ in 0..count & 0x0F {
@@ -278,9 +302,15 @@ impl Avdtp {
             }
         }
         if slow {
-            pcm = self.resampler.get_or_insert_with(Resampler::default).push(&pcm);
+            pcm = self
+                .resampler
+                .get_or_insert_with(Resampler::default)
+                .push(&pcm);
         }
-        self.tape.lock().unwrap_or_else(|e| e.into_inner()).push(&pcm);
+        self.tape
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(&pcm);
     }
 
     pub fn observed(&self) -> Value {
@@ -312,7 +342,9 @@ fn configuration(mut caps: &[u8], transport: bool) -> Result<[u8; 4], (u8, u8)> 
             MEDIA_TRANSPORT if transport && len == 0 => has_transport = true,
             MEDIA_CODEC => {
                 // Audio, SBC.
-                let &[0x00, 0x00, a, b, min, max] = value else { return Err((MEDIA_CODEC, INVALID_CODEC_TYPE)) };
+                let &[0x00, 0x00, a, b, min, max] = value else {
+                    return Err((MEDIA_CODEC, INVALID_CODEC_TYPE));
+                };
                 sbc = Some([a, b, min, max]);
             }
             other => return Err((other, BAD_SERV_CATEGORY)),
@@ -355,7 +387,9 @@ fn configuration(mut caps: &[u8], transport: bool) -> Result<[u8; 4], (u8, u8)> 
 
 /// An SBC configuration, for `observed`.
 fn sbc_observed(c: &[u8; 4]) -> Value {
-    let pick = |bits: u8, names: &[(u8, &'static str)]| names.iter().find(|(b, _)| bits & b != 0).map(|(_, n)| *n);
+    let pick = |bits: u8, names: &[(u8, &'static str)]| {
+        names.iter().find(|(b, _)| bits & b != 0).map(|(_, n)| *n)
+    };
     json!({
         "codec": "sbc",
         "sample_rate": pick(c[0], &[(0x80, "16000"), (0x40, "32000"), (0x20, "44100"), (0x10, "48000")]).and_then(|r| r.parse::<u32>().ok()),
@@ -378,7 +412,8 @@ mod tests {
 
     /// A command with transaction label 3.
     fn command(a: &mut Avdtp, id: u8, params: &[u8]) -> Vec<u8> {
-        a.signal(&[&[0x30, id][..], params].concat()).expect("an answer")
+        a.signal(&[&[0x30, id][..], params].concat())
+            .expect("an answer")
     }
 
     /// Joint stereo, 16 blocks, 8 subbands, loudness, bitpool 2 to 53: what libsbc's fixture
@@ -386,19 +421,52 @@ mod tests {
     const JOINT48: [u8; 4] = [0x11, 0x15, 2, 53];
 
     fn configure(a: &mut Avdtp) {
-        let set = [&[SEID << 2, 1 << 2, MEDIA_TRANSPORT, 0, MEDIA_CODEC, 6, 0, 0][..], &JOINT48].concat();
-        assert_eq!(command(a, SET_CONFIGURATION, &set), [0x32, SET_CONFIGURATION]);
+        let set = [
+            &[SEID << 2, 1 << 2, MEDIA_TRANSPORT, 0, MEDIA_CODEC, 6, 0, 0][..],
+            &JOINT48,
+        ]
+        .concat();
+        assert_eq!(
+            command(a, SET_CONFIGURATION, &set),
+            [0x32, SET_CONFIGURATION]
+        );
     }
 
     #[test]
     fn a_source_finds_and_configures_the_sink() {
         let (mut a, _) = sink();
         assert_eq!(command(&mut a, DISCOVER, &[]), [0x32, DISCOVER, 0x04, 0x08]);
-        assert_eq!(command(&mut a, GET_ALL_CAPABILITIES, &[0x04]), [0x32, GET_ALL_CAPABILITIES, 1, 0, 7, 6, 0, 0, 0x3F, 0xFF, 2, 53]);
-        assert_eq!(command(&mut a, GET_CAPABILITIES, &[0x08]), [0x33, GET_CAPABILITIES, BAD_ACP_SEID]);
+        assert_eq!(
+            command(&mut a, GET_ALL_CAPABILITIES, &[0x04]),
+            [
+                0x32,
+                GET_ALL_CAPABILITIES,
+                1,
+                0,
+                7,
+                6,
+                0,
+                0,
+                0x3F,
+                0xFF,
+                2,
+                53
+            ]
+        );
+        assert_eq!(
+            command(&mut a, GET_CAPABILITIES, &[0x08]),
+            [0x33, GET_CAPABILITIES, BAD_ACP_SEID]
+        );
         configure(&mut a);
-        assert_eq!(command(&mut a, DISCOVER, &[]), [0x32, DISCOVER, 0x06, 0x08], "in use");
-        assert_eq!(command(&mut a, GET_CONFIGURATION, &[0x04]), [&[0x32, GET_CONFIGURATION, 1, 0, 7, 6, 0, 0][..], &JOINT48].concat());
+        assert_eq!(
+            command(&mut a, DISCOVER, &[]),
+            [0x32, DISCOVER, 0x06, 0x08],
+            "in use"
+        );
+        assert_eq!(
+            command(&mut a, GET_CONFIGURATION, &[0x04]),
+            [&[0x32, GET_CONFIGURATION, 1, 0, 7, 6, 0, 0][..], &JOINT48].concat()
+        );
         assert_eq!(a.observed()["codec"]["channel_mode"], "joint-stereo");
         assert_eq!(a.observed()["codec"]["sample_rate"], 48000);
     }
@@ -406,16 +474,56 @@ mod tests {
     #[test]
     fn a_configuration_outside_the_capabilities_is_refused() {
         let (mut a, _) = sink();
-        let at = |sbc: [u8; 4]| [&[SEID << 2, 1 << 2, MEDIA_TRANSPORT, 0, MEDIA_CODEC, 6, 0, 0][..], &sbc].concat();
+        let at = |sbc: [u8; 4]| {
+            [
+                &[SEID << 2, 1 << 2, MEDIA_TRANSPORT, 0, MEDIA_CODEC, 6, 0, 0][..],
+                &sbc,
+            ]
+            .concat()
+        };
         // 32 kHz.
-        assert_eq!(command(&mut a, SET_CONFIGURATION, &at([0x41, 0x15, 2, 53])), [0x33, SET_CONFIGURATION, MEDIA_CODEC, NOT_SUPPORTED_SAMPLING_FREQUENCY]);
+        assert_eq!(
+            command(&mut a, SET_CONFIGURATION, &at([0x41, 0x15, 2, 53])),
+            [
+                0x33,
+                SET_CONFIGURATION,
+                MEDIA_CODEC,
+                NOT_SUPPORTED_SAMPLING_FREQUENCY
+            ]
+        );
         // Two channel modes at once.
-        assert_eq!(command(&mut a, SET_CONFIGURATION, &at([0x13, 0x15, 2, 53]))[3], INVALID_CHANNEL_MODE);
+        assert_eq!(
+            command(&mut a, SET_CONFIGURATION, &at([0x13, 0x15, 2, 53]))[3],
+            INVALID_CHANNEL_MODE
+        );
         // A bitpool past 53.
-        assert_eq!(command(&mut a, SET_CONFIGURATION, &at([0x11, 0x15, 2, 64]))[3], INVALID_MAXIMUM_BITPOOL_VALUE);
+        assert_eq!(
+            command(&mut a, SET_CONFIGURATION, &at([0x11, 0x15, 2, 64]))[3],
+            INVALID_MAXIMUM_BITPOOL_VALUE
+        );
         // Content protection is not offered.
-        let cp = [&[SEID << 2, 1 << 2, MEDIA_TRANSPORT, 0, 0x04, 2, 0x02, 0x00, MEDIA_CODEC, 6, 0, 0][..], &JOINT48].concat();
-        assert_eq!(command(&mut a, SET_CONFIGURATION, &cp), [0x33, SET_CONFIGURATION, 0x04, BAD_SERV_CATEGORY]);
+        let cp = [
+            &[
+                SEID << 2,
+                1 << 2,
+                MEDIA_TRANSPORT,
+                0,
+                0x04,
+                2,
+                0x02,
+                0x00,
+                MEDIA_CODEC,
+                6,
+                0,
+                0,
+            ][..],
+            &JOINT48,
+        ]
+        .concat();
+        assert_eq!(
+            command(&mut a, SET_CONFIGURATION, &cp),
+            [0x33, SET_CONFIGURATION, 0x04, BAD_SERV_CATEGORY]
+        );
         assert_eq!(a.observed()["state"], "idle");
     }
 
@@ -423,7 +531,11 @@ mod tests {
     fn the_stream_opens_starts_and_records_what_the_source_sends() {
         let (mut a, tape) = sink();
         configure(&mut a);
-        assert_eq!(command(&mut a, START, &[0x04]), [0x33, START, 0x04, BAD_STATE], "not open yet");
+        assert_eq!(
+            command(&mut a, START, &[0x04]),
+            [0x33, START, 0x04, BAD_STATE],
+            "not open yet"
+        );
         assert_eq!(command(&mut a, OPEN, &[0x04]), [0x32, OPEN]);
         assert!(a.wants_media());
         assert_eq!(command(&mut a, START, &[0x04]), [0x32, START]);
@@ -450,6 +562,9 @@ mod tests {
     fn unknown_signals_get_a_general_reject() {
         let (mut a, _) = sink();
         assert_eq!(command(&mut a, 0x3E, &[]), [0x31, 0x3E]);
-        assert_eq!(command(&mut a, DELAY_REPORT, &[0x04, 0, 10]), [0x33, DELAY_REPORT, BAD_STATE]);
+        assert_eq!(
+            command(&mut a, DELAY_REPORT, &[0x04, 0, 10]),
+            [0x33, DELAY_REPORT, BAD_STATE]
+        );
     }
 }

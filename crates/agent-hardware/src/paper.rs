@@ -5,7 +5,9 @@
 //! the daemon, so the device crates hold pixels only and stay small enough for wasm32. All
 //! three are pure Rust, so the static musl builds need no C library.
 
-use agent_hardware_core::{Error, Result, ScanPage, Tray, FEEDER_CAPACITY, MAX_PAGE_PIXELS, SCAN_BED, SCAN_UNITS_PER_INCH};
+use agent_hardware_core::{
+    Error, Result, ScanPage, Tray, FEEDER_CAPACITY, MAX_PAGE_PIXELS, SCAN_BED, SCAN_UNITS_PER_INCH,
+};
 use std::path::Path;
 
 /// The resolution PDF pages are rendered at: enough for text to scan sharply up to 300 dpi
@@ -28,7 +30,11 @@ struct Budget {
 
 impl Budget {
     fn new(tray: Tray) -> Budget {
-        Budget { tray, pages: 0, pixels: 0 }
+        Budget {
+            tray,
+            pages: 0,
+            pixels: 0,
+        }
     }
 
     /// Room for `n` more pages from `shown`.
@@ -70,7 +76,11 @@ pub fn pages(sources: &[String], tray: Tray) -> Result<Vec<ScanPage>> {
         match source.as_str() {
             "test-page" | "test" | "blank" | "white" => {
                 budget.take_pages(1, source)?;
-                let page = if source.starts_with('t') { ScanPage::test_page() } else { ScanPage::blank() };
+                let page = if source.starts_with('t') {
+                    ScanPage::test_page()
+                } else {
+                    ScanPage::blank()
+                };
                 budget.take_pixels(page.width.into(), page.height.into(), source)?;
                 pages.push(page);
             }
@@ -83,7 +93,9 @@ pub fn pages(sources: &[String], tray: Tray) -> Result<Vec<ScanPage>> {
 fn file(path: &Path, budget: &mut Budget) -> Result<Vec<ScanPage>> {
     let shown = path.display().to_string();
     if !path.is_absolute() {
-        return Err(Error::invalid(format!("'{shown}' is not test-page, blank or an absolute path")));
+        return Err(Error::invalid(format!(
+            "'{shown}' is not test-page, blank or an absolute path"
+        )));
     }
     let data = std::fs::read(path).map_err(|e| Error::from_io(&format!("reading {shown}"), &e))?;
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -118,23 +130,54 @@ fn png(data: &[u8], shown: &str, budget: &mut Budget) -> Result<ScanPage> {
     let buf = &buf[..frame.buffer_size()];
     let rgb: Vec<u8> = match frame.color_type {
         png::ColorType::Rgb => buf.to_vec(),
-        png::ColorType::Rgba => buf.as_chunks::<4>().0.iter().flat_map(|p| [over_white(p[0], p[3]), over_white(p[1], p[3]), over_white(p[2], p[3])]).collect(),
+        png::ColorType::Rgba => buf
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| {
+                [
+                    over_white(p[0], p[3]),
+                    over_white(p[1], p[3]),
+                    over_white(p[2], p[3]),
+                ]
+            })
+            .collect(),
         png::ColorType::Grayscale => buf.iter().flat_map(|v| [*v; 3]).collect(),
-        png::ColorType::GrayscaleAlpha => buf.as_chunks::<2>().0.iter().flat_map(|p| [over_white(p[0], p[1]); 3]).collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [over_white(p[0], p[1]); 3])
+            .collect(),
         // EXPAND turns a palette into RGB or RGBA.
-        png::ColorType::Indexed => return Err(Error::invalid(format!("{shown}: a palette PNG that did not expand"))),
+        png::ColorType::Indexed => {
+            return Err(Error::invalid(format!(
+                "{shown}: a palette PNG that did not expand"
+            )))
+        }
     };
     ScanPage::picture(width, height, rgb, shown)
 }
 
 fn jpeg(data: &[u8], shown: &str, budget: &mut Budget) -> Result<ScanPage> {
-    use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB).set_max_width(1 << 16).set_max_height(1 << 16);
+    use zune_jpeg::zune_core::{
+        bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
+    };
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGB)
+        .set_max_width(1 << 16)
+        .set_max_height(1 << 16);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
-    decoder.decode_headers().map_err(|e| Error::invalid(format!("{shown}: {e:?}")))?;
-    let (width, height) = decoder.dimensions().ok_or_else(|| Error::invalid(format!("{shown}: no picture size")))?;
+    decoder
+        .decode_headers()
+        .map_err(|e| Error::invalid(format!("{shown}: {e:?}")))?;
+    let (width, height) = decoder
+        .dimensions()
+        .ok_or_else(|| Error::invalid(format!("{shown}: no picture size")))?;
     budget.take_pixels(width as u64, height as u64, shown)?;
-    let rgb = decoder.decode().map_err(|e| Error::invalid(format!("{shown}: {e:?}")))?;
+    let rgb = decoder
+        .decode()
+        .map_err(|e| Error::invalid(format!("{shown}: {e:?}")))?;
     ScanPage::picture(width as u32, height as u32, rgb, shown)
 }
 
@@ -143,7 +186,9 @@ fn jpeg(data: &[u8], shown: &str, budget: &mut Budget) -> Result<ScanPage> {
 /// most the glass at [`PDF_DPI`], 1700 x 2338 pixels, whatever its MediaBox says.
 fn pdf_scale(w: f32, h: f32) -> f32 {
     let points = |units: u32| units as f32 * 72.0 / SCAN_UNITS_PER_INCH as f32;
-    let fit = (points(SCAN_BED[0]) / w).min(points(SCAN_BED[1]) / h).min(1.0);
+    let fit = (points(SCAN_BED[0]) / w)
+        .min(points(SCAN_BED[1]) / h)
+        .min(1.0);
     PDF_DPI / 72.0 * fit
 }
 
@@ -153,7 +198,8 @@ fn pdf(data: Vec<u8>, shown: &str, budget: &mut Budget) -> Result<Vec<ScanPage>>
     use hayro::hayro_syntax::Pdf;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings};
-    let pdf = Pdf::new(data).map_err(|e| Error::invalid(format!("{shown} is not a PDF this can read: {e:?}")))?;
+    let pdf = Pdf::new(data)
+        .map_err(|e| Error::invalid(format!("{shown} is not a PDF this can read: {e:?}")))?;
     let count = pdf.pages().len();
     if count == 0 {
         return Err(Error::invalid(format!("{shown} has no pages")));
@@ -174,12 +220,31 @@ fn pdf(data: Vec<u8>, shown: &str, budget: &mut Budget) -> Result<Vec<ScanPage>>
         let side = |v: f32| ((v * scale).ceil() as u64).max(1);
         budget.take_pixels(side(w), side(h), &name)?;
         // Points are 1/72 inch; the glass counts 1/300.
-        let size = [(w * SCAN_UNITS_PER_INCH as f32 / 72.0).round() as u32, (h * SCAN_UNITS_PER_INCH as f32 / 72.0).round() as u32];
-        let pixmap = PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
-        let rendered = hayro::render(page, &cache, &interpreter, &RenderSettings::default(), &pixmap);
+        let size = [
+            (w * SCAN_UNITS_PER_INCH as f32 / 72.0).round() as u32,
+            (h * SCAN_UNITS_PER_INCH as f32 / 72.0).round() as u32,
+        ];
+        let pixmap = PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        };
+        let rendered = hayro::render(
+            page,
+            &cache,
+            &interpreter,
+            &RenderSettings::default(),
+            &pixmap,
+        );
         let (pw, ph) = (u32::from(rendered.width()), u32::from(rendered.height()));
         // Premultiplied RGBA on an opaque white background: the alpha is always full.
-        let rgb: Vec<u8> = rendered.data_as_u8_slice().as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let rgb: Vec<u8> = rendered
+            .data_as_u8_slice()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
         pages.push(ScanPage::sized(pw, ph, rgb, size, &name)?);
     }
     Ok(pages)
@@ -190,7 +255,10 @@ mod tests {
     use super::*;
 
     fn temp(name: &str, data: &[u8]) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("agent-hardware-paper-{}-{name}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "agent-hardware-paper-{}-{name}",
+            std::process::id()
+        ));
         std::fs::write(&path, data).unwrap();
         path
     }
@@ -208,7 +276,11 @@ mod tests {
         let path = temp("a.png", &png_bytes);
         let both = pages(&[path.display().to_string(), "blank".into()], Tray::Feeder).unwrap();
         assert_eq!((both[0].width, both[0].height), (2, 1));
-        assert_eq!(both[0].rgb, [0, 0, 0, 255, 255, 255], "transparent is white paper");
+        assert_eq!(
+            both[0].rgb,
+            [0, 0, 0, 255, 255, 255],
+            "transparent is white paper"
+        );
         assert_eq!(both[1].source, "blank");
         std::fs::remove_file(path).unwrap();
 
@@ -239,10 +311,18 @@ mod tests {
         let n = sizes.len();
         let mut objects = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-            format!("<< /Type /Pages /Kids [{}] /Count {n} >>", (0..n).map(|i| format!("{} 0 R", i + 3)).collect::<Vec<_>>().join(" ")),
+            format!(
+                "<< /Type /Pages /Kids [{}] /Count {n} >>",
+                (0..n)
+                    .map(|i| format!("{} 0 R", i + 3))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
         ];
         for [w, h] in sizes {
-            objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] >>"));
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] >>"
+            ));
         }
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
@@ -255,7 +335,13 @@ mod tests {
         for o in offsets {
             out.extend(format!("{o:010} 00000 n \n").bytes());
         }
-        out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes());
+        out.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .bytes(),
+        );
         out
     }
 
@@ -267,10 +353,20 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(pages.len(), 2);
         // Shrunk to the glass's width, which is the tighter fit for a square: 8.5 in at 200 dpi.
-        assert!(pages[0].width <= 1700 && pages[0].height <= 1700, "{}x{}", pages[0].width, pages[0].height);
+        assert!(
+            pages[0].width <= 1700 && pages[0].height <= 1700,
+            "{}x{}",
+            pages[0].width,
+            pages[0].height
+        );
         assert_eq!(pages[0].size, [2550, 2550]);
         // A Letter page keeps 200 dpi (612 points times 200/72 rounds to 1699 or 1700) and its size.
-        assert!((1699..=1700).contains(&pages[1].width) && pages[1].height == 2200, "{}x{}", pages[1].width, pages[1].height);
+        assert!(
+            (1699..=1700).contains(&pages[1].width) && pages[1].height == 2200,
+            "{}x{}",
+            pages[1].width,
+            pages[1].height
+        );
         assert_eq!(pages[1].size, [2550, 3300]);
     }
 
@@ -279,14 +375,20 @@ mod tests {
         let path = temp("three.pdf", &blank_pdf(&[[612, 792]; 3]));
         let one = path.display().to_string();
         let glass = pages(std::slice::from_ref(&one), Tray::Platen).unwrap_err();
-        assert!(glass.to_string().contains("the glass holds one page"), "{glass}");
+        assert!(
+            glass.to_string().contains("the glass holds one page"),
+            "{glass}"
+        );
         assert_eq!(pages(&[one], Tray::Feeder).unwrap().len(), 3);
         std::fs::remove_file(&path).unwrap();
         // 51 pages: refused before the first is rendered.
         let path = temp("long.pdf", &blank_pdf(&[[612, 792]; 51]));
         let feeder = pages(&[path.display().to_string()], Tray::Feeder).unwrap_err();
         std::fs::remove_file(&path).unwrap();
-        assert!(feeder.to_string().contains("the feeder holds 50 sheets"), "{feeder}");
+        assert!(
+            feeder.to_string().contains("the feeder holds 50 sheets"),
+            "{feeder}"
+        );
     }
 
     #[test]
@@ -295,14 +397,25 @@ mod tests {
         for _ in 0..4 {
             budget.take_pixels(8000, 8000, "photo").unwrap();
         }
-        assert!(budget.take_pixels(8000, 8000, "photo").unwrap_err().to_string().contains("load fewer or smaller"));
-        assert!(Budget::new(Tray::Feeder).take_pixels(9000, 9000, "photo").unwrap_err().to_string().contains("at most"));
+        assert!(budget
+            .take_pixels(8000, 8000, "photo")
+            .unwrap_err()
+            .to_string()
+            .contains("load fewer or smaller"));
+        assert!(Budget::new(Tray::Feeder)
+            .take_pixels(9000, 9000, "photo")
+            .unwrap_err()
+            .to_string()
+            .contains("at most"));
     }
 
     #[test]
     fn renders_pdf_pages() {
         // The scanner's own PDF of a grey page, read back: one page, its size, its grey.
-        let mut s = agent_hardware_usb::escl::Settings::parse("<scan:DocumentFormat>application/pdf</scan:DocumentFormat>").unwrap();
+        let mut s = agent_hardware_usb::escl::Settings::parse(
+            "<scan:DocumentFormat>application/pdf</scan:DocumentFormat>",
+        )
+        .unwrap();
         s.resolution = [100, 100];
         let pdf = agent_hardware_usb::escl::encode(&s, 300, 200, &[100; 300 * 200 * 3]);
         let path = temp("a.pdf", &pdf);

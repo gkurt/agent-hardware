@@ -29,7 +29,9 @@ mod mutter;
 mod randr;
 mod wlr;
 
-use agent_hardware_core::{Arrangement, DisplaySettingStatus, Error, ErrorCode, HostDisplay, HostMode, Result};
+use agent_hardware_core::{
+    Arrangement, DisplaySettingStatus, Error, ErrorCode, HostDisplay, HostMode, Result,
+};
 
 /// A compositor family this crate can place displays through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +61,9 @@ impl Family {
             "wlr" | "wlroots" | "wlr-output-management" => Ok(Family::Wlr),
             "mutter" | "gnome" => Ok(Family::Mutter),
             "kwin" | "kde" => Ok(Family::Kwin),
-            other => Err(Error::invalid(format!("--compositor '{other}' is not x11, mutter, kwin or wlr"))),
+            other => Err(Error::invalid(format!(
+                "--compositor '{other}' is not x11, mutter, kwin or wlr"
+            ))),
         }
     }
 
@@ -98,7 +102,10 @@ pub(crate) fn probe() -> std::result::Result<Family, String> {
     if let Some(family) = *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) {
         return match family.missing() {
             None => Ok(family),
-            Some(why) => Err(format!("--compositor {} was chosen, but {why}", family.via())),
+            Some(why) => Err(format!(
+                "--compositor {} was chosen, but {why}",
+                family.via()
+            )),
         };
     }
     found()
@@ -112,7 +119,9 @@ fn found() -> std::result::Result<Family, String> {
             Ok(g) => g,
             Err(e) => return Err(format!("the Wayland compositor does not answer: {e}")),
         };
-        if globals.iter().any(|g| g == "kde_output_management_v2") && globals.iter().any(|g| g == "kde_output_device_v2") {
+        if globals.iter().any(|g| g == "kde_output_management_v2")
+            && globals.iter().any(|g| g == "kde_output_device_v2")
+        {
             return Ok(Family::Kwin);
         }
         if globals.iter().any(|g| g == "zwlr_output_manager_v1") {
@@ -152,12 +161,22 @@ pub(crate) fn status(family: Family) -> DisplaySettingStatus {
     };
     match family {
         // RandR has no per-output scale.
-        Family::Randr => DisplaySettingStatus { scale: false, ..all },
+        Family::Randr => DisplaySettingStatus {
+            scale: false,
+            ..all
+        },
         // The protocol has no primary, and takes any origin.
-        Family::Wlr => DisplaySettingStatus { primary: false, top_left_at_origin: false, ..all },
+        Family::Wlr => DisplaySettingStatus {
+            primary: false,
+            top_left_at_origin: false,
+            ..all
+        },
         // In Mutter's physical layout mode (X11, or Wayland without fractional scaling) a
         // scale changes no output's size, so it is not offered there.
-        Family::Mutter => DisplaySettingStatus { scale: mutter::logical_layout(), ..all },
+        Family::Mutter => DisplaySettingStatus {
+            scale: mutter::logical_layout(),
+            ..all
+        },
         Family::Kwin => all,
     }
 }
@@ -178,12 +197,19 @@ fn outputs(family: Family) -> Result<Vec<Output>> {
 
 pub(crate) fn displays(with_modes: &[String]) -> Result<Vec<HostDisplay>> {
     let family = probe().map_err(unavailable)?;
-    Ok(outputs(family)?.iter().map(|o| o.host_display(with_modes)).collect())
+    Ok(outputs(family)?
+        .iter()
+        .map(|o| o.host_display(with_modes))
+        .collect())
 }
 
 pub(crate) fn display_of_usb(serial: &str) -> Option<String> {
     let family = probe().ok()?;
-    outputs(family).ok()?.into_iter().find(|o| edid::is_ours(serial, &o.identity)).map(|o| o.id)
+    outputs(family)
+        .ok()?
+        .into_iter()
+        .find(|o| edid::is_ours(serial, &o.identity))
+        .map(|o| o.id)
 }
 
 pub(crate) fn arrange(arrangement: &Arrangement) -> Result<()> {
@@ -243,7 +269,10 @@ impl Output {
         HostMode {
             width: m.width,
             height: m.height,
-            points: [(m.width as f64 / s).round() as u32, (m.height as f64 / s).round() as u32],
+            points: [
+                (m.width as f64 / s).round() as u32,
+                (m.height as f64 / s).round() as u32,
+            ],
             refresh: (m.refresh * 1000.0).round() / 1000.0,
         }
     }
@@ -261,9 +290,16 @@ impl Output {
     }
 
     pub fn host_display(&self, with_modes: &[String]) -> HostDisplay {
-        let mode = self.current.and_then(|i| self.modes.get(i)).map(|m| self.host_mode(m, self.scale));
+        let mode = self
+            .current
+            .and_then(|i| self.modes.get(i))
+            .map(|m| self.host_mode(m, self.scale));
         let [w, h] = mode.map_or([0, 0], |m| m.points);
-        let (w, h) = if sideways(self.transform) { (h, w) } else { (w, h) };
+        let (w, h) = if sideways(self.transform) {
+            (h, w)
+        } else {
+            (w, h)
+        };
         let mut modes: Vec<HostMode> = Vec::new();
         if with_modes.contains(&self.id) {
             for m in &self.modes {
@@ -304,7 +340,9 @@ pub(crate) struct Target {
 impl Target {
     /// Whether this changes the output's mode, scale or transform.
     pub fn changes_mode(&self, o: &Output) -> bool {
-        self.mode != o.current || (self.scale - o.scale).abs() > 0.0001 || self.transform != o.transform
+        self.mode != o.current
+            || (self.scale - o.scale).abs() > 0.0001
+            || self.transform != o.transform
     }
 }
 
@@ -312,29 +350,61 @@ impl Target {
 /// and are left out). `top_left_at_origin`: the compositor wants the layout's top-left
 /// corner at 0,0 (X11's screen starts there; Mutter and KWin refuse anything else), so every
 /// output moves by the same amount to put it there.
-pub(crate) fn targets(outputs: &[Output], arrangement: &Arrangement, top_left_at_origin: bool) -> Result<Vec<Target>> {
+pub(crate) fn targets(
+    outputs: &[Output],
+    arrangement: &Arrangement,
+    top_left_at_origin: bool,
+) -> Result<Vec<Target>> {
     for (id, _) in &arrangement.origins {
         if !outputs.iter().any(|o| o.id == *id) {
-            return Err(Error::internal(format!("display {id} is gone; the displays changed while it was being placed")));
+            return Err(Error::internal(format!(
+                "display {id} is gone; the displays changed while it was being placed"
+            )));
         }
     }
     let mut all = Vec::new();
-    for (i, o) in outputs.iter().enumerate().filter(|(_, o)| o.mirrors.is_none()) {
-        let position = arrangement.origins.iter().find(|(id, _)| *id == o.id).map_or(o.position, |(_, p)| *p);
+    for (i, o) in outputs
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| o.mirrors.is_none())
+    {
+        let position = arrangement
+            .origins
+            .iter()
+            .find(|(id, _)| *id == o.id)
+            .map_or(o.position, |(_, p)| *p);
         let (mode, scale) = match &arrangement.mode {
             Some((id, want)) if *id == o.id => {
                 let found = o
                     .modes
                     .iter()
                     .enumerate()
-                    .filter(|(_, m)| m.width == want.width && m.height == want.height && (m.refresh - want.refresh).abs() < 0.5)
-                    .min_by(|(_, a), (_, b)| (a.refresh - want.refresh).abs().total_cmp(&(b.refresh - want.refresh).abs()));
+                    .filter(|(_, m)| {
+                        m.width == want.width
+                            && m.height == want.height
+                            && (m.refresh - want.refresh).abs() < 0.5
+                    })
+                    .min_by(|(_, a), (_, b)| {
+                        (a.refresh - want.refresh)
+                            .abs()
+                            .total_cmp(&(b.refresh - want.refresh).abs())
+                    });
                 let Some((index, m)) = found else {
-                    return Err(Error::invalid(format!("display {id} no longer offers {}", want.name())));
+                    return Err(Error::invalid(format!(
+                        "display {id} no longer offers {}",
+                        want.name()
+                    )));
                 };
                 // The scale the mode was listed with: the offered one nearest to its points.
                 let scale = if o.logical {
-                    o.scales_of(m).into_iter().min_by(|a, b| (want.scale() - a).abs().total_cmp(&(want.scale() - b).abs())).unwrap_or(o.scale)
+                    o.scales_of(m)
+                        .into_iter()
+                        .min_by(|a, b| {
+                            (want.scale() - a)
+                                .abs()
+                                .total_cmp(&(want.scale() - b).abs())
+                        })
+                        .unwrap_or(o.scale)
                 } else {
                     o.scale
                 };
@@ -346,7 +416,14 @@ pub(crate) fn targets(outputs: &[Output], arrangement: &Arrangement, top_left_at
             Some((id, degrees)) if *id == o.id => (o.transform & 4) | ((degrees / 90) & 3),
             _ => o.transform,
         };
-        all.push(Target { output: i, position, mode, scale, transform, primary: arrangement.primary == o.id });
+        all.push(Target {
+            output: i,
+            position,
+            mode,
+            scale,
+            transform,
+            primary: arrangement.primary == o.id,
+        });
     }
     if top_left_at_origin {
         let min_x = all.iter().map(|t| t.position[0]).min().unwrap_or(0);
@@ -361,9 +438,14 @@ pub(crate) fn targets(outputs: &[Output], arrangement: &Arrangement, top_left_at
 /// The size an output takes on the desktop at a target: its mode turned with the transform,
 /// in logical pixels where the family counts them.
 pub(crate) fn target_size(o: &Output, t: &Target) -> [i32; 2] {
-    let Some(m) = t.mode.and_then(|i| o.modes.get(i)) else { return [0, 0] };
+    let Some(m) = t.mode.and_then(|i| o.modes.get(i)) else {
+        return [0, 0];
+    };
     let s = if o.logical { t.scale } else { 1.0 };
-    let (w, h) = ((m.width as f64 / s).round() as i32, (m.height as f64 / s).round() as i32);
+    let (w, h) = (
+        (m.width as f64 / s).round() as i32,
+        (m.height as f64 / s).round() as i32,
+    );
     if sideways(t.transform) {
         [h, w]
     } else {
@@ -381,11 +463,19 @@ mod tests {
         assert_eq!(Family::parse("gnome").unwrap(), Family::Mutter);
         assert_eq!(Family::parse("kde").unwrap(), Family::Kwin);
         assert_eq!(Family::parse("wlroots").unwrap(), Family::Wlr);
-        assert_eq!(Family::parse("weston").unwrap_err().code, ErrorCode::InvalidArgs);
+        assert_eq!(
+            Family::parse("weston").unwrap_err().code,
+            ErrorCode::InvalidArgs
+        );
     }
 
     fn mode(width: u32, height: u32, refresh: f64) -> Mode {
-        Mode { width, height, refresh, scales: SCALES.to_vec() }
+        Mode {
+            width,
+            height,
+            refresh,
+            scales: SCALES.to_vec(),
+        }
     }
 
     fn output(id: &str, position: [i32; 2], primary: bool) -> Output {
@@ -397,7 +487,11 @@ mod tests {
             scale: 1.0,
             logical: true,
             current: Some(0),
-            modes: vec![mode(1920, 1080, 60.0), mode(1920, 1080, 59.94), mode(1280, 720, 60.0)],
+            modes: vec![
+                mode(1920, 1080, 60.0),
+                mode(1920, 1080, 59.94),
+                mode(1280, 720, 60.0),
+            ],
             primary,
             mirrors: None,
             identity: edid::Identity::default(),
@@ -419,27 +513,69 @@ mod tests {
         o.scale = 1.5;
         o.transform = 1; // a quarter turn
         let d = o.host_display(&[]);
-        assert_eq!((d.bounds, d.rotation, d.mode.unwrap().width, d.mode.unwrap().points), ([1920, 0, 720, 1280], 90, 1920, [1280, 720]));
+        assert_eq!(
+            (
+                d.bounds,
+                d.rotation,
+                d.mode.unwrap().width,
+                d.mode.unwrap().points
+            ),
+            ([1920, 0, 720, 1280], 90, 1920, [1280, 720])
+        );
         assert!(d.modes.is_empty(), "the modes only of ours");
         let ours = o.host_display(&["HDMI-A-1".into()]);
         // Three modes at seven scales, the current scale among them.
         assert_eq!(ours.modes.len(), 21);
-        assert!(ours.modes.iter().any(|m| m.width == 1280 && (m.scale() - 2.0).abs() < 0.01));
+        assert!(ours
+            .modes
+            .iter()
+            .any(|m| m.width == 1280 && (m.scale() - 2.0).abs() < 0.01));
         // X11: one scale, and sizes are pixels.
-        let x = Output { logical: false, scale: 1.0, transform: 2, ..output("DP-1", [0, 0], true) };
+        let x = Output {
+            logical: false,
+            scale: 1.0,
+            transform: 2,
+            ..output("DP-1", [0, 0], true)
+        };
         let d = x.host_display(&["DP-1".into()]);
-        assert_eq!((d.bounds, d.rotation, d.modes.len()), ([0, 0, 1920, 1080], 180, 3));
+        assert_eq!(
+            (d.bounds, d.rotation, d.modes.len()),
+            ([0, 0, 1920, 1080], 180, 3)
+        );
     }
 
     #[test]
     fn an_arrangement_becomes_every_outputs_target() {
-        let outs = vec![output("eDP-1", [0, 0], true), output("USB-1", [1920, 0], false)];
+        let outs = vec![
+            output("eDP-1", [0, 0], true),
+            output("USB-1", [1920, 0], false),
+        ];
         let mut a = arrangement(&[("eDP-1", [0, 0]), ("USB-1", [-1280, 0])], "eDP-1");
         a.mode = Some(("USB-1".into(), outs[1].host_mode(&outs[1].modes[2], 1.0)));
         a.rotation = Some(("USB-1".into(), 270));
         let t = targets(&outs, &a, false).unwrap();
-        assert_eq!(t[1], Target { output: 1, position: [-1280, 0], mode: Some(2), scale: 1.0, transform: 3, primary: false });
-        assert_eq!(t[0], Target { output: 0, position: [0, 0], mode: Some(0), scale: 1.0, transform: 0, primary: true });
+        assert_eq!(
+            t[1],
+            Target {
+                output: 1,
+                position: [-1280, 0],
+                mode: Some(2),
+                scale: 1.0,
+                transform: 3,
+                primary: false
+            }
+        );
+        assert_eq!(
+            t[0],
+            Target {
+                output: 0,
+                position: [0, 0],
+                mode: Some(0),
+                scale: 1.0,
+                transform: 0,
+                primary: true
+            }
+        );
         assert!(t[1].changes_mode(&outs[1]) && !t[0].changes_mode(&outs[0]));
         assert_eq!(target_size(&outs[1], &t[1]), [720, 1280]);
         // Where the top-left corner must be 0,0, everything moves right.
@@ -453,14 +589,31 @@ mod tests {
         let mut a = arrangement(&[], "eDP-1");
         let listed = outs[0].host_display(&["eDP-1".into()]).modes;
         // 59.94 Hz, at 1.75: points rounded to 1097x617 still find 1.75.
-        let want = *listed.iter().find(|m| m.refresh < 60.0 && (m.scale() - 1.75).abs() < 0.01).unwrap();
+        let want = *listed
+            .iter()
+            .find(|m| m.refresh < 60.0 && (m.scale() - 1.75).abs() < 0.01)
+            .unwrap();
         a.mode = Some(("eDP-1".into(), want));
         let t = targets(&outs, &a, false).unwrap();
         assert_eq!((t[0].mode, t[0].scale), (Some(1), 1.75));
-        a.mode = Some(("eDP-1".into(), HostMode { width: 800, height: 600, points: [800, 600], refresh: 60.0 }));
-        assert_eq!(targets(&outs, &a, false).unwrap_err().code, ErrorCode::InvalidArgs);
+        a.mode = Some((
+            "eDP-1".into(),
+            HostMode {
+                width: 800,
+                height: 600,
+                points: [800, 600],
+                refresh: 60.0,
+            },
+        ));
+        assert_eq!(
+            targets(&outs, &a, false).unwrap_err().code,
+            ErrorCode::InvalidArgs
+        );
         let gone = arrangement(&[("DP-9", [0, 0])], "eDP-1");
-        assert_eq!(targets(&outs, &gone, false).unwrap_err().code, ErrorCode::Internal);
+        assert_eq!(
+            targets(&outs, &gone, false).unwrap_err().code,
+            ErrorCode::Internal
+        );
     }
 
     #[test]
@@ -495,7 +648,11 @@ mod tests {
         use agent_hardware_core::{plan_arrangement, DisplayLayout, PlacementArgs};
         let family = probe().expect("a compositor to arrange");
         // --compositor: the family found can be chosen by name; one this session lacks cannot.
-        let absent = if family == Family::Kwin { "wlr" } else { "kwin" };
+        let absent = if family == Family::Kwin {
+            "wlr"
+        } else {
+            "kwin"
+        };
         assert_eq!(choose(absent).unwrap_err().code, ErrorCode::Unsupported);
         choose(family.via()).unwrap();
         assert_eq!(probe(), Ok(family));
@@ -503,57 +660,125 @@ mod tests {
         eprintln!("{family:?}: {st:?}");
         let all = displays(&[]).unwrap();
         assert!(all.len() >= 2, "two outputs to arrange: {all:#?}");
-        let ours = all.iter().find(|d| !d.primary).unwrap_or(&all[1]).id.clone();
+        let ours = all
+            .iter()
+            .find(|d| !d.primary)
+            .unwrap_or(&all[1])
+            .id
+            .clone();
         let other = all.iter().find(|d| d.id != ours).unwrap().id.clone();
         let before = DisplayLayout::of(&all, "");
         let place = |args: PlacementArgs| {
             let now = displays(std::slice::from_ref(&ours)).unwrap();
-            let plan = plan_arrangement(&now, &ours, &args.parse().unwrap(), &st, |_| None).unwrap();
+            let plan =
+                plan_arrangement(&now, &ours, &args.parse().unwrap(), &st, |_| None).unwrap();
             arrange(&plan).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(500));
             let after = displays(&[]).unwrap();
             let me = after.iter().find(|d| d.id == ours).unwrap().clone();
             let want = plan.origins.iter().find(|(id, _)| *id == ours).unwrap().1;
-            eprintln!("{args:?} -> {:?} rot {} mode {:?} primary {}", me.bounds, me.rotation, me.mode.map(|m| m.name()), me.primary);
+            eprintln!(
+                "{args:?} -> {:?} rot {} mode {:?} primary {}",
+                me.bounds,
+                me.rotation,
+                me.mode.map(|m| m.name()),
+                me.primary
+            );
             assert_eq!([me.bounds[0], me.bounds[1]], want, "{args:?}: {after:#?}");
             (me, plan)
         };
-        let (me, _) = place(PlacementArgs { position: Some(format!("left-of:{other}")), ..Default::default() });
-        assert!(me.bounds[0] + me.bounds[2] <= displays(&[]).unwrap().iter().find(|d| d.id == other).unwrap().bounds[0]);
-        place(PlacementArgs { position: Some(format!("below:{other}")), ..Default::default() });
+        let (me, _) = place(PlacementArgs {
+            position: Some(format!("left-of:{other}")),
+            ..Default::default()
+        });
+        assert!(
+            me.bounds[0] + me.bounds[2]
+                <= displays(&[])
+                    .unwrap()
+                    .iter()
+                    .find(|d| d.id == other)
+                    .unwrap()
+                    .bounds[0]
+        );
+        place(PlacementArgs {
+            position: Some(format!("below:{other}")),
+            ..Default::default()
+        });
         if st.rotate {
-            let (me, _) = place(PlacementArgs { rotate: Some(90), ..Default::default() });
+            let (me, _) = place(PlacementArgs {
+                rotate: Some(90),
+                ..Default::default()
+            });
             assert_eq!(me.rotation, 90);
-            let (me, _) = place(PlacementArgs { rotate: Some(0), ..Default::default() });
+            let (me, _) = place(PlacementArgs {
+                rotate: Some(0),
+                ..Default::default()
+            });
             assert_eq!(me.rotation, 0);
         }
         if st.primary {
-            let (me, _) = place(PlacementArgs { primary: true, ..Default::default() });
+            let (me, _) = place(PlacementArgs {
+                primary: true,
+                ..Default::default()
+            });
             assert!(me.primary, "ours is the primary");
         }
-        let modes = displays(std::slice::from_ref(&ours)).unwrap().into_iter().find(|d| d.id == ours).unwrap().modes;
+        let modes = displays(std::slice::from_ref(&ours))
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id == ours)
+            .unwrap()
+            .modes;
         let current = me.mode.unwrap();
-        if let Some(m) = modes.iter().find(|m| (m.width, m.height) != (current.width, current.height) && (m.scale() - 1.0).abs() < 0.01) {
-            let (me, _) = place(PlacementArgs { mode: Some(format!("{}x{}", m.width, m.height)), ..Default::default() });
-            assert_eq!((me.mode.unwrap().width, me.mode.unwrap().height), (m.width, m.height));
+        if let Some(m) = modes.iter().find(|m| {
+            (m.width, m.height) != (current.width, current.height) && (m.scale() - 1.0).abs() < 0.01
+        }) {
+            let (me, _) = place(PlacementArgs {
+                mode: Some(format!("{}x{}", m.width, m.height)),
+                ..Default::default()
+            });
+            assert_eq!(
+                (me.mode.unwrap().width, me.mode.unwrap().height),
+                (m.width, m.height)
+            );
         } else {
             eprintln!("only one mode offered: {modes:?}");
         }
         if st.scale {
-            let (me, _) = place(PlacementArgs { scale: Some(2.0), position: Some(format!("right-of:{other}")), ..Default::default() });
+            let (me, _) = place(PlacementArgs {
+                scale: Some(2.0),
+                position: Some(format!("right-of:{other}")),
+                ..Default::default()
+            });
             assert!((me.mode.unwrap().scale() - 2.0).abs() < 0.01, "{me:?}");
         }
         // Back: every output where it was, the primary too.
         let now = displays(&[]).unwrap();
-        let origins: Vec<(String, [i32; 2])> = before.origins.iter().map(|(id, o)| (id.clone(), *o)).collect();
+        let origins: Vec<(String, [i32; 2])> = before
+            .origins
+            .iter()
+            .map(|(id, o)| (id.clone(), *o))
+            .collect();
         let primary = before.primary.clone().unwrap_or_else(|| other.clone());
         let _ = now;
-        arrange(&Arrangement { origins, primary, mode: None, rotation: None }).unwrap();
+        arrange(&Arrangement {
+            origins,
+            primary,
+            mode: None,
+            rotation: None,
+        })
+        .unwrap();
     }
 
     #[test]
     fn mirrors_have_no_target() {
-        let outs = vec![output("eDP-1", [0, 0], true), Output { mirrors: Some("eDP-1".into()), ..output("HDMI-A-1", [0, 0], false) }];
+        let outs = vec![
+            output("eDP-1", [0, 0], true),
+            Output {
+                mirrors: Some("eDP-1".into()),
+                ..output("HDMI-A-1", [0, 0], false)
+            },
+        ];
         let t = targets(&outs, &arrangement(&[("eDP-1", [0, 0])], "eDP-1"), true).unwrap();
         assert_eq!(t.len(), 1);
     }

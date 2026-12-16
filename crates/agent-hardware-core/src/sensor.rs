@@ -26,7 +26,8 @@ pub enum Sensor {
 }
 
 impl Sensor {
-    pub const ALL: &'static [Sensor] = &[Sensor::Accel, Sensor::Gyro, Sensor::Magnet, Sensor::Light];
+    pub const ALL: &'static [Sensor] =
+        &[Sensor::Accel, Sensor::Gyro, Sensor::Magnet, Sensor::Light];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -77,7 +78,12 @@ impl Default for Readings {
     /// At rest face up on a desk, top edge to magnetic north, in mid-latitude Earth field
     /// (about 20 µT north and 44 µT down), under office lighting.
     fn default() -> Self {
-        Readings { accel: [0.0, 0.0, -G], gyro: [0.0; 3], magnet: [0.0, 20.0, -44.0], light: 320.0 }
+        Readings {
+            accel: [0.0, 0.0, -G],
+            gyro: [0.0; 3],
+            magnet: [0.0, 20.0, -44.0],
+            light: 320.0,
+        }
     }
 }
 
@@ -102,14 +108,24 @@ impl Readings {
     /// name for the accelerometer), one for light.
     pub fn set(&mut self, sensor: Sensor, values: &[String]) -> Result<()> {
         let joined = values.join(",");
-        let numbers: Vec<&str> = joined.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
-        let parse = |s: &str| s.parse::<f32>().map_err(|_| Error::invalid(format!("'{s}' is not a number")));
+        let numbers: Vec<&str> = joined
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let parse = |s: &str| {
+            s.parse::<f32>()
+                .map_err(|_| Error::invalid(format!("'{s}' is not a number")))
+        };
         let limit = sensor.limit();
         let check = |v: f32| {
             if v.is_finite() && v.abs() <= limit {
                 Ok(v)
             } else {
-                Err(Error::invalid(format!("{v} is outside ±{limit} for the {}", sensor.name())))
+                Err(Error::invalid(format!(
+                    "{v} is outside ±{limit} for the {}",
+                    sensor.name()
+                )))
             }
         };
         match sensor {
@@ -133,7 +149,10 @@ impl Readings {
                     }
                 } else {
                     let [x, y, z] = numbers.as_slice() else {
-                        return Err(Error::invalid(format!("the {} takes three values: x y z (or x,y,z)", sensor.name())));
+                        return Err(Error::invalid(format!(
+                            "the {} takes three values: x y z (or x,y,z)",
+                            sensor.name()
+                        )));
                     };
                     [check(parse(x)?)?, check(parse(y)?)?, check(parse(z)?)?]
                 };
@@ -170,8 +189,14 @@ mod tests {
         assert_eq!(r.light, 1000.0);
         assert!(r.set(Sensor::Light, &args(&["-1"])).is_err());
         assert!(r.set(Sensor::Gyro, &args(&["1", "2"])).is_err());
-        assert!(r.set(Sensor::Gyro, &args(&["portrait"])).is_err(), "poses are for the accelerometer");
-        assert!(r.set(Sensor::Accel, &args(&["0", "0", "1000"])).is_err(), "past 16 g");
+        assert!(
+            r.set(Sensor::Gyro, &args(&["portrait"])).is_err(),
+            "poses are for the accelerometer"
+        );
+        assert!(
+            r.set(Sensor::Accel, &args(&["0", "0", "1000"])).is_err(),
+            "past 16 g"
+        );
         assert!(r.set(Sensor::Accel, &args(&["sideways"])).is_err());
         assert_eq!(Sensor::parse("compass").unwrap(), Sensor::Magnet);
     }

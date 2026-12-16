@@ -19,10 +19,14 @@
 //! driver still sees a gamepad.
 
 use crate::descriptors::Identity;
-use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, CONST_VAR, DATA_VAR};
+use crate::hid_reports::{
+    HidShell, Items, ReportKind, ReportRequest, APPLICATION, CONST_VAR, DATA_VAR,
+};
 use crate::pad::{controller_frame, saturate, Controller};
 use crate::server::{ControlReply, Function, Setup};
-use agent_hardware_core::{bluetooth_address, GamepadButton, PeripheralBattery, Point, State, PAD_TOUCHES};
+use agent_hardware_core::{
+    bluetooth_address, GamepadButton, PeripheralBattery, Point, State, PAD_TOUCHES,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -112,7 +116,13 @@ impl PlayStationPad {
             sony,
             shell: HidShell::with_out(identity, report_descriptor(sony), 4, 0x0100),
             mac,
-            inner: Mutex::new(Inner { outputs: Outputs::default(), touches: [None; PAD_TOUCHES], ids: [0; PAD_TOUCHES], next_id: 0, sequence: 0 }),
+            inner: Mutex::new(Inner {
+                outputs: Outputs::default(),
+                touches: [None; PAD_TOUCHES],
+                ids: [0; PAD_TOUCHES],
+                next_id: 0,
+                sequence: 0,
+            }),
             started: Instant::now(),
         });
         // The pad at rest, with its charge, for the driver's first read.
@@ -165,7 +175,10 @@ impl PlayStationPad {
             // of both pads, `dualsense_get_calibration_data`).
             let span = (GYRO_PER_DPS * f32::from(GYRO_SPEED)) as i16;
             let one_g = ACCEL_PER_G as i16;
-            let words: [i16; 17] = [0, 0, 0, span, -span, span, -span, span, -span, GYRO_SPEED, GYRO_SPEED, one_g, -one_g, one_g, -one_g, one_g, -one_g];
+            let words: [i16; 17] = [
+                0, 0, 0, span, -span, span, -span, span, -span, GYRO_SPEED, GYRO_SPEED, one_g,
+                -one_g, one_g, -one_g, one_g, -one_g,
+            ];
             let mut r = blank(calibration);
             for (i, w) in words.iter().enumerate() {
                 r[1 + i * 2..3 + i * 2].copy_from_slice(&w.to_le_bytes());
@@ -179,13 +192,31 @@ impl PlayStationPad {
     fn report(&self, state: &State) -> Vec<u8> {
         let mut r = vec![0u8; INPUT_LEN];
         r[0] = INPUT_REPORT;
-        let State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, motion, touchpad, battery, .. } = state else {
+        let State::Gamepad {
+            held,
+            left_stick,
+            right_stick,
+            left_trigger,
+            right_trigger,
+            motion,
+            touchpad,
+            battery,
+            ..
+        } = state
+        else {
             return r;
         };
         let mut inner = self.lock();
         inner.sequence = inner.sequence.wrapping_add(1);
-        let sticks = [left_stick[0], -left_stick[1], right_stick[0], -right_stick[1]].map(|v| ((v.clamp(-1.0, 1.0) + 1.0) * 127.5).round() as u8);
-        let triggers = [left_trigger, right_trigger].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let sticks = [
+            left_stick[0],
+            -left_stick[1],
+            right_stick[0],
+            -right_stick[1],
+        ]
+        .map(|v| ((v.clamp(-1.0, 1.0) + 1.0) * 127.5).round() as u8);
+        let triggers =
+            [left_trigger, right_trigger].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
         let buttons = buttons(held, *left_trigger > 0.0, *right_trigger > 0.0);
         let (accel, gyro) = controller_frame(&motion.unwrap_or_default());
         let gyro = gyro.map(|v| saturate(v * GYRO_PER_DPS));
@@ -229,7 +260,11 @@ impl PlayStationPad {
 
     /// The two touch points: a contact byte (bit 7 set when lifted, the touch's number below
     /// it), then x and y as 12-bit numbers packed in three bytes.
-    fn fingers(&self, inner: &mut Inner, now: &[Option<Point>; PAD_TOUCHES]) -> [[u8; 4]; PAD_TOUCHES] {
+    fn fingers(
+        &self,
+        inner: &mut Inner,
+        now: &[Option<Point>; PAD_TOUCHES],
+    ) -> [[u8; 4]; PAD_TOUCHES] {
         let (w, h) = touchpad_size(self.sony);
         std::array::from_fn(|i| {
             if now[i].is_some() && inner.touches[i].is_none() {
@@ -241,7 +276,12 @@ impl PlayStationPad {
                 Some([x, y]) => {
                     let x = ((x * w).round() as u16).min(w as u16 - 1);
                     let y = ((y * h).round() as u16).min(h as u16 - 1);
-                    [inner.ids[i], x as u8, ((x >> 8) as u8 & 0x0F) | ((y as u8 & 0x0F) << 4), (y >> 4) as u8]
+                    [
+                        inner.ids[i],
+                        x as u8,
+                        ((x >> 8) as u8 & 0x0F) | ((y as u8 & 0x0F) << 4),
+                        (y >> 4) as u8,
+                    ]
                 }
                 None => [0x80 | inner.ids[i], 0, 0, 0],
             }
@@ -253,7 +293,9 @@ impl PlayStationPad {
         let mut inner = self.lock();
         let o = &mut inner.outputs;
         match (self.sony, data) {
-            (Sony::DualSense | Sony::DualSenseEdge, [DS_OUTPUT_REPORT, rest @ ..]) if data.len() >= 48 => {
+            (Sony::DualSense | Sony::DualSenseEdge, [DS_OUTPUT_REPORT, rest @ ..])
+                if data.len() >= 48 =>
+            {
                 let (flag0, flag1, flag2) = (rest[0], rest[1], rest[38]);
                 // Rumble: compatible vibration (flag 0 bit 0), or its v2 (flag 2 bit 2).
                 if flag0 & 0x01 != 0 || flag2 & 0x04 != 0 {
@@ -300,7 +342,11 @@ impl PlayStationPad {
 /// function buttons and paddles. L2 and R2
 /// read as pressed while their triggers are.
 fn buttons(held: &BTreeSet<GamepadButton>, l2: bool, r2: bool) -> [u8; 3] {
-    let mut b = [crate::hid::hat(held), u8::from(l2) << 2 | u8::from(r2) << 3, 0];
+    let mut b = [
+        crate::hid::hat(held),
+        u8::from(l2) << 2 | u8::from(r2) << 3,
+        0,
+    ];
     for &button in held {
         let (byte, bit) = match button {
             GamepadButton::X => (0, 4),
@@ -321,8 +367,17 @@ fn buttons(held: &BTreeSet<GamepadButton>, l2: bool, r2: bool) -> [u8; 3] {
             GamepadButton::Paddle3 => (2, 6),
             GamepadButton::Paddle1 => (2, 7),
             // On the hat, or not on these pads (core refuses them for a PlayStation model).
-            GamepadButton::DpadUp | GamepadButton::DpadDown | GamepadButton::DpadLeft | GamepadButton::DpadRight => continue,
-            GamepadButton::Share | GamepadButton::Paddle2 | GamepadButton::Paddle4 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => continue,
+            GamepadButton::DpadUp
+            | GamepadButton::DpadDown
+            | GamepadButton::DpadLeft
+            | GamepadButton::DpadRight => continue,
+            GamepadButton::Share
+            | GamepadButton::Paddle2
+            | GamepadButton::Paddle4
+            | GamepadButton::C
+            | GamepadButton::QuickAccess
+            | GamepadButton::LeftPad
+            | GamepadButton::RightPad => continue,
         };
         b[byte] |= 1 << bit;
     }
@@ -367,20 +422,38 @@ fn report_descriptor(sony: Sony) -> Vec<u8> {
     d.usage_page(0x01).usage(0x05).collection(APPLICATION);
     d.report_id(INPUT_REPORT);
     // The sticks: X and Y, then Z and Rz for the right one, as the real descriptors name them.
-    d.usage(0x30).usage(0x31).usage(0x32).usage(0x35).logical(0, 255).fields(8, 4).input(DATA_VAR);
+    d.usage(0x30)
+        .usage(0x31)
+        .usage(0x32)
+        .usage(0x35)
+        .logical(0, 255)
+        .fields(8, 4)
+        .input(DATA_VAR);
     let vendor = |d: &mut Items, usage: u16, size: u8, count: u8| {
-        d.usage_page(0xFF00).usage(usage).fields(size, count).input(DATA_VAR);
+        d.usage_page(0xFF00)
+            .usage(usage)
+            .fields(size, count)
+            .input(DATA_VAR);
         d.usage_page(0x01);
     };
     let triggers = |d: &mut Items| {
-        d.usage(0x33).usage(0x34).logical(0, 255).fields(8, 2).input(DATA_VAR);
+        d.usage(0x33)
+            .usage(0x34)
+            .logical(0, 255)
+            .fields(8, 2)
+            .input(DATA_VAR);
     };
     let hat_and_buttons = |d: &mut Items, buttons: u8| {
         // Hat: 0-7, 0-315 degrees, 8 for centered (HID 1.11 Appendix A, unit 0x14: degrees).
-        d.usage(0x39).logical(0, 7).0.extend_from_slice(&[0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14]);
+        d.usage(0x39)
+            .logical(0, 7)
+            .0
+            .extend_from_slice(&[0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14]);
         d.fields(4, 1).input(0x42);
         d.0.extend_from_slice(&[0x65, 0x00, 0x45, 0x00]);
-        d.usage_page(0x09).0.extend_from_slice(&[0x19, 0x01, 0x29, buttons]);
+        d.usage_page(0x09)
+            .0
+            .extend_from_slice(&[0x19, 0x01, 0x29, buttons]);
         d.logical(0, 1).fields(1, buttons).input(DATA_VAR);
         d.usage_page(0x01);
     };
@@ -391,20 +464,36 @@ fn report_descriptor(sony: Sony) -> Vec<u8> {
             hat_and_buttons(&mut d, 15);
             d.fields(1, 13).input(CONST_VAR);
             vendor(&mut d, 0x21, 8, (INPUT_LEN - 12) as u8);
-            ((DS_OUTPUT_REPORT, DS_OUTPUT_LEN), DS_CALIBRATION, DS_PAIRING, DS_FIRMWARE)
+            (
+                (DS_OUTPUT_REPORT, DS_OUTPUT_LEN),
+                DS_CALIBRATION,
+                DS_PAIRING,
+                DS_FIRMWARE,
+            )
         }
         Sony::DualShock4 => {
             hat_and_buttons(&mut d, 14);
             vendor(&mut d, 0x20, 6, 1); // report counter
             triggers(&mut d);
             vendor(&mut d, 0x21, 8, (INPUT_LEN - 10) as u8);
-            ((DS4_OUTPUT_REPORT, DS4_OUTPUT_LEN), DS4_CALIBRATION, DS4_PAIRING, DS4_FIRMWARE)
+            (
+                (DS4_OUTPUT_REPORT, DS4_OUTPUT_LEN),
+                DS4_CALIBRATION,
+                DS4_PAIRING,
+                DS4_FIRMWARE,
+            )
         }
     };
     d.usage_page(0xFF00);
-    d.report_id(output.0).usage(0x22).fields(8, (output.1 - 1) as u8).output(DATA_VAR);
+    d.report_id(output.0)
+        .usage(0x22)
+        .fields(8, (output.1 - 1) as u8)
+        .output(DATA_VAR);
     for (usage, (id, len)) in [(0x23, calibration), (0x24, pairing), (0x25, firmware)] {
-        d.report_id(id).usage(usage).fields(8, (len - 1) as u8).feature(DATA_VAR);
+        d.report_id(id)
+            .usage(usage)
+            .fields(8, (len - 1) as u8)
+            .feature(DATA_VAR);
     }
     d.end();
     d.0
@@ -436,14 +525,19 @@ impl Controller for PlayStationPad {
         });
         match self.sony {
             Sony::DualSense | Sony::DualSenseEdge => {
-                v["player_leds"] = json!(o.player_leds.map(|bits| (0..5).map(|i| bits & (1 << i) != 0).collect::<Vec<_>>()));
+                v["player_leds"] = json!(o
+                    .player_leds
+                    .map(|bits| (0..5).map(|i| bits & (1 << i) != 0).collect::<Vec<_>>()));
                 v["mic_led"] = json!(o.mic_led.map(|m| match m {
                     0 => "off",
                     1 => "on",
                     _ => "pulse",
                 }));
-                let effect = |e: Option<[u8; 11]>| e.map(|e| json!({ "mode": trigger_mode(e[0]), "raw": e.iter().map(|b| format!("{b:02x}")).collect::<String>() }));
-                v["trigger_effects"] = json!({ "left": effect(o.triggers[0]), "right": effect(o.triggers[1]) });
+                let effect = |e: Option<[u8; 11]>| {
+                    e.map(|e| json!({ "mode": trigger_mode(e[0]), "raw": e.iter().map(|b| format!("{b:02x}")).collect::<String>() }))
+                };
+                v["trigger_effects"] =
+                    json!({ "left": effect(o.triggers[0]), "right": effect(o.triggers[1]) });
             }
             Sony::DualShock4 => {
                 v["blink"] = json!(o.blink.map(|[on, off]| json!({ "on_ms": u32::from(on) * 10, "off_ms": u32::from(off) * 10 })));
@@ -480,10 +574,22 @@ fn trigger_mode(mode: u8) -> &'static str {
 impl Function for PlayStationPad {
     fn control(&self, setup: Setup, data: &[u8]) -> ControlReply {
         self.shell.control(setup, data, |request| match request {
-            ReportRequest::Get { kind: ReportKind::Feature, id } => self.feature(id).map_or(ControlReply::Stall, ControlReply::Data),
+            ReportRequest::Get {
+                kind: ReportKind::Feature,
+                id,
+            } => self
+                .feature(id)
+                .map_or(ControlReply::Stall, ControlReply::Data),
             // The pad's state as the last report said it.
-            ReportRequest::Get { kind: ReportKind::Input, .. } => ControlReply::Stall,
-            ReportRequest::Set { kind: ReportKind::Output, data, .. } => {
+            ReportRequest::Get {
+                kind: ReportKind::Input,
+                ..
+            } => ControlReply::Stall,
+            ReportRequest::Set {
+                kind: ReportKind::Output,
+                data,
+                ..
+            } => {
                 self.output(data);
                 ControlReply::Ack
             }
@@ -531,12 +637,30 @@ mod tests {
             Sony::DualShock4 => GamepadModel::DualShock4,
         };
         let state = State::gamepad(model, false).unwrap();
-        let identity = Identity { vendor_id: 0x054c, product_id: 0x0ce6, bcd_device: 0x0100, manufacturer: "agent-hardware".into(), product: "DualSense".into(), serial: "AH-ds".into() };
+        let identity = Identity {
+            vendor_id: 0x054c,
+            product_id: 0x0ce6,
+            bcd_device: 0x0100,
+            manufacturer: "agent-hardware".into(),
+            product: "DualSense".into(),
+            serial: "AH-ds".into(),
+        };
         (PlayStationPad::new(sony, identity, &state), state)
     }
 
     fn get_feature(p: &PlayStationPad, id: u8, len: u16) -> Vec<u8> {
-        let ControlReply::Data(d) = p.control(Setup { request_type: 0xA1, request: 0x01, value: 0x0300 | u16::from(id), index: 0, length: len }, &[]) else { panic!("no feature {id:#x}") };
+        let ControlReply::Data(d) = p.control(
+            Setup {
+                request_type: 0xA1,
+                request: 0x01,
+                value: 0x0300 | u16::from(id),
+                index: 0,
+                length: len,
+            },
+            &[],
+        ) else {
+            panic!("no feature {id:#x}")
+        };
         d
     }
 
@@ -551,7 +675,11 @@ mod tests {
         assert!(u16::from_le_bytes([fw[44], fw[45]]) >= 0x0215, "rumble v2");
         let cal = get_feature(&ds, DS_CALIBRATION.0, 41);
         let word = |i: usize| i16::from_le_bytes([cal[i], cal[i + 1]]);
-        assert_eq!((word(7) - word(1)) as i32 + (word(1) - word(9)) as i32, 17280, "a nonzero gyro span");
+        assert_eq!(
+            (word(7) - word(1)) as i32 + (word(1) - word(9)) as i32,
+            17280,
+            "a nonzero gyro span"
+        );
         assert_eq!((word(23), word(25)), (8192, -8192));
         let (ds4, _) = pad(Sony::DualShock4);
         for (id, len) in [DS4_PAIRING, DS4_FIRMWARE, DS4_CALIBRATION] {
@@ -563,20 +691,53 @@ mod tests {
     fn a_dualsense_report_carries_the_whole_pad() {
         let (p, mut s) = pad(Sony::DualSense);
         let rest = p.shell.poll_in(1, 64).unwrap();
-        assert_eq!((rest.len(), rest[1], rest[8] & 0x0F), (64, 128, 8), "centered, hat released");
+        assert_eq!(
+            (rest.len(), rest[1], rest[8] & 0x0F),
+            (64, 128, 8),
+            "centered, hat released"
+        );
         assert_eq!(rest[53], 10, "full and discharging");
-        assert_eq!(i16::from_le_bytes([rest[24], rest[25]]), 8192, "face up: +1 g on y");
-        s.apply(&InputEvent::PadButton { button: GamepadButton::A, down: true }).unwrap();
-        s.apply(&InputEvent::PadButton { button: GamepadButton::MicMute, down: true }).unwrap();
-        s.apply(&InputEvent::Trigger { trigger: agent_hardware_core::Trigger::Left, value: 1.0 }).unwrap();
-        s.apply(&InputEvent::Motion(Motion { accel: [0.0, 0.0, -agent_hardware_core::G], gyro: [100.0, 0.0, 0.0] })).unwrap();
+        assert_eq!(
+            i16::from_le_bytes([rest[24], rest[25]]),
+            8192,
+            "face up: +1 g on y"
+        );
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::A,
+            down: true,
+        })
+        .unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::MicMute,
+            down: true,
+        })
+        .unwrap();
+        s.apply(&InputEvent::Trigger {
+            trigger: agent_hardware_core::Trigger::Left,
+            value: 1.0,
+        })
+        .unwrap();
+        s.apply(&InputEvent::Motion(Motion {
+            accel: [0.0, 0.0, -agent_hardware_core::G],
+            gyro: [100.0, 0.0, 0.0],
+        }))
+        .unwrap();
         let mut points = [None; MAX_TOUCHES];
         points[0] = Some([0.5, 0.5]);
         s.apply(&InputEvent::Touch { points }).unwrap();
-        s.set_battery(PeripheralBattery { level: 42, plugged: true, charging: true }).unwrap();
+        s.set_battery(PeripheralBattery {
+            level: 42,
+            plugged: true,
+            charging: true,
+        })
+        .unwrap();
         p.push(&s);
         let r = p.shell.poll_in(1, 64).unwrap();
-        assert_eq!((r[5], r[8], r[9], r[10]), (255, 0x28, 0x04, 0x04), "L2 full, cross and the hat, L2 pressed, mic");
+        assert_eq!(
+            (r[5], r[8], r[9], r[10]),
+            (255, 0x28, 0x04, 0x04),
+            "L2 full, cross and the hat, L2 pressed, mic"
+        );
         assert_eq!(i16::from_le_bytes([r[16], r[17]]), 1600, "100 °/s on x");
         assert_eq!(r[33], 0, "first touch, finger down");
         let x = u16::from(r[34]) | u16::from(r[35] & 0x0F) << 8;
@@ -590,11 +751,21 @@ mod tests {
     fn an_edge_adds_its_function_buttons_and_paddles() {
         let (p, mut s) = pad(Sony::DualSenseEdge);
         p.shell.poll_in(1, 64).unwrap();
-        for (button, bit) in [(GamepadButton::Fn1, 4), (GamepadButton::Fn2, 5), (GamepadButton::Paddle3, 6), (GamepadButton::Paddle1, 7)] {
-            s.apply(&InputEvent::PadButton { button, down: true }).unwrap();
+        for (button, bit) in [
+            (GamepadButton::Fn1, 4),
+            (GamepadButton::Fn2, 5),
+            (GamepadButton::Paddle3, 6),
+            (GamepadButton::Paddle1, 7),
+        ] {
+            s.apply(&InputEvent::PadButton { button, down: true })
+                .unwrap();
             p.push(&s);
             assert_eq!(p.shell.poll_in(1, 64).unwrap()[10], 1 << bit, "{button:?}");
-            s.apply(&InputEvent::PadButton { button, down: false }).unwrap();
+            s.apply(&InputEvent::PadButton {
+                button,
+                down: false,
+            })
+            .unwrap();
         }
     }
 
@@ -602,11 +773,24 @@ mod tests {
     fn a_dualshock4_reports_its_cable_and_touches() {
         let (p, mut s) = pad(Sony::DualShock4);
         p.shell.poll_in(1, 64).unwrap();
-        s.set_battery(PeripheralBattery { level: 100, plugged: true, charging: false }).unwrap();
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Touchpad, down: true }).unwrap();
+        s.set_battery(PeripheralBattery {
+            level: 100,
+            plugged: true,
+            charging: false,
+        })
+        .unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::Touchpad,
+            down: true,
+        })
+        .unwrap();
         p.push(&s);
         let r = p.shell.poll_in(1, 64).unwrap();
-        assert_eq!((r[7] & 0x03, r[30], r[33]), (0x02, 0x1B, 1), "touchpad click, full on the cable, one touch report");
+        assert_eq!(
+            (r[7] & 0x03, r[30], r[33]),
+            (0x02, 0x1B, 1),
+            "touchpad click, full on the cable, one touch report"
+        );
     }
 
     #[test]
@@ -626,7 +810,10 @@ mod tests {
         assert!(p.bulk_out(2, &o));
         let v = p.observed();
         assert_eq!(v["rumble"]["left"], json!(200.0 / 255.0));
-        assert_eq!((v["lightbar"].as_str(), v["mic_led"].as_str()), (Some("#0000ff"), Some("on")));
+        assert_eq!(
+            (v["lightbar"].as_str(), v["mic_led"].as_str()),
+            (Some("#0000ff"), Some("on"))
+        );
         assert_eq!(v["player_leds"], json!([false, false, true, false, false]));
         assert_eq!(v["trigger_effects"]["right"]["mode"], "feedback");
         assert!(v["trigger_effects"]["left"].is_null());
@@ -637,10 +824,20 @@ mod tests {
         for sony in [Sony::DualSense, Sony::DualSenseEdge, Sony::DualShock4] {
             let d = report_descriptor(sony);
             let bits = crate::hid::tests::report_bits(&d);
-            assert_eq!(bits[&(0x80, INPUT_REPORT)], (INPUT_LEN as u32 - 1) * 8, "{sony:?} input");
+            assert_eq!(
+                bits[&(0x80, INPUT_REPORT)],
+                (INPUT_LEN as u32 - 1) * 8,
+                "{sony:?} input"
+            );
             let (out, features) = match sony {
-                Sony::DualSense | Sony::DualSenseEdge => ((DS_OUTPUT_REPORT, DS_OUTPUT_LEN), [DS_CALIBRATION, DS_PAIRING, DS_FIRMWARE]),
-                Sony::DualShock4 => ((DS4_OUTPUT_REPORT, DS4_OUTPUT_LEN), [DS4_CALIBRATION, DS4_PAIRING, DS4_FIRMWARE]),
+                Sony::DualSense | Sony::DualSenseEdge => (
+                    (DS_OUTPUT_REPORT, DS_OUTPUT_LEN),
+                    [DS_CALIBRATION, DS_PAIRING, DS_FIRMWARE],
+                ),
+                Sony::DualShock4 => (
+                    (DS4_OUTPUT_REPORT, DS4_OUTPUT_LEN),
+                    [DS4_CALIBRATION, DS4_PAIRING, DS4_FIRMWARE],
+                ),
             };
             assert_eq!(bits[&(0x90, out.0)], (out.1 as u32 - 1) * 8);
             for (id, len) in features {

@@ -6,45 +6,140 @@
 
 /// The prototype filter for 4 subbands (Table 8.23), read row-wise.
 const PROTO_4_40: [f64; 40] = [
-    0.00000000E+00, 5.36548976E-04, 1.49188357E-03, 2.73370904E-03, //
-    3.83720193E-03, 3.89205149E-03, 1.86581691E-03, -3.06012286E-03,
-    1.09137620E-02, 2.04385087E-02, 2.88757392E-02, 3.21939290E-02,
-    2.58767811E-02, 6.13245186E-03, -2.88217274E-02, -7.76463494E-02,
-    1.35593274E-01, 1.94987841E-01, 2.46636662E-01, 2.81828203E-01,
-    2.94315332E-01, 2.81828203E-01, 2.46636662E-01, 1.94987841E-01,
-    -1.35593274E-01, -7.76463494E-02, -2.88217274E-02, 6.13245186E-03,
-    2.58767811E-02, 3.21939290E-02, 2.88757392E-02, 2.04385087E-02,
-    -1.09137620E-02, -3.06012286E-03, 1.86581691E-03, 3.89205149E-03,
-    3.83720193E-03, 2.73370904E-03, 1.49188357E-03, 5.36548976E-04,
+    0.00000000E+00,
+    5.36548976E-04,
+    1.49188357E-03,
+    2.73370904E-03, //
+    3.83720193E-03,
+    3.89205149E-03,
+    1.86581691E-03,
+    -3.06012286E-03,
+    1.09137620E-02,
+    2.04385087E-02,
+    2.88757392E-02,
+    3.21939290E-02,
+    2.58767811E-02,
+    6.13245186E-03,
+    -2.88217274E-02,
+    -7.76463494E-02,
+    1.35593274E-01,
+    1.94987841E-01,
+    2.46636662E-01,
+    2.81828203E-01,
+    2.94315332E-01,
+    2.81828203E-01,
+    2.46636662E-01,
+    1.94987841E-01,
+    -1.35593274E-01,
+    -7.76463494E-02,
+    -2.88217274E-02,
+    6.13245186E-03,
+    2.58767811E-02,
+    3.21939290E-02,
+    2.88757392E-02,
+    2.04385087E-02,
+    -1.09137620E-02,
+    -3.06012286E-03,
+    1.86581691E-03,
+    3.89205149E-03,
+    3.83720193E-03,
+    2.73370904E-03,
+    1.49188357E-03,
+    5.36548976E-04,
 ];
 
 /// The prototype filter for 8 subbands (Table 8.24), read row-wise.
 const PROTO_8_80: [f64; 80] = [
-    0.00000000E+00, 1.56575398E-04, 3.43256425E-04, 5.54620202E-04, //
-    8.23919506E-04, 1.13992507E-03, 1.47640169E-03, 1.78371725E-03,
-    2.01182542E-03, 2.10371989E-03, 1.99454554E-03, 1.61656283E-03,
-    9.02154502E-04, -1.78805361E-04, -1.64973098E-03, -3.49717454E-03,
-    5.65949473E-03, 8.02941163E-03, 1.04584443E-02, 1.27472335E-02,
-    1.46525263E-02, 1.59045603E-02, 1.62208471E-02, 1.53184106E-02,
-    1.29371806E-02, 8.85757540E-03, 2.92408442E-03, -4.91578024E-03,
-    -1.46404076E-02, -2.61098752E-02, -3.90751381E-02, -5.31873032E-02,
-    6.79989431E-02, 8.29847578E-02, 9.75753918E-02, 1.11196689E-01,
-    1.23264548E-01, 1.33264415E-01, 1.40753505E-01, 1.45389847E-01,
-    1.46955068E-01, 1.45389847E-01, 1.40753505E-01, 1.33264415E-01,
-    1.23264548E-01, 1.11196689E-01, 9.75753918E-02, 8.29847578E-02,
-    -6.79989431E-02, -5.31873032E-02, -3.90751381E-02, -2.61098752E-02,
-    -1.46404076E-02, -4.91578024E-03, 2.92408442E-03, 8.85757540E-03,
-    1.29371806E-02, 1.53184106E-02, 1.62208471E-02, 1.59045603E-02,
-    1.46525263E-02, 1.27472335E-02, 1.04584443E-02, 8.02941163E-03,
-    -5.65949473E-03, -3.49717454E-03, -1.64973098E-03, -1.78805361E-04,
-    9.02154502E-04, 1.61656283E-03, 1.99454554E-03, 2.10371989E-03,
-    2.01182542E-03, 1.78371725E-03, 1.47640169E-03, 1.13992507E-03,
-    8.23919506E-04, 5.54620202E-04, 3.43256425E-04, 1.56575398E-04,
+    0.00000000E+00,
+    1.56575398E-04,
+    3.43256425E-04,
+    5.54620202E-04, //
+    8.23919506E-04,
+    1.13992507E-03,
+    1.47640169E-03,
+    1.78371725E-03,
+    2.01182542E-03,
+    2.10371989E-03,
+    1.99454554E-03,
+    1.61656283E-03,
+    9.02154502E-04,
+    -1.78805361E-04,
+    -1.64973098E-03,
+    -3.49717454E-03,
+    5.65949473E-03,
+    8.02941163E-03,
+    1.04584443E-02,
+    1.27472335E-02,
+    1.46525263E-02,
+    1.59045603E-02,
+    1.62208471E-02,
+    1.53184106E-02,
+    1.29371806E-02,
+    8.85757540E-03,
+    2.92408442E-03,
+    -4.91578024E-03,
+    -1.46404076E-02,
+    -2.61098752E-02,
+    -3.90751381E-02,
+    -5.31873032E-02,
+    6.79989431E-02,
+    8.29847578E-02,
+    9.75753918E-02,
+    1.11196689E-01,
+    1.23264548E-01,
+    1.33264415E-01,
+    1.40753505E-01,
+    1.45389847E-01,
+    1.46955068E-01,
+    1.45389847E-01,
+    1.40753505E-01,
+    1.33264415E-01,
+    1.23264548E-01,
+    1.11196689E-01,
+    9.75753918E-02,
+    8.29847578E-02,
+    -6.79989431E-02,
+    -5.31873032E-02,
+    -3.90751381E-02,
+    -2.61098752E-02,
+    -1.46404076E-02,
+    -4.91578024E-03,
+    2.92408442E-03,
+    8.85757540E-03,
+    1.29371806E-02,
+    1.53184106E-02,
+    1.62208471E-02,
+    1.59045603E-02,
+    1.46525263E-02,
+    1.27472335E-02,
+    1.04584443E-02,
+    8.02941163E-03,
+    -5.65949473E-03,
+    -3.49717454E-03,
+    -1.64973098E-03,
+    -1.78805361E-04,
+    9.02154502E-04,
+    1.61656283E-03,
+    1.99454554E-03,
+    2.10371989E-03,
+    2.01182542E-03,
+    1.78371725E-03,
+    1.47640169E-03,
+    1.13992507E-03,
+    8.23919506E-04,
+    5.54620202E-04,
+    3.43256425E-04,
+    1.56575398E-04,
 ];
 
 /// Loudness offsets by sampling frequency, then subband (Tables 8.21, 8.22).
 const OFFSET4: [[i32; 4]; 4] = [[-1, 0, 0, 0], [-2, 0, 0, 1], [-2, 0, 0, 1], [-2, 0, 0, 1]];
-const OFFSET8: [[i32; 8]; 4] = [[-2, 0, 0, 0, 0, 0, 0, 1], [-3, 0, 0, 0, 0, 0, 1, 2], [-4, 0, 0, 0, 0, 0, 1, 2], [-4, 0, 0, 0, 0, 0, 1, 2]];
+const OFFSET8: [[i32; 8]; 4] = [
+    [-2, 0, 0, 0, 0, 0, 0, 1],
+    [-3, 0, 0, 0, 0, 0, 1, 2],
+    [-4, 0, 0, 0, 0, 0, 1, 2],
+    [-4, 0, 0, 0, 0, 0, 1, 2],
+];
 
 pub const SYNCWORD: u8 = 0x9C;
 const RATES: [u32; 4] = [16_000, 32_000, 44_100, 48_000];
@@ -74,7 +169,9 @@ pub struct Header {
 impl Header {
     /// The header at the start of `data`, if it is one.
     pub fn parse(data: &[u8]) -> Option<Header> {
-        let &[sync, b1, bitpool, _crc, ..] = data else { return None };
+        let &[sync, b1, bitpool, _crc, ..] = data else {
+            return None;
+        };
         if sync != SYNCWORD {
             return None;
         }
@@ -93,7 +190,12 @@ impl Header {
             bitpool: usize::from(bitpool),
         };
         // The bitpool's limits (§B.5.1).
-        let most = header.subbands * if header.channels() == 1 || mode == Mode::Dual { 16 } else { 32 };
+        let most = header.subbands
+            * if header.channels() == 1 || mode == Mode::Dual {
+                16
+            } else {
+                32
+            };
         (header.bitpool >= 2 && header.bitpool <= most).then_some(header)
     }
 
@@ -102,7 +204,11 @@ impl Header {
     }
 
     pub fn channels(&self) -> usize {
-        if self.mode == Mode::Mono { 1 } else { 2 }
+        if self.mode == Mode::Mono {
+            1
+        } else {
+            2
+        }
     }
 
     /// The frame's length in octets (§B.5.4).
@@ -138,7 +244,10 @@ impl Bits<'_> {
     fn take(&mut self, n: usize) -> u32 {
         let mut v = 0;
         for _ in 0..n {
-            let bit = self.data.get(self.at / 8).map_or(0, |b| (b >> (7 - self.at % 8)) & 1);
+            let bit = self
+                .data
+                .get(self.at / 8)
+                .map_or(0, |b| (b >> (7 - self.at % 8)) & 1);
             v = v << 1 | u32::from(bit);
             self.at += 1;
         }
@@ -174,9 +283,17 @@ fn allocate(h: &Header, scale: &[[u32; 8]; 2]) -> [[u32; 8]; 2] {
             } else if sf == 0 {
                 -5
             } else {
-                let offset = if m == 4 { OFFSET4[h.frequency][sb] } else { OFFSET8[h.frequency][sb] };
+                let offset = if m == 4 {
+                    OFFSET4[h.frequency][sb]
+                } else {
+                    OFFSET8[h.frequency][sb]
+                };
                 let loudness = sf - offset;
-                if loudness > 0 { loudness / 2 } else { loudness }
+                if loudness > 0 {
+                    loudness / 2
+                } else {
+                    loudness
+                }
             };
         }
     }
@@ -190,7 +307,12 @@ fn allocate(h: &Header, scale: &[[u32; 8]; 2]) -> [[u32; 8]; 2] {
     let bitpool = h.bitpool as i32;
     let mut bits = [[0u32; 8]; 2];
     for &group in groups {
-        let max_bitneed = group.iter().flat_map(|&ch| bitneed[ch][..m].iter().copied()).max().unwrap_or(0).max(0);
+        let max_bitneed = group
+            .iter()
+            .flat_map(|&ch| bitneed[ch][..m].iter().copied())
+            .max()
+            .unwrap_or(0)
+            .max(0);
         let mut bitslice = max_bitneed + 1;
         let mut bitcount = 0;
         let mut slicecount = 0;
@@ -218,7 +340,11 @@ fn allocate(h: &Header, scale: &[[u32; 8]; 2]) -> [[u32; 8]; 2] {
         for &ch in group {
             for sb in 0..m {
                 let need = bitneed[ch][sb];
-                bits[ch][sb] = if need < bitslice + 2 { 0 } else { (need - bitslice).min(16) as u32 };
+                bits[ch][sb] = if need < bitslice + 2 {
+                    0
+                } else {
+                    (need - bitslice).min(16) as u32
+                };
             }
         }
         // The bits left over go to subbands in order, the channels of a stereo pair in turn:
@@ -260,7 +386,10 @@ pub struct Decoder {
 
 impl Default for Decoder {
     fn default() -> Self {
-        Decoder { v: [[0.0; 160]; 2], subbands: 0 }
+        Decoder {
+            v: [[0.0; 160]; 2],
+            subbands: 0,
+        }
     }
 }
 
@@ -272,7 +401,10 @@ impl Decoder {
         let len = h.length();
         let frame = data.get(..len).ok_or(FrameError::Short)?;
         let (m, channels) = (h.subbands, h.channels());
-        let mut bits = Bits { data: frame, at: 32 };
+        let mut bits = Bits {
+            data: frame,
+            at: 32,
+        };
         let mut join = [false; 8];
         if h.mode == Mode::Joint {
             // One bit for each subband but the last, which is reserved (§B.5.1).
@@ -311,7 +443,8 @@ impl Decoder {
                         0.0
                     } else {
                         let levels = f64::from((1u32 << b) - 1);
-                        f64::from(1u32 << (scale[ch][sb] + 1)) * ((f64::from(q) * 2.0 + 1.0) / levels - 1.0)
+                        f64::from(1u32 << (scale[ch][sb] + 1))
+                            * ((f64::from(q) * 2.0 + 1.0) / levels - 1.0)
                     };
                 }
             }
@@ -326,7 +459,8 @@ impl Decoder {
             for ch in 0..channels {
                 let pcm = self.synthesize(ch, &sample[ch][..m]);
                 for (j, s) in pcm.iter().take(m).enumerate() {
-                    out[(blk * m + j) * channels + ch] = (*s).round().clamp(-32768.0, 32767.0) as i16;
+                    out[(blk * m + j) * channels + ch] =
+                        (*s).round().clamp(-32768.0, 32767.0) as i16;
                 }
             }
         }
@@ -342,14 +476,25 @@ impl Decoder {
         v.copy_within(0..18 * m, 2 * m);
         let mf = m as f64;
         for (k, vk) in v.iter_mut().take(2 * m).enumerate() {
-            *vk = s.iter().enumerate().map(|(i, si)| si * (((i as f64 + 0.5) * (k as f64 + mf / 2.0) * std::f64::consts::PI) / mf).cos()).sum();
+            *vk = s
+                .iter()
+                .enumerate()
+                .map(|(i, si)| {
+                    si * (((i as f64 + 0.5) * (k as f64 + mf / 2.0) * std::f64::consts::PI) / mf)
+                        .cos()
+                })
+                .sum();
         }
         let proto: &[f64] = if m == 4 { &PROTO_4_40 } else { &PROTO_8_80 };
         let mut out = [0f64; 8];
         for (j, o) in out.iter_mut().take(m).enumerate() {
             for i in 0..10 {
                 // U takes V in alternating runs: the first M of each 4M, then the last M.
-                let u = if i % 2 == 0 { v[i / 2 * 4 * m + j] } else { v[i / 2 * 4 * m + 3 * m + j] };
+                let u = if i % 2 == 0 {
+                    v[i / 2 * 4 * m + j]
+                } else {
+                    v[i / 2 * 4 * m + 3 * m + j]
+                };
                 *o += u * proto[i * m + j] * -mf;
             }
         }
@@ -363,7 +508,10 @@ mod tests {
 
     /// Frames libsbc encoded from two tones, and what libsbc's own decoder made of them.
     fn check(sbc: &[u8], pcm: &[u8], rate: u32, channels: usize) {
-        let expected: Vec<i16> = pcm.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let expected: Vec<i16> = pcm
+            .chunks(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
         let mut decoder = Decoder::default();
         let mut got = Vec::new();
         let mut at = 0;
@@ -376,37 +524,70 @@ mod tests {
         assert_eq!(got.len(), expected.len());
         // libsbc works in fixed point, so the two differ by rounding, never by more than a few
         // steps in 65536.
-        let errors: Vec<i32> = got.iter().zip(&expected).map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).collect();
+        let errors: Vec<i32> = got
+            .iter()
+            .zip(&expected)
+            .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+            .collect();
         let worst = *errors.iter().max().unwrap();
         let mean = errors.iter().sum::<i32>() as f64 / errors.len() as f64;
-        assert!(worst <= 4 && mean < 1.0, "differs from libsbc by up to {worst}, {mean:.2} on average");
+        assert!(
+            worst <= 4 && mean < 1.0,
+            "differs from libsbc by up to {worst}, {mean:.2} on average"
+        );
     }
 
     #[test]
     fn joint_stereo_8_subbands_loudness_at_48k() {
-        check(include_bytes!("testdata/joint48.sbc"), include_bytes!("testdata/joint48.pcm"), 48_000, 2);
+        check(
+            include_bytes!("testdata/joint48.sbc"),
+            include_bytes!("testdata/joint48.pcm"),
+            48_000,
+            2,
+        );
     }
 
     #[test]
     fn mono_4_subbands_snr_at_16k() {
-        check(include_bytes!("testdata/mono16.sbc"), include_bytes!("testdata/mono16.pcm"), 16_000, 1);
+        check(
+            include_bytes!("testdata/mono16.sbc"),
+            include_bytes!("testdata/mono16.pcm"),
+            16_000,
+            1,
+        );
     }
 
     #[test]
     fn stereo_8_subbands_snr_at_44k() {
-        check(include_bytes!("testdata/stereo44.sbc"), include_bytes!("testdata/stereo44.pcm"), 44_100, 2);
+        check(
+            include_bytes!("testdata/stereo44.sbc"),
+            include_bytes!("testdata/stereo44.pcm"),
+            44_100,
+            2,
+        );
     }
 
     #[test]
     fn dual_channel_4_subbands_loudness_at_32k() {
-        check(include_bytes!("testdata/dual32.sbc"), include_bytes!("testdata/dual32.pcm"), 32_000, 2);
+        check(
+            include_bytes!("testdata/dual32.sbc"),
+            include_bytes!("testdata/dual32.pcm"),
+            32_000,
+            2,
+        );
     }
 
     #[test]
     fn a_damaged_frame_fails_its_crc() {
         let mut frame = include_bytes!("testdata/joint48.sbc")[..119].to_vec();
         frame[5] ^= 0x10;
-        assert_eq!(Decoder::default().frame(&frame).unwrap_err(), FrameError::Crc);
-        assert_eq!(Decoder::default().frame(&frame[..50]).unwrap_err(), FrameError::Short);
+        assert_eq!(
+            Decoder::default().frame(&frame).unwrap_err(),
+            FrameError::Crc
+        );
+        assert_eq!(
+            Decoder::default().frame(&frame[..50]).unwrap_err(),
+            FrameError::Short
+        );
     }
 }

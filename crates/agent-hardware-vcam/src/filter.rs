@@ -31,19 +31,26 @@ use std::time::{Duration, Instant};
 
 use windows::core::{implement, Error, Interface, Result, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOTIMPL, E_POINTER, E_UNEXPECTED, FALSE, S_FALSE, S_OK, SIZE,
+    BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOTIMPL,
+    E_POINTER, E_UNEXPECTED, FALSE, SIZE, S_FALSE, S_OK,
 };
 use windows::Win32::Media::DirectShow::{
-    IAMStreamConfig, IAMStreamConfig_Impl, IBaseFilter, IBaseFilter_Impl, IEnumMediaTypes, IEnumMediaTypes_Impl, IEnumPins, IEnumPins_Impl,
-    IFilterGraph, IMediaFilter_Impl, IMemAllocator, IMemInputPin, IPin, IPin_Impl, IQualityControl, IQualityControl_Impl, Quality, State_Paused,
-    State_Running, State_Stopped, ALLOCATOR_PROPERTIES, AMPROPERTY_PIN_CATEGORY, FILTER_INFO, FILTER_STATE, PINDIR_OUTPUT, PIN_DIRECTION, PIN_INFO,
-    VFW_E_ALREADY_CONNECTED, VFW_E_INVALIDMEDIATYPE, VFW_E_NOT_CONNECTED, VFW_E_NO_ACCEPTABLE_TYPES, VFW_E_WRONG_STATE, VIDEO_STREAM_CONFIG_CAPS,
+    IAMStreamConfig, IAMStreamConfig_Impl, IBaseFilter, IBaseFilter_Impl, IEnumMediaTypes,
+    IEnumMediaTypes_Impl, IEnumPins, IEnumPins_Impl, IFilterGraph, IMediaFilter_Impl,
+    IMemAllocator, IMemInputPin, IPin, IPin_Impl, IQualityControl, IQualityControl_Impl, Quality,
+    State_Paused, State_Running, State_Stopped, ALLOCATOR_PROPERTIES, AMPROPERTY_PIN_CATEGORY,
+    FILTER_INFO, FILTER_STATE, PINDIR_OUTPUT, PIN_DIRECTION, PIN_INFO, VFW_E_ALREADY_CONNECTED,
+    VFW_E_INVALIDMEDIATYPE, VFW_E_NOT_CONNECTED, VFW_E_NO_ACCEPTABLE_TYPES, VFW_E_WRONG_STATE,
+    VIDEO_STREAM_CONFIG_CAPS,
 };
 use windows::Win32::Media::IReferenceClock;
 use windows::Win32::Media::KernelStreaming::{IKsPropertySet, IKsPropertySet_Impl};
-use windows::Win32::Media::MediaFoundation::{AMPROPSETID_Pin, CLSID_MemoryAllocator, FORMAT_VideoInfo, AM_MEDIA_TYPE, PIN_CATEGORY_CAPTURE};
+use windows::Win32::Media::MediaFoundation::{
+    AMPROPSETID_Pin, CLSID_MemoryAllocator, FORMAT_VideoInfo, AM_MEDIA_TYPE, PIN_CATEGORY_CAPTURE,
+};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoTaskMemAlloc, IClassFactory, IClassFactory_Impl, IPersist_Impl, CLSCTX_INPROC_SERVER,
+    CoCreateInstance, CoTaskMemAlloc, IClassFactory, IClassFactory_Impl, IPersist_Impl,
+    CLSCTX_INPROC_SERVER,
 };
 
 use crate::channel::{Reader, Seat};
@@ -113,12 +120,19 @@ impl PinState {
         if inner.thread.is_some() {
             return Ok(());
         }
-        let (Some(input), Some(allocator), Some(subtype)) = (inner.input.clone(), inner.allocator.clone(), inner.subtype) else {
+        let (Some(input), Some(allocator), Some(subtype)) =
+            (inner.input.clone(), inner.allocator.clone(), inner.subtype)
+        else {
             return Ok(());
         };
         unsafe { allocator.Commit()? };
         self.stop.store(false, Ordering::Release);
-        let push = Push { input, allocator, subtype, source: Source::new(self.clsid, self.config.clone()) };
+        let push = Push {
+            input,
+            allocator,
+            subtype,
+            source: Source::new(self.clsid, self.config.clone()),
+        };
         let state = self.clone();
         inner.thread = Some(std::thread::spawn(move || push.run(&state)));
         Ok(())
@@ -198,7 +212,9 @@ impl Source {
             }
         }
         if self.reader.is_none() {
-            self.reader = Reader::open(&self.section).ok().filter(|r| r.size() == (self.geometry.width, self.geometry.height));
+            self.reader = Reader::open(&self.section)
+                .ok()
+                .filter(|r| r.size() == (self.geometry.width, self.geometry.height));
             self.changed = now;
             self.seen = 0;
         }
@@ -234,7 +250,11 @@ impl Source {
         let now = Instant::now();
         self.connect(subtype, now);
         self.beat(subtype);
-        let fresh = match self.reader.as_ref().and_then(|r| r.read_into(&mut self.yuy2)) {
+        let fresh = match self
+            .reader
+            .as_ref()
+            .and_then(|r| r.read_into(&mut self.yuy2))
+        {
             Some(published) if published != self.seen => {
                 self.seen = published;
                 self.changed = now;
@@ -311,7 +331,12 @@ struct OutPin(Arc<PinState>, Alive);
 
 impl OutPin_Impl {
     /// Offer the peer one type, and set up the allocator for it.
-    unsafe fn try_connect(&self, peer: &IPin, me: &IPin, subtype: Subtype) -> Result<(IMemInputPin, IMemAllocator)> {
+    unsafe fn try_connect(
+        &self,
+        peer: &IPin,
+        me: &IPin,
+        subtype: Subtype,
+    ) -> Result<(IMemInputPin, IMemAllocator)> {
         let g = self.0.geometry();
         let mut mt = format::blank();
         format::fill(&mut mt, subtype, g)?;
@@ -328,7 +353,12 @@ impl OutPin_Impl {
                 Ok(allocator) => allocator,
                 Err(_) => CoCreateInstance(&CLSID_MemoryAllocator, None, CLSCTX_INPROC_SERVER)?,
             };
-            let request = ALLOCATOR_PROPERTIES { cBuffers: 2, cbBuffer: g.image_bytes(subtype) as i32, cbAlign: 1, cbPrefix: 0 };
+            let request = ALLOCATOR_PROPERTIES {
+                cBuffers: 2,
+                cbBuffer: g.image_bytes(subtype) as i32,
+                cbAlign: 1,
+                cbPrefix: 0,
+            };
             allocator.SetProperties(&request)?;
             input.NotifyAllocator(&allocator, FALSE)?;
             Ok((input, allocator))
@@ -371,7 +401,11 @@ impl IPin_Impl for OutPin_Impl {
         Err(VFW_E_NO_ACCEPTABLE_TYPES.into())
     }
 
-    fn ReceiveConnection(&self, _pconnector: Option<&IPin>, _pmt: *const AM_MEDIA_TYPE) -> Result<()> {
+    fn ReceiveConnection(
+        &self,
+        _pconnector: Option<&IPin>,
+        _pmt: *const AM_MEDIA_TYPE,
+    ) -> Result<()> {
         // An output pin is never the receiving end.
         Err(E_UNEXPECTED.into())
     }
@@ -390,14 +424,22 @@ impl IPin_Impl for OutPin_Impl {
     }
 
     fn ConnectedTo(&self) -> Result<IPin> {
-        self.0.lock().peer.clone().ok_or_else(|| Error::from(VFW_E_NOT_CONNECTED))
+        self.0
+            .lock()
+            .peer
+            .clone()
+            .ok_or_else(|| Error::from(VFW_E_NOT_CONNECTED))
     }
 
     fn ConnectionMediaType(&self, pmt: *mut AM_MEDIA_TYPE) -> Result<()> {
         if pmt.is_null() {
             return Err(E_POINTER.into());
         }
-        let subtype = self.0.lock().subtype.ok_or_else(|| Error::from(VFW_E_NOT_CONNECTED))?;
+        let subtype = self
+            .0
+            .lock()
+            .subtype
+            .ok_or_else(|| Error::from(VFW_E_NOT_CONNECTED))?;
         unsafe { format::fill(&mut *pmt, subtype, self.0.geometry()) }
     }
 
@@ -430,7 +472,12 @@ impl IPin_Impl for OutPin_Impl {
     }
 
     fn EnumMediaTypes(&self) -> Result<IEnumMediaTypes> {
-        Ok(EnumTypes { geometry: self.0.geometry(), index: Mutex::new(0), _alive: Alive::new() }.into())
+        Ok(EnumTypes {
+            geometry: self.0.geometry(),
+            index: Mutex::new(0),
+            _alive: Alive::new(),
+        }
+        .into())
     }
 
     fn QueryInternalConnections(&self, _appin: *mut Option<IPin>, _npin: *mut u32) -> Result<()> {
@@ -464,7 +511,9 @@ impl IAMStreamConfig_Impl for OutPin_Impl {
             inner.preferred = None;
             return Ok(());
         }
-        let subtype = *unsafe { format::matches(pmt, self.0.geometry()) }.first().ok_or_else(|| Error::from(VFW_E_INVALIDMEDIATYPE))?;
+        let subtype = *unsafe { format::matches(pmt, self.0.geometry()) }
+            .first()
+            .ok_or_else(|| Error::from(VFW_E_INVALIDMEDIATYPE))?;
         if inner.subtype.is_some_and(|connected| connected != subtype) {
             return Err(VFW_E_WRONG_STATE.into());
         }
@@ -495,8 +544,16 @@ impl IAMStreamConfig_Impl for OutPin_Impl {
         Ok(())
     }
 
-    fn GetStreamCaps(&self, iindex: i32, ppmt: *mut *mut AM_MEDIA_TYPE, pscc: *mut u8) -> Result<()> {
-        let subtype = *usize::try_from(iindex).ok().and_then(|i| Subtype::ALL.get(i)).ok_or_else(|| Error::from(S_FALSE))?;
+    fn GetStreamCaps(
+        &self,
+        iindex: i32,
+        ppmt: *mut *mut AM_MEDIA_TYPE,
+        pscc: *mut u8,
+    ) -> Result<()> {
+        let subtype = *usize::try_from(iindex)
+            .ok()
+            .and_then(|i| Subtype::ALL.get(i))
+            .ok_or_else(|| Error::from(S_FALSE))?;
         if ppmt.is_null() || pscc.is_null() {
             return Err(E_POINTER.into());
         }
@@ -510,8 +567,12 @@ impl IAMStreamConfig_Impl for OutPin_Impl {
             // One size and one rate, so every minimum is its maximum.
             let caps = pscc as *mut VIDEO_STREAM_CONFIG_CAPS;
             std::ptr::write_bytes(caps, 0, 1);
-            let size = SIZE { cx: g.width as i32, cy: g.height as i32 };
-            let bits = (g.image_bytes(subtype) as u64 * 8 * g.fps as u64).min(i32::MAX as u64) as i32;
+            let size = SIZE {
+                cx: g.width as i32,
+                cy: g.height as i32,
+            };
+            let bits =
+                (g.image_bytes(subtype) as u64 * 8 * g.fps as u64).min(i32::MAX as u64) as i32;
             (*caps).guid = FORMAT_VideoInfo;
             (*caps).InputSize = size;
             (*caps).MinCroppingSize = size;
@@ -532,13 +593,30 @@ impl IAMStreamConfig_Impl for OutPin_Impl {
 }
 
 impl IKsPropertySet_Impl for OutPin_Impl {
-    fn Set(&self, _set: *const GUID, _id: u32, _inst: *const c_void, _inst_len: u32, _data: *const c_void, _data_len: u32) -> Result<()> {
+    fn Set(
+        &self,
+        _set: *const GUID,
+        _id: u32,
+        _inst: *const c_void,
+        _inst_len: u32,
+        _data: *const c_void,
+        _data_len: u32,
+    ) -> Result<()> {
         Err(E_NOTIMPL.into())
     }
 
     /// The pin category, which is how a graph builder tells a capture pin from a preview
     /// pin. Nothing else is offered.
-    fn Get(&self, set: *const GUID, id: u32, _inst: *const c_void, _inst_len: u32, data: *mut c_void, data_len: u32, returned: *mut u32) -> Result<()> {
+    fn Get(
+        &self,
+        set: *const GUID,
+        id: u32,
+        _inst: *const c_void,
+        _inst_len: u32,
+        data: *mut c_void,
+        data_len: u32,
+        returned: *mut u32,
+    ) -> Result<()> {
         unsafe {
             if set.is_null() || *set != AMPROPSETID_Pin || id != AMPROPERTY_PIN_CATEGORY.0 as u32 {
                 return Err(E_NOTIMPL.into());
@@ -626,7 +704,12 @@ impl IMediaFilter_Impl for CamFilter_Impl {
 
 impl IBaseFilter_Impl for CamFilter_Impl {
     fn EnumPins(&self) -> Result<IEnumPins> {
-        Ok(EnumPins { pin: self.pin.clone(), index: Mutex::new(0), _alive: Alive::new() }.into())
+        Ok(EnumPins {
+            pin: self.pin.clone(),
+            index: Mutex::new(0),
+            _alive: Alive::new(),
+        }
+        .into())
     }
 
     fn FindPin(&self, id: &PCWSTR) -> Result<IPin> {
@@ -709,7 +792,12 @@ impl IEnumPins_Impl for EnumPins_Impl {
 
     fn Clone(&self) -> Result<IEnumPins> {
         let index = *self.index.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(EnumPins { pin: self.pin.clone(), index: Mutex::new(index), _alive: Alive::new() }.into())
+        Ok(EnumPins {
+            pin: self.pin.clone(),
+            index: Mutex::new(index),
+            _alive: Alive::new(),
+        }
+        .into())
     }
 }
 
@@ -769,7 +857,12 @@ impl IEnumMediaTypes_Impl for EnumTypes_Impl {
 
     fn Clone(&self) -> Result<IEnumMediaTypes> {
         let index = *self.index.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(EnumTypes { geometry: self.geometry, index: Mutex::new(index), _alive: Alive::new() }.into())
+        Ok(EnumTypes {
+            geometry: self.geometry,
+            index: Mutex::new(index),
+            _alive: Alive::new(),
+        }
+        .into())
     }
 }
 
@@ -781,12 +874,18 @@ pub(crate) struct Factory {
 }
 
 impl IClassFactory_Impl for Factory_Impl {
-    fn CreateInstance(&self, punkouter: Option<&windows::core::IUnknown>, riid: *const GUID, ppvobject: *mut *mut c_void) -> Result<()> {
+    fn CreateInstance(
+        &self,
+        punkouter: Option<&windows::core::IUnknown>,
+        riid: *const GUID,
+        ppvobject: *mut *mut c_void,
+    ) -> Result<()> {
         if punkouter.is_some() {
             return Err(CLASS_E_NOAGGREGATION.into());
         }
         // Read now, not when the factory was made: the camera may have been unplugged since.
-        let config = registry::config(&self.clsid).ok_or_else(|| Error::from(CLASS_E_CLASSNOTAVAILABLE))?;
+        let config =
+            registry::config(&self.clsid).ok_or_else(|| Error::from(CLASS_E_CLASSNOTAVAILABLE))?;
         let filter = create(self.clsid, config);
         unsafe { filter.query(riid, ppvobject).ok() }
     }
@@ -808,11 +907,24 @@ pub fn create(clsid: GUID, config: Config) -> IBaseFilter {
         graph: AtomicPtr::new(std::ptr::null_mut()),
         frames: AtomicU64::new(0),
         stop: AtomicBool::new(false),
-        inner: Mutex::new(Inner { peer: None, input: None, allocator: None, subtype: None, preferred: None, thread: None, state: State_Stopped }),
+        inner: Mutex::new(Inner {
+            peer: None,
+            input: None,
+            allocator: None,
+            subtype: None,
+            preferred: None,
+            thread: None,
+            state: State_Stopped,
+        }),
     });
     let pin: IPin = OutPin(state.clone(), Alive::new()).into();
     state.me.store(pin.as_raw(), Ordering::Release);
-    let filter: IBaseFilter = CamFilter { pin, state: state.clone(), _alive: Alive::new() }.into();
+    let filter: IBaseFilter = CamFilter {
+        pin,
+        state: state.clone(),
+        _alive: Alive::new(),
+    }
+    .into();
     state.owner.store(filter.as_raw(), Ordering::Release);
     filter
 }

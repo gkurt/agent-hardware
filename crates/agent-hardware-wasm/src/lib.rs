@@ -16,18 +16,20 @@
 //!   microphone's sounds and the GPS receiver's sentences, for kwcam, kwsnd and kwserial; a
 //!   storage device's medium is also the page's kwblk disk ([`Device::read_medium`]).
 
-use agent_hardware_core::{GamepadModel, 
-    parse_combo, CardSpec, DeviceKind, DisplayMode, Error, ErrorCode, Fix, GamepadButton, HeadsetButton, GpsState, InputEvent, Key, KeySpec, Keymap, Layout,
-    MouseButton, Pattern, PlugSpec, Player, Sensor, Sound, State,
-    VideoFormat, SAMPLE_RATE, VERSION,
+use agent_hardware_core::{
+    parse_combo, CardSpec, DeviceKind, DisplayMode, Error, ErrorCode, Fix, GamepadButton,
+    GamepadModel, GpsState, HeadsetButton, InputEvent, Key, KeySpec, Keymap, Layout, MouseButton,
+    Pattern, Player, PlugSpec, Sensor, Sound, State, VideoFormat, SAMPLE_RATE, VERSION,
 };
 use agent_hardware_usb::msc::BLOCK_SIZE;
-use agent_hardware_usb::{gps, identity, BlockStore, Function, MemStore, MscDevice, Setup, Speed, UsbFunction};
+use agent_hardware_usb::{
+    gps, identity, BlockStore, Function, MemStore, MscDevice, Setup, Speed, UsbFunction,
+};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
-use web_time::{SystemTime, UNIX_EPOCH};
 use wasm_bindgen::prelude::*;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 #[wasm_bindgen]
 extern "C" {
@@ -38,7 +40,9 @@ extern "C" {
 /// A panic aborts the module with a bare `unreachable`; say what it was first.
 #[wasm_bindgen(start)]
 fn start() {
-    std::panic::set_hook(Box::new(|info| console_error(&format!("agent-hardware: {info}"))));
+    std::panic::set_hook(Box::new(|info| {
+        console_error(&format!("agent-hardware: {info}"))
+    }));
 }
 
 /// Errors cross to JavaScript as core's `Error`, JSON in the message, so the page's envelopes
@@ -56,7 +60,10 @@ pub fn version() -> String {
 /// The prefix of `kind`'s device ids (`kbd` for kbd1).
 #[wasm_bindgen(js_name = idPrefix)]
 pub fn id_prefix(kind: &str) -> Result<String, JsError> {
-    Ok(DeviceKind::parse(kind).map_err(js_error)?.id_prefix().into())
+    Ok(DeviceKind::parse(kind)
+        .map_err(js_error)?
+        .id_prefix()
+        .into())
 }
 
 /// One plugged device: its USB function and its state.
@@ -104,7 +111,14 @@ impl Device {
             DeviceKind::Storage => {
                 let store = Arc::new(MemStore::new(storage_mib.max(1) as usize * 2048));
                 medium = Some(store.clone());
-                (UsbFunction::Msc(MscDevice::new(identity(&spec), Box::new(Shared(store)), false)), Speed::High)
+                (
+                    UsbFunction::Msc(MscDevice::new(
+                        identity(&spec),
+                        Box::new(Shared(store)),
+                        false,
+                    )),
+                    Speed::High,
+                )
             }
             DeviceKind::Keyboard
             | DeviceKind::Mouse
@@ -130,7 +144,14 @@ impl Device {
             | DeviceKind::Ble => UsbFunction::new(&spec).map_err(js_error)?,
         };
         let function = usb.function();
-        Ok(Device { usb, medium, function, state: State::new(kind), spec, speed })
+        Ok(Device {
+            usb,
+            medium,
+            function,
+            state: State::new(kind),
+            spec,
+            speed,
+        })
     }
 
     #[wasm_bindgen(getter)]
@@ -185,8 +206,13 @@ impl Device {
     /// A control transfer that writes `data`; `false` is a stall.
     #[wasm_bindgen(js_name = controlOut)]
     pub fn control_out(&self, setup: &[u8], data: &[u8]) -> bool {
-        let Some(setup) = parse_setup(setup) else { return false };
-        !matches!(self.function.control(setup, data), agent_hardware_usb::ControlReply::Stall)
+        let Some(setup) = parse_setup(setup) else {
+            return false;
+        };
+        !matches!(
+            self.function.control(setup, data),
+            agent_hardware_usb::ControlReply::Stall
+        )
     }
 
     /// Whether `ep` (its number, without the direction bit) is one of the device's IN endpoints.
@@ -212,7 +238,8 @@ impl Device {
     /// device's state, send its HID reports, and return what kwinput delivers for it: a JSON
     /// array of `{ "op": "key" | "button" | "move" | "wheel" | "moveTo" | "tabletButton", ... }`.
     pub fn input(&mut self, event: &str) -> Result<String, JsError> {
-        let event: InputEvent = serde_json::from_str(event).map_err(|e| js_error(Error::invalid(format!("not an input event: {e}"))))?;
+        let event: InputEvent = serde_json::from_str(event)
+            .map_err(|e| js_error(Error::invalid(format!("not an input event: {e}"))))?;
         Ok(Value::Array(self.apply(event)?).to_string())
     }
 
@@ -230,19 +257,42 @@ impl Device {
             DeviceKind::Keyboard => parse_combo(what)
                 .map_err(js_error)?
                 .into_iter()
-                .map(|key| (InputEvent::Key { key, down: true }, InputEvent::Key { key, down: false }))
+                .map(|key| {
+                    (
+                        InputEvent::Key { key, down: true },
+                        InputEvent::Key { key, down: false },
+                    )
+                })
                 .collect(),
             DeviceKind::Mouse => {
                 let button = MouseButton::parse(what).map_err(js_error)?;
-                vec![(InputEvent::MouseButton { button, down: true }, InputEvent::MouseButton { button, down: false })]
+                vec![(
+                    InputEvent::MouseButton { button, down: true },
+                    InputEvent::MouseButton {
+                        button,
+                        down: false,
+                    },
+                )]
             }
             DeviceKind::Gamepad => {
                 let button = GamepadButton::parse(what).map_err(js_error)?;
-                vec![(InputEvent::PadButton { button, down: true }, InputEvent::PadButton { button, down: false })]
+                vec![(
+                    InputEvent::PadButton { button, down: true },
+                    InputEvent::PadButton {
+                        button,
+                        down: false,
+                    },
+                )]
             }
             DeviceKind::Headset => {
                 let button = HeadsetButton::parse(what).map_err(js_error)?;
-                vec![(InputEvent::HeadsetButton { button, down: true }, InputEvent::HeadsetButton { button, down: false })]
+                vec![(
+                    InputEvent::HeadsetButton { button, down: true },
+                    InputEvent::HeadsetButton {
+                        button,
+                        down: false,
+                    },
+                )]
             }
             DeviceKind::Camera
             | DeviceKind::Microphone
@@ -263,7 +313,10 @@ impl Device {
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => {
-                return Err(js_error(Error::new(ErrorCode::WrongKind, format!("a {} has no keys or buttons", self.spec.kind.name()))))
+                return Err(js_error(Error::new(
+                    ErrorCode::WrongKind,
+                    format!("a {} has no keys or buttons", self.spec.kind.name()),
+                )))
             }
         };
         let mut ops = Vec::new();
@@ -284,7 +337,9 @@ impl Device {
     /// with Shift and AltGr held around the keys that need them. Returns kwinput's ops.
     #[wasm_bindgen(js_name = typeText)]
     pub fn type_text(&mut self, text: &str) -> Result<String, JsError> {
-        let strokes = Keymap::new(Layout::default()).text(text).map_err(js_error)?;
+        let strokes = Keymap::new(Layout::default())
+            .text(text)
+            .map_err(js_error)?;
         let mut ops = Vec::new();
         for stroke in strokes {
             let held = |state: &State, keys: &[Key]| matches!(state, State::Keyboard { held } if keys.iter().any(|k| held.contains(k)));
@@ -296,8 +351,14 @@ impl Device {
                     ops.extend(self.apply(InputEvent::Key { key, down: true })?);
                 }
             }
-            ops.extend(self.apply(InputEvent::Key { key: stroke.key, down: true })?);
-            ops.extend(self.apply(InputEvent::Key { key: stroke.key, down: false })?);
+            ops.extend(self.apply(InputEvent::Key {
+                key: stroke.key,
+                down: true,
+            })?);
+            ops.extend(self.apply(InputEvent::Key {
+                key: stroke.key,
+                down: false,
+            })?);
             for (add, key) in [(add_altgr, Key::RightAlt), (add_shift, Key::LeftShift)] {
                 if add {
                     ops.extend(self.apply(InputEvent::Key { key, down: false })?);
@@ -311,16 +372,41 @@ impl Device {
     /// a route at `speed` m/s (NaN: walking pace for a route, still for a place), as `position`
     /// does; no points is `--lost`.
     pub fn position(&mut self, points: &[f64], speed: f64) -> Result<(), JsError> {
-        let State::Gps(now) = &self.state else { return Err(js_error(Error::new(ErrorCode::WrongKind, "position takes a GPS receiver"))) };
+        let State::Gps(now) = &self.state else {
+            return Err(js_error(Error::new(
+                ErrorCode::WrongKind,
+                "position takes a GPS receiver",
+            )));
+        };
         let coords: Vec<[f64; 2]> = points.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
         let next = match coords.first() {
-            None => GpsState { fix: None, route: Vec::new() },
+            None => GpsState {
+                fix: None,
+                route: Vec::new(),
+            },
             Some(&first) => {
                 // A new place keeps the receiver's altitude and signal.
                 let base = now.fix.unwrap_or_else(|| Fix::at(first));
-                let speed = if speed.is_nan() { if coords.len() > 1 { 1.4 } else { 0.0 } } else { speed };
-                let fix = Fix { lat: first[0], lon: first[1], speed, heading: None, ..base };
-                GpsState { fix: Some(fix), route: coords[1..].to_vec() }
+                let speed = if speed.is_nan() {
+                    if coords.len() > 1 {
+                        1.4
+                    } else {
+                        0.0
+                    }
+                } else {
+                    speed
+                };
+                let fix = Fix {
+                    lat: first[0],
+                    lon: first[1],
+                    speed,
+                    heading: None,
+                    ..base
+                };
+                GpsState {
+                    fix: Some(fix),
+                    route: coords[1..].to_vec(),
+                }
             }
         };
         next.validate().map_err(js_error)?;
@@ -330,43 +416,75 @@ impl Device {
     /// The GPS receiver's sentences for this second (RMC, GGA, GSA, GSV, VTG), where it is
     /// along its route now; `undefined` for other kinds.
     pub fn nmea(&self) -> Option<String> {
-        let UsbFunction::Gps(gps) = &self.usb else { return None };
+        let UsbFunction::Gps(gps) = &self.usb else {
+            return None;
+        };
         Some(gps::sentences(gps.now().0.as_ref(), SystemTime::now()))
     }
 
     /// Set one sensor of a sensor hub (`accel`, `gyro`, `magnet`, `light`), as `sensor` does.
     pub fn sensor(&mut self, sensor: &str, values: Vec<String>) -> Result<(), JsError> {
-        let State::Sensors(mut readings) = self.state else { return Err(js_error(Error::new(ErrorCode::WrongKind, "sensor takes a sensor hub"))) };
-        readings.set(Sensor::parse(sensor).map_err(js_error)?, &values).map_err(js_error)?;
+        let State::Sensors(mut readings) = self.state else {
+            return Err(js_error(Error::new(
+                ErrorCode::WrongKind,
+                "sensor takes a sensor hub",
+            )));
+        };
+        readings
+            .set(Sensor::parse(sensor).map_err(js_error)?, &values)
+            .map_err(js_error)?;
         self.report(State::Sensors(readings))
     }
 
     /// Set a battery's charge and charger, as `battery` does.
     pub fn battery(&mut self, level: Option<f32>, plugged: Option<bool>) -> Result<(), JsError> {
-        let State::Battery(now) = self.state else { return Err(js_error(Error::new(ErrorCode::WrongKind, "battery takes a battery"))) };
-        self.report(State::Battery(now.with(level, plugged, None, None).map_err(js_error)?))
+        let State::Battery(now) = self.state else {
+            return Err(js_error(Error::new(
+                ErrorCode::WrongKind,
+                "battery takes a battery",
+            )));
+        };
+        self.report(State::Battery(
+            now.with(level, plugged, None, None).map_err(js_error)?,
+        ))
     }
 
     /// Bytes `offset..offset + length` of a storage device's medium (whole 512-byte blocks).
     #[wasm_bindgen(js_name = readMedium)]
     pub fn read_medium(&self, offset: f64, length: usize) -> Result<Vec<u8>, JsError> {
-        let medium = self.medium.as_ref().ok_or_else(|| js_error(Error::new(ErrorCode::WrongKind, "only storage has a medium")))?;
+        let medium = self.medium.as_ref().ok_or_else(|| {
+            js_error(Error::new(
+                ErrorCode::WrongKind,
+                "only storage has a medium",
+            ))
+        })?;
         let mut buf = vec![0; length];
-        medium.read(offset as u64 / BLOCK_SIZE as u64, &mut buf).map_err(|e| js_error(Error::from_io("the medium", &e)))?;
+        medium
+            .read(offset as u64 / BLOCK_SIZE as u64, &mut buf)
+            .map_err(|e| js_error(Error::from_io("the medium", &e)))?;
         Ok(buf)
     }
 
     /// Write `data` (whole 512-byte blocks) at `offset` of a storage device's medium.
     #[wasm_bindgen(js_name = writeMedium)]
     pub fn write_medium(&self, offset: f64, data: &[u8]) -> Result<(), JsError> {
-        let medium = self.medium.as_ref().ok_or_else(|| js_error(Error::new(ErrorCode::WrongKind, "only storage has a medium")))?;
-        medium.write(offset as u64 / BLOCK_SIZE as u64, data).map_err(|e| js_error(Error::from_io("the medium", &e)))
+        let medium = self.medium.as_ref().ok_or_else(|| {
+            js_error(Error::new(
+                ErrorCode::WrongKind,
+                "only storage has a medium",
+            ))
+        })?;
+        medium
+            .write(offset as u64 / BLOCK_SIZE as u64, data)
+            .map_err(|e| js_error(Error::from_io("the medium", &e)))
     }
 
     /// The medium's size in bytes; 0 for other kinds.
     #[wasm_bindgen(getter, js_name = mediumSize)]
     pub fn medium_size(&self) -> f64 {
-        self.medium.as_ref().map_or(0.0, |m| (m.block_count() * BLOCK_SIZE as u64) as f64)
+        self.medium
+            .as_ref()
+            .map_or(0.0, |m| (m.block_count() * BLOCK_SIZE as u64) as f64)
     }
 
     /// What a device with its own clock does when it is due (a page has no threads): a GPS
@@ -379,7 +497,12 @@ impl Device {
                 let now = SystemTime::now();
                 gps.epoch(now);
                 // Epochs come at the top of each second.
-                let into = Duration::from_millis(now.duration_since(UNIX_EPOCH).unwrap_or_default().subsec_millis().into());
+                let into = Duration::from_millis(
+                    now.duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .subsec_millis()
+                        .into(),
+                );
                 Some(gps::EPOCH.saturating_sub(into).as_millis() as u32)
             }
             UsbFunction::Sensors(hub) => Some(hub.tick().as_millis() as u32),
@@ -468,8 +591,12 @@ fn parse_setup(b: &[u8]) -> Option<Setup> {
 /// for touch and pen, as one contact with BTN_LEFT down while it touches. It has no gamepad.
 fn kwinput(event: &InputEvent) -> Vec<Value> {
     match *event {
-        InputEvent::Key { key, down } => vec![json!({ "op": "key", "code": key_code(key), "down": down })],
-        InputEvent::MouseButton { button, down } => vec![json!({ "op": "button", "code": button_code(button), "down": down })],
+        InputEvent::Key { key, down } => {
+            vec![json!({ "op": "key", "code": key_code(key), "down": down })]
+        }
+        InputEvent::MouseButton { button, down } => {
+            vec![json!({ "op": "button", "code": button_code(button), "down": down })]
+        }
         InputEvent::MouseMove { dx, dy } => vec![json!({ "op": "move", "dx": dx, "dy": dy })],
         InputEvent::MouseMoveTo { at } => vec![json!({ "op": "moveTo", "x": at[0], "y": at[1] })],
         // REL_WHEEL +1 is away from the user (up); agents say +dy = down. kwinput has no
@@ -481,15 +608,25 @@ fn kwinput(event: &InputEvent) -> Vec<Value> {
             vec![json!({ "op": "wheel", "clicks": -dy })]
         }
         InputEvent::Touch { points } => match points.iter().flatten().next() {
-            Some(p) => vec![json!({ "op": "moveTo", "x": p[0], "y": p[1] }), json!({ "op": "tabletButton", "code": BTN_LEFT, "down": true })],
+            Some(p) => vec![
+                json!({ "op": "moveTo", "x": p[0], "y": p[1] }),
+                json!({ "op": "tabletButton", "code": BTN_LEFT, "down": true }),
+            ],
             None => vec![json!({ "op": "tabletButton", "code": BTN_LEFT, "down": false })],
         },
         InputEvent::Pen(pen) => match pen.at {
-            Some(p) => vec![json!({ "op": "moveTo", "x": p[0], "y": p[1] }), json!({ "op": "tabletButton", "code": BTN_LEFT, "down": pen.touching })],
+            Some(p) => vec![
+                json!({ "op": "moveTo", "x": p[0], "y": p[1] }),
+                json!({ "op": "tabletButton", "code": BTN_LEFT, "down": pen.touching }),
+            ],
             None => vec![json!({ "op": "tabletButton", "code": BTN_LEFT, "down": false })],
         },
         // kwinput has no gamepad, and no telephony keys for a headset.
-        InputEvent::PadButton { .. } | InputEvent::Stick { .. } | InputEvent::Trigger { .. } | InputEvent::Motion(_) | InputEvent::HeadsetButton { .. } => Vec::new(),
+        InputEvent::PadButton { .. }
+        | InputEvent::Stick { .. }
+        | InputEvent::Trigger { .. }
+        | InputEvent::Motion(_)
+        | InputEvent::HeadsetButton { .. } => Vec::new(),
     }
 }
 
@@ -510,21 +647,107 @@ fn button_code(b: MouseButton) -> u16 {
 fn key_code(key: Key) -> u16 {
     use Key::*;
     match key {
-        Escape => 1, D1 => 2, D2 => 3, D3 => 4, D4 => 5, D5 => 6, D6 => 7, D7 => 8, D8 => 9, D9 => 10, D0 => 11,
-        Minus => 12, Equal => 13, Backspace => 14, Tab => 15,
-        Q => 16, W => 17, E => 18, R => 19, T => 20, Y => 21, U => 22, I => 23, O => 24, P => 25,
-        LeftBracket => 26, RightBracket => 27, Enter => 28, LeftCtrl => 29,
-        A => 30, S => 31, D => 32, F => 33, G => 34, H => 35, J => 36, K => 37, L => 38,
-        Semicolon => 39, Apostrophe => 40, Grave => 41, LeftShift => 42, Backslash => 43,
-        Z => 44, X => 45, C => 46, V => 47, B => 48, N => 49, M => 50,
-        Comma => 51, Period => 52, Slash => 53, RightShift => 54, LeftAlt => 56, Space => 57, CapsLock => 58,
-        F1 => 59, F2 => 60, F3 => 61, F4 => 62, F5 => 63, F6 => 64, F7 => 65, F8 => 66, F9 => 67, F10 => 68,
-        NumLock => 69, ScrollLock => 70, Iso102 => 86, F11 => 87, F12 => 88,
-        RightCtrl => 97, PrintScreen => 99, RightAlt => 100, Home => 102, Up => 103, PageUp => 104,
-        Left => 105, Right => 106, End => 107, Down => 108, PageDown => 109, Insert => 110, Delete => 111,
-        Pause => 119, LeftMeta => 125, RightMeta => 126, Menu => 127,
-        F13 => 183, F14 => 184, F15 => 185, F16 => 186, F17 => 187, F18 => 188,
-        F19 => 189, F20 => 190, F21 => 191, F22 => 192, F23 => 193, F24 => 194,
+        Escape => 1,
+        D1 => 2,
+        D2 => 3,
+        D3 => 4,
+        D4 => 5,
+        D5 => 6,
+        D6 => 7,
+        D7 => 8,
+        D8 => 9,
+        D9 => 10,
+        D0 => 11,
+        Minus => 12,
+        Equal => 13,
+        Backspace => 14,
+        Tab => 15,
+        Q => 16,
+        W => 17,
+        E => 18,
+        R => 19,
+        T => 20,
+        Y => 21,
+        U => 22,
+        I => 23,
+        O => 24,
+        P => 25,
+        LeftBracket => 26,
+        RightBracket => 27,
+        Enter => 28,
+        LeftCtrl => 29,
+        A => 30,
+        S => 31,
+        D => 32,
+        F => 33,
+        G => 34,
+        H => 35,
+        J => 36,
+        K => 37,
+        L => 38,
+        Semicolon => 39,
+        Apostrophe => 40,
+        Grave => 41,
+        LeftShift => 42,
+        Backslash => 43,
+        Z => 44,
+        X => 45,
+        C => 46,
+        V => 47,
+        B => 48,
+        N => 49,
+        M => 50,
+        Comma => 51,
+        Period => 52,
+        Slash => 53,
+        RightShift => 54,
+        LeftAlt => 56,
+        Space => 57,
+        CapsLock => 58,
+        F1 => 59,
+        F2 => 60,
+        F3 => 61,
+        F4 => 62,
+        F5 => 63,
+        F6 => 64,
+        F7 => 65,
+        F8 => 66,
+        F9 => 67,
+        F10 => 68,
+        NumLock => 69,
+        ScrollLock => 70,
+        Iso102 => 86,
+        F11 => 87,
+        F12 => 88,
+        RightCtrl => 97,
+        PrintScreen => 99,
+        RightAlt => 100,
+        Home => 102,
+        Up => 103,
+        PageUp => 104,
+        Left => 105,
+        Right => 106,
+        End => 107,
+        Down => 108,
+        PageDown => 109,
+        Insert => 110,
+        Delete => 111,
+        Pause => 119,
+        LeftMeta => 125,
+        RightMeta => 126,
+        Menu => 127,
+        F13 => 183,
+        F14 => 184,
+        F15 => 185,
+        F16 => 186,
+        F17 => 187,
+        F18 => 188,
+        F19 => 189,
+        F20 => 190,
+        F21 => 191,
+        F22 => 192,
+        F23 => 193,
+        F24 => 194,
     }
 }
 
@@ -533,9 +756,17 @@ fn key_code(key: Key) -> u16 {
 #[wasm_bindgen(js_name = cameraFrame)]
 pub fn camera_frame(source: &str, width: u16, height: u16, n: u32) -> Result<Vec<u8>, JsError> {
     let pattern = Pattern::parse(source)
-        .ok_or_else(|| js_error(Error::invalid(format!("'{source}' is not a built-in pattern (bars, color:<color>)"))))?
+        .ok_or_else(|| {
+            js_error(Error::invalid(format!(
+                "'{source}' is not a built-in pattern (bars, color:<color>)"
+            )))
+        })?
         .map_err(js_error)?;
-    let format = VideoFormat { width, height, ..VideoFormat::default() };
+    let format = VideoFormat {
+        width,
+        height,
+        ..VideoFormat::default()
+    };
     Ok(pattern.render(format, n.into()))
 }
 
@@ -579,6 +810,10 @@ impl Microphone {
 
 fn parse_sound(sound: &str) -> Result<Sound, JsError> {
     Sound::parse(sound)
-        .ok_or_else(|| js_error(Error::invalid(format!("'{sound}' is not a built-in sound (silence, tone, tone:<hz>, noise)"))))?
+        .ok_or_else(|| {
+            js_error(Error::invalid(format!(
+                "'{sound}' is not a built-in sound (silence, tone, tone:<hz>, noise)"
+            )))
+        })?
         .map_err(js_error)
 }

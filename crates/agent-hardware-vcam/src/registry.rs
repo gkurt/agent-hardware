@@ -29,11 +29,14 @@ use windows::core::{Result, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, STILL_ACTIVE, WIN32_ERROR};
 use windows::Win32::Media::MediaFoundation::{CLSID_VideoInputDeviceCategory, MEDIATYPE_Video};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-    KEY_READ, KEY_WRITE, REG_BINARY, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD,
-    RRF_RT_REG_QWORD, RRF_RT_REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_BINARY, REG_DWORD,
+    REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_QWORD,
+    RRF_RT_REG_SZ,
 };
-use windows::Win32::System::Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 use crate::format::{Geometry, Subtype};
 
@@ -65,7 +68,11 @@ pub fn braced(g: &GUID) -> String {
 }
 
 fn parse_braced(s: &str) -> Option<GUID> {
-    let hex: String = s.trim_matches(|c| c == '{' || c == '}').chars().filter(|c| *c != '-').collect();
+    let hex: String = s
+        .trim_matches(|c| c == '{' || c == '}')
+        .chars()
+        .filter(|c| *c != '-')
+        .collect();
     if hex.len() != 32 {
         return None;
     }
@@ -77,7 +84,10 @@ fn class_path(clsid: &GUID) -> String {
 }
 
 fn category_path() -> String {
-    format!("Software\\Classes\\CLSID\\{}\\Instance", braced(&CLSID_VideoInputDeviceCategory))
+    format!(
+        "Software\\Classes\\CLSID\\{}\\Instance",
+        braced(&CLSID_VideoInputDeviceCategory)
+    )
 }
 
 fn instance_path(clsid: &GUID) -> String {
@@ -87,7 +97,10 @@ fn instance_path(clsid: &GUID) -> String {
 /// A section name unique to this daemon and plug: a replug with another size gets a new
 /// section even while an app still maps the old one.
 pub fn section_name(clsid: &GUID, pid: u32, plug: u32) -> String {
-    format!("Local\\agent-hardware-camera-{}-{pid}-{plug}", braced(clsid))
+    format!(
+        "Local\\agent-hardware-camera-{}-{pid}-{plug}",
+        braced(clsid)
+    )
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -118,7 +131,17 @@ impl Key {
         let mut key = HKEY::default();
         let path = wide(path);
         check(unsafe {
-            RegCreateKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), 0, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None)
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                0,
+                PCWSTR::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut key,
+                None,
+            )
         })?;
         Ok(Key(key))
     }
@@ -126,12 +149,29 @@ impl Key {
     fn open(path: &str) -> Option<Key> {
         let mut key = HKEY::default();
         let path = wide(path);
-        (unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), 0, KEY_READ, &mut key) } == ERROR_SUCCESS).then_some(Key(key))
+        (unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                0,
+                KEY_READ,
+                &mut key,
+            )
+        } == ERROR_SUCCESS)
+            .then_some(Key(key))
     }
 
     fn set(&self, name: Option<&str>, kind: REG_VALUE_TYPE, data: &[u8]) -> Result<()> {
         let name = name.map(wide);
-        check(unsafe { RegSetValueExW(self.0, name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())), 0, kind, Some(data)) })
+        check(unsafe {
+            RegSetValueExW(
+                self.0,
+                name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())),
+                0,
+                kind,
+                Some(data),
+            )
+        })
     }
 
     /// `None` names the key's default value, where COM keeps a class's name and server.
@@ -151,15 +191,39 @@ impl Key {
 
     fn string(&self, name: Option<&str>) -> Option<String> {
         let owned = name.map(wide);
-        let name = owned.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr()));
+        let name = owned
+            .as_ref()
+            .map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr()));
         let mut bytes = 0u32;
         // Asked for the length first: nothing here knows how long a path another build wrote is.
-        if unsafe { RegGetValueW(self.0, PCWSTR::null(), name, RRF_RT_REG_SZ, None, None, Some(&mut bytes)) } != ERROR_SUCCESS {
+        if unsafe {
+            RegGetValueW(
+                self.0,
+                PCWSTR::null(),
+                name,
+                RRF_RT_REG_SZ,
+                None,
+                None,
+                Some(&mut bytes),
+            )
+        } != ERROR_SUCCESS
+        {
             return None;
         }
         let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
         let mut got = bytes;
-        if unsafe { RegGetValueW(self.0, PCWSTR::null(), name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut got)) } != ERROR_SUCCESS {
+        if unsafe {
+            RegGetValueW(
+                self.0,
+                PCWSTR::null(),
+                name,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut got),
+            )
+        } != ERROR_SUCCESS
+        {
             return None;
         }
         let text = buf.split(|&c| c == 0).next().unwrap_or_default();
@@ -170,8 +234,17 @@ impl Key {
         let name = wide(name);
         let mut value = 0u32;
         let mut len = 4u32;
-        let status =
-            unsafe { RegGetValueW(self.0, PCWSTR::null(), PCWSTR(name.as_ptr()), RRF_RT_REG_DWORD, None, Some((&mut value as *mut u32).cast()), Some(&mut len)) };
+        let status = unsafe {
+            RegGetValueW(
+                self.0,
+                PCWSTR::null(),
+                PCWSTR(name.as_ptr()),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&mut value as *mut u32).cast()),
+                Some(&mut len),
+            )
+        };
         (status == ERROR_SUCCESS).then_some(value)
     }
 
@@ -179,8 +252,17 @@ impl Key {
         let name = wide(name);
         let mut value = 0u64;
         let mut len = 8u32;
-        let status =
-            unsafe { RegGetValueW(self.0, PCWSTR::null(), PCWSTR(name.as_ptr()), RRF_RT_REG_QWORD, None, Some((&mut value as *mut u64).cast()), Some(&mut len)) };
+        let status = unsafe {
+            RegGetValueW(
+                self.0,
+                PCWSTR::null(),
+                PCWSTR(name.as_ptr()),
+                RRF_RT_REG_QWORD,
+                None,
+                Some((&mut value as *mut u64).cast()),
+                Some(&mut len),
+            )
+        };
         (status == ERROR_SUCCESS).then_some(value)
     }
 
@@ -189,7 +271,18 @@ impl Key {
         for index in 0.. {
             let mut buf = [0u16; 256];
             let mut len = buf.len() as u32;
-            let status = unsafe { RegEnumKeyExW(self.0, index, PWSTR(buf.as_mut_ptr()), &mut len, None, PWSTR::null(), None, None) };
+            let status = unsafe {
+                RegEnumKeyExW(
+                    self.0,
+                    index,
+                    PWSTR(buf.as_mut_ptr()),
+                    &mut len,
+                    None,
+                    PWSTR::null(),
+                    None,
+                    None,
+                )
+            };
             if status != ERROR_SUCCESS {
                 break;
             }
@@ -275,7 +368,11 @@ pub fn register(r: &Registration) -> Result<()> {
         key.set_string(Some("FriendlyName"), &r.name)?;
         key.set_string(Some("CLSID"), &clsid)?;
         let subtypes: Vec<GUID> = Subtype::ALL.iter().map(|s| s.guid()).collect();
-        key.set(Some("FilterData"), REG_BINARY, &filter_data(MERIT_DO_NOT_USE, &MEDIATYPE_Video, &subtypes))
+        key.set(
+            Some("FilterData"),
+            REG_BINARY,
+            &filter_data(MERIT_DO_NOT_USE, &MEDIATYPE_Video, &subtypes),
+        )
     })();
     if result.is_err() {
         unregister(&r.clsid);
@@ -299,11 +396,21 @@ pub fn unregister(clsid: &GUID) {
 /// The filter's view of its own registration, or `None` if the camera is not registered.
 pub fn config(clsid: &GUID) -> Option<Config> {
     let key = Key::open(&class_path(clsid))?;
-    let geometry = Geometry { width: key.dword("Width")?, height: key.dword("Height")?, fps: key.dword("Fps")? };
+    let geometry = Geometry {
+        width: key.dword("Width")?,
+        height: key.dword("Height")?,
+        fps: key.dword("Fps")?,
+    };
     if geometry.width == 0 || geometry.height == 0 || geometry.fps == 0 || geometry.width % 2 != 0 {
         return None;
     }
-    Some(Config { name: key.string(None).unwrap_or_else(|| crate::DEFAULT_NAME.into()), section: key.string(Some("Section"))?, geometry })
+    Some(Config {
+        name: key
+            .string(None)
+            .unwrap_or_else(|| crate::DEFAULT_NAME.into()),
+        section: key.string(Some("Section"))?,
+        geometry,
+    })
 }
 
 /// Every registration of ours, read whole. One missing a value (half-written, or by a
@@ -355,10 +462,16 @@ pub fn sweep_stale() -> Vec<GUID> {
 pub fn process_started(pid: u32) -> Option<u64> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let (mut created, mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let (mut created, mut exited, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
         let times = GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user);
         let mut code = 0u32;
-        let running = GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+        let running =
+            GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
         let _ = CloseHandle(handle);
         times.ok()?;
         running.then_some(((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64)
@@ -383,15 +496,25 @@ mod tests {
     #[test]
     fn rebuilds_a_blob_windows_accepts() {
         const NV12: GUID = GUID::from_u128(0x3231_564e_0000_0010_8000_00aa_0038_9b71);
-        let hex: String = filter_data(MERIT_DO_NOT_USE, &MEDIATYPE_Video, &[NV12]).iter().map(|b| format!("{b:02X}")).collect();
+        let hex: String = filter_data(MERIT_DO_NOT_USE, &MEDIATYPE_Video, &[NV12])
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect();
         assert_eq!(hex, OBS);
     }
 
     #[test]
     fn several_types_share_one_major() {
-        let blob = filter_data(MERIT_DO_NOT_USE, &MEDIATYPE_Video, &Subtype::ALL.map(|s| s.guid()));
+        let blob = filter_data(
+            MERIT_DO_NOT_USE,
+            &MEDIATYPE_Video,
+            &Subtype::ALL.map(|s| s.guid()),
+        );
         assert_eq!(blob.len(), 16 + 24 + 3 * 16 + 4 * 16);
-        assert_eq!(&blob[blob.len() - 16..], &guid_bytes(&Subtype::Rgb24.guid()));
+        assert_eq!(
+            &blob[blob.len() - 16..],
+            &guid_bytes(&Subtype::Rgb24.guid())
+        );
     }
 
     #[test]

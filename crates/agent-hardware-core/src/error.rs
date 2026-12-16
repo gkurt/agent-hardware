@@ -77,7 +77,13 @@ impl Error {
             ErrorCode::DeviceGone | ErrorCode::InstallFailed | ErrorCode::Internal => Retry::Unsafe,
             _ => Retry::Safe,
         };
-        Self { code, message: message.into(), disposition: Disposition { retry }, fix: None, details: None }
+        Self {
+            code,
+            message: message.into(),
+            disposition: Disposition { retry },
+            fix: None,
+            details: None,
+        }
     }
 
     pub fn invalid(message: impl Into<String>) -> Self {

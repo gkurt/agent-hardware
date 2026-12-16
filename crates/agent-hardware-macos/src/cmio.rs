@@ -27,7 +27,8 @@
 
 use crate::cf::{CFTypeRef, Owned};
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Frame, InputEvent, Pattern, PlugSpec, Result, State, Via, VideoFormat, VideoSink,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Frame, InputEvent, Pattern,
+    PlugSpec, Result, State, Via, VideoFormat, VideoSink,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -43,7 +44,10 @@ use std::time::{Duration, Instant};
 pub const HELPER_ARG: &str = "__cmio";
 
 /// The extension's slots, by device UID: in step with kDeviceUIDs in AgentHardwareCamera.m.
-pub const SLOT_UIDS: [&str; 2] = ["D7A6981E-89E8-40D6-A005-A0547AEE341B", "22A24A15-D8A5-4C59-8133-912A1C769934"];
+pub const SLOT_UIDS: [&str; 2] = [
+    "D7A6981E-89E8-40D6-A005-A0547AEE341B",
+    "22A24A15-D8A5-4C59-8133-912A1C769934",
+];
 /// The sink stream's name in the extension (kSinkName).
 const SINK_NAME: &str = "agent-hardware.video.sink";
 /// The sizes the extension offers (kSizes).
@@ -150,11 +154,22 @@ struct Dimensions {
 
 /// kCMTimeFlags_Valid.
 const TIME_VALID: u32 = 1;
-const TIME_INVALID: CMTime = CMTime { value: 0, timescale: 0, flags: 0, epoch: 0 };
+const TIME_INVALID: CMTime = CMTime {
+    value: 0,
+    timescale: 0,
+    flags: 0,
+    epoch: 0,
+};
 
 #[link(name = "CoreMediaIO", kind = "framework")]
 extern "C" {
-    fn CMIOObjectGetPropertyDataSize(object: ObjectId, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32) -> OSStatus;
+    fn CMIOObjectGetPropertyDataSize(
+        object: ObjectId,
+        address: *const Address,
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        size: *mut u32,
+    ) -> OSStatus;
     fn CMIOObjectGetPropertyData(
         object: ObjectId,
         address: *const Address,
@@ -179,7 +194,11 @@ extern "C" {
     fn CMSimpleQueueGetCount(queue: SimpleQueue) -> i32;
     fn CMSimpleQueueGetCapacity(queue: SimpleQueue) -> i32;
     fn CMSimpleQueueEnqueue(queue: SimpleQueue, element: *const c_void) -> OSStatus;
-    fn CMVideoFormatDescriptionCreateForImageBuffer(allocator: *const c_void, image: CFTypeRef, out: *mut CFTypeRef) -> OSStatus;
+    fn CMVideoFormatDescriptionCreateForImageBuffer(
+        allocator: *const c_void,
+        image: CFTypeRef,
+        out: *mut CFTypeRef,
+    ) -> OSStatus;
     fn CMVideoFormatDescriptionGetDimensions(description: CFTypeRef) -> Dimensions;
     #[allow(clippy::too_many_arguments)]
     fn CMSampleBufferCreateForImageBuffer(
@@ -202,8 +221,17 @@ extern "C" {
     static kCVPixelBufferHeightKey: CFTypeRef;
     static kCVPixelBufferPixelFormatTypeKey: CFTypeRef;
     static kCVPixelBufferIOSurfacePropertiesKey: CFTypeRef;
-    fn CVPixelBufferPoolCreate(allocator: *const c_void, pool: CFTypeRef, buffers: CFTypeRef, out: *mut CFTypeRef) -> i32;
-    fn CVPixelBufferPoolCreatePixelBuffer(allocator: *const c_void, pool: CFTypeRef, out: *mut CFTypeRef) -> i32;
+    fn CVPixelBufferPoolCreate(
+        allocator: *const c_void,
+        pool: CFTypeRef,
+        buffers: CFTypeRef,
+        out: *mut CFTypeRef,
+    ) -> i32;
+    fn CVPixelBufferPoolCreatePixelBuffer(
+        allocator: *const c_void,
+        pool: CFTypeRef,
+        out: *mut CFTypeRef,
+    ) -> i32;
     fn CVPixelBufferLockBaseAddress(buffer: CFTypeRef, flags: u64) -> i32;
     fn CVPixelBufferUnlockBaseAddress(buffer: CFTypeRef, flags: u64) -> i32;
     fn CVPixelBufferGetBaseAddress(buffer: CFTypeRef) -> *mut u8;
@@ -212,7 +240,11 @@ extern "C" {
 }
 
 fn address(selector: u32) -> Address {
-    Address { selector, scope: SCOPE_GLOBAL, element: ELEMENT_MAIN }
+    Address {
+        selector,
+        scope: SCOPE_GLOBAL,
+        element: ELEMENT_MAIN,
+    }
 }
 
 /// An array of object ids (devices, streams).
@@ -221,12 +253,23 @@ fn ids(object: ObjectId, selector: u32) -> Vec<ObjectId> {
     let mut size = 0u32;
     // SAFETY: an address and an out-parameter; then a buffer of the size CoreMediaIO gave.
     unsafe {
-        if CMIOObjectGetPropertyDataSize(object, &a, 0, std::ptr::null(), &mut size) != 0 || size == 0 {
+        if CMIOObjectGetPropertyDataSize(object, &a, 0, std::ptr::null(), &mut size) != 0
+            || size == 0
+        {
             return Vec::new();
         }
         let mut out = vec![0 as ObjectId; size as usize / 4];
         let mut used = 0u32;
-        if CMIOObjectGetPropertyData(object, &a, 0, std::ptr::null(), size, &mut used, out.as_mut_ptr().cast()) != 0 {
+        if CMIOObjectGetPropertyData(
+            object,
+            &a,
+            0,
+            std::ptr::null(),
+            size,
+            &mut used,
+            out.as_mut_ptr().cast(),
+        ) != 0
+        {
             return Vec::new();
         }
         out.truncate(used as usize / 4);
@@ -241,9 +284,21 @@ fn object(object: ObjectId, selector: u32) -> Option<Owned> {
     let mut used = 0u32;
     let size = std::mem::size_of::<CFTypeRef>() as u32;
     // SAFETY: a pointer-sized out-parameter for a CF object.
-    let status = unsafe { CMIOObjectGetPropertyData(object, &a, 0, std::ptr::null(), size, &mut used, (&mut value as *mut CFTypeRef).cast()) };
+    let status = unsafe {
+        CMIOObjectGetPropertyData(
+            object,
+            &a,
+            0,
+            std::ptr::null(),
+            size,
+            &mut used,
+            (&mut value as *mut CFTypeRef).cast(),
+        )
+    };
     // SAFETY: a +1 object or NULL.
-    (status == 0).then(|| unsafe { Owned::from_create(value) }).flatten()
+    (status == 0)
+        .then(|| unsafe { Owned::from_create(value) })
+        .flatten()
 }
 
 fn string(o: ObjectId, selector: u32) -> Option<String> {
@@ -261,11 +316,23 @@ fn number(o: ObjectId, selector: u32) -> Option<u32> {
         match size {
             4 => {
                 let (mut v, mut used) = (0u32, 0u32);
-                (CMIOObjectGetPropertyData(o, &a, 0, std::ptr::null(), 4, &mut used, (&mut v as *mut u32).cast()) == 0).then_some(v)
+                (CMIOObjectGetPropertyData(
+                    o,
+                    &a,
+                    0,
+                    std::ptr::null(),
+                    4,
+                    &mut used,
+                    (&mut v as *mut u32).cast(),
+                ) == 0)
+                    .then_some(v)
             }
             // An extension's own number property comes as a CFNumber, a pointer's eight bytes,
             // not the number itself (seen with such a property before).
-            8 => object(o, selector).and_then(|n| n.to_f64()).filter(|v| *v >= 0.0 && *v <= u32::MAX as f64).map(|v| v as u32),
+            8 => object(o, selector)
+                .and_then(|n| n.to_f64())
+                .filter(|v| *v >= 0.0 && *v <= u32::MAX as f64)
+                .map(|v| v as u32),
             _ => None,
         }
     }
@@ -293,22 +360,40 @@ struct Slot {
 
 /// Every camera CoreMediaIO lists: its object, UID and name.
 fn cameras() -> Vec<(ObjectId, Option<String>, Option<String>)> {
-    ids(SYSTEM_OBJECT, PROPERTY_DEVICES).into_iter().map(|d| (d, string(d, PROPERTY_DEVICE_UID), string(d, PROPERTY_NAME))).collect()
+    ids(SYSTEM_OBJECT, PROPERTY_DEVICES)
+        .into_iter()
+        .map(|d| (d, string(d, PROPERTY_DEVICE_UID), string(d, PROPERTY_NAME)))
+        .collect()
 }
 
 fn slots() -> Vec<Slot> {
     let mut out = Vec::new();
     for (device, uid, name) in cameras() {
-        let Some(index) = uid.as_deref().and_then(|u| SLOT_UIDS.iter().position(|s| s.eq_ignore_ascii_case(u))) else { continue };
+        let Some(index) = uid
+            .as_deref()
+            .and_then(|u| SLOT_UIDS.iter().position(|s| s.eq_ignore_ascii_case(u)))
+        else {
+            continue;
+        };
         let (mut source, mut sink) = (None, None);
         for stream in ids(device, PROPERTY_STREAMS) {
             match number(stream, PROPERTY_DIRECTION) {
-                Some(DIRECTION_SINK) if string(stream, PROPERTY_NAME).as_deref() == Some(SINK_NAME) => sink = Some(stream),
+                Some(DIRECTION_SINK)
+                    if string(stream, PROPERTY_NAME).as_deref() == Some(SINK_NAME) =>
+                {
+                    sink = Some(stream)
+                }
                 Some(DIRECTION_SINK) | None => {}
                 Some(_) => source = Some(stream),
             }
         }
-        out.push(Slot { index, device, source, sink, name: name.unwrap_or_else(|| format!("agent-hardware Camera {}", index + 1)) });
+        out.push(Slot {
+            index,
+            device,
+            source,
+            sink,
+            name: name.unwrap_or_else(|| format!("agent-hardware Camera {}", index + 1)),
+        });
     }
     out.sort_by_key(|s| s.index);
     out
@@ -348,13 +433,17 @@ fn probe_here() -> Probe {
                 name: s.name,
             })
             .collect(),
-        cameras: cameras().into_iter().filter_map(|(_, _, name)| name).collect(),
+        cameras: cameras()
+            .into_iter()
+            .filter_map(|(_, _, name)| name)
+            .collect(),
     }
 }
 
 /// Ask a helper what CoreMediaIO lists now. `Err` when it could not be asked.
 pub fn probe() -> std::result::Result<Probe, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("finding agent-hardware's own path: {e}"))?;
+    let exe =
+        std::env::current_exe().map_err(|e| format!("finding agent-hardware's own path: {e}"))?;
     let mut child = Command::new(exe)
         .args([HELPER_ARG, "probe"])
         .stdin(Stdio::null())
@@ -366,11 +455,16 @@ pub fn probe() -> std::result::Result<Probe, String> {
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < PROBE_TIMEOUT => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if started.elapsed() < PROBE_TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("CoreMediaIO did not list its cameras within {}s", PROBE_TIMEOUT.as_secs()));
+                return Err(format!(
+                    "CoreMediaIO did not list its cameras within {}s",
+                    PROBE_TIMEOUT.as_secs()
+                ));
             }
         }
     }
@@ -384,12 +478,31 @@ pub fn probe() -> std::result::Result<Probe, String> {
 /// Fit a YUYV frame of `sw`x`sh` into one of `dw`x`dh` whose rows are `stride` bytes apart:
 /// scaled to the largest size that keeps its aspect (nearest pixel), centred, with black bars
 /// where it does not reach. Widths are even, as YUYV's pixel pairs need.
-pub fn fit_yuyv(src: &[u8], sw: usize, sh: usize, dst: &mut [u8], dw: usize, dh: usize, stride: usize) {
-    if sw < 2 || sh == 0 || src.len() < sw * sh * 2 || dw < 2 || dh == 0 || stride < dw * 2 || dst.len() < stride * (dh - 1) + dw * 2 {
+pub fn fit_yuyv(
+    src: &[u8],
+    sw: usize,
+    sh: usize,
+    dst: &mut [u8],
+    dw: usize,
+    dh: usize,
+    stride: usize,
+) {
+    if sw < 2
+        || sh == 0
+        || src.len() < sw * sh * 2
+        || dw < 2
+        || dh == 0
+        || stride < dw * 2
+        || dst.len() < stride * (dh - 1) + dw * 2
+    {
         return;
     }
     // The fitted picture's size: the whole width, or the whole height, whichever runs out first.
-    let (fw, fh) = if sw * dh >= sh * dw { (dw, (sh * dw / sw).clamp(1, dh)) } else { (((sw * dh / sh) & !1).clamp(2, dw), dh) };
+    let (fw, fh) = if sw * dh >= sh * dw {
+        (dw, (sh * dw / sw).clamp(1, dh))
+    } else {
+        (((sw * dh / sh) & !1).clamp(2, dw), dh)
+    };
     let (x0, y0) = (((dw - fw) / 2) & !1, (dh - fh) / 2);
     for y in 0..dh {
         let row = &mut dst[y * stride..y * stride + dw * 2];
@@ -432,7 +545,10 @@ fn black(row: &mut [u8]) {
 pub fn helper_main(mode: &str) -> i32 {
     match mode {
         "probe" => {
-            println!("{}", serde_json::to_string(&probe_here()).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string(&probe_here()).unwrap_or_default()
+            );
             0
         }
         "feed" => feed_main(),
@@ -466,7 +582,10 @@ fn report(r: &Report) {
 }
 
 fn fail(error: String, code: i32) -> i32 {
-    report(&Report { error: Some(error), ..Report::default() });
+    report(&Report {
+        error: Some(error),
+        ..Report::default()
+    });
     code
 }
 
@@ -482,26 +601,47 @@ unsafe extern "C" fn queue_altered(_stream: ObjectId, _token: *mut c_void, _refc
 
 impl Sink {
     fn open(slot: &Slot) -> std::result::Result<Sink, String> {
-        let stream = slot.sink.ok_or("it has no sink stream (an extension from another build?)")?;
+        let stream = slot
+            .sink
+            .ok_or("it has no sink stream (an extension from another build?)")?;
         let mut queue: SimpleQueue = std::ptr::null();
         // With no callback CoreMediaIO answers noErr and no queue, so it gets one that does
         // nothing: the helper checks the queue's fill itself before each frame.
         // SAFETY: a stream id, a callback that touches nothing, and an out-parameter; the
         // queue comes back +1.
-        let status = unsafe { CMIOStreamCopyBufferQueue(stream, Some(queue_altered), std::ptr::null_mut(), &mut queue) };
+        let status = unsafe {
+            CMIOStreamCopyBufferQueue(
+                stream,
+                Some(queue_altered),
+                std::ptr::null_mut(),
+                &mut queue,
+            )
+        };
         // SAFETY: a +1 object or NULL.
-        let queue = (status == 0).then(|| unsafe { Owned::from_create(queue) }).flatten().ok_or(format!("CMIOStreamCopyBufferQueue: {status}"))?;
+        let queue = (status == 0)
+            .then(|| unsafe { Owned::from_create(queue) })
+            .flatten()
+            .ok_or(format!("CMIOStreamCopyBufferQueue: {status}"))?;
         // SAFETY: the slot's device and its stream. The extension refuses a second feeder here.
         let status = unsafe { CMIODeviceStartStream(slot.device, stream) };
         if status != 0 {
-            return Err(format!("CMIODeviceStartStream: {status} (another process feeds it?)"));
+            return Err(format!(
+                "CMIODeviceStartStream: {status} (another process feeds it?)"
+            ));
         }
-        Ok(Sink { device: slot.device, stream, queue })
+        Ok(Sink {
+            device: slot.device,
+            stream,
+            queue,
+        })
     }
 
     fn full(&self) -> bool {
         // SAFETY: a live queue.
-        unsafe { CMSimpleQueueGetCount(self.queue.as_ptr()) >= CMSimpleQueueGetCapacity(self.queue.as_ptr()) }
+        unsafe {
+            CMSimpleQueueGetCount(self.queue.as_ptr())
+                >= CMSimpleQueueGetCapacity(self.queue.as_ptr())
+        }
     }
 
     /// Hand the extension a sample buffer; the queue takes its reference.
@@ -535,7 +675,14 @@ impl Buffers {
     fn new(size: (u16, u16)) -> Option<Buffers> {
         // SAFETY: CoreVideo's key constants are CFStrings that live as long as the process.
         let key = |k: CFTypeRef| unsafe { Owned::from_get(k) };
-        let (w, h, f, s) = unsafe { (kCVPixelBufferWidthKey, kCVPixelBufferHeightKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferIOSurfacePropertiesKey) };
+        let (w, h, f, s) = unsafe {
+            (
+                kCVPixelBufferWidthKey,
+                kCVPixelBufferHeightKey,
+                kCVPixelBufferPixelFormatTypeKey,
+                kCVPixelBufferIOSurfacePropertiesKey,
+            )
+        };
         let (w, h, f, s) = (key(w)?, key(h)?, key(f)?, key(s)?);
         let attributes = Owned::dictionary_of(&[
             (&w, &Owned::int(size.0 as i64)),
@@ -546,19 +693,36 @@ impl Buffers {
         ]);
         let mut pool: CFTypeRef = std::ptr::null();
         // SAFETY: attributes as CoreVideo documents them; the pool comes back +1.
-        let status = unsafe { CVPixelBufferPoolCreate(std::ptr::null(), std::ptr::null(), attributes.as_ptr(), &mut pool) };
+        let status = unsafe {
+            CVPixelBufferPoolCreate(
+                std::ptr::null(),
+                std::ptr::null(),
+                attributes.as_ptr(),
+                &mut pool,
+            )
+        };
         // SAFETY: a +1 object or NULL.
-        let pool = (status == 0).then(|| unsafe { Owned::from_create(pool) }).flatten()?;
-        Some(Buffers { size, pool, description: None })
+        let pool = (status == 0)
+            .then(|| unsafe { Owned::from_create(pool) })
+            .flatten()?;
+        Some(Buffers {
+            size,
+            pool,
+            description: None,
+        })
     }
 
     /// A sample buffer of `frame` (`fw`x`fh` YUYV) fitted to this size.
     fn sample(&mut self, frame: &[u8], fw: usize, fh: usize) -> Option<Owned> {
         let mut buffer: CFTypeRef = std::ptr::null();
         // SAFETY: a live pool; the buffer comes back +1.
-        let status = unsafe { CVPixelBufferPoolCreatePixelBuffer(std::ptr::null(), self.pool.as_ptr(), &mut buffer) };
+        let status = unsafe {
+            CVPixelBufferPoolCreatePixelBuffer(std::ptr::null(), self.pool.as_ptr(), &mut buffer)
+        };
         // SAFETY: a +1 object or NULL.
-        let buffer = (status == 0).then(|| unsafe { Owned::from_create(buffer) }).flatten()?;
+        let buffer = (status == 0)
+            .then(|| unsafe { Owned::from_create(buffer) })
+            .flatten()?;
         // SAFETY: the buffer is locked while its bytes are written, within its rows.
         unsafe {
             CVPixelBufferLockBaseAddress(buffer.as_ptr(), 0);
@@ -567,14 +731,29 @@ impl Buffers {
             let rows = CVPixelBufferGetHeight(buffer.as_ptr());
             if !base.is_null() {
                 let dst = std::slice::from_raw_parts_mut(base, stride * rows);
-                fit_yuyv(frame, fw, fh, dst, self.size.0 as usize, self.size.1 as usize, stride);
+                fit_yuyv(
+                    frame,
+                    fw,
+                    fh,
+                    dst,
+                    self.size.0 as usize,
+                    self.size.1 as usize,
+                    stride,
+                );
             }
             CVPixelBufferUnlockBaseAddress(buffer.as_ptr(), 0);
         }
         if self.description.is_none() {
             let mut d: CFTypeRef = std::ptr::null();
             // SAFETY: a live pixel buffer; the description comes back +1.
-            if unsafe { CMVideoFormatDescriptionCreateForImageBuffer(std::ptr::null(), buffer.as_ptr(), &mut d) } == 0 {
+            if unsafe {
+                CMVideoFormatDescriptionCreateForImageBuffer(
+                    std::ptr::null(),
+                    buffer.as_ptr(),
+                    &mut d,
+                )
+            } == 0
+            {
                 // SAFETY: a +1 object or NULL.
                 self.description = unsafe { Owned::from_create(d) };
             }
@@ -583,7 +762,12 @@ impl Buffers {
         // SAFETY: the host clock is a process-wide singleton.
         let now = unsafe { CMClockGetTime(CMClockGetHostTimeClock()) };
         let timing = SampleTiming {
-            duration: CMTime { value: 1, timescale: FPS as i32, flags: TIME_VALID, epoch: 0 },
+            duration: CMTime {
+                value: 1,
+                timescale: FPS as i32,
+                flags: TIME_VALID,
+                epoch: 0,
+            },
             presentation: now,
             decode: TIME_INVALID,
         };
@@ -591,10 +775,21 @@ impl Buffers {
         // SAFETY: a live buffer and its description; the sample buffer retains both and
         // comes back +1.
         let status = unsafe {
-            CMSampleBufferCreateForImageBuffer(std::ptr::null(), buffer.as_ptr(), 1, std::ptr::null(), std::ptr::null(), description.as_ptr(), &timing, &mut sample)
+            CMSampleBufferCreateForImageBuffer(
+                std::ptr::null(),
+                buffer.as_ptr(),
+                1,
+                std::ptr::null(),
+                std::ptr::null(),
+                description.as_ptr(),
+                &timing,
+                &mut sample,
+            )
         };
         // SAFETY: a +1 object or NULL.
-        (status == 0).then(|| unsafe { Owned::from_create(sample) }).flatten()
+        (status == 0)
+            .then(|| unsafe { Owned::from_create(sample) })
+            .flatten()
     }
 }
 
@@ -656,16 +851,33 @@ fn feed_main() -> i32 {
         }
     }
     let Some((slot, sink)) = claimed else {
-        return fail(format!("no camera of the extension is free ({})", refused.join("; ")), 4);
+        return fail(
+            format!(
+                "no camera of the extension is free ({})",
+                refused.join("; ")
+            ),
+            4,
+        );
     };
     let size = slot.source.and_then(stream_size).unwrap_or(SIZES[0]);
-    report(&Report { slot: Some(slot.index + 1), name: Some(slot.name.clone()), size: Some(size), ..Report::default() });
+    report(&Report {
+        slot: Some(slot.index + 1),
+        name: Some(slot.name.clone()),
+        size: Some(size),
+        ..Report::default()
+    });
 
     let active = Arc::new(AtomicU32::new(pack(size)));
     let sent = Arc::new(AtomicU64::new(0));
     let dropped = Arc::new(AtomicU64::new(0));
     {
-        let (active, sent, dropped, device, source) = (active.clone(), sent.clone(), dropped.clone(), slot.device, slot.source);
+        let (active, sent, dropped, device, source) = (
+            active.clone(),
+            sent.clone(),
+            dropped.clone(),
+            slot.device,
+            slot.source,
+        );
         // Reports what apps do, for the daemon's `observed`. Detached: it ends with the process.
         std::thread::spawn(move || loop {
             if let Some(size) = source.and_then(stream_size) {
@@ -701,7 +913,10 @@ fn feed_main() -> i32 {
         if buffers.as_ref().is_none_or(|b| b.size != size) {
             buffers = Buffers::new(size);
         }
-        let taken = buffers.as_mut().and_then(|b| b.sample(&frame, w, h)).is_some_and(|sample| sink.enqueue(sample));
+        let taken = buffers
+            .as_mut()
+            .and_then(|b| b.sample(&frame, w, h))
+            .is_some_and(|sample| sink.enqueue(sample));
         if taken { &sent } else { &dropped }.fetch_add(1, Ordering::Relaxed);
     }
     drop(sink);
@@ -730,7 +945,13 @@ impl Backend for CmioBackend {
             }
             Err(e) => (false, Some(e), None),
         };
-        BackendStatus { via: Via::Cmio, available, kinds: self.kinds().to_vec(), reason, fix }
+        BackendStatus {
+            via: Via::Cmio,
+            available,
+            kinds: self.kinds().to_vec(),
+            reason,
+            fix,
+        }
     }
 
     fn caveat(&self, _kind: DeviceKind) -> Option<String> {
@@ -765,7 +986,10 @@ impl Backend for CmioBackend {
             | DeviceKind::Scanner
             | DeviceKind::Network
             | DeviceKind::Bluetooth
-            | DeviceKind::Ble => Err(Error::new(ErrorCode::Unsupported, format!("the camera extension cannot be a {}", spec.kind.name()))),
+            | DeviceKind::Ble => Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("the camera extension cannot be a {}", spec.kind.name()),
+            )),
         }
     }
 }
@@ -817,7 +1041,8 @@ struct Helper {
 impl Helper {
     /// Start a helper and wait for it to claim a slot.
     fn start(shared: &Arc<Shared>) -> Result<Helper> {
-        let exe = std::env::current_exe().map_err(|e| Error::from_io("finding agent-hardware's own path", &e))?;
+        let exe = std::env::current_exe()
+            .map_err(|e| Error::from_io("finding agent-hardware's own path", &e))?;
         let mut child = Command::new(exe)
             .args([HELPER_ARG, "feed"])
             .stdin(Stdio::piped())
@@ -839,7 +1064,9 @@ impl Helper {
             std::thread::spawn(move || {
                 let mut tx = Some(tx);
                 for line in BufReader::new(stdout).lines() {
-                    let Ok(r) = serde_json::from_str::<Report>(&line.unwrap_or_default()) else { continue };
+                    let Ok(r) = serde_json::from_str::<Report>(&line.unwrap_or_default()) else {
+                        continue;
+                    };
                     let mut seen = shared.seen();
                     if let Some(e) = &r.error {
                         seen.error = Some(e.clone());
@@ -872,18 +1099,37 @@ impl Helper {
             Ok(Report { slot: Some(_), .. }) => Ok(Helper { child, stdin }),
             Ok(Report { error: Some(e), .. }) if e == NOT_ACTIVE => {
                 let (reason, fix) = not_active();
-                refused(&mut child, Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix))
+                refused(
+                    &mut child,
+                    Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix),
+                )
             }
-            Ok(Report { error: Some(e), .. }) => refused(&mut child, Error::new(ErrorCode::BackendUnavailable, e).with_fix("unplug another camera")),
-            Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => refused(&mut child, Error::internal("the camera helper ended without claiming a camera")),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                refused(&mut child, Error::new(ErrorCode::Timeout, format!("the camera helper claimed no camera within {}s", CLAIM_TIMEOUT.as_secs())))
-            }
+            Ok(Report { error: Some(e), .. }) => refused(
+                &mut child,
+                Error::new(ErrorCode::BackendUnavailable, e).with_fix("unplug another camera"),
+            ),
+            Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => refused(
+                &mut child,
+                Error::internal("the camera helper ended without claiming a camera"),
+            ),
+            Err(mpsc::RecvTimeoutError::Timeout) => refused(
+                &mut child,
+                Error::new(
+                    ErrorCode::Timeout,
+                    format!(
+                        "the camera helper claimed no camera within {}s",
+                        CLAIM_TIMEOUT.as_secs()
+                    ),
+                ),
+            ),
         }
     }
 
     fn send(&mut self, format: VideoFormat, frame: &[u8]) -> bool {
-        self.stdin.write_all(&frame_header(format.width, format.height)).is_ok() && self.stdin.write_all(frame).is_ok()
+        self.stdin
+            .write_all(&frame_header(format.width, format.height))
+            .is_ok()
+            && self.stdin.write_all(frame).is_ok()
     }
 
     fn end(mut self) {
@@ -924,7 +1170,10 @@ impl CmioCamera {
                 .spawn(move || publish(&shared, helper))
                 .map_err(|e| Error::from_io("start the camera's thread", &e))?
         };
-        Ok(CmioCamera { shared, thread: Mutex::new(Some(thread)) })
+        Ok(CmioCamera {
+            shared,
+            thread: Mutex::new(Some(thread)),
+        })
     }
 
     fn stop(&self) {
@@ -983,7 +1232,9 @@ fn publish(shared: &Arc<Shared>, helper: Helper) {
             }
         }
         n += 1;
-        if let Some(nap) = Duration::from_nanos(n * 1_000_000_000 / fps).checked_sub(started.elapsed()) {
+        if let Some(nap) =
+            Duration::from_nanos(n * 1_000_000_000 / fps).checked_sub(started.elapsed())
+        {
             std::thread::sleep(nap);
         }
     }
@@ -1009,7 +1260,10 @@ impl VideoSink for CmioCamera {
 
 impl Device for CmioCamera {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "this device takes no input events"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "this device takes no input events",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -1096,7 +1350,11 @@ mod tests {
         }
         let mut dst = vec![0u8; 8 * 2 * 4];
         fit_yuyv(&src, 16, 4, &mut dst, 8, 4, 16);
-        assert!(dst[..16].chunks(2).all(|p| p == [16, 128]), "top bar: {:?}", &dst[..16]);
+        assert!(
+            dst[..16].chunks(2).all(|p| p == [16, 128]),
+            "top bar: {:?}",
+            &dst[..16]
+        );
         assert!(dst[48..].chunks(2).all(|p| p == [16, 128]), "bottom bar");
         assert_eq!(&dst[16..20], &[100, 50, 100, 150]);
     }

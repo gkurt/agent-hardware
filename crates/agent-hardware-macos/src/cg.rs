@@ -65,8 +65,17 @@ extern "C" {
     fn CGDisplayModeGetRefreshRate(mode: CGDisplayModeRef) -> f64;
     fn CGDisplayModeRelease(mode: CGDisplayModeRef);
     fn CGBeginDisplayConfiguration(config: *mut CGDisplayConfigRef) -> CGError;
-    fn CGConfigureDisplayOrigin(config: CGDisplayConfigRef, display: DisplayId, x: i32, y: i32) -> CGError;
-    fn CGConfigureDisplayMirrorOfDisplay(config: CGDisplayConfigRef, display: DisplayId, master: DisplayId) -> CGError;
+    fn CGConfigureDisplayOrigin(
+        config: CGDisplayConfigRef,
+        display: DisplayId,
+        x: i32,
+        y: i32,
+    ) -> CGError;
+    fn CGConfigureDisplayMirrorOfDisplay(
+        config: CGDisplayConfigRef,
+        display: DisplayId,
+        master: DisplayId,
+    ) -> CGError;
     fn CGCompleteDisplayConfiguration(config: CGDisplayConfigRef, option: u32) -> CGError;
     fn CGCancelDisplayConfiguration(config: CGDisplayConfigRef) -> CGError;
     fn CGPreflightScreenCaptureAccess() -> bool;
@@ -166,7 +175,13 @@ pub struct Mode {
 impl Mode {
     /// The same mode, as far as a desktop can tell: sizes equal, refresh within a hertz.
     pub fn same(&self, other: &Mode) -> bool {
-        (self.width, self.height, self.pixel_width, self.pixel_height) == (other.width, other.height, other.pixel_width, other.pixel_height)
+        (self.width, self.height, self.pixel_width, self.pixel_height)
+            == (
+                other.width,
+                other.height,
+                other.pixel_width,
+                other.pixel_height,
+            )
             && (self.refresh - other.refresh).abs() < 1.0
     }
 }
@@ -223,7 +238,11 @@ fn all_modes(id: DisplayId) -> Option<crate::cf::Owned> {
 /// Each mode in a CFArray of modes, borrowed from it.
 fn each_mode(array: &crate::cf::Owned) -> Vec<CGDisplayModeRef> {
     // SAFETY: the array outlives the borrowed values, which the caller uses before dropping it.
-    unsafe { (0..CFArrayGetCount(array.as_ptr())).map(|i| CFArrayGetValueAtIndex(array.as_ptr(), i)).collect() }
+    unsafe {
+        (0..CFArrayGetCount(array.as_ptr()))
+            .map(|i| CFArrayGetValueAtIndex(array.as_ptr(), i))
+            .collect()
+    }
 }
 
 /// The modes a display offers for the desktop, most pixels first; in the daemon, asked of a
@@ -240,19 +259,33 @@ pub const MODES_ARG: &str = "__cg-modes";
 
 /// A display's mode and modes, from the helper.
 fn query(id: DisplayId) -> (Option<Mode>, Vec<Mode>) {
-    let out = std::env::current_exe().ok().and_then(|exe| std::process::Command::new(exe).arg(MODES_ARG).arg(id.to_string()).output().ok());
-    out.and_then(|o| serde_json::from_slice::<(Option<Mode>, Vec<Mode>)>(&o.stdout).ok()).unwrap_or_default()
+    let out = std::env::current_exe().ok().and_then(|exe| {
+        std::process::Command::new(exe)
+            .arg(MODES_ARG)
+            .arg(id.to_string())
+            .output()
+            .ok()
+    });
+    out.and_then(|o| serde_json::from_slice::<(Option<Mode>, Vec<Mode>)>(&o.stdout).ok())
+        .unwrap_or_default()
 }
 
 /// The mode helper: print a display's mode and modes as JSON.
 pub fn modes_main(id: &str) -> i32 {
-    let Ok(id) = id.parse::<DisplayId>() else { return 2 };
-    println!("{}", serde_json::to_string(&(mode_here(id), modes_here(id))).unwrap_or_default());
+    let Ok(id) = id.parse::<DisplayId>() else {
+        return 2;
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&(mode_here(id), modes_here(id))).unwrap_or_default()
+    );
     0
 }
 
 fn modes_here(id: DisplayId) -> Vec<Mode> {
-    let Some(array) = all_modes(id) else { return Vec::new() };
+    let Some(array) = all_modes(id) else {
+        return Vec::new();
+    };
     // SAFETY: modes borrowed from the live array.
     let mut out: Vec<Mode> = each_mode(&array)
         .into_iter()
@@ -260,7 +293,9 @@ fn modes_here(id: DisplayId) -> Vec<Mode> {
         .map(|m| unsafe { read_mode(m) })
         .collect();
     out.sort_by(|a, b| {
-        (b.pixel_width * b.pixel_height, b.width).cmp(&(a.pixel_width * a.pixel_height, a.width)).then(b.refresh.total_cmp(&a.refresh))
+        (b.pixel_width * b.pixel_height, b.width)
+            .cmp(&(a.pixel_width * a.pixel_height, a.width))
+            .then(b.refresh.total_cmp(&a.refresh))
     });
     out.dedup();
     out
@@ -280,7 +315,11 @@ pub fn name(id: DisplayId) -> String {
         if CGDisplayIsBuiltin(id) != 0 {
             "Built-in display".into()
         } else {
-            format!("Display {:04x}:{:04x}", CGDisplayVendorNumber(id), CGDisplayModelNumber(id))
+            format!(
+                "Display {:04x}:{:04x}",
+                CGDisplayVendorNumber(id),
+                CGDisplayModelNumber(id)
+            )
         }
     }
 }
@@ -323,8 +362,15 @@ pub fn apply(ops: &[Op]) -> Result<(), CGError> {
     }
     let exe = std::env::current_exe().map_err(|_| kCGErrorFailure)?;
     let json = serde_json::to_string(ops).map_err(|_| kCGErrorFailure)?;
-    let out = std::process::Command::new(exe).arg(HELPER_ARG).arg(json).output().map_err(|_| kCGErrorFailure)?;
-    let code = String::from_utf8_lossy(&out.stdout).trim().parse::<CGError>().unwrap_or(kCGErrorFailure);
+    let out = std::process::Command::new(exe)
+        .arg(HELPER_ARG)
+        .arg(json)
+        .output()
+        .map_err(|_| kCGErrorFailure)?;
+    let code = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse::<CGError>()
+        .unwrap_or(kCGErrorFailure);
     match (out.status.success(), code) {
         (true, 0) => Ok(()),
         (_, 0) => Err(kCGErrorFailure),
@@ -349,13 +395,24 @@ pub fn helper_main(json: &str) -> i32 {
 /// Apply `ops` in one transaction made by this process. A mode is found among the display's
 /// own, as the WindowServer takes only those.
 fn apply_here(ops: &[Op]) -> Result<(), CGError> {
-    let arrays: Vec<(DisplayId, Mode, Option<crate::cf::Owned>)> =
-        ops.iter().filter_map(|op| if let Op::Mode(id, m) = op { Some((*id, *m, all_modes(*id))) } else { None }).collect();
+    let arrays: Vec<(DisplayId, Mode, Option<crate::cf::Owned>)> = ops
+        .iter()
+        .filter_map(|op| {
+            if let Op::Mode(id, m) = op {
+                Some((*id, *m, all_modes(*id)))
+            } else {
+                None
+            }
+        })
+        .collect();
     let mut chosen: Vec<(DisplayId, CGDisplayModeRef)> = Vec::new();
     for (id, want, array) in &arrays {
         let array = array.as_ref().ok_or(kCGErrorIllegalArgument)?;
         // SAFETY: modes borrowed from the live array, which `arrays` holds until the end.
-        let found = each_mode(array).into_iter().find(|m| unsafe { read_mode(*m) } == *want).ok_or(kCGErrorIllegalArgument)?;
+        let found = each_mode(array)
+            .into_iter()
+            .find(|m| unsafe { read_mode(*m) } == *want)
+            .ok_or(kCGErrorIllegalArgument)?;
         chosen.push((*id, found));
     }
     // SAFETY: a transaction begun here is completed or cancelled here; display ids, and modes
@@ -369,10 +426,14 @@ fn apply_here(ops: &[Op]) -> Result<(), CGError> {
         let mut e = 0;
         for op in ops {
             e = match op {
-                Op::Unmirror(id) => CGConfigureDisplayMirrorOfDisplay(config, *id, kCGNullDirectDisplay),
+                Op::Unmirror(id) => {
+                    CGConfigureDisplayMirrorOfDisplay(config, *id, kCGNullDirectDisplay)
+                }
                 Op::Origin(id, x, y) => CGConfigureDisplayOrigin(config, *id, *x, *y),
                 Op::Mode(id, _) => match chosen.iter().find(|(c, _)| c == id) {
-                    Some((_, m)) => CGConfigureDisplayWithDisplayMode(config, *id, *m, std::ptr::null()),
+                    Some((_, m)) => {
+                        CGConfigureDisplayWithDisplayMode(config, *id, *m, std::ptr::null())
+                    }
                     None => kCGErrorIllegalArgument,
                 },
             };
@@ -400,18 +461,30 @@ pub fn unmirror(id: DisplayId) -> Result<(), CGError> {
     if mirrors(id).is_some() {
         members.push(id);
     }
-    members.extend(online().into_iter().filter(|o| *o != id && mirrors(*o) == Some(id)));
+    members.extend(
+        online()
+            .into_iter()
+            .filter(|o| *o != id && mirrors(*o) == Some(id)),
+    );
     apply(&members.into_iter().map(Op::Unmirror).collect::<Vec<_>>())
 }
 
 /// Move displays to new origins, in one transaction.
 pub fn place(moves: &[(DisplayId, (i32, i32))]) -> Result<(), CGError> {
-    apply(&moves.iter().map(|(id, (x, y))| Op::Origin(*id, *x, *y)).collect::<Vec<_>>())
+    apply(
+        &moves
+            .iter()
+            .map(|(id, (x, y))| Op::Origin(*id, *x, *y))
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// Set displays' modes and move displays to new origins, in one transaction: a new mode
 /// changes a display's size, so its neighbours' origins are only right with it.
-pub fn arrange(moves: &[(DisplayId, (i32, i32))], modes: &[(DisplayId, Mode)]) -> Result<(), CGError> {
+pub fn arrange(
+    moves: &[(DisplayId, (i32, i32))],
+    modes: &[(DisplayId, Mode)],
+) -> Result<(), CGError> {
     let mut ops: Vec<Op> = modes.iter().map(|(id, m)| Op::Mode(*id, *m)).collect();
     ops.extend(moves.iter().map(|(id, (x, y))| Op::Origin(*id, *x, *y)));
     apply(&ops)
@@ -459,12 +532,30 @@ pub fn picture(id: DisplayId) -> Option<(u32, u32, Vec<u8>)> {
         let mut rgbx = vec![0u8; row * h];
         // In the image's own color space (the display's), so pixels come back as the display
         // holds them rather than converted to another profile. The space is borrowed.
-        let ctx = CGBitmapContextCreate(rgbx.as_mut_ptr().cast(), w, h, 8, row, CGImageGetColorSpace(image), kCGImageAlphaNoneSkipLast);
+        let ctx = CGBitmapContextCreate(
+            rgbx.as_mut_ptr().cast(),
+            w,
+            h,
+            8,
+            row,
+            CGImageGetColorSpace(image),
+            kCGImageAlphaNoneSkipLast,
+        );
         if ctx.is_null() {
             CGImageRelease(image);
             return None;
         }
-        CGContextDrawImage(ctx, CGRect { origin: CGPoint::default(), size: CGSize { width: w as f64, height: h as f64 } }, image);
+        CGContextDrawImage(
+            ctx,
+            CGRect {
+                origin: CGPoint::default(),
+                size: CGSize {
+                    width: w as f64,
+                    height: h as f64,
+                },
+            },
+            image,
+        );
         CGContextRelease(ctx);
         CGImageRelease(image);
         let mut rgb = Vec::with_capacity(w * h * 3);
@@ -479,6 +570,13 @@ pub fn picture(id: DisplayId) -> Option<(u32, u32, Vec<u8>)> {
 /// `CGSSessionScreenIsLocked` set. With no session (over SSH), it is not.
 pub fn screen_locked() -> bool {
     // SAFETY: a dictionary under the create rule, or null.
-    let Some(session) = (unsafe { crate::cf::Owned::from_create(CGSessionCopyCurrentDictionary()) }) else { return false };
-    session.get("CGSSessionScreenIsLocked").and_then(|v| v.to_bool()).unwrap_or(false)
+    let Some(session) =
+        (unsafe { crate::cf::Owned::from_create(CGSessionCopyCurrentDictionary()) })
+    else {
+        return false;
+    };
+    session
+        .get("CGSSessionScreenIsLocked")
+        .and_then(|v| v.to_bool())
+        .unwrap_or(false)
 }

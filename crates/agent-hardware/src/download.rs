@@ -26,7 +26,11 @@ fn sha256_of(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     std::io::copy(&mut file, &mut hasher)?;
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Whether a file's contents are the ones pinned; the hash found, for the report, either way.
@@ -39,7 +43,12 @@ fn matches(path: &Path, pinned: &str) -> std::io::Result<(bool, String)> {
 #[cfg(windows)]
 fn work_dir(name: &str) -> Option<PathBuf> {
     let base = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles"))?;
-    Some(PathBuf::from(base).join("agent-hardware").join("downloads").join(name))
+    Some(
+        PathBuf::from(base)
+            .join("agent-hardware")
+            .join("downloads")
+            .join(name),
+    )
 }
 
 #[cfg(not(windows))]
@@ -50,7 +59,9 @@ fn work_dir(_name: &str) -> Option<PathBuf> {
 /// A tool of Windows' own: `%SystemRoot%\System32\<exe>`.
 #[cfg(windows)]
 fn system_tool(exe: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     root.join("System32").join(exe)
 }
 
@@ -86,13 +97,24 @@ pub fn install(p: &Pinned) -> (bool, Value) {
         }
     }
     let (ok, output, error) = match outcome {
-        Ok(out) => (out.status.success(), crate::install::tail(&out.stdout, &out.stderr), None),
+        Ok(out) => (
+            out.status.success(),
+            crate::install::tail(&out.stdout, &out.stderr),
+            None,
+        ),
         Err(e) => (false, Vec::new(), Some(e)),
     };
-    (ok, json!({ "name": p.name, "url": p.url, "ok": ok, "stages": stages, "output": output, "error": error }))
+    (
+        ok,
+        json!({ "name": p.name, "url": p.url, "ok": ok, "stages": stages, "output": output, "error": error }),
+    )
 }
 
-fn install_in(p: &Pinned, dir: &Path, stages: &mut Vec<Value>) -> Result<std::process::Output, String> {
+fn install_in(
+    p: &Pinned,
+    dir: &Path,
+    stages: &mut Vec<Value>,
+) -> Result<std::process::Output, String> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let zip = dir.join(agent_hardware_core::Install::download_name(p.url));
@@ -100,33 +122,67 @@ fn install_in(p: &Pinned, dir: &Path, stages: &mut Vec<Value>) -> Result<std::pr
     // Redirects (SourceForge sends one to a mirror) must stay on HTTPS too.
     let fetch = run(
         &system_tool("curl.exe"),
-        &["--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", "268435456", "--output"]
-            .iter()
-            .map(|s| s.to_string())
-            .chain([zip.display().to_string(), p.url.to_string()])
-            .collect::<Vec<_>>(),
+        &[
+            "--fail",
+            "--location",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-filesize",
+            "268435456",
+            "--output",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .chain([zip.display().to_string(), p.url.to_string()])
+        .collect::<Vec<_>>(),
     )?;
     if !fetch.status.success() {
-        return Err(format!("download failed: {}", crate::install::tail(&fetch.stdout, &fetch.stderr).join(" ")));
+        return Err(format!(
+            "download failed: {}",
+            crate::install::tail(&fetch.stdout, &fetch.stderr).join(" ")
+        ));
     }
-    let (ok, found) = matches(&zip, p.sha256).map_err(|e| format!("cannot read the download: {e}"))?;
+    let (ok, found) =
+        matches(&zip, p.sha256).map_err(|e| format!("cannot read the download: {e}"))?;
     stages.push(json!({ "stage": "download", "sha256": found, "pinned": p.sha256, "ok": ok }));
     if !ok {
-        return Err(format!("the file at {} is not the one pinned (sha256 {found}, pinned {}); nothing from it ran", p.url, p.sha256));
+        return Err(format!(
+            "the file at {} is not the one pinned (sha256 {found}, pinned {}); nothing from it ran",
+            p.url, p.sha256
+        ));
     }
 
     let unpack = run(
         &system_tool("tar.exe"),
-        &["-x".to_string(), "-f".to_string(), zip.display().to_string(), "-C".to_string(), dir.display().to_string(), p.installer.to_string()],
+        &[
+            "-x".to_string(),
+            "-f".to_string(),
+            zip.display().to_string(),
+            "-C".to_string(),
+            dir.display().to_string(),
+            p.installer.to_string(),
+        ],
     )?;
     if !unpack.status.success() {
-        return Err(format!("unpacking {} failed: {}", p.installer, crate::install::tail(&unpack.stdout, &unpack.stderr).join(" ")));
+        return Err(format!(
+            "unpacking {} failed: {}",
+            p.installer,
+            crate::install::tail(&unpack.stdout, &unpack.stderr).join(" ")
+        ));
     }
     let installer = dir.join(p.installer);
-    let (ok, found) = matches(&installer, p.installer_sha256).map_err(|e| format!("cannot read {}: {e}", p.installer))?;
+    let (ok, found) = matches(&installer, p.installer_sha256)
+        .map_err(|e| format!("cannot read {}: {e}", p.installer))?;
     stages.push(json!({ "stage": "installer", "file": p.installer, "sha256": found, "pinned": p.installer_sha256, "ok": ok }));
     if !ok {
-        return Err(format!("{} is not the one pinned (sha256 {found}, pinned {}); it did not run", p.installer, p.installer_sha256));
+        return Err(format!(
+            "{} is not the one pinned (sha256 {found}, pinned {}); it did not run",
+            p.installer, p.installer_sha256
+        ));
     }
 
     let args: Vec<String> = p.args.iter().map(|s| s.to_string()).collect();
@@ -160,13 +216,31 @@ mod tests {
     #[test]
     #[ignore]
     fn download_checks_the_zip_then_refuses_an_installer_that_is_not_pinned() {
-        let real = agent_hardware_windows::setup::requirements().into_iter().find(|r| r.name == "com0com").unwrap();
-        let agent_hardware_core::Install::Download { url, sha256, installer, installer_sha256: pinned, .. } = real.install else {
+        let real = agent_hardware_windows::setup::requirements()
+            .into_iter()
+            .find(|r| r.name == "com0com")
+            .unwrap();
+        let agent_hardware_core::Install::Download {
+            url,
+            sha256,
+            installer,
+            installer_sha256: pinned,
+            ..
+        } = real.install
+        else {
             panic!("com0com is a download")
         };
         let wrong = "0".repeat(64);
-        let p = Pinned { name: "com0com-test", url, sha256, installer, installer_sha256: &wrong, args: &["/S"] };
-        let dir = std::env::temp_dir().join(format!("agent-hardware-download-{}", std::process::id()));
+        let p = Pinned {
+            name: "com0com-test",
+            url,
+            sha256,
+            installer,
+            installer_sha256: &wrong,
+            args: &["/S"],
+        };
+        let dir =
+            std::env::temp_dir().join(format!("agent-hardware-download-{}", std::process::id()));
         let mut stages = Vec::new();
         let err = install_in(&p, &dir, &mut stages).unwrap_err();
         let _ = std::fs::remove_dir_all(&dir);

@@ -43,7 +43,10 @@ fn handle(tools: &[Tool], session: &str, line: &str) -> Option<Value> {
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     let result = match message.get("method").and_then(Value::as_str).unwrap_or("") {
         "initialize" => {
-            let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL);
+            let asked = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(PROTOCOL);
             json!({
                 "protocolVersion": if ["2025-06-18", "2025-03-26", "2024-11-05"].contains(&asked) { asked } else { PROTOCOL },
                 "capabilities": { "tools": {} },
@@ -53,7 +56,9 @@ fn handle(tools: &[Tool], session: &str, line: &str) -> Option<Value> {
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools.iter().map(|t| t.listing.clone()).collect::<Vec<_>>() }),
+        "tools/list" => {
+            json!({ "tools": tools.iter().map(|t| t.listing.clone()).collect::<Vec<_>>() })
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let Some(tool) = tools.iter().find(|t| t.name == name) else {
@@ -121,7 +126,10 @@ fn tools() -> Vec<Tool> {
         }
         if command.has_subcommands() {
             for sub in command.get_subcommands().filter(|s| s.get_name() != "help") {
-                tools.push(tool(vec![name.to_string(), sub.get_name().to_string()], sub));
+                tools.push(tool(
+                    vec![name.to_string(), sub.get_name().to_string()],
+                    sub,
+                ));
             }
         } else {
             tools.push(tool(vec![name.to_string()], command));
@@ -137,10 +145,12 @@ fn tool(path: Vec<String>, command: &clap::Command) -> Tool {
     for arg in command.get_arguments() {
         let id = arg.get_id().as_str();
         // The server's own session, help, and stdin the server doesn't have.
-        if arg.is_global_set() || matches!(id, "help" | "version" | "session" | "pretty" | "stdin") {
+        if arg.is_global_set() || matches!(id, "help" | "version" | "session" | "pretty" | "stdin")
+        {
             continue;
         }
-        let many = arg.get_num_args().is_some_and(|n| n.max_values() > 1) || matches!(arg.get_action(), ArgAction::Append);
+        let many = arg.get_num_args().is_some_and(|n| n.max_values() > 1)
+            || matches!(arg.get_action(), ArgAction::Append);
         // What the argument parses to, by comparing its parser's output type with clap's own.
         let parser = arg.get_value_parser();
         let parses_as = |other: clap::builder::ValueParser| parser.type_id() == other.type_id();
@@ -162,7 +172,13 @@ fn tool(path: Vec<String>, command: &clap::Command) -> Tool {
         .any(parses_as)
         {
             Kind::Integer
-        } else if [clap::value_parser!(f32).into(), clap::value_parser!(f64).into()].into_iter().any(parses_as) {
+        } else if [
+            clap::value_parser!(f32).into(),
+            clap::value_parser!(f64).into(),
+        ]
+        .into_iter()
+        .any(parses_as)
+        {
             Kind::Number
         } else {
             Kind::Text
@@ -174,16 +190,30 @@ fn tool(path: Vec<String>, command: &clap::Command) -> Tool {
             Kind::Text => json!({ "type": "string" }),
             Kind::List => json!({ "type": "array", "items": { "type": "string" } }),
         };
-        let help = arg.get_long_help().or(arg.get_help()).map(|h| h.to_string()).unwrap_or_default();
+        let help = arg
+            .get_long_help()
+            .or(arg.get_help())
+            .map(|h| h.to_string())
+            .unwrap_or_default();
         if !help.is_empty() {
             schema["description"] = json!(help.split_whitespace().collect::<Vec<_>>().join(" "));
         }
-        let defaults: Vec<String> = arg.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect();
+        let defaults: Vec<String> = arg
+            .get_default_values()
+            .iter()
+            .map(|v| v.to_string_lossy().into_owned())
+            .collect();
         if let [default] = defaults.as_slice() {
             if kind != Kind::Flag {
                 schema["default"] = match kind {
-                    Kind::Integer => default.parse::<i64>().map(Value::from).unwrap_or(json!(default)),
-                    Kind::Number => default.parse::<f64>().map(Value::from).unwrap_or(json!(default)),
+                    Kind::Integer => default
+                        .parse::<i64>()
+                        .map(Value::from)
+                        .unwrap_or(json!(default)),
+                    Kind::Number => default
+                        .parse::<f64>()
+                        .map(Value::from)
+                        .unwrap_or(json!(default)),
                     _ => json!(default),
                 };
             }
@@ -200,13 +230,22 @@ fn tool(path: Vec<String>, command: &clap::Command) -> Tool {
             last: arg.is_last_set(),
         });
     }
-    let about = command.get_long_about().or(command.get_about()).map(|a| a.to_string()).unwrap_or_default();
+    let about = command
+        .get_long_about()
+        .or(command.get_about())
+        .map(|a| a.to_string())
+        .unwrap_or_default();
     let listing = json!({
         "name": name,
         "description": about.split_whitespace().collect::<Vec<_>>().join(" "),
         "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
     });
-    Tool { name, path, params, listing }
+    Tool {
+        name,
+        path,
+        params,
+        listing,
+    }
 }
 
 impl Tool {
@@ -215,9 +254,17 @@ impl Tool {
     /// latitude) is never read as an option.
     fn words(&self, arguments: &Value) -> Result<Vec<String>, agent_hardware_core::Error> {
         let invalid = |m: String| agent_hardware_core::Error::invalid(m);
-        let arguments = arguments.as_object().ok_or_else(|| invalid("arguments must be an object".into()))?;
-        if let Some(unknown) = arguments.keys().find(|k| !self.params.iter().any(|p| &p.id == *k)) {
-            return Err(invalid(format!("{} takes no argument '{unknown}'", self.name)));
+        let arguments = arguments
+            .as_object()
+            .ok_or_else(|| invalid("arguments must be an object".into()))?;
+        if let Some(unknown) = arguments
+            .keys()
+            .find(|k| !self.params.iter().any(|p| &p.id == *k))
+        {
+            return Err(invalid(format!(
+                "{} takes no argument '{unknown}'",
+                self.name
+            )));
         }
         let text = |p: &Param, v: &Value| -> Result<String, agent_hardware_core::Error> {
             match v {
@@ -232,7 +279,9 @@ impl Tool {
         let mut ordered: Vec<&Param> = self.params.iter().collect();
         ordered.sort_by_key(|p| p.index);
         for p in ordered {
-            let Some(value) = arguments.get(&p.id).filter(|v| !v.is_null()) else { continue };
+            let Some(value) = arguments.get(&p.id).filter(|v| !v.is_null()) else {
+                continue;
+            };
             let values = match (p.kind, value) {
                 (Kind::Flag, Value::Bool(true)) => {
                     words.push(format!("--{}", p.long.as_deref().unwrap_or(&p.id)));
@@ -240,11 +289,16 @@ impl Tool {
                 }
                 (Kind::Flag, Value::Bool(false)) => continue,
                 (Kind::Flag, _) => return Err(invalid(format!("'{}' is true or false", p.id))),
-                (Kind::List, Value::Array(items)) => items.iter().map(|v| text(p, v)).collect::<Result<Vec<_>, _>>()?,
+                (Kind::List, Value::Array(items)) => items
+                    .iter()
+                    .map(|v| text(p, v))
+                    .collect::<Result<Vec<_>, _>>()?,
                 (_, v) => vec![text(p, v)?],
             };
             match &p.long {
-                Some(long) => values.into_iter().for_each(|v| words.extend([format!("--{long}"), v])),
+                Some(long) => values
+                    .into_iter()
+                    .for_each(|v| words.extend([format!("--{long}"), v])),
                 None if p.last => last.extend(values),
                 None => positionals.extend(values),
             }
@@ -269,44 +323,122 @@ mod tests {
     use super::*;
 
     fn find<'a>(tools: &'a [Tool], name: &str) -> &'a Tool {
-        tools.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no tool {name}"))
+        tools
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("no tool {name}"))
     }
 
     #[test]
     fn every_command_is_a_tool_with_typed_arguments() {
         let tools = tools();
-        for name in ["status", "plug", "press", "type", "move", "position", "vm_start", "vm_exec", "skills_get", "wait", "batch", "screenshot"] {
+        for name in [
+            "status",
+            "plug",
+            "press",
+            "type",
+            "move",
+            "position",
+            "vm_start",
+            "vm_exec",
+            "skills_get",
+            "wait",
+            "batch",
+            "screenshot",
+        ] {
             find(&tools, name);
         }
-        assert!(!tools.iter().any(|t| ["daemon", "mcp", "help", "vm_help"].contains(&t.name.as_str())));
+        assert!(!tools
+            .iter()
+            .any(|t| ["daemon", "mcp", "help", "vm_help"].contains(&t.name.as_str())));
         let press = &find(&tools, "press").listing["inputSchema"];
         assert_eq!(press["required"], json!(["device", "target"]));
-        assert_eq!((press["properties"]["hold_ms"]["type"].as_str(), press["properties"]["hold_ms"]["default"].as_i64()), (Some("integer"), Some(30)));
+        assert_eq!(
+            (
+                press["properties"]["hold_ms"]["type"].as_str(),
+                press["properties"]["hold_ms"]["default"].as_i64()
+            ),
+            (Some("integer"), Some(30))
+        );
         let plug = &find(&tools, "plug").listing["inputSchema"]["properties"];
-        assert_eq!((plug["read_only"]["type"].as_str(), plug["kind"]["type"].as_str()), (Some("boolean"), Some("string")));
-        assert_eq!(find(&tools, "stick").listing["inputSchema"]["properties"]["x"]["type"], "number");
-        assert_eq!(find(&tools, "pen").listing["inputSchema"]["properties"]["barrel"]["type"], "boolean");
-        assert!(find(&tools, "type").listing["inputSchema"]["properties"].get("stdin").is_none());
+        assert_eq!(
+            (
+                plug["read_only"]["type"].as_str(),
+                plug["kind"]["type"].as_str()
+            ),
+            (Some("boolean"), Some("string"))
+        );
+        assert_eq!(
+            find(&tools, "stick").listing["inputSchema"]["properties"]["x"]["type"],
+            "number"
+        );
+        assert_eq!(
+            find(&tools, "pen").listing["inputSchema"]["properties"]["barrel"]["type"],
+            "boolean"
+        );
+        assert!(find(&tools, "type").listing["inputSchema"]["properties"]
+            .get("stdin")
+            .is_none());
     }
 
     #[test]
     fn calls_become_the_commands_they_stand_for() {
         let tools = tools();
-        let parsed = |name: &str, args: Value| crate::parse_words(&find(&tools, name).words(&args).unwrap()).map(|c| format!("{c:?}"));
+        let parsed = |name: &str, args: Value| {
+            crate::parse_words(&find(&tools, name).words(&args).unwrap()).map(|c| format!("{c:?}"))
+        };
         let moved = parsed("move", json!({ "device": "mouse1", "dx": -40, "dy": 12 })).unwrap();
-        assert!(moved.contains("dx: Some(-40)") && moved.contains("dy: Some(12)") && moved.contains("to: None"), "{moved}");
+        assert!(
+            moved.contains("dx: Some(-40)")
+                && moved.contains("dy: Some(12)")
+                && moved.contains("to: None"),
+            "{moved}"
+        );
         let moved_to = parsed("move", json!({ "device": "mouse2", "to": "0.5,0.25" })).unwrap();
-        assert!(moved_to.contains("dx: None") && moved_to.contains("to: Some([0.5, 0.25])"), "{moved_to}");
-        let position = parsed("position", json!({ "device": "gps1", "points": ["-33.86,151.21"], "alt": 4 })).unwrap();
-        assert!(position.contains("-33.86,151.21") && position.contains("alt: Some(4.0)"), "{position}");
-        let exec = parsed("vm_exec", json!({ "name": "vm1", "command": ["ls", "-la"], "timeout_ms": 5000 })).unwrap();
-        assert!(exec.contains("\"ls\", \"-la\"") && exec.contains("timeout_ms: 5000"), "{exec}");
-        let plug = parsed("plug", json!({ "kind": "storage", "read_only": true, "size": "32M" })).unwrap();
-        assert!(plug.contains("read_only: true") && plug.contains("Some(\"32M\")"), "{plug}");
-        let pen = parsed("pen", json!({ "device": "pen1", "action": "down", "barrel": false })).unwrap();
+        assert!(
+            moved_to.contains("dx: None") && moved_to.contains("to: Some([0.5, 0.25])"),
+            "{moved_to}"
+        );
+        let position = parsed(
+            "position",
+            json!({ "device": "gps1", "points": ["-33.86,151.21"], "alt": 4 }),
+        )
+        .unwrap();
+        assert!(
+            position.contains("-33.86,151.21") && position.contains("alt: Some(4.0)"),
+            "{position}"
+        );
+        let exec = parsed(
+            "vm_exec",
+            json!({ "name": "vm1", "command": ["ls", "-la"], "timeout_ms": 5000 }),
+        )
+        .unwrap();
+        assert!(
+            exec.contains("\"ls\", \"-la\"") && exec.contains("timeout_ms: 5000"),
+            "{exec}"
+        );
+        let plug = parsed(
+            "plug",
+            json!({ "kind": "storage", "read_only": true, "size": "32M" }),
+        )
+        .unwrap();
+        assert!(
+            plug.contains("read_only: true") && plug.contains("Some(\"32M\")"),
+            "{plug}"
+        );
+        let pen = parsed(
+            "pen",
+            json!({ "device": "pen1", "action": "down", "barrel": false }),
+        )
+        .unwrap();
         assert!(pen.contains("barrel: Some(false)"), "{pen}");
-        assert!(find(&tools, "press").words(&json!({ "device": "kbd1", "bogus": 1 })).is_err());
-        assert!(parsed("press", json!({ "device": "kbd1" })).is_err(), "a required argument missing");
+        assert!(find(&tools, "press")
+            .words(&json!({ "device": "kbd1", "bogus": 1 }))
+            .is_err());
+        assert!(
+            parsed("press", json!({ "device": "kbd1" })).is_err(),
+            "a required argument missing"
+        );
     }
 
     #[test]
@@ -314,14 +446,34 @@ mod tests {
         let tools = tools();
         let init = handle(&tools, "x", r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
-        assert!(handle(&tools, "x", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
-        let list = handle(&tools, "x", r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
+        assert!(handle(
+            &tools,
+            "x",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+        )
+        .is_none());
+        let list = handle(
+            &tools,
+            "x",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        )
+        .unwrap();
         assert!(list["result"]["tools"].as_array().unwrap().len() > 30);
         let call = handle(&tools, "x", r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"press","arguments":{"device":"kbd1"}}}"#).unwrap();
-        assert_eq!((call["result"]["isError"].as_bool(), call["result"]["structuredContent"]["error"]["code"].as_str()), (Some(true), Some("INVALID_ARGS")));
+        assert_eq!(
+            (
+                call["result"]["isError"].as_bool(),
+                call["result"]["structuredContent"]["error"]["code"].as_str()
+            ),
+            (Some(true), Some("INVALID_ARGS"))
+        );
         let skills = handle(&tools, "x", r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"skills_get","arguments":{}}}"#).unwrap();
         assert_eq!(skills["result"]["isError"], false);
-        assert_eq!(handle(&tools, "x", r#"{"jsonrpc":"2.0","id":5,"method":"nope"}"#).unwrap()["error"]["code"], -32601);
+        assert_eq!(
+            handle(&tools, "x", r#"{"jsonrpc":"2.0","id":5,"method":"nope"}"#).unwrap()["error"]
+                ["code"],
+            -32601
+        );
         assert_eq!(handle(&tools, "x", "{").unwrap()["error"]["code"], -32700);
     }
 }

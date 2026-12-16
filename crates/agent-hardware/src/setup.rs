@@ -6,9 +6,9 @@
 //! names), and uses the record where a name is not enough: which com0com pairs setup added.
 //! Neither touches what `install` added, nor test signing.
 
-use agent_hardware_core::{Envelope, Error, ErrorCode};
 #[cfg(any(target_os = "linux", windows))]
 use crate::ledger::{self, Ledger};
+use agent_hardware_core::{Envelope, Error, ErrorCode};
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 use serde_json::json;
 
@@ -33,41 +33,65 @@ fn root() -> bool {
 #[cfg(target_os = "linux")]
 pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     let root = root();
-    let user = std::env::var("SUDO_USER").ok().or_else(|| (!root).then(|| std::env::var("USER").ok()).flatten());
+    let user = std::env::var("SUDO_USER")
+        .ok()
+        .or_else(|| (!root).then(|| std::env::var("USER").ok()).flatten());
     let script = agent_hardware_linux::setup_script(user.as_deref(), pcsc);
     // A kernel that cannot load modules keeps only what is built into it: setup can grant
     // access to a module it has, but cannot add one it lacks.
     let out_of_reach = agent_hardware_linux::modules_out_of_reach();
-    let unavailable = (!out_of_reach.is_empty())
-        .then(|| format!("this kernel cannot load modules and has no {} built in", out_of_reach.join(" or ")));
+    let unavailable = (!out_of_reach.is_empty()).then(|| {
+        format!(
+            "this kernel cannot load modules and has no {} built in",
+            out_of_reach.join(" or ")
+        )
+    });
     if out_of_reach.len() == 2 && !print_only {
         // Nothing setup grants would make a device: refuse before changing anything.
         return Envelope::err(
             "setup",
-            Error::new(ErrorCode::BackendUnavailable, format!("{}, so setup cannot enable --via usb or --via uinput", unavailable.unwrap_or_default()))
-                .with_fix(agent_hardware_linux::NO_MODULES_FIX)
-                .with_details(json!({ "ran": false, "missing": out_of_reach })),
+            Error::new(
+                ErrorCode::BackendUnavailable,
+                format!(
+                    "{}, so setup cannot enable --via usb or --via uinput",
+                    unavailable.unwrap_or_default()
+                ),
+            )
+            .with_fix(agent_hardware_linux::NO_MODULES_FIX)
+            .with_details(json!({ "ran": false, "missing": out_of_reach })),
         );
     }
     if print_only || !root {
         let mut data = json!({ "ran": false, "user": user, "pcsc": pcsc, "script": script, "requirements": agent_hardware_linux::requirements(), "unavailable": unavailable });
         if !root && !print_only {
-            let run = if pcsc { "sudo agent-hardware setup --pcsc" } else { "sudo agent-hardware setup" };
+            let run = if pcsc {
+                "sudo agent-hardware setup --pcsc"
+            } else {
+                "sudo agent-hardware setup"
+            };
             data["run"] = json!(run);
             return Envelope::err(
                 "setup",
-                Error::new(ErrorCode::PermissionDenied, "setup changes system configuration and must run as root")
-                    .with_fix(format!("{run}  (add --print to review the script first)"))
-                    .with_details(data),
+                Error::new(
+                    ErrorCode::PermissionDenied,
+                    "setup changes system configuration and must run as root",
+                )
+                .with_fix(format!("{run}  (add --print to review the script first)"))
+                .with_details(data),
             );
         }
         return Envelope::ok("setup", data);
     }
     // The script's own output goes to stderr: stdout carries exactly one envelope.
-    let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .stdout(std::io::stderr())
+        .status();
     match status {
         Ok(s) if s.success() => {
-            let ledger_error = update_ledger(|l| l.record_setup("linux", json!({ "user": user, "pcsc": pcsc })));
+            let ledger_error =
+                update_ledger(|l| l.record_setup("linux", json!({ "user": user, "pcsc": pcsc })));
             Envelope::ok(
                 "setup",
                 json!({
@@ -81,7 +105,11 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
                 }),
             )
         }
-        Ok(s) => Envelope::err("setup", Error::internal(format!("the setup script failed ({s})")).with_details(json!({ "script": script }))),
+        Ok(s) => Envelope::err(
+            "setup",
+            Error::internal(format!("the setup script failed ({s})"))
+                .with_details(json!({ "script": script })),
+        ),
         Err(e) => Envelope::err("setup", Error::from_io("running sh", &e)),
     }
 }
@@ -104,14 +132,21 @@ pub fn teardown(print_only: bool) -> Envelope {
             data["run"] = json!("sudo agent-hardware teardown");
             return Envelope::err(
                 "teardown",
-                Error::new(ErrorCode::PermissionDenied, "teardown changes system configuration and must run as root")
-                    .with_fix("sudo agent-hardware teardown  (add --print to review the script first)")
-                    .with_details(data),
+                Error::new(
+                    ErrorCode::PermissionDenied,
+                    "teardown changes system configuration and must run as root",
+                )
+                .with_fix("sudo agent-hardware teardown  (add --print to review the script first)")
+                .with_details(data),
             );
         }
         return Envelope::ok("teardown", data);
     }
-    let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .stdout(std::io::stderr())
+        .status();
     match status {
         Ok(s) if s.success() => {
             let ledger_error = update_ledger(|l| l.setup.clear());
@@ -128,9 +163,13 @@ pub fn teardown(print_only: bool) -> Envelope {
         }
         Ok(s) => Envelope::err(
             "teardown",
-            Error::internal(format!("the teardown script failed ({s}); its output went to stderr"))
-                .unsafe_retry()
-                .with_details(json!({ "script": script, "left": agent_hardware_linux::teardown_found() })),
+            Error::internal(format!(
+                "the teardown script failed ({s}); its output went to stderr"
+            ))
+            .unsafe_retry()
+            .with_details(
+                json!({ "script": script, "left": agent_hardware_linux::teardown_found() }),
+            ),
         ),
         Err(e) => Envelope::err("teardown", Error::from_io("running sh", &e)),
     }
@@ -140,24 +179,38 @@ pub fn teardown(print_only: bool) -> Envelope {
 #[cfg(windows)]
 fn powershell(script: &str, what: &str) -> Result<(bool, Vec<String>), Error> {
     // A file, not -Command: the steps carry whole scripts, past the command line's length limit.
-    let file = std::env::temp_dir().join(format!("agent-hardware-{what}-{}.ps1", std::process::id()));
-    std::fs::write(&file, script.as_bytes()).map_err(|e| Error::from_io(&format!("writing the {what} script"), &e))?;
+    let file =
+        std::env::temp_dir().join(format!("agent-hardware-{what}-{}.ps1", std::process::id()));
+    std::fs::write(&file, script.as_bytes())
+        .map_err(|e| Error::from_io(&format!("writing the {what} script"), &e))?;
     // Windows PowerShell 5.1 by its own path: this runs elevated, and a powershell.exe found on
     // PATH could be anyone's. Without the parent's PSModulePath: a PowerShell 7 parent's lists
     // 7's modules first, and 5.1 then loads 7's Microsoft.PowerShell.Utility, which leaves
     // cmdlets such as Get-FileHash missing (seen on a real elevated run); without the
     // variable, 5.1 builds its own default.
-    let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
+    let system = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| r"C:\Windows".into());
     // Captured, not inherited: stdout carries exactly one envelope.
-    let output = std::process::Command::new(system.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
-        .env_remove("PSModulePath")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&file)
-        .stdin(std::process::Stdio::null())
-        .output();
+    let output =
+        std::process::Command::new(system.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+            .env_remove("PSModulePath")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&file)
+            .stdin(std::process::Stdio::null())
+            .output();
     let _ = std::fs::remove_file(&file);
     let out = output.map_err(|e| Error::from_io("running powershell.exe", &e))?;
-    Ok((out.status.success(), crate::install::tail(&out.stdout, &out.stderr)))
+    Ok((
+        out.status.success(),
+        crate::install::tail(&out.stdout, &out.stderr),
+    ))
 }
 
 #[cfg(windows)]
@@ -173,14 +226,25 @@ fn not_elevated(command: &str, data: serde_json::Value) -> Envelope {
 /// The com0com pairs the ledger says setup added, if it says.
 #[cfg(windows)]
 fn recorded_pairs(ledger: &Ledger) -> Option<Vec<u32>> {
-    let pairs = ledger.setup_record("com0com-pair")?.detail.get("pairs")?.as_array()?;
-    Some(pairs.iter().filter_map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok())).collect())
+    let pairs = ledger
+        .setup_record("com0com-pair")?
+        .detail
+        .get("pairs")?
+        .as_array()?;
+    Some(
+        pairs
+            .iter()
+            .filter_map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok()))
+            .collect(),
+    )
 }
 
 /// Whether a requirement setup provides is in place now.
 #[cfg(windows)]
 fn in_place(name: &str) -> bool {
-    agent_hardware_windows::setup::requirements().iter().any(|r| r.name == name && r.installed == Some(true))
+    agent_hardware_windows::setup::requirements()
+        .iter()
+        .any(|r| r.name == name && r.installed == Some(true))
 }
 
 /// Windows: the machine-wide steps for agent-hardware's own parts (a com0com pair wired for
@@ -190,7 +254,12 @@ fn in_place(name: &str) -> bool {
 pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     use agent_hardware_windows::setup;
     if pcsc {
-        return Envelope::err("setup", Error::invalid("--pcsc is for Linux's pcsc-lite; Windows' smart card service needs no setup"));
+        return Envelope::err(
+            "setup",
+            Error::invalid(
+                "--pcsc is for Linux's pcsc-lite; Windows' smart card service needs no setup",
+            ),
+        );
     }
     let steps = setup::steps();
     let script = setup::script(&steps);
@@ -212,7 +281,10 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
         for step in steps.iter().filter(|s| s.run) {
             match step.name {
                 "com0com-pair" => {
-                    let added: Vec<u32> = setup::wired_pairs().into_iter().filter(|n| !pairs_before.contains(n)).collect();
+                    let added: Vec<u32> = setup::wired_pairs()
+                        .into_iter()
+                        .filter(|n| !pairs_before.contains(n))
+                        .collect();
                     if !added.is_empty() {
                         let mut pairs = recorded_pairs(l).unwrap_or_default();
                         pairs.extend(added);
@@ -238,7 +310,12 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
             data["output"] = json!(log);
             Envelope::err(
                 "setup",
-                Error::new(ErrorCode::Internal, "the setup script failed; details.output has its last lines").unsafe_retry().with_details(data),
+                Error::new(
+                    ErrorCode::Internal,
+                    "the setup script failed; details.output has its last lines",
+                )
+                .unsafe_retry()
+                .with_details(data),
             )
         }
         Err(e) => Envelope::err("setup", e),
@@ -256,12 +333,19 @@ pub fn teardown(print_only: bool) -> Envelope {
         Err(e) => (Ledger::default(), Some(e.message)),
     };
     let pairs = recorded_pairs(&ledger);
-    let steps = setup::teardown_steps(pairs.as_deref(), ledger.setup_record("idd-driver").is_some());
+    let steps = setup::teardown_steps(
+        pairs.as_deref(),
+        ledger.setup_record("idd-driver").is_some(),
+    );
     let script = setup::script(&steps);
     let mut data = json!({ "ran": false, "steps": steps, "script": script, "ledger": path, "ledger_error": ledger_error });
     let Some(script) = script else {
         data["note"] = json!("setup left nothing here");
-        if !print_only && ledger_error.is_none() && !ledger.setup.is_empty() && agent_hardware_windows::elevated() {
+        if !print_only
+            && ledger_error.is_none()
+            && !ledger.setup.is_empty()
+            && agent_hardware_windows::elevated()
+        {
             data["ledger_error"] = json!(update_ledger(|l| l.setup.clear()));
         }
         return Envelope::ok("teardown", data);
@@ -291,7 +375,8 @@ pub fn teardown(print_only: bool) -> Envelope {
             }
         }
     });
-    let mut next = vec!["packages install added stay: `agent-hardware uninstall` lists them".to_string()];
+    let mut next =
+        vec!["packages install added stay: `agent-hardware uninstall` lists them".to_string()];
     if setup::test_signing() {
         next.push("test signing is still on, and agent-hardware does not need it; turning it off is yours to decide: `bcdedit /set testsigning off` (elevated), then a restart".into());
     }
@@ -319,12 +404,19 @@ pub fn teardown(print_only: bool) -> Envelope {
 pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     use agent_hardware_macos::setup;
     if pcsc {
-        return Envelope::err("setup", Error::new(ErrorCode::Unsupported, "--pcsc is Linux's: on macOS setup always installs the smart card reader driver"));
+        return Envelope::err(
+            "setup",
+            Error::new(
+                ErrorCode::Unsupported,
+                "--pcsc is Linux's: on macOS setup always installs the smart card reader driver",
+            ),
+        );
     }
     let root = root();
     if print_only || !root {
         let script = setup::setup_script("<a directory setup writes the drivers to>");
-        let mut data = json!({ "ran": false, "script": script, "requirements": setup::requirements() });
+        let mut data =
+            json!({ "ran": false, "script": script, "requirements": setup::requirements() });
         if let Some(app) = agent_hardware_macos::sysext::app_bundle() {
             use agent_hardware_macos::sysext::{embedded, Extension};
             for which in Extension::ALL {
@@ -348,11 +440,20 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
         }
         return Envelope::ok("setup", data);
     }
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let staged = std::path::Path::new("/private/var/tmp").join(format!("agent-hardware-setup-{}-{nanos}", std::process::id()));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staged = std::path::Path::new("/private/var/tmp").join(format!(
+        "agent-hardware-setup-{}-{nanos}",
+        std::process::id()
+    ));
     let made = {
         use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new().mode(0o700).create(&staged).and_then(|()| setup::stage(&staged))
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&staged)
+            .and_then(|()| setup::stage(&staged))
     };
     if let Err(e) = made {
         let _ = std::fs::remove_dir_all(&staged);
@@ -360,12 +461,20 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
     }
     let script = setup::setup_script(&staged.to_string_lossy());
     // The script's own output goes to stderr: stdout carries exactly one envelope.
-    let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .stdout(std::io::stderr())
+        .status();
     let _ = std::fs::remove_dir_all(&staged);
     match status {
         Ok(s) if s.success() => {
             let extensions = system_extensions("activate");
-            let (camera, network, ethernet) = (&extensions["camera_extension"], &extensions["network_extension"], &extensions["ethernet_driver"]);
+            let (camera, network, ethernet) = (
+                &extensions["camera_extension"],
+                &extensions["network_extension"],
+                &extensions["ethernet_driver"],
+            );
             let mut next = "coreaudiod and the smart card reader service load the drivers within a few seconds; `agent-hardware status` then shows `hal` and `ifd` available. A daemon already running picks them up without a restart.".to_string();
             if camera["outcome"] == "needs_approval" {
                 next.push_str(" Allow agent-hardware's camera extension in System Settings > General > Login Items & Extensions; its cameras appear then.");
@@ -381,13 +490,20 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
             if ethernet["outcome"] == "needs_approval" {
                 next.push_str(" Allow agent-hardware's Ethernet driver in System Settings > General > Login Items & Extensions > Driver Extensions; `--via dext` is available then.");
             }
-            let mut data = json!({ "ran": true, "installed": setup::teardown_found(), "next": next });
+            let mut data =
+                json!({ "ran": true, "installed": setup::teardown_found(), "next": next });
             for (key, value) in extensions {
                 data[key] = value;
             }
             Envelope::ok("setup", data)
         }
-        Ok(s) => Envelope::err("setup", Error::internal(format!("the setup script failed ({s}); its output went to stderr")).with_details(json!({ "script": script }))),
+        Ok(s) => Envelope::err(
+            "setup",
+            Error::internal(format!(
+                "the setup script failed ({s}); its output went to stderr"
+            ))
+            .with_details(json!({ "script": script })),
+        ),
         Err(e) => Envelope::err("setup", Error::from_io("running sh", &e)),
     }
 }
@@ -413,20 +529,33 @@ fn envelope_key(which: agent_hardware_macos::sysext::Extension) -> &'static str 
 fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value> {
     use agent_hardware_macos::sysext::{self, Extension};
     use std::path::Path;
-    let missing = |which: Extension| match which {
+    let missing = |which: Extension| {
+        match which {
         Extension::Camera => "this AgentHardware.app was built without the camera extension",
         Extension::Tunnel => "this AgentHardware.app was built without the network extension: packaging/macos/build-app.sh adds it with --tunnel-profile, a provisioning profile granting Network Extensions for the app's id + \".tunnel\"",
         Extension::Ethernet => "this AgentHardware.app was built without the Ethernet driver: packaging/macos/build-app.sh adds it with --ethernet-profile, a provisioning profile granting DriverKit networking for the app's id + \".ethernet\"",
+    }
     };
-    let all = |value: serde_json::Value| Extension::ALL.into_iter().map(|e| (envelope_key(e).to_string(), value.clone())).collect();
-    let Some(bundle) = sysext::app_bundle().filter(|_| Extension::ALL.into_iter().any(|e| sysext::embedded(e).is_some())) else {
+    let all = |value: serde_json::Value| {
+        Extension::ALL
+            .into_iter()
+            .map(|e| (envelope_key(e).to_string(), value.clone()))
+            .collect()
+    };
+    let Some(bundle) = sysext::app_bundle().filter(|_| {
+        Extension::ALL
+            .into_iter()
+            .any(|e| sysext::embedded(e).is_some())
+    }) else {
         return all(json!({
             "outcome": "not_in_this_build",
             "message": "this agent-hardware is not in AgentHardware.app, which carries the camera and network extensions and the Ethernet driver: cameras, `--via tunnel` and `--via dext` need packaging/macos/build-app.sh's signed app",
         }));
     };
     let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| u != "root") else {
-        return all(json!({ "outcome": "skipped", "message": "run setup with sudo from the logged-in user: macOS activates the extensions for that user's app" }));
+        return all(
+            json!({ "outcome": "skipped", "message": "run setup with sudo from the logged-in user: macOS activates the extensions for that user's app" }),
+        );
     };
     let applications = Path::new(sysext::APPLICATIONS);
     if action == "activate" {
@@ -435,7 +564,9 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
             Err(e) => return all(json!({ "outcome": "failed", "message": e })),
         };
         let each = |which: Extension| {
-            let Some(id) = sysext::embedded(which) else { return json!({ "outcome": "not_in_this_build", "message": missing(which) }) };
+            let Some(id) = sysext::embedded(which) else {
+                return json!({ "outcome": "not_in_this_build", "message": missing(which) });
+            };
             let outcome = sysext::run_as(&installed.executable(), &user, action, which);
             let activated = outcome == sysext::Outcome::Activated;
             let mut v = serde_json::to_value(outcome).unwrap_or_default();
@@ -451,7 +582,9 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
                 // the Ethernet driver's `status` says whether it runs.)
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 let found = loop {
-                    if agent_hardware_macos::cmio::probe().is_ok_and(|p| p.slots.iter().any(|s| s.sink)) {
+                    if agent_hardware_macos::cmio::probe()
+                        .is_ok_and(|p| p.slots.iter().any(|s| s.sink))
+                    {
                         break true;
                     }
                     if std::time::Instant::now() >= deadline {
@@ -468,9 +601,15 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
             }
             v
         };
-        return Extension::ALL.into_iter().map(|e| (envelope_key(e).to_string(), each(e))).collect();
+        return Extension::ALL
+            .into_iter()
+            .map(|e| (envelope_key(e).to_string(), each(e)))
+            .collect();
     }
-    let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = bundle
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let app_id = sysext::app_id().unwrap_or_default();
     let mut copy = None;
     let mut failed = false;
@@ -484,7 +623,10 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
                 None => return json!({ "outcome": "not_in_this_build", "message": missing(which) }),
             },
         };
-        let exe = installed.as_ref().map_or_else(|| bundle.join("Contents/MacOS/agent-hardware"), |i| i.executable());
+        let exe = installed.as_ref().map_or_else(
+            || bundle.join("Contents/MacOS/agent-hardware"),
+            |i| i.executable(),
+        );
         let outcome = sysext::run_as(&exe, &user, action, which);
         failed |= matches!(outcome, sysext::Outcome::Failed(_));
         copy = copy.take().or(installed);
@@ -492,7 +634,10 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
         v["extension"] = json!(id);
         v
     };
-    let mut done: serde_json::Map<String, serde_json::Value> = Extension::ALL.into_iter().map(|e| (envelope_key(e).to_string(), each(e))).collect();
+    let mut done: serde_json::Map<String, serde_json::Value> = Extension::ALL
+        .into_iter()
+        .map(|e| (envelope_key(e).to_string(), each(e)))
+        .collect();
     // The copy goes once macOS has let go of its extensions; kept, a failed deactivation can be
     // retried from it.
     if let Some(i) = copy.filter(|_| !failed) {
@@ -510,7 +655,8 @@ fn system_extensions(action: &str) -> serde_json::Map<String, serde_json::Value>
 /// named. A failure is reported, not fatal: the rest of teardown has run.
 #[cfg(target_os = "macos")]
 fn ethernet_services(apply: bool) -> serde_json::Value {
-    agent_hardware_macos::netprefs::forget_ethernet(apply).unwrap_or_else(|e| json!({ "failed": e }))
+    agent_hardware_macos::netprefs::forget_ethernet(apply)
+        .unwrap_or_else(|e| json!({ "failed": e }))
 }
 
 /// macOS: remove the audio plug-in and the reader driver, and restart their services without
@@ -543,7 +689,11 @@ pub fn teardown(print_only: bool) -> Envelope {
         }
         return Envelope::ok("teardown", data);
     }
-    let status = std::process::Command::new("sh").arg("-c").arg(&script).stdout(std::io::stderr()).status();
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .stdout(std::io::stderr())
+        .status();
     match status {
         Ok(s) if s.success() => {
             let mut data = json!({
@@ -566,9 +716,11 @@ pub fn teardown(print_only: bool) -> Envelope {
         }
         Ok(s) => Envelope::err(
             "teardown",
-            Error::internal(format!("the teardown script failed ({s}); its output went to stderr"))
-                .unsafe_retry()
-                .with_details(json!({ "script": script, "left": setup::teardown_found() })),
+            Error::internal(format!(
+                "the teardown script failed ({s}); its output went to stderr"
+            ))
+            .unsafe_retry()
+            .with_details(json!({ "script": script, "left": setup::teardown_found() })),
         ),
         Err(e) => Envelope::err("teardown", Error::from_io("running sh", &e)),
     }
@@ -576,10 +728,22 @@ pub fn teardown(print_only: bool) -> Envelope {
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn run(_print_only: bool, _pcsc: bool) -> Envelope {
-    Envelope::err("setup", Error::new(ErrorCode::Unsupported, "setup is only implemented on Linux, Windows and macOS"))
+    Envelope::err(
+        "setup",
+        Error::new(
+            ErrorCode::Unsupported,
+            "setup is only implemented on Linux, Windows and macOS",
+        ),
+    )
 }
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn teardown(_print_only: bool) -> Envelope {
-    Envelope::err("teardown", Error::new(ErrorCode::Unsupported, "teardown is only implemented on Linux, Windows and macOS"))
+    Envelope::err(
+        "teardown",
+        Error::new(
+            ErrorCode::Unsupported,
+            "teardown is only implemented on Linux, Windows and macOS",
+        ),
+    )
 }

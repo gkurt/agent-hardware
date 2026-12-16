@@ -20,12 +20,15 @@ pub static PLUGIN_BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/Agen
 /// The plug-in bundle's Info.plist.
 pub static PLUGIN_INFO_PLIST: &str = include_str!("../../../drivers/macos-audio/Info.plist");
 /// The reader driver's executable, universal; empty when the build had no macOS SDK.
-pub static CARD_DRIVER_BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/AgentHardwareCard"));
+pub static CARD_DRIVER_BINARY: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/AgentHardwareCard"));
 /// The reader driver bundle's Info.plist.
-pub static CARD_DRIVER_INFO_PLIST: &str = include_str!("../../../drivers/macos-smartcard/Info.plist");
+pub static CARD_DRIVER_INFO_PLIST: &str =
+    include_str!("../../../drivers/macos-smartcard/Info.plist");
 /// Where setup installs the reader driver: the directory macOS's reader service takes
 /// third-party drivers from.
-pub const CARD_DRIVER: &str = "/usr/local/libexec/SmartCardServices/drivers/ifd-agent-hardware.bundle";
+pub const CARD_DRIVER: &str =
+    "/usr/local/libexec/SmartCardServices/drivers/ifd-agent-hardware.bundle";
 /// The reader list macOS's reader service reads (pcsc-lite's format).
 pub const READER_CONF: &str = "/etc/reader.conf";
 /// How many readers setup adds, and so how many smart cards can be plugged at once.
@@ -33,12 +36,15 @@ pub const CARD_READERS: u16 = 2;
 /// The first reader's port; the others follow it.
 pub const CARD_PORT: u16 = 35990;
 /// macOS's reader service, which reads /etc/reader.conf and loads the drivers it lists.
-const IFDREADER: &str = "/System/Library/CryptoTokenKit/com.apple.ifdreader.slotd/Contents/MacOS/com.apple.ifdreader";
-const CONF_BEGIN: &str = "# agent-hardware: begin (added by `agent-hardware setup`, removed by `teardown`)";
+const IFDREADER: &str =
+    "/System/Library/CryptoTokenKit/com.apple.ifdreader.slotd/Contents/MacOS/com.apple.ifdreader";
+const CONF_BEGIN: &str =
+    "# agent-hardware: begin (added by `agent-hardware setup`, removed by `teardown`)";
 const CONF_END: &str = "# agent-hardware: end";
 
 fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
 }
 
 pub fn requirements() -> Vec<Requirement> {
@@ -118,7 +124,14 @@ pub fn requirements() -> Vec<Requirement> {
 /// Whether this user may add print queues: macOS's CUPS lets the members of `_lpadmin` run
 /// lpadmin without sudo.
 fn in_lpadmin_group() -> bool {
-    std::process::Command::new("id").arg("-Gn").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().any(|g| g == "_lpadmin"))
+    std::process::Command::new("id")
+        .arg("-Gn")
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .any(|g| g == "_lpadmin")
+        })
 }
 
 /// Where setup stamps which build of a driver it installed. The executable itself cannot
@@ -127,19 +140,24 @@ const STAMP: &str = "Contents/Resources/build";
 
 /// FNV-1a of a driver this binary carries.
 fn build_stamp(binary: &[u8]) -> String {
-    let hash = binary.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    let hash = binary.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+        (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+    });
     format!("{hash:016x}\n")
 }
 
 /// Whether the bundle in place carries this build's plug-in.
 pub fn installed_plugin_matches() -> bool {
-    !PLUGIN_BINARY.is_empty() && std::fs::read_to_string(Path::new(BUNDLE).join(STAMP)).is_ok_and(|s| s == build_stamp(PLUGIN_BINARY))
+    !PLUGIN_BINARY.is_empty()
+        && std::fs::read_to_string(Path::new(BUNDLE).join(STAMP))
+            .is_ok_and(|s| s == build_stamp(PLUGIN_BINARY))
 }
 
 /// Whether the bundle in place carries this build's reader driver.
 pub fn installed_card_driver_matches() -> bool {
     !CARD_DRIVER_BINARY.is_empty()
-        && std::fs::read_to_string(Path::new(CARD_DRIVER).join(STAMP)).is_ok_and(|s| s == build_stamp(CARD_DRIVER_BINARY))
+        && std::fs::read_to_string(Path::new(CARD_DRIVER).join(STAMP))
+            .is_ok_and(|s| s == build_stamp(CARD_DRIVER_BINARY))
 }
 
 /// Whether /etc/reader.conf lists the readers this build expects.
@@ -231,7 +249,11 @@ if [ -n "$CHANGED" ]; then pkill -KILL -f '^{IFDREADER}' || true; fi
 
 /// What setup left that teardown would remove.
 pub fn teardown_found() -> Vec<String> {
-    let mut found: Vec<String> = [BUNDLE, CARD_DRIVER].into_iter().filter(|p| Path::new(p).exists()).map(String::from).collect();
+    let mut found: Vec<String> = [BUNDLE, CARD_DRIVER]
+        .into_iter()
+        .filter(|p| Path::new(p).exists())
+        .map(String::from)
+        .collect();
     if std::fs::read_to_string(READER_CONF).is_ok_and(|c| c.contains(CONF_BEGIN)) {
         found.push(format!("{READER_CONF} (agent-hardware's readers)"));
     }
@@ -268,7 +290,10 @@ mod tests {
         let e = reader_entries();
         assert!(e.starts_with(CONF_BEGIN) && e.trim_end().ends_with(CONF_END));
         assert_eq!(e.matches("FRIENDLYNAME").count(), CARD_READERS as usize);
-        assert!(e.contains(&format!("CHANNELID {CARD_PORT}")) && e.contains(&format!("LIBPATH {CARD_DRIVER}\n")));
+        assert!(
+            e.contains(&format!("CHANNELID {CARD_PORT}"))
+                && e.contains(&format!("LIBPATH {CARD_DRIVER}\n"))
+        );
         // sed addresses the markers as basic regular expressions: no character in them may
         // mean anything there.
         for m in [CONF_BEGIN, CONF_END] {

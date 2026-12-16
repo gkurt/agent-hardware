@@ -34,16 +34,23 @@ pub fn close_on_signals() {
     WAKE.store(fds[1], Ordering::Relaxed);
     // SAFETY: the read end is ours alone from here.
     let mut read = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let _ = std::thread::Builder::new().name("signals".into()).spawn(move || {
-        let mut sig = [0u8];
-        if read.read_exact(&mut sig).is_ok() {
-            close_running();
-            std::process::exit(128 + i32::from(sig[0]));
-        }
-    });
+    let _ = std::thread::Builder::new()
+        .name("signals".into())
+        .spawn(move || {
+            let mut sig = [0u8];
+            if read.read_exact(&mut sig).is_ok() {
+                close_running();
+                std::process::exit(128 + i32::from(sig[0]));
+            }
+        });
     for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
         // SAFETY: installing a handler that only writes a byte.
-        unsafe { libc::signal(sig, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+        unsafe {
+            libc::signal(
+                sig,
+                on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t,
+            )
+        };
     }
 }
 
@@ -77,7 +84,9 @@ fn remove_profile(profile: &Path) {
 /// The browser to use: `explicit`, else `AGENT_HARDWARE_PROBE_BROWSER`, else the first
 /// Chrome, Chromium or Edge found where this OS installs them.
 pub fn find(explicit: Option<PathBuf>) -> Option<PathBuf> {
-    if let Some(p) = explicit.or_else(|| std::env::var_os("AGENT_HARDWARE_PROBE_BROWSER").map(PathBuf::from)) {
+    if let Some(p) =
+        explicit.or_else(|| std::env::var_os("AGENT_HARDWARE_PROBE_BROWSER").map(PathBuf::from))
+    {
         return Some(p);
     }
     let candidates: Vec<PathBuf> = if cfg!(windows) {
@@ -90,20 +99,34 @@ pub fn find(explicit: Option<PathBuf>) -> Option<PathBuf> {
         roots
             .iter()
             .flat_map(|r| {
-                [r.join(r"Google\Chrome\Application\chrome.exe"), r.join(r"Chromium\Application\chrome.exe"), r.join(r"Microsoft\Edge\Application\msedge.exe")]
+                [
+                    r.join(r"Google\Chrome\Application\chrome.exe"),
+                    r.join(r"Chromium\Application\chrome.exe"),
+                    r.join(r"Microsoft\Edge\Application\msedge.exe"),
+                ]
             })
             .collect()
     } else if cfg!(target_os = "macos") {
-        ["Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
-            .iter()
-            .map(|app| Path::new("/Applications").join(app))
-            .collect()
+        [
+            "Google Chrome.app/Contents/MacOS/Google Chrome",
+            "Chromium.app/Contents/MacOS/Chromium",
+            "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ]
+        .iter()
+        .map(|app| Path::new("/Applications").join(app))
+        .collect()
     } else {
         let path = std::env::var_os("PATH").unwrap_or_default();
-        ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"]
-            .iter()
-            .flat_map(|name| std::env::split_paths(&path).map(move |dir| dir.join(name)))
-            .collect()
+        [
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+        ]
+        .iter()
+        .flat_map(|name| std::env::split_paths(&path).map(move |dir| dir.join(name)))
+        .collect()
     };
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -116,7 +139,8 @@ pub struct Browser {
 
 impl Browser {
     pub fn launch(exe: &Path, url: &str) -> std::io::Result<Browser> {
-        let profile = std::env::temp_dir().join(format!("agent-hardware-probe-{}", std::process::id()));
+        let profile =
+            std::env::temp_dir().join(format!("agent-hardware-probe-{}", std::process::id()));
         grant_midi(&profile, url)?;
         let child = Command::new(exe)
             .arg(format!("--user-data-dir={}", profile.display()))
@@ -170,7 +194,10 @@ fn grant_midi(profile: &Path, url: &str) -> std::io::Result<()> {
 impl Drop for Browser {
     fn drop(&mut self) {
         let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-        if running.as_ref().is_some_and(|(pid, _)| *pid == self.child.id()) {
+        if running
+            .as_ref()
+            .is_some_and(|(pid, _)| *pid == self.child.id())
+        {
             *running = None;
         }
         drop(running);

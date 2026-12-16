@@ -7,8 +7,8 @@ use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{DeviceKind, PeripheralBattery, Point, MAX_TOUCHES};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use web_time::Instant;
 use tokio::sync::Notify;
+use web_time::Instant;
 
 /// What the host has told the device, readable at any time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -61,14 +61,35 @@ const MAX_QUEUED: usize = 4096;
 impl HidDevice {
     /// A HID device of `kind`, with a battery of its own when `battery` is given; `None` if
     /// the kind is not HID (a camera).
-    pub fn new(kind: DeviceKind, identity: Identity, battery: Option<PeripheralBattery>) -> Option<Arc<Self>> {
-        Self::with(kind, hid::report_descriptor(kind)?, agent_hardware_core::State::new(kind), identity, battery)
+    pub fn new(
+        kind: DeviceKind,
+        identity: Identity,
+        battery: Option<PeripheralBattery>,
+    ) -> Option<Arc<Self>> {
+        Self::with(
+            kind,
+            hid::report_descriptor(kind)?,
+            agent_hardware_core::State::new(kind),
+            identity,
+            battery,
+        )
     }
 
     /// A mouse that reports absolute positions (`plug mouse --absolute`).
     pub fn absolute_mouse(identity: Identity) -> Arc<Self> {
-        let idle = agent_hardware_core::State::Mouse { held: Default::default(), absolute: true, at: None };
-        Self::with(DeviceKind::Mouse, hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR, idle, identity, None).expect("a mouse is HID")
+        let idle = agent_hardware_core::State::Mouse {
+            held: Default::default(),
+            absolute: true,
+            at: None,
+        };
+        Self::with(
+            DeviceKind::Mouse,
+            hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR,
+            idle,
+            identity,
+            None,
+        )
+        .expect("a mouse is HID")
     }
 
     fn with(
@@ -88,9 +109,17 @@ impl HidDevice {
             // Room for the report ID in front of the kind's own report.
             interface.max_packet = 64;
         }
-        let mut inner = Inner { host: HostView::default(), current: BTreeMap::new(), queue: VecDeque::new(), touches: [None; MAX_TOUCHES] };
+        let mut inner = Inner {
+            host: HostView::default(),
+            current: BTreeMap::new(),
+            queue: VecDeque::new(),
+            touches: [None; MAX_TOUCHES],
+        };
         let idle = hid::report(&idle);
-        inner.current.insert(numbered.unwrap_or(0), numbered.into_iter().chain(idle).collect());
+        inner.current.insert(
+            numbered.unwrap_or(0),
+            numbered.into_iter().chain(idle).collect(),
+        );
         if let Some(battery) = battery {
             // The charge the device has when it is plugged in, as a wireless pad reports on
             // connecting; until the host takes it, GET_REPORT answers with it.
@@ -172,7 +201,11 @@ impl HidDevice {
         if inner.queue.len() >= MAX_QUEUED {
             inner.queue.pop_front();
         }
-        let id = if inner.current.contains_key(&0) { 0 } else { report.first().copied().unwrap_or(0) };
+        let id = if inner.current.contains_key(&0) {
+            0
+        } else {
+            report.first().copied().unwrap_or(0)
+        };
         inner.current.insert(id, report.clone());
         inner.queue.push_back(report);
     }
@@ -201,19 +234,28 @@ impl Function for HidDevice {
             // HID class descriptors are requested from the interface.
             (0, 1, GET_DESCRIPTOR) => match setup.value.to_le_bytes()[1] {
                 descriptors::DT_HID_REPORT => ControlReply::Data(self.descriptor.clone()),
-                descriptors::DT_HID => {
-                    ControlReply::Data(descriptors::hid_descriptor(self.interface.report_descriptor_len).to_vec())
-                }
+                descriptors::DT_HID => ControlReply::Data(
+                    descriptors::hid_descriptor(self.interface.report_descriptor_len).to_vec(),
+                ),
                 _ => ControlReply::Stall,
             },
             (1, 1, HID_GET_REPORT) => {
                 let [id, kind] = setup.value.to_le_bytes();
                 let inner = self.lock();
                 if kind == REPORT_FEATURE {
-                    hid::feature_report(self.kind, id, inner.host.input_mode).map_or(ControlReply::Stall, ControlReply::Data)
+                    hid::feature_report(self.kind, id, inner.host.input_mode)
+                        .map_or(ControlReply::Stall, ControlReply::Data)
                 } else {
-                    let id = if inner.current.contains_key(&0) { 0 } else { id };
-                    inner.current.get(&id).cloned().map_or(ControlReply::Stall, ControlReply::Data)
+                    let id = if inner.current.contains_key(&0) {
+                        0
+                    } else {
+                        id
+                    };
+                    inner
+                        .current
+                        .get(&id)
+                        .cloned()
+                        .map_or(ControlReply::Stall, ControlReply::Data)
                 }
             }
             (1, 1, HID_SET_REPORT) => {
@@ -227,7 +269,10 @@ impl Function for HidDevice {
                         }
                     }
                     // A numbered feature report starts with its ID; the input mode follows.
-                    REPORT_FEATURE if self.kind == DeviceKind::Touchscreen && id == hid::INPUT_MODE_REPORT_ID => {
+                    REPORT_FEATURE
+                        if self.kind == DeviceKind::Touchscreen
+                            && id == hid::INPUT_MODE_REPORT_ID =>
+                    {
                         if let Some(&mode) = data.get(1) {
                             inner.host.input_mode = Some(mode);
                         }
@@ -239,8 +284,13 @@ impl Function for HidDevice {
             (1, 1, HID_GET_IDLE) => ControlReply::Data(vec![0]),
             (1, 1, HID_GET_PROTOCOL) => ControlReply::Data(vec![1]),
             (1, 1, HID_SET_IDLE | HID_SET_PROTOCOL) => ControlReply::Ack,
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration)
-                .unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -278,7 +328,9 @@ mod tests {
     use super::*;
     use crate::server::serve;
     use crate::server::testing::*;
-    use crate::usbip::{cmd_submit, cmd_unlink, read_command, RET_SUBMIT, RET_UNLINK, STATUS_STALL, STATUS_UNLINKED};
+    use crate::usbip::{
+        cmd_submit, cmd_unlink, read_command, RET_SUBMIT, RET_UNLINK, STATUS_STALL, STATUS_UNLINKED,
+    };
     use agent_hardware_core::{InputEvent, Key, State};
     use tokio::io::AsyncWriteExt;
     use tokio::time::{timeout, Duration};
@@ -302,55 +354,124 @@ mod tests {
 
         // Device descriptor, truncated to what the host asked for.
         let r = control_in(&mut host, 1, get_descriptor(1, 0, 0, 8)).await;
-        assert_eq!((r.command, r.seqnum, r.status, r.data.len()), (RET_SUBMIT, 1, 0, 8));
+        assert_eq!(
+            (r.command, r.seqnum, r.status, r.data.len()),
+            (RET_SUBMIT, 1, 0, 8)
+        );
 
         // Full configuration and the HID report descriptor.
-        assert_eq!(control_in(&mut host, 2, get_descriptor(2, 0, 0, 255)).await.data.len(), 34);
-        assert_eq!(control_in(&mut host, 3, get_descriptor(0x22, 0, 1, 255)).await.data, hid::KEYBOARD_REPORT_DESCRIPTOR);
+        assert_eq!(
+            control_in(&mut host, 2, get_descriptor(2, 0, 0, 255))
+                .await
+                .data
+                .len(),
+            34
+        );
+        assert_eq!(
+            control_in(&mut host, 3, get_descriptor(0x22, 0, 1, 255))
+                .await
+                .data,
+            hid::KEYBOARD_REPORT_DESCRIPTOR
+        );
 
         // Device qualifier stalls: this is a full-speed-only device.
-        assert_eq!(control_in(&mut host, 4, get_descriptor(6, 0, 0, 10)).await.status, STATUS_STALL);
+        assert_eq!(
+            control_in(&mut host, 4, get_descriptor(6, 0, 0, 10))
+                .await
+                .status,
+            STATUS_STALL
+        );
 
         // SET_CONFIGURATION, then the host sets Caps Lock's LED.
-        assert_eq!(control_out(&mut host, 5, [0, 9, 1, 0, 0, 0, 0, 0], &[]).await.status, 0);
-        assert_eq!(control_out(&mut host, 6, [0x21, 0x09, 0, 2, 0, 0, 1, 0], &[0b10]).await.status, 0);
-        assert_eq!(device.host_view(), HostView { configured: true, output_report: Some(0b10), input_mode: None, reports_delivered: 0 });
+        assert_eq!(
+            control_out(&mut host, 5, [0, 9, 1, 0, 0, 0, 0, 0], &[])
+                .await
+                .status,
+            0
+        );
+        assert_eq!(
+            control_out(&mut host, 6, [0x21, 0x09, 0, 2, 0, 0, 1, 0], &[0b10])
+                .await
+                .status,
+            0
+        );
+        assert_eq!(
+            device.host_view(),
+            HostView {
+                configured: true,
+                output_report: Some(0b10),
+                input_mode: None,
+                reports_delivered: 0
+            }
+        );
 
         // An interrupt URB waits for a report; a queued press and release both arrive.
-        host.write_all(&cmd_submit(7, true, 1, 8, [0; 8], &[])).await.unwrap();
+        host.write_all(&cmd_submit(7, true, 1, 8, [0; 8], &[]))
+            .await
+            .unwrap();
         let mut state = State::new(DeviceKind::Keyboard);
-        state.apply(&InputEvent::Key { key: Key::A, down: true }).unwrap();
+        state
+            .apply(&InputEvent::Key {
+                key: Key::A,
+                down: true,
+            })
+            .unwrap();
         device.push_report(hid::report(&state));
-        state.apply(&InputEvent::Key { key: Key::A, down: false }).unwrap();
+        state
+            .apply(&InputEvent::Key {
+                key: Key::A,
+                down: false,
+            })
+            .unwrap();
         device.push_report(hid::report(&state));
         let r = reply_dir(&mut host, true).await;
         assert_eq!((r.seqnum, r.data[2]), (7, 0x04));
-        host.write_all(&cmd_submit(8, true, 1, 8, [0; 8], &[])).await.unwrap();
+        host.write_all(&cmd_submit(8, true, 1, 8, [0; 8], &[]))
+            .await
+            .unwrap();
         assert_eq!(reply_dir(&mut host, true).await.data, vec![0; 8]);
 
         // Unlinking a pending URB answers RET_UNLINK and never completes it.
-        host.write_all(&cmd_submit(9, true, 1, 8, [0; 8], &[])).await.unwrap();
+        host.write_all(&cmd_submit(9, true, 1, 8, [0; 8], &[]))
+            .await
+            .unwrap();
         host.write_all(&cmd_unlink(10, 9)).await.unwrap();
         let r = reply_dir(&mut host, true).await;
-        assert_eq!((r.command, r.seqnum, r.status), (RET_UNLINK, 10, STATUS_UNLINKED));
+        assert_eq!(
+            (r.command, r.seqnum, r.status),
+            (RET_UNLINK, 10, STATUS_UNLINKED)
+        );
 
         // Unlinking one already answered means the host dropped our answer, as vhci does when
         // the unlink crosses it: the report is sent again, and counted once.
-        state.apply(&InputEvent::Key { key: Key::B, down: true }).unwrap();
+        state
+            .apply(&InputEvent::Key {
+                key: Key::B,
+                down: true,
+            })
+            .unwrap();
         device.push_report(hid::report(&state));
-        host.write_all(&cmd_submit(11, true, 1, 8, [0; 8], &[])).await.unwrap();
+        host.write_all(&cmd_submit(11, true, 1, 8, [0; 8], &[]))
+            .await
+            .unwrap();
         assert_eq!(reply_dir(&mut host, true).await.data[2], 0x05);
         host.write_all(&cmd_unlink(12, 11)).await.unwrap();
         let r = reply_dir(&mut host, true).await;
         assert_eq!((r.command, r.seqnum, r.status), (RET_UNLINK, 12, 0));
-        host.write_all(&cmd_submit(13, true, 1, 8, [0; 8], &[])).await.unwrap();
+        host.write_all(&cmd_submit(13, true, 1, 8, [0; 8], &[]))
+            .await
+            .unwrap();
         let r = reply_dir(&mut host, true).await;
         assert_eq!((r.seqnum, r.data[2]), (13, 0x05));
         assert_eq!(device.host_view().reports_delivered, 3);
 
         // Detach: the host closes its end and serve returns cleanly.
         drop(host);
-        timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+        timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
@@ -360,35 +481,76 @@ mod tests {
         assert!(device.has_battery());
         let (mut host, dev_end) = tokio::io::duplex(64 * 1024);
         let task = tokio::spawn(serve(dev_end, device.clone()));
-        let descriptor = control_in(&mut host, 1, get_descriptor(0x22, 0, 1, 255)).await.data;
-        assert_eq!(descriptor, hid::with_battery(hid::GAMEPAD_REPORT_DESCRIPTOR));
+        let descriptor = control_in(&mut host, 1, get_descriptor(0x22, 0, 1, 255))
+            .await
+            .data;
+        assert_eq!(
+            descriptor,
+            hid::with_battery(hid::GAMEPAD_REPORT_DESCRIPTOR)
+        );
 
         // GET_REPORT(input) by ID, as Linux reads the charge before any input report.
         let get_input = |id: u8| [0xA1, 0x01, id, 1, 0, 0, 64, 0];
-        assert_eq!(control_in(&mut host, 2, get_input(hid::BATTERY_REPORT_ID)).await.data, vec![hid::BATTERY_REPORT_ID, 100, 0]);
-        let pad = control_in(&mut host, 3, get_input(hid::MAIN_REPORT_ID)).await.data;
-        assert_eq!((pad[0], pad.len()), (hid::MAIN_REPORT_ID, 1 + hid::GAMEPAD_REPORT_LEN));
+        assert_eq!(
+            control_in(&mut host, 2, get_input(hid::BATTERY_REPORT_ID))
+                .await
+                .data,
+            vec![hid::BATTERY_REPORT_ID, 100, 0]
+        );
+        let pad = control_in(&mut host, 3, get_input(hid::MAIN_REPORT_ID))
+            .await
+            .data;
+        assert_eq!(
+            (pad[0], pad.len()),
+            (hid::MAIN_REPORT_ID, 1 + hid::GAMEPAD_REPORT_LEN)
+        );
 
         // The charge at plug comes first, then the pad's numbered report and the new charge.
-        let low = PeripheralBattery { level: 15, plugged: true, charging: true };
+        let low = PeripheralBattery {
+            level: 15,
+            plugged: true,
+            charging: true,
+        };
         let mut state = State::new(DeviceKind::Gamepad);
-        state.apply(&InputEvent::PadButton { button: agent_hardware_core::GamepadButton::A, down: true }).unwrap();
+        state
+            .apply(&InputEvent::PadButton {
+                button: agent_hardware_core::GamepadButton::A,
+                down: true,
+            })
+            .unwrap();
         device.push_report(hid::report(&state));
         assert!(device.push_battery(&low));
         let mut got = Vec::new();
         for seq in 4..7 {
-            host.write_all(&cmd_submit(seq, true, 1, 64, [0; 8], &[])).await.unwrap();
+            host.write_all(&cmd_submit(seq, true, 1, 64, [0; 8], &[]))
+                .await
+                .unwrap();
             got.push(reply_dir(&mut host, true).await.data);
         }
         assert_eq!(got[0], vec![hid::BATTERY_REPORT_ID, 100, 0]);
-        assert_eq!((got[1][0], got[1][1]), (hid::MAIN_REPORT_ID, 1), "button 1, after the ID");
+        assert_eq!(
+            (got[1][0], got[1][1]),
+            (hid::MAIN_REPORT_ID, 1),
+            "button 1, after the ID"
+        );
         assert_eq!(got[2], vec![hid::BATTERY_REPORT_ID, 15, 1]);
-        assert_eq!(control_in(&mut host, 7, get_input(hid::BATTERY_REPORT_ID)).await.data, got[2]);
+        assert_eq!(
+            control_in(&mut host, 7, get_input(hid::BATTERY_REPORT_ID))
+                .await
+                .data,
+            got[2]
+        );
 
         // A device plugged without one has no battery report to send.
-        assert!(!HidDevice::new(DeviceKind::Gamepad, identity(), None).unwrap().push_battery(&low));
+        assert!(!HidDevice::new(DeviceKind::Gamepad, identity(), None)
+            .unwrap()
+            .push_battery(&low));
         drop(host);
-        timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+        timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]

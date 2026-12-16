@@ -15,7 +15,8 @@
 
 use crate::cg::{self, CGPoint};
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Key, MouseButton, PlugSpec, Result, State, Via,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Key, MouseButton,
+    PlugSpec, Result, State, Via,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -33,7 +34,12 @@ extern "C" {
     fn CGEventSourceFlagsState(state: i32) -> u64;
     fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
     fn CGEventCreateKeyboardEvent(source: CGEventSourceRef, key: u16, down: bool) -> CGEventRef;
-    fn CGEventCreateMouseEvent(source: CGEventSourceRef, kind: u32, at: CGPoint, button: u32) -> CGEventRef;
+    fn CGEventCreateMouseEvent(
+        source: CGEventSourceRef,
+        kind: u32,
+        at: CGPoint,
+        button: u32,
+    ) -> CGEventRef;
     fn CGEventCreateScrollWheelEvent2(
         source: CGEventSourceRef,
         units: u32,
@@ -160,12 +166,18 @@ impl Backend for CgEventBackend {
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => {
-                return Err(Error::new(ErrorCode::Unsupported, format!("posted events cannot make a {}", spec.kind.name())))
+                return Err(Error::new(
+                    ErrorCode::Unsupported,
+                    format!("posted events cannot make a {}", spec.kind.name()),
+                ))
             }
         }
         if !trusted() {
             let s = self.status();
-            return Err(Error::new(ErrorCode::PermissionDenied, s.reason.unwrap_or_default()).with_fix(s.fix.unwrap_or_default()));
+            return Err(
+                Error::new(ErrorCode::PermissionDenied, s.reason.unwrap_or_default())
+                    .with_fix(s.fix.unwrap_or_default()),
+            );
         }
         // The HID system state source: its events carry the system's real keyboard type and
         // combine with what the user is pressing, as a second keyboard's would.
@@ -178,7 +190,11 @@ impl Backend for CgEventBackend {
         // posted event, which a second device would never do.
         // SAFETY: a live source.
         unsafe { CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0) };
-        Ok(Box::new(CgEventDevice { kind: spec.kind, source: Source(source), inner: Mutex::new(Inner::default()) }))
+        Ok(Box::new(CgEventDevice {
+            kind: spec.kind,
+            source: Source(source),
+            inner: Mutex::new(Inner::default()),
+        }))
     }
 }
 
@@ -379,10 +395,14 @@ impl CgEventDevice {
     fn key(&self, key: Key, down: bool, held: &BTreeSet<Key>, inner: &mut Inner) -> Result<()> {
         let (code, extra) = key_code(key)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, format!("macOS has no {key} key")))?;
-        let mut flags = held.iter().map(|k| modifier_flags(*k)).fold(0, |a, b| a | b);
+        let mut flags = held
+            .iter()
+            .map(|k| modifier_flags(*k))
+            .fold(0, |a, b| a | b);
         // Caps Lock is a toggle the system keeps; carry its current state.
         // SAFETY: no preconditions.
-        flags |= unsafe { CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) } & kCGEventFlagMaskAlphaShift;
+        flags |= unsafe { CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) }
+            & kCGEventFlagMaskAlphaShift;
         // SAFETY: a live source; the event is posted by `post`.
         let event = unsafe { CGEventCreateKeyboardEvent(self.source.0, code, down) };
         if !event.is_null() {
@@ -406,8 +426,12 @@ impl CgEventDevice {
             (MouseButton::Left, false) => kCGEventLeftMouseUp,
             (MouseButton::Right, true) => kCGEventRightMouseDown,
             (MouseButton::Right, false) => kCGEventRightMouseUp,
-            (MouseButton::Middle | MouseButton::Back | MouseButton::Forward, true) => kCGEventOtherMouseDown,
-            (MouseButton::Middle | MouseButton::Back | MouseButton::Forward, false) => kCGEventOtherMouseUp,
+            (MouseButton::Middle | MouseButton::Back | MouseButton::Forward, true) => {
+                kCGEventOtherMouseDown
+            }
+            (MouseButton::Middle | MouseButton::Back | MouseButton::Forward, false) => {
+                kCGEventOtherMouseUp
+            }
         };
         // Click counts are the poster's to set: the WindowServer takes them as given.
         let count = if down {
@@ -426,15 +450,23 @@ impl CgEventDevice {
             inner.last_press = Some((button, now, at, count));
             count
         } else {
-            inner.last_press.filter(|(b, ..)| *b == button).map_or(1, |(.., n)| n)
+            inner
+                .last_press
+                .filter(|(b, ..)| *b == button)
+                .map_or(1, |(.., n)| n)
         };
         // SAFETY: a live source; the event is posted by `post`.
-        let event = unsafe { CGEventCreateMouseEvent(self.source.0, kind, at, button_number(button)) };
+        let event =
+            unsafe { CGEventCreateMouseEvent(self.source.0, kind, at, button_number(button)) };
         if !event.is_null() {
             // SAFETY: a live event.
             unsafe {
                 CGEventSetIntegerValueField(event, kCGMouseEventClickState, count);
-                CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, button_number(button) as i64);
+                CGEventSetIntegerValueField(
+                    event,
+                    kCGMouseEventButtonNumber,
+                    button_number(button) as i64,
+                );
             }
         }
         self.post(event, inner)
@@ -446,12 +478,23 @@ impl CgEventDevice {
         let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
         for id in cg::online() {
             let [x, y, w, h] = cg::bounds(id);
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + w - 1.0), y1.max(y + h - 1.0));
+            (x0, y0, x1, y1) = (
+                x0.min(x),
+                y0.min(y),
+                x1.max(x + w - 1.0),
+                y1.max(y + h - 1.0),
+            );
         }
         let to = if x0 <= x1 {
-            CGPoint { x: (from.x + dx as f64).clamp(x0, x1), y: (from.y + dy as f64).clamp(y0, y1) }
+            CGPoint {
+                x: (from.x + dx as f64).clamp(x0, x1),
+                y: (from.y + dy as f64).clamp(y0, y1),
+            }
         } else {
-            CGPoint { x: from.x + dx as f64, y: from.y + dy as f64 }
+            CGPoint {
+                x: from.x + dx as f64,
+                y: from.y + dy as f64,
+            }
         };
         self.post_motion(to, dx as i64, dy as i64, inner)
     }
@@ -461,9 +504,17 @@ impl CgEventDevice {
     fn motion_to(&self, at: [f32; 2], inner: &mut Inner) -> Result<()> {
         let main = cg::online().into_iter().find(|id| cg::is_main(*id));
         let [x, y, w, h] = main.map_or([0.0, 0.0, 1.0, 1.0], cg::bounds);
-        let to = CGPoint { x: x + at[0] as f64 * (w - 1.0).max(0.0), y: y + at[1] as f64 * (h - 1.0).max(0.0) };
+        let to = CGPoint {
+            x: x + at[0] as f64 * (w - 1.0).max(0.0),
+            y: y + at[1] as f64 * (h - 1.0).max(0.0),
+        };
         let from = self.cursor();
-        self.post_motion(to, (to.x - from.x).round() as i64, (to.y - from.y).round() as i64, inner)
+        self.post_motion(
+            to,
+            (to.x - from.x).round() as i64,
+            (to.y - from.y).round() as i64,
+            inner,
+        )
     }
 
     fn post_motion(&self, to: CGPoint, dx: i64, dy: i64, inner: &mut Inner) -> Result<()> {
@@ -478,7 +529,8 @@ impl CgEventDevice {
             (kCGEventMouseMoved, MouseButton::Left)
         };
         // SAFETY: a live source; the event is posted by `post`.
-        let event = unsafe { CGEventCreateMouseEvent(self.source.0, kind, to, button_number(button)) };
+        let event =
+            unsafe { CGEventCreateMouseEvent(self.source.0, kind, to, button_number(button)) };
         if !event.is_null() {
             // The device's own counts: what an app that hid and locked the pointer (a game, a
             // browser's pointer lock) reads, whatever the clamp did to the location.
@@ -495,7 +547,9 @@ impl CgEventDevice {
         // Wheel 1 is vertical and wheel 2 horizontal; positive scrolls up and left (content
         // moves down and right), where agents' +dy is down and +dx right.
         // SAFETY: a live source; the event is posted by `post`.
-        let event = unsafe { CGEventCreateScrollWheelEvent2(self.source.0, kCGScrollEventUnitLine, 2, -dy, -dx, 0) };
+        let event = unsafe {
+            CGEventCreateScrollWheelEvent2(self.source.0, kCGScrollEventUnitLine, 2, -dy, -dx, 0)
+        };
         self.post(event, inner)
     }
 }
@@ -513,10 +567,19 @@ impl Device for CgEventDevice {
                 inner.buttons = held.clone();
                 self.button(*button, *down, &mut inner)
             }
-            (InputEvent::MouseMove { dx, dy }, State::Mouse { .. }) => self.motion(*dx, *dy, &mut inner),
-            (InputEvent::MouseMoveTo { at }, State::Mouse { .. }) => self.motion_to(*at, &mut inner),
-            (InputEvent::MouseWheel { dx, dy }, State::Mouse { .. }) => self.wheel(*dx, *dy, &mut inner),
-            _ => Err(Error::new(ErrorCode::WrongKind, format!("a {} cannot send that", self.kind.name()))),
+            (InputEvent::MouseMove { dx, dy }, State::Mouse { .. }) => {
+                self.motion(*dx, *dy, &mut inner)
+            }
+            (InputEvent::MouseMoveTo { at }, State::Mouse { .. }) => {
+                self.motion_to(*at, &mut inner)
+            }
+            (InputEvent::MouseWheel { dx, dy }, State::Mouse { .. }) => {
+                self.wheel(*dx, *dy, &mut inner)
+            }
+            _ => Err(Error::new(
+                ErrorCode::WrongKind,
+                format!("a {} cannot send that", self.kind.name()),
+            )),
         }
     }
 
@@ -565,23 +628,39 @@ mod tests {
     fn every_key_has_its_own_code() {
         let mut seen = std::collections::HashMap::new();
         // A Mac keyboard's F13 to F15 are what a PC keyboard calls these.
-        let same = [(Key::F13, Key::PrintScreen), (Key::F14, Key::ScrollLock), (Key::F15, Key::Pause)];
+        let same = [
+            (Key::F13, Key::PrintScreen),
+            (Key::F14, Key::ScrollLock),
+            (Key::F15, Key::Pause),
+        ];
         for key in Key::ALL {
             let Some((code, _)) = key_code(*key) else {
-                assert!(matches!(key, Key::F21 | Key::F22 | Key::F23 | Key::F24), "{key} has no virtual key code");
+                assert!(
+                    matches!(key, Key::F21 | Key::F22 | Key::F23 | Key::F24),
+                    "{key} has no virtual key code"
+                );
                 continue;
             };
             assert!(code <= 0x7F, "{key} has no virtual key code");
             if let Some(other) = seen.insert(code, *key) {
-                assert!(same.contains(&(*key, other)) || same.contains(&(other, *key)), "{key} and {other} share key code {code:#x}");
+                assert!(
+                    same.contains(&(*key, other)) || same.contains(&(other, *key)),
+                    "{key} and {other} share key code {code:#x}"
+                );
             }
         }
     }
 
     #[test]
     fn modifiers_set_their_side() {
-        assert_eq!(modifier_flags(Key::LeftShift) & kCGEventFlagMaskShift, kCGEventFlagMaskShift);
-        assert_ne!(modifier_flags(Key::LeftShift), modifier_flags(Key::RightShift));
+        assert_eq!(
+            modifier_flags(Key::LeftShift) & kCGEventFlagMaskShift,
+            kCGEventFlagMaskShift
+        );
+        assert_ne!(
+            modifier_flags(Key::LeftShift),
+            modifier_flags(Key::RightShift)
+        );
         assert_eq!(modifier_flags(Key::A), 0);
         for key in Key::ALL {
             assert_eq!(key.is_modifier(), modifier_flags(*key) != 0, "{key}");

@@ -3,9 +3,9 @@
 //! structures), with its GATT server and Security Manager.
 
 use super::att::Database;
-use super::smp::{Io, PairingConfig, Smp};
 use super::gatt::{GattSpec, Security, Uuid};
 use super::hog::HidReports;
+use super::smp::{Io, PairingConfig, Smp};
 use super::{address_text, bluetooth_address};
 use crate::{Error, Result};
 use serde_json::{json, Value};
@@ -52,7 +52,11 @@ impl Peripheral {
         let advertising_data = advertising_data(spec)?;
         // Just Works gives no protection against a man in the middle, and it is all a device
         // with no input or output can pair by (Vol 3 Part H §2.3.5.1).
-        let authenticated = spec.services.iter().flat_map(|s| &s.characteristics).find(|c| c.security == Security::Authentication);
+        let authenticated = spec
+            .services
+            .iter()
+            .flat_map(|s| &s.characteristics)
+            .find(|c| c.security == Security::Authentication);
         if let (Io::NoInputNoOutput, Some(c)) = (pairing.io, authenticated) {
             return Err(Error::invalid(format!(
                 "{}: characteristic {} asks for authentication, which a peripheral with no input or output cannot give, as it pairs by Just Works: plug it with --io display, yes-no, keyboard or keyboard-display",
@@ -60,7 +64,15 @@ impl Peripheral {
             )));
         }
         let gatt = Database::new(spec, name);
-        Ok(Peripheral { address, advertising_data, scan_response: scan_response(name), rssi: DEFAULT_RSSI, hid: HidReports::of(&gatt), gatt, smp: Smp::new(pairing) })
+        Ok(Peripheral {
+            address,
+            advertising_data,
+            scan_response: scan_response(name),
+            rssi: DEFAULT_RSSI,
+            hid: HidReports::of(&gatt),
+            gatt,
+            smp: Smp::new(pairing),
+        })
     }
 
     /// Its address, most significant octet first. It is a static random address.
@@ -101,8 +113,14 @@ impl Peripheral {
 
     /// A HID peripheral's input report, as a notification for the host, as
     /// [`Database::notify`] makes it. `mtu` is `None` with no host connected.
-    pub fn input_report(&mut self, report: &[u8], mtu: Option<u16>) -> Result<std::result::Result<(&'static str, Vec<u8>), String>> {
-        let Some(hid) = self.hid else { return Err(Error::internal("this peripheral has no HID service")) };
+    pub fn input_report(
+        &mut self,
+        report: &[u8],
+        mtu: Option<u16>,
+    ) -> Result<std::result::Result<(&'static str, Vec<u8>), String>> {
+        let Some(hid) = self.hid else {
+            return Err(Error::internal("this peripheral has no HID service"));
+        };
         self.gatt.notify(hid.input, Some(report), mtu)
     }
 
@@ -149,11 +167,21 @@ fn structure(out: &mut Vec<u8>, kind: u8, data: &[u8]) {
 fn advertising_data(spec: &GattSpec) -> Result<Vec<u8>> {
     let mut d = Vec::new();
     structure(&mut d, AD_FLAGS, &[FLAGS]);
-    let short: Vec<u8> = spec.advertised.iter().filter_map(|u| u.short()).flat_map(u16::to_le_bytes).collect();
+    let short: Vec<u8> = spec
+        .advertised
+        .iter()
+        .filter_map(|u| u.short())
+        .flat_map(u16::to_le_bytes)
+        .collect();
     if !short.is_empty() {
         structure(&mut d, AD_UUID16_COMPLETE, &short);
     }
-    let long: Vec<u8> = spec.advertised.iter().filter(|u| u.short().is_none()).flat_map(|u| Uuid::le_bytes(*u)).collect();
+    let long: Vec<u8> = spec
+        .advertised
+        .iter()
+        .filter(|u| u.short().is_none())
+        .flat_map(|u| Uuid::le_bytes(*u))
+        .collect();
     if !long.is_empty() {
         structure(&mut d, AD_UUID128_COMPLETE, &long);
     }
@@ -161,7 +189,11 @@ fn advertising_data(spec: &GattSpec) -> Result<Vec<u8>> {
         structure(&mut d, AD_APPEARANCE, &spec.appearance.to_le_bytes());
     }
     let (company, data) = &spec.manufacturer;
-    structure(&mut d, AD_MANUFACTURER, &[&company.to_le_bytes()[..], data].concat());
+    structure(
+        &mut d,
+        AD_MANUFACTURER,
+        &[&company.to_le_bytes()[..], data].concat(),
+    );
     if d.len() > MAX_DATA {
         return Err(Error::invalid(format!(
             "{}: what it advertises (flags, service UUIDs, appearance, manufacturer data) is {} bytes, and advertising holds {MAX_DATA}: list fewer services in advertise.services, or shorten the manufacturer data",
@@ -182,7 +214,10 @@ fn scan_response(name: &str) -> Vec<u8> {
         structure(&mut d, AD_NAME_COMPLETE, name.as_bytes());
         return d;
     }
-    let cut = (0..=room).rev().find(|&i| name.is_char_boundary(i)).unwrap_or(0);
+    let cut = (0..=room)
+        .rev()
+        .find(|&i| name.is_char_boundary(i))
+        .unwrap_or(0);
     structure(&mut d, AD_NAME_SHORT, &name.as_bytes()[..cut]);
     d
 }
@@ -194,9 +229,21 @@ mod tests {
     #[test]
     fn a_heart_rate_sensor_advertises_its_service() {
         let spec = GattSpec::preset("heart-rate").unwrap();
-        let p = Peripheral::new(&spec, "agent-hardware Heart Rate", "AH0001-ble1", PairingConfig::default()).unwrap();
+        let p = Peripheral::new(
+            &spec,
+            "agent-hardware Heart Rate",
+            "AH0001-ble1",
+            PairingConfig::default(),
+        )
+        .unwrap();
         // Flags; 180d; appearance 0x0340; company ffff, "AH".
-        assert_eq!(p.advertising_data(), [2, 0x01, 0x06, 3, 0x03, 0x0D, 0x18, 3, 0x19, 0x40, 0x03, 5, 0xFF, 0xFF, 0xFF, b'A', b'H']);
+        assert_eq!(
+            p.advertising_data(),
+            [
+                2, 0x01, 0x06, 3, 0x03, 0x0D, 0x18, 3, 0x19, 0x40, 0x03, 5, 0xFF, 0xFF, 0xFF, b'A',
+                b'H'
+            ]
+        );
         assert_eq!(&p.scan_response()[..2], &[26, AD_NAME_COMPLETE]);
         assert_eq!(&p.scan_response()[2..], b"agent-hardware Heart Rate");
         assert_eq!(p.address()[0] & 0xC0, 0xC0, "static random");
@@ -208,13 +255,28 @@ mod tests {
         let spec = GattSpec::parse(json, "auth.json").unwrap();
         let e = Peripheral::new(&spec, "x", "s", PairingConfig::default()).unwrap_err();
         assert!(e.message.contains("--io display"), "{}", e.message);
-        Peripheral::new(&spec, "x", "s", PairingConfig { io: Io::DisplayOnly, secure_connections: true }).unwrap();
+        Peripheral::new(
+            &spec,
+            "x",
+            "s",
+            PairingConfig {
+                io: Io::DisplayOnly,
+                secure_connections: true,
+            },
+        )
+        .unwrap();
     }
 
     #[test]
     fn a_long_name_is_shortened() {
         let spec = GattSpec::preset("battery").unwrap();
-        let p = Peripheral::new(&spec, "agent-hardware Battery With A Very Long Name", "s", PairingConfig::default()).unwrap();
+        let p = Peripheral::new(
+            &spec,
+            "agent-hardware Battery With A Very Long Name",
+            "s",
+            PairingConfig::default(),
+        )
+        .unwrap();
         assert_eq!(p.scan_response().len(), MAX_DATA);
         assert_eq!(p.scan_response()[1], AD_NAME_SHORT);
     }

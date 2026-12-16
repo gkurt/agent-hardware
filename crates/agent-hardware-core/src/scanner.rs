@@ -42,7 +42,9 @@ impl ScannerState {
     /// `name=off` to clear it, or `ready` to clear them all.
     pub fn with(self, conditions: &[String]) -> Result<ScannerState> {
         if conditions.is_empty() {
-            return Err(Error::invalid("name a condition: ready, jam, cover-open or offline (name=off clears one)"));
+            return Err(Error::invalid(
+                "name a condition: ready, jam, cover-open or offline (name=off clears one)",
+            ));
         }
         let mut next = self;
         for c in conditions {
@@ -156,16 +158,34 @@ impl ScanPage {
         let [bw, bh] = SCAN_BED;
         // Compare width/height with the bed's in integers: w * bh against h * bw.
         let size = if u64::from(width) * u64::from(bh) >= u64::from(height) * u64::from(bw) {
-            [bw, ((u64::from(bw) * u64::from(height)) / u64::from(width)).max(1) as u32]
+            [
+                bw,
+                ((u64::from(bw) * u64::from(height)) / u64::from(width)).max(1) as u32,
+            ]
         } else {
-            [((u64::from(bh) * u64::from(width)) / u64::from(height)).max(1) as u32, bh]
+            [
+                ((u64::from(bh) * u64::from(width)) / u64::from(height)).max(1) as u32,
+                bh,
+            ]
         };
-        Ok(ScanPage { width, height, rgb, size, source: source.into() })
+        Ok(ScanPage {
+            width,
+            height,
+            rgb,
+            size,
+            source: source.into(),
+        })
     }
 
     /// A page of a known size, three-hundredths of an inch (a PDF page's). One larger than
     /// the glass is shrunk to fit it, keeping its shape.
-    pub fn sized(width: u32, height: u32, rgb: Vec<u8>, size: [u32; 2], source: &str) -> Result<ScanPage> {
+    pub fn sized(
+        width: u32,
+        height: u32,
+        rgb: Vec<u8>,
+        size: [u32; 2],
+        source: &str,
+    ) -> Result<ScanPage> {
         Self::check(width, height, &rgb, source)?;
         let [bw, bh] = SCAN_BED;
         let [w, h] = [size[0].max(1), size[1].max(1)];
@@ -173,11 +193,23 @@ impl ScanPage {
         let size = if w <= bw && h <= bh {
             [w, h]
         } else if u64::from(w) * u64::from(bh) >= u64::from(h) * u64::from(bw) {
-            [bw, ((u64::from(h) * u64::from(bw)) / u64::from(w)).max(1) as u32]
+            [
+                bw,
+                ((u64::from(h) * u64::from(bw)) / u64::from(w)).max(1) as u32,
+            ]
         } else {
-            [((u64::from(w) * u64::from(bh)) / u64::from(h)).max(1) as u32, bh]
+            [
+                ((u64::from(w) * u64::from(bh)) / u64::from(h)).max(1) as u32,
+                bh,
+            ]
         };
-        Ok(ScanPage { width, height, rgb, size, source: source.into() })
+        Ok(ScanPage {
+            width,
+            height,
+            rgb,
+            size,
+            source: source.into(),
+        })
     }
 
     fn check(width: u32, height: u32, rgb: &[u8], source: &str) -> Result<()> {
@@ -188,7 +220,10 @@ impl ScanPage {
             return Err(Error::invalid(format!("{source} is {width}x{height}: a page holds at most {MAX_PAGE_PIXELS} pixels; scale it down")));
         }
         if rgb.len() as u64 != u64::from(width) * u64::from(height) * 3 {
-            return Err(Error::internal(format!("{source}: {} bytes for {width}x{height} RGB", rgb.len())));
+            return Err(Error::internal(format!(
+                "{source}: {} bytes for {width}x{height} RGB",
+                rgb.len()
+            )));
         }
         Ok(())
     }
@@ -197,7 +232,13 @@ impl ScanPage {
     pub fn blank() -> ScanPage {
         // 10 dpi is plenty for white: sampling spreads it at any resolution.
         let (w, h) = (85, 110);
-        ScanPage { width: w, height: h, rgb: vec![0xFF; (w * h * 3) as usize], size: [2550, 3300], source: "blank".into() }
+        ScanPage {
+            width: w,
+            height: h,
+            rgb: vec![0xFF; (w * h * 3) as usize],
+            size: [2550, 3300],
+            source: "blank".into(),
+        }
     }
 
     /// The page a scanner holds until the agent loads one: a Letter page at 150 dpi with a
@@ -206,15 +247,46 @@ impl ScanPage {
     pub fn test_page() -> ScanPage {
         const DPI: u32 = 150;
         let (w, h) = (DPI * 17 / 2, DPI * 11);
-        let mut p = Canvas { width: w, height: h, rgb: vec![0xFF; (w * h * 3) as usize] };
+        let mut p = Canvas {
+            width: w,
+            height: h,
+            rgb: vec![0xFF; (w * h * 3) as usize],
+        };
         let inch = |v: f32| (v * DPI as f32) as u32;
         // A frame a quarter inch in from the edge.
-        p.frame(inch(0.25), inch(0.25), w - 2 * inch(0.25), h - 2 * inch(0.25), 4, [0, 0, 0]);
-        p.text(inch(0.6), inch(0.55), 6, "AGENT-HARDWARE TEST PAGE", [0, 0, 0]);
-        p.text(inch(0.6), inch(0.95), 3, "ESCL SCANNER - LETTER 8.5 X 11 IN", [0x40, 0x40, 0x40]);
+        p.frame(
+            inch(0.25),
+            inch(0.25),
+            w - 2 * inch(0.25),
+            h - 2 * inch(0.25),
+            4,
+            [0, 0, 0],
+        );
+        p.text(
+            inch(0.6),
+            inch(0.55),
+            6,
+            "AGENT-HARDWARE TEST PAGE",
+            [0, 0, 0],
+        );
+        p.text(
+            inch(0.6),
+            inch(0.95),
+            3,
+            "ESCL SCANNER - LETTER 8.5 X 11 IN",
+            [0x40, 0x40, 0x40],
+        );
         // Primary and secondary colours, black and white, each 0.9 inch wide.
-        let bars: [[u8; 3]; 8] =
-            [[0xFF, 0, 0], [0, 0xFF, 0], [0, 0, 0xFF], [0, 0xFF, 0xFF], [0xFF, 0, 0xFF], [0xFF, 0xFF, 0], [0, 0, 0], [0xFF, 0xFF, 0xFF]];
+        let bars: [[u8; 3]; 8] = [
+            [0xFF, 0, 0],
+            [0, 0xFF, 0],
+            [0, 0, 0xFF],
+            [0, 0xFF, 0xFF],
+            [0xFF, 0, 0xFF],
+            [0xFF, 0xFF, 0],
+            [0, 0, 0],
+            [0xFF, 0xFF, 0xFF],
+        ];
         for (i, c) in bars.iter().enumerate() {
             let x = inch(0.6) + i as u32 * inch(0.9);
             p.fill(x, inch(1.4), inch(0.9), inch(1.0), *c);
@@ -229,7 +301,13 @@ impl ScanPage {
         for s in 0..11u32 {
             let v = (s * 255 / 10) as u8;
             let x0 = rx + s * rw / 11;
-            p.fill(x0, inch(3.2), rx + (s + 1) * rw / 11 - x0, inch(0.5), [v, v, v]);
+            p.fill(
+                x0,
+                inch(3.2),
+                rx + (s + 1) * rw / 11 - x0,
+                inch(0.5),
+                [v, v, v],
+            );
         }
         p.frame(rx, inch(2.6), rw, inch(1.1), 2, [0, 0, 0]);
         // An inch grid over the lower half, numbered along its top and left.
@@ -241,10 +319,22 @@ impl ScanPage {
             p.fill(gx, gy + i * inch(1.0), gw + 2, 2, [0x80, 0x80, 0x80]);
         }
         for i in 0..7u32 {
-            p.text(gx + i * inch(1.0) + 6, gy + 6, 2, &(i + 1).to_string(), [0x40, 0x40, 0x40]);
+            p.text(
+                gx + i * inch(1.0) + 6,
+                gy + 6,
+                2,
+                &(i + 1).to_string(),
+                [0x40, 0x40, 0x40],
+            );
         }
         for i in 1..6u32 {
-            p.text(gx + 6, gy + i * inch(1.0) + 6, 2, &(i + 1).to_string(), [0x40, 0x40, 0x40]);
+            p.text(
+                gx + 6,
+                gy + i * inch(1.0) + 6,
+                2,
+                &(i + 1).to_string(),
+                [0x40, 0x40, 0x40],
+            );
         }
         // A target in the grid's centre: rings a tenth of an inch apart.
         let (cx, cy) = ((gx + gw / 2) as i64, (gy + gh / 2) as i64);
@@ -263,12 +353,19 @@ impl ScanPage {
         for (x, y) in [(0, 0), (w - m, 0), (0, h - m), (w - m, h - m)] {
             p.fill(x, y, m, m, [0, 0, 0]);
         }
-        ScanPage { width: w, height: h, rgb: p.rgb, size: [2550, 3300], source: "test-page".into() }
+        ScanPage {
+            width: w,
+            height: h,
+            rgb: p.rgb,
+            size: [2550, 3300],
+            source: "test-page".into(),
+        }
     }
 
     /// The page as `get` and `scans` show it.
     pub fn summary(&self) -> Value {
-        let inches = |v: u32| (f64::from(v) / f64::from(SCAN_UNITS_PER_INCH) * 100.0).round() / 100.0;
+        let inches =
+            |v: u32| (f64::from(v) / f64::from(SCAN_UNITS_PER_INCH) * 100.0).round() / 100.0;
         json!({ "source": self.source, "pixels": [self.width, self.height], "inches": [inches(self.size[0]), inches(self.size[1])] })
     }
 }
@@ -454,7 +551,9 @@ mod tests {
 
     #[test]
     fn conditions() {
-        let s = ScannerState::default().with(&["jam".into(), "offline".into()]).unwrap();
+        let s = ScannerState::default()
+            .with(&["jam".into(), "offline".into()])
+            .unwrap();
         assert!(s.jam && s.offline && !s.cover_open);
         assert_eq!(s.message(), "Offline, Document feeder jammed");
         let s = s.with(&["jam=off".into()]).unwrap();
@@ -486,7 +585,11 @@ mod tests {
         assert_eq!((p.width, p.height, p.size), (1275, 1650, [2550, 3300]));
         let at = |x: u32, y: u32| &p.rgb[((y * p.width + x) * 3) as usize..][..3];
         assert_eq!(at(0, 0), [0, 0, 0], "corner mark");
-        assert_eq!(at(p.width / 2, 30), [0xFF, 0xFF, 0xFF], "white between the marks");
+        assert_eq!(
+            at(p.width / 2, 30),
+            [0xFF, 0xFF, 0xFF],
+            "white between the marks"
+        );
         // The first colour bar is red.
         assert_eq!(at(100, 280), [0xFF, 0, 0]);
     }

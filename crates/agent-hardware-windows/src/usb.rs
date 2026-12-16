@@ -22,8 +22,8 @@
 use crate::broker;
 use crate::sys::{self, Node};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Monitor, PlugSpec, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, Via,
-    VideoSink,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Monitor,
+    PlugSpec, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, Via, VideoSink,
 };
 use agent_hardware_usb::usbip_net::{self, Export, Handshake};
 use agent_hardware_usb::{serve, UsbFunction};
@@ -53,18 +53,25 @@ impl UsbBackend {
 
 /// `usbip.exe`: on PATH, or where usbip-win2's installer puts it.
 pub(crate) fn usbip_exe() -> Option<PathBuf> {
-    let on_path = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("usbip.exe")).find(|f| f.is_file()));
+    let on_path = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join("usbip.exe"))
+            .find(|f| f.is_file())
+    });
     on_path.or_else(installed_usbip_exe)
 }
 
 /// `usbip.exe` where usbip-win2's installer puts it, under Program Files, and nowhere else:
 /// the broker runs it as SYSTEM, and a directory on PATH may be one a user can write to.
 pub(crate) fn installed_usbip_exe() -> Option<PathBuf> {
-    [std::env::var_os("ProgramW6432"), std::env::var_os("ProgramFiles")]
-        .into_iter()
-        .flatten()
-        .map(|base| PathBuf::from(base).join("USBip").join("usbip.exe"))
-        .find(|f| f.is_file())
+    [
+        std::env::var_os("ProgramW6432"),
+        std::env::var_os("ProgramFiles"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|base| PathBuf::from(base).join("USBip").join("usbip.exe"))
+    .find(|f| f.is_file())
 }
 
 /// Whether usbip-win2's host controller is present and started.
@@ -75,7 +82,10 @@ pub(crate) fn controller() -> std::result::Result<(), String> {
     };
     match sys::node(id) {
         Some(n) if n.started => Ok(()),
-        Some(n) => Err(format!("usbip-win2's virtual host controller is not running (Device Manager problem code {})", n.problem.unwrap_or(0))),
+        Some(n) => Err(format!(
+            "usbip-win2's virtual host controller is not running (Device Manager problem code {})",
+            n.problem.unwrap_or(0)
+        )),
         None => Err("usbip-win2's virtual host controller is not present".into()),
     }
 }
@@ -149,20 +159,32 @@ impl Backend for UsbBackend {
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let status = self.status();
         if !status.available {
-            return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(INSTALL_FIX));
+            return Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                status.reason.unwrap_or_default(),
+            )
+            .with_fix(INSTALL_FIX));
         }
-        let exe = usbip_exe().ok_or_else(|| Error::new(ErrorCode::BackendUnavailable, "usbip.exe went missing"))?;
+        let exe = usbip_exe()
+            .ok_or_else(|| Error::new(ErrorCode::BackendUnavailable, "usbip.exe went missing"))?;
         if spec.kind == DeviceKind::Bluetooth {
             refuse_second_radio()?;
         }
         let (func, speed) = UsbFunction::new(spec)?;
 
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| Error::from_io("listening for usbip-win2", &e))?;
-        let port = listener.local_addr().map_err(|e| Error::from_io("listening for usbip-win2", &e))?.port();
-        listener.set_nonblocking(true).map_err(|e| Error::from_io("listening for usbip-win2", &e))?;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|e| Error::from_io("listening for usbip-win2", &e))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| Error::from_io("listening for usbip-win2", &e))?
+            .port();
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| Error::from_io("listening for usbip-win2", &e))?;
         let listener = {
             let _guard = self.rt.enter();
-            tokio::net::TcpListener::from_std(listener).map_err(|e| Error::from_io("listening for usbip-win2", &e))?
+            tokio::net::TcpListener::from_std(listener)
+                .map_err(|e| Error::from_io("listening for usbip-win2", &e))?
         };
         // One device per server, so the bus id need only be well formed.
         let export = Export::new(1, 2, speed);
@@ -174,7 +196,9 @@ impl Backend for UsbBackend {
             // the device's traffic until it is detached. No second import: after a detach the
             // device is gone, as a pulled plug is.
             loop {
-                let Ok((mut stream, _)) = listener.accept().await else { return };
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
                 let _ = stream.set_nodelay(true);
                 match usbip_net::accept(&mut stream, &export, served.as_ref()).await {
                     Ok(Handshake::Imported) => {
@@ -188,7 +212,11 @@ impl Backend for UsbBackend {
         });
 
         let brokered = !sys::elevated();
-        let attached = if brokered { attach_brokered(port, &busid) } else { attach_direct(&exe, port, &busid) };
+        let attached = if brokered {
+            attach_brokered(port, &busid)
+        } else {
+            attach_direct(&exe, port, &busid)
+        };
         let usbip_port = match attached {
             Ok(p) => p,
             Err(e) => {
@@ -210,17 +238,27 @@ impl Backend for UsbBackend {
         };
         if imported_rx.recv_timeout(Duration::from_secs(10)).is_err() {
             let _ = device.unplug();
-            return Err(Error::internal("usbip-win2 attached a port but never connected to the device's server")
-                .with_details(json!({ "usbip_port": usbip_port, "tcp_port": port })));
+            return Err(Error::internal(
+                "usbip-win2 attached a port but never connected to the device's server",
+            )
+            .with_details(json!({ "usbip_port": usbip_port, "tcp_port": port })));
         }
         // usb-storage's counterpart (USBSTOR, then the disk and its volume) and a first
         // camera's driver load take longer than HID.
-        let limit = Duration::from_secs(if matches!(spec.kind, DeviceKind::Storage | DeviceKind::Camera) { 20 } else { 10 });
+        let limit = Duration::from_secs(
+            if matches!(spec.kind, DeviceKind::Storage | DeviceKind::Camera) {
+                20
+            } else {
+                10
+            },
+        );
         device.locate(limit);
         if !device.func.configured() {
             let _ = device.unplug();
-            return Err(Error::internal(format!("Windows did not configure the device on usbip-win2 port {usbip_port}"))
-                .with_details(json!({ "usbip_port": usbip_port })));
+            return Err(Error::internal(format!(
+                "Windows did not configure the device on usbip-win2 port {usbip_port}"
+            ))
+            .with_details(json!({ "usbip_port": usbip_port })));
         }
         Ok(Box::new(device))
     }
@@ -238,8 +276,19 @@ impl Backend for UsbBackend {
 /// (https://github.com/vadimgrn/usbip-win2/issues/209).
 pub(crate) fn attach_direct(exe: &std::path::Path, port: u16, busid: &str) -> Result<u32> {
     let port_s = port.to_string();
-    let args = ["--tcp-port", &port_s, "attach", "--remote", "127.0.0.1", "--bus-id", busid, "--terse", "--once"];
-    let run = |args: &[&str]| sys::run(exe, args).map_err(|e| Error::from_io("running usbip.exe", &e));
+    let args = [
+        "--tcp-port",
+        &port_s,
+        "attach",
+        "--remote",
+        "127.0.0.1",
+        "--bus-id",
+        busid,
+        "--terse",
+        "--once",
+    ];
+    let run =
+        |args: &[&str]| sys::run(exe, args).map_err(|e| Error::from_io("running usbip.exe", &e));
     let (mut ok, mut out) = run(&[&args[..], &["--receive-mode", "low-latency"]].concat())?;
     // An older usbip.exe refuses the option before it attaches anything, and names it.
     if !ok && out.contains("--receive-mode") {
@@ -256,8 +305,17 @@ pub(crate) fn attach_direct(exe: &std::path::Path, port: u16, busid: &str) -> Re
     } else {
         ErrorCode::Internal
     };
-    let mut err = Error::new(code, format!("usbip attach failed: {}", out.lines().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim()))
-        .with_details(json!({ "output": out }));
+    let mut err = Error::new(
+        code,
+        format!(
+            "usbip attach failed: {}",
+            out.lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("no output")
+                .trim()
+        ),
+    )
+    .with_details(json!({ "output": out }));
     if code == ErrorCode::PermissionDenied {
         err = err.with_fix(ELEVATE_FIX);
     }
@@ -266,15 +324,25 @@ pub(crate) fn attach_direct(exe: &std::path::Path, port: u16, busid: &str) -> Re
 
 /// Have the broker attach the device this daemon serves at `127.0.0.1:<port>`.
 fn attach_brokered(port: u16, busid: &str) -> Result<u32> {
-    let reply = broker::request(&broker::Request::UsbAttach { tcp_port: port, busid: busid.to_string() })?;
-    broker::check(reply, "attaching the device")?.usbip_port.ok_or_else(|| Error::internal("the broker attached a device but did not say on which port"))
+    let reply = broker::request(&broker::Request::UsbAttach {
+        tcp_port: port,
+        busid: busid.to_string(),
+    })?;
+    broker::check(reply, "attaching the device")?
+        .usbip_port
+        .ok_or_else(|| {
+            Error::internal("the broker attached a device but did not say on which port")
+        })
 }
 
 /// `usbip detach` a port; the error carries usbip's output.
 pub(crate) fn detach_direct(exe: &std::path::Path, usbip_port: u32) -> Result<()> {
     match sys::run(exe, &["detach", "--port", &usbip_port.to_string()]) {
         Ok((true, _)) => Ok(()),
-        Ok((false, out)) => Err(Error::internal(format!("usbip detach failed: {}", out.trim()))),
+        Ok((false, out)) => Err(Error::internal(format!(
+            "usbip detach failed: {}",
+            out.trim()
+        ))),
         Err(e) => Err(Error::from_io("running usbip.exe", &e)),
     }
 }
@@ -286,7 +354,12 @@ fn attached_port(out: &str) -> Option<u32> {
     }
     let lower = out.to_ascii_lowercase();
     let at = lower.find("attached to port")? + "attached to port".len();
-    lower[at..].trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    lower[at..]
+        .trim_start()
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
 struct UsbDevice {
@@ -330,7 +403,11 @@ const LETTERED: Duration = Duration::from_secs(3);
 fn disks(tree: &Node) -> Vec<(u32, Vec<String>)> {
     tree.walk()
         .iter()
-        .filter(|n| n.service.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("disk")))
+        .filter(|n| {
+            n.service
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case("disk"))
+        })
         .filter_map(|n| sys::disk_number(&n.instance_id))
         .map(|number| (number, sys::drive_letters(number)))
         .collect()
@@ -350,7 +427,9 @@ impl UsbDevice {
     /// seconds for the answer. It keeps the reader that long, and configures no other device on
     /// usbip-win2's hub.
     fn let_card_go(&self) {
-        let UsbFunction::Smartcard(reader) = &self.func else { return };
+        let UsbFunction::Smartcard(reader) = &self.func else {
+            return;
+        };
         if !reader.configured() {
             return;
         }
@@ -370,9 +449,20 @@ impl UsbDevice {
     /// closes the connections first, and an adapter plugged before that ends would be refused
     /// for this one. Any other device is never among the radios.
     fn wait_until_no_radio(&self) {
-        let Some(id) = self.instance.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        let Some(id) = self
+            .instance
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
+            return;
+        };
         let start = Instant::now();
-        while start.elapsed() < RADIO_GONE && sys::bluetooth_radios().iter().any(|r| r.eq_ignore_ascii_case(&id)) {
+        while start.elapsed() < RADIO_GONE
+            && sys::bluetooth_radios()
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(&id))
+        {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -380,10 +470,27 @@ impl UsbDevice {
 
 /// The driver service a kind's class driver runs as, for knowing it bound.
 fn bound(kind: DeviceKind, tree: &Node) -> bool {
-    let has = |service: &str| tree.walk().iter().any(|n| n.started && n.service.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(service)));
+    let has = |service: &str| {
+        tree.walk().iter().any(|n| {
+            n.started
+                && n.service
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(service))
+        })
+    };
     // MMDevAPI makes the endpoints apps open (SWD\MMDEVAPI devnodes of class AudioEndpoint)
     // a second or two after usbaudio starts. Until then `configure --default` finds none.
-    let endpoints = || tree.walk().iter().filter(|n| n.started && n.class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("AudioEndpoint"))).count();
+    let endpoints = || {
+        tree.walk()
+            .iter()
+            .filter(|n| {
+                n.started
+                    && n.class
+                        .as_deref()
+                        .is_some_and(|c| c.eq_ignore_ascii_case("AudioEndpoint"))
+            })
+            .count()
+    };
     match kind {
         // HidUsb binds the device first and the input class driver its collection about
         // 300 ms later; keys and motion sent in between reach no app.
@@ -428,13 +535,20 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
 
 /// The instance id Windows has for `wanted`, which it spells in its own case.
 fn instance_id(wanted: &str) -> Option<String> {
-    sys::instance_ids("USB").into_iter().find(|id| id.eq_ignore_ascii_case(wanted))
+    sys::instance_ids("USB")
+        .into_iter()
+        .find(|id| id.eq_ignore_ascii_case(wanted))
 }
 
 /// Wait until the class driver of the USB device `wanted` runs and `configured` says the host
 /// configured it, and return its instance id. One not bound in time is still named if it is
 /// there, so `get` shows its tree.
-fn find_bound(kind: DeviceKind, wanted: &str, limit: Duration, configured: impl Fn() -> bool) -> Option<String> {
+fn find_bound(
+    kind: DeviceKind,
+    wanted: &str,
+    limit: Duration,
+    configured: impl Fn() -> bool,
+) -> Option<String> {
     let found = sys::wait_for(limit, || {
         let id = instance_id(wanted)?;
         let tree = sys::node(&id)?;
@@ -442,7 +556,9 @@ fn find_bound(kind: DeviceKind, wanted: &str, limit: Duration, configured: impl 
     });
     let found = found.or_else(|| instance_id(wanted));
     if let (DeviceKind::Storage, Some(id)) = (kind, &found) {
-        let _ = sys::wait_for(LETTERED, || sys::node(id).filter(|tree| disks(tree).iter().any(|(_, letters)| !letters.is_empty())));
+        let _ = sys::wait_for(LETTERED, || {
+            sys::node(id).filter(|tree| disks(tree).iter().any(|(_, letters)| !letters.is_empty()))
+        });
     }
     found
 }
@@ -453,7 +569,11 @@ fn find_bound(kind: DeviceKind, wanted: &str, limit: Duration, configured: impl 
 /// to bind first, as `plug` gives it on a host.
 pub fn describe_in_guest(kind: DeviceKind, os: &mut Value, wait: Option<Duration>) {
     let part = |key: &str| os[key].as_str().map(str::to_string);
-    let (Some(vendor), Some(product), Some(serial)) = (part("vendor_id"), part("product_id"), part("serial")) else { return };
+    let (Some(vendor), Some(product), Some(serial)) =
+        (part("vendor_id"), part("product_id"), part("serial"))
+    else {
+        return;
+    };
     let wanted = format!(r"USB\VID_{vendor}&PID_{product}\{serial}");
     let found = match wait {
         Some(limit) => find_bound(kind, &wanted, limit, || true),
@@ -472,7 +592,10 @@ fn describe(kind: DeviceKind, id: &str, plugged: SystemTime, d: &mut Value) {
     let nodes = tree.walk();
     match kind {
         DeviceKind::Serial | DeviceKind::Gps => {
-            let ports: Vec<String> = nodes.iter().filter_map(|n| sys::device_parameter(&n.instance_id, "PortName")).collect();
+            let ports: Vec<String> = nodes
+                .iter()
+                .filter_map(|n| sys::device_parameter(&n.instance_id, "PortName"))
+                .collect();
             d["com_ports"] = json!(ports);
         }
         DeviceKind::Storage => {
@@ -485,7 +608,12 @@ fn describe(kind: DeviceKind, id: &str, plugged: SystemTime, d: &mut Value) {
         // The adapter as Windows lists it, found by its MAC address, and the network
         // Windows took it to be.
         DeviceKind::Network => {
-            let Some(mac) = d["mac"].as_str().and_then(|m| agent_hardware_core::Mac::parse(m).ok()) else { return };
+            let Some(mac) = d["mac"]
+                .as_str()
+                .and_then(|m| agent_hardware_core::Mac::parse(m).ok())
+            else {
+                return;
+            };
             if let Some(adapter) = crate::net::adapter(mac) {
                 d["adapter"] = adapter;
             }
@@ -521,15 +649,26 @@ impl UsbDevice {
     /// serial as the last part of its instance id) and wait for its class driver.
     fn locate(&self, limit: Duration) {
         let identity = self.func.identity();
-        let wanted = format!(r"USB\VID_{:04X}&PID_{:04X}\{}", identity.vendor_id, identity.product_id, identity.serial);
+        let wanted = format!(
+            r"USB\VID_{:04X}&PID_{:04X}\{}",
+            identity.vendor_id, identity.product_id, identity.serial
+        );
         let found = find_bound(self.kind, &wanted, limit, || self.func.configured());
         *self.instance.lock().unwrap_or_else(|e| e.into_inner()) = found;
     }
 
     fn alive(&self) -> Result<()> {
-        let finished = self.task.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|t| t.is_finished());
+        let finished = self
+            .task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_none_or(|t| t.is_finished());
         if finished {
-            return Err(Error::new(ErrorCode::DeviceGone, "usbip-win2 detached this USB device").unsafe_retry());
+            return Err(
+                Error::new(ErrorCode::DeviceGone, "usbip-win2 detached this USB device")
+                    .unsafe_retry(),
+            );
         }
         Ok(())
     }
@@ -548,7 +687,11 @@ impl Device for UsbDevice {
         if let Some(image) = &self.image {
             d["image"] = json!(image);
         }
-        let instance = self.instance.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let instance = self
+            .instance
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let Some(id) = instance else { return d };
         describe(self.kind, &id, self.plugged, &mut d);
         d
@@ -612,7 +755,10 @@ impl Device for UsbDevice {
         let task = self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
         // Detach first: dropping the connection alone makes usbip-win2 try to reattach.
         let detached = if self.brokered {
-            broker::request(&broker::Request::UsbDetach { usbip_port: self.usbip_port }).and_then(|r| broker::check(r, "detaching the device").map(|_| ()))
+            broker::request(&broker::Request::UsbDetach {
+                usbip_port: self.usbip_port,
+            })
+            .and_then(|r| broker::check(r, "detaching the device").map(|_| ()))
         } else {
             detach_direct(&self.exe, self.usbip_port)
         };
@@ -625,7 +771,16 @@ impl Device for UsbDevice {
                 Ok(())
             }
             // Already gone (the device dropped by itself): nothing left to do.
-            Err(_) if self.instance.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|id| sys::node(id).is_none()) => Ok(()),
+            Err(_)
+                if self
+                    .instance
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_none_or(|id| sys::node(id).is_none()) =>
+            {
+                Ok(())
+            }
             Err(e) => Err(e),
         }
     }
@@ -637,7 +792,10 @@ mod tests {
 
     #[test]
     fn port_from_attach_output() {
-        assert_eq!(attached_port("successfully attached to port 3\r\n"), Some(3));
+        assert_eq!(
+            attached_port("successfully attached to port 3\r\n"),
+            Some(3)
+        );
         assert_eq!(attached_port("4\r\n"), Some(4), "--terse");
         assert_eq!(attached_port("usbip: error: something"), None);
     }

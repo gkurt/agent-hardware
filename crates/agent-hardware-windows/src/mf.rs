@@ -35,7 +35,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Frame, InputEvent, Pattern, PlugSpec, Result, State, Via, VideoFormat, VideoSink,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Frame, InputEvent, Pattern,
+    PlugSpec, Result, State, Via, VideoFormat, VideoSink,
 };
 use agent_hardware_mfcam::registration::{self, Registered};
 use agent_hardware_mfcam::section::{Geometry, Writer};
@@ -44,15 +45,23 @@ use serde_json::{json, Value};
 use windows::core::{implement, w, Interface, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_NOTIMPL};
 use windows::Win32::Media::MediaFoundation::{
-    IMFAsyncCallback, IMFAsyncCallback_Impl, IMFAsyncResult, IMFMediaEvent, IMFVirtualCamera, MEError, MEExtendedType, MFShutdown, MFStartup,
-    MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime, MFVirtualCameraLifetime_Session, MFVirtualCameraType,
-    MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_FULL, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-    MF_FRAMESERVER_VCAMEVENT_EXTENDED_CUSTOM_EVENT, MF_FRAMESERVER_VCAMEVENT_EXTENDED_PIPELINE_SHUTDOWN,
-    MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_INITIALIZE, MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_START,
-    MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_STOP, MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_UNINITIALIZE, MF_VERSION,
+    IMFAsyncCallback, IMFAsyncCallback_Impl, IMFAsyncResult, IMFMediaEvent, IMFVirtualCamera,
+    MEError, MEExtendedType, MFShutdown, MFStartup, MFVirtualCameraAccess,
+    MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime, MFVirtualCameraLifetime_Session,
+    MFVirtualCameraType, MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_FULL,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+    MF_FRAMESERVER_VCAMEVENT_EXTENDED_CUSTOM_EVENT,
+    MF_FRAMESERVER_VCAMEVENT_EXTENDED_PIPELINE_SHUTDOWN,
+    MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_INITIALIZE,
+    MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_START, MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_STOP,
+    MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_UNINITIALIZE, MF_VERSION,
 };
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::Com::{
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
+};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 
 /// The first Windows 11 build, where mfvirtualcamera.h's API begins.
@@ -62,7 +71,8 @@ const MIN_BUILD: u32 = 22000;
 /// builds the camera's sensor group before it returns.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 
-const FIX_REGISTER: &str = "run `agent-hardware setup` from an elevated PowerShell: it copies agent_hardware_mfcam.dll \
+const FIX_REGISTER: &str =
+    "run `agent-hardware setup` from an elevated PowerShell: it copies agent_hardware_mfcam.dll \
      (beside agent-hardware.exe) under Program Files and registers it for the Frame Server";
 
 /// `MFCreateVirtualCamera`, looked up at run time: mfsensorgroup.dll exports it only from
@@ -80,20 +90,34 @@ type CreateVirtualCamera = unsafe extern "system" fn(
 
 fn create_virtual_camera() -> Option<CreateVirtualCamera> {
     unsafe {
-        let module = LoadLibraryExW(w!("mfsensorgroup.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let module =
+            LoadLibraryExW(w!("mfsensorgroup.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         let proc = GetProcAddress(module, windows::core::s!("MFCreateVirtualCamera"))?;
         // The module stays loaded for the process's life: the pointer must stay valid.
-        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateVirtualCamera>(proc))
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            CreateVirtualCamera,
+        >(proc))
     }
 }
 
 /// The OS build, from the registry (`GetVersionEx` is shimmed by the manifest).
 fn build() -> u32 {
-    let key: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0".encode_utf16().collect();
+    let key: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
+        .encode_utf16()
+        .collect();
     let mut buf = [0u16; 32];
     let mut len = (buf.len() * 2) as u32;
     let status = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr()), w!("CurrentBuildNumber"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            w!("CurrentBuildNumber"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
     };
     if status.is_err() {
         return 0;
@@ -108,8 +132,14 @@ fn probe() -> std::result::Result<(Registered, CreateVirtualCamera), (String, Op
     if build < MIN_BUILD {
         return Err((format!("Media Foundation virtual cameras need Windows 11 (build {MIN_BUILD}+); this is build {build}"), None));
     }
-    let create = create_virtual_camera().ok_or_else(|| ("mfsensorgroup.dll has no MFCreateVirtualCamera".to_string(), None))?;
-    let registered = registration::check_registered().map_err(|reason| (reason, Some(FIX_REGISTER.to_string())))?;
+    let create = create_virtual_camera().ok_or_else(|| {
+        (
+            "mfsensorgroup.dll has no MFCreateVirtualCamera".to_string(),
+            None,
+        )
+    })?;
+    let registered = registration::check_registered()
+        .map_err(|reason| (reason, Some(FIX_REGISTER.to_string())))?;
     Ok((registered, create))
 }
 
@@ -150,7 +180,13 @@ impl Backend for MfBackend {
             Ok(_) => (true, None, None),
             Err((reason, fix)) => (false, Some(reason), fix),
         };
-        BackendStatus { via: Via::Mf, available, kinds: self.kinds().to_vec(), reason, fix }
+        BackendStatus {
+            via: Via::Mf,
+            available,
+            kinds: self.kinds().to_vec(),
+            reason,
+            fix,
+        }
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
@@ -177,9 +213,13 @@ impl Backend for MfBackend {
             | DeviceKind::Scanner
             | DeviceKind::Network
             | DeviceKind::Bluetooth
-            | DeviceKind::Ble => {
-                Err(Error::new(ErrorCode::Unsupported, format!("a Media Foundation virtual camera cannot be a {}", spec.kind.name())))
-            }
+            | DeviceKind::Ble => Err(Error::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "a Media Foundation virtual camera cannot be a {}",
+                    spec.kind.name()
+                ),
+            )),
         }
     }
 }
@@ -232,8 +272,18 @@ impl IMFAsyncCallback_Impl for Callback_Impl {
 
     fn Invoke(&self, result: Option<&IMFAsyncResult>) -> windows::core::Result<()> {
         let Some(result) = result else { return Ok(()) };
-        let event = unsafe { result.GetState().ok().and_then(|s| s.cast::<IMFMediaEvent>().ok()) }
-            .or_else(|| unsafe { result.GetObject().ok().and_then(|o| o.cast::<IMFMediaEvent>().ok()) });
+        let event = unsafe {
+            result
+                .GetState()
+                .ok()
+                .and_then(|s| s.cast::<IMFMediaEvent>().ok())
+        }
+        .or_else(|| unsafe {
+            result
+                .GetObject()
+                .ok()
+                .and_then(|o| o.cast::<IMFMediaEvent>().ok())
+        });
         let Some(event) = event else { return Ok(()) };
         let mut events = self.0.events();
         let kind = unsafe { event.GetType() }.unwrap_or(0);
@@ -255,8 +305,12 @@ impl IMFAsyncCallback_Impl for Callback_Impl {
                     events.stopped += 1;
                     "source_stop"
                 }
-                g if g == MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_UNINITIALIZE => "source_uninitialize",
-                g if g == MF_FRAMESERVER_VCAMEVENT_EXTENDED_PIPELINE_SHUTDOWN => "pipeline_shutdown",
+                g if g == MF_FRAMESERVER_VCAMEVENT_EXTENDED_SOURCE_UNINITIALIZE => {
+                    "source_uninitialize"
+                }
+                g if g == MF_FRAMESERVER_VCAMEVENT_EXTENDED_PIPELINE_SHUTDOWN => {
+                    "pipeline_shutdown"
+                }
                 g if g == MF_FRAMESERVER_VCAMEVENT_EXTENDED_CUSTOM_EVENT => "custom",
                 _ => "unknown",
             };
@@ -293,12 +347,20 @@ impl MfCamera {
             }
         })?;
         let f = spec.video;
-        let geometry = Geometry { width: f.width as u32, height: f.height as u32, fps: f.fps as u32 };
-        let (slot, writer) = Writer::claim(&registered.frames, SLOTS, geometry).map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => Error::new(ErrorCode::BackendUnavailable, format!("all {SLOTS} virtual camera slots are in use"))
+        let geometry = Geometry {
+            width: f.width as u32,
+            height: f.height as u32,
+            fps: f.fps as u32,
+        };
+        let (slot, writer) =
+            Writer::claim(&registered.frames, SLOTS, geometry).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => Error::new(
+                    ErrorCode::BackendUnavailable,
+                    format!("all {SLOTS} virtual camera slots are in use"),
+                )
                 .with_fix("unplug another mf camera"),
-            _ => Error::from_io("create the camera's frame file", &e),
-        })?;
+                _ => Error::from_io("create the camera's frame file", &e),
+            })?;
         let writer = Arc::new(writer);
         let shared = Arc::new(Shared {
             format: f,
@@ -325,7 +387,13 @@ impl MfCamera {
                 // The thread still owns the camera; telling it to stop removes whatever Start
                 // left behind once Start returns.
                 shared.stop.store(true, Ordering::Release);
-                return Err(Error::new(ErrorCode::Timeout, format!("IMFVirtualCamera::Start did not return within {}s", START_TIMEOUT.as_secs())));
+                return Err(Error::new(
+                    ErrorCode::Timeout,
+                    format!(
+                        "IMFVirtualCamera::Start did not return within {}s",
+                        START_TIMEOUT.as_secs()
+                    ),
+                ));
             }
         };
         Ok(MfCamera {
@@ -354,7 +422,14 @@ impl MfCamera {
 
 /// The camera's thread: Media Foundation and the virtual camera live and die on it, in its
 /// own multithreaded apartment, whatever thread the daemon plugged from.
-fn run(create: CreateVirtualCamera, slot: u32, name: &str, shared: &Arc<Shared>, writer: &Writer, tx: mpsc::Sender<Result<Started>>) {
+fn run(
+    create: CreateVirtualCamera,
+    slot: u32,
+    name: &str,
+    shared: &Arc<Shared>,
+    writer: &Writer,
+    tx: mpsc::Sender<Result<Started>>,
+) {
     // A first frame before the camera exists: an app that opens it at once sees the picture.
     publish_one(shared, writer, 0);
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -394,9 +469,17 @@ fn run(create: CreateVirtualCamera, slot: u32, name: &str, shared: &Arc<Shared>,
     }
 }
 
-unsafe fn start(create: CreateVirtualCamera, slot: u32, name: &str, shared: &Arc<Shared>) -> Result<(IMFVirtualCamera, Started)> {
+unsafe fn start(
+    create: CreateVirtualCamera,
+    slot: u32,
+    name: &str,
+    shared: &Arc<Shared>,
+) -> Result<(IMFVirtualCamera, Started)> {
     let name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let source: Vec<u16> = braced(&clsid(slot)).encode_utf16().chain(std::iter::once(0)).collect();
+    let source: Vec<u16> = braced(&clsid(slot))
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let mut raw = std::ptr::null_mut();
     // No categories: the default set, video camera, video and capture, which is what a
     // webcam is listed under and what a standard user may ask for.
@@ -415,7 +498,10 @@ unsafe fn start(create: CreateVirtualCamera, slot: u32, name: &str, shared: &Arc
             .with_fix("Settings > Privacy & security > Camera: turn on camera access and \"Let desktop apps access your camera\""));
     }
     if hr.is_err() || raw.is_null() {
-        return Err(Error::internal(format!("MFCreateVirtualCamera: {}", windows::core::Error::from(hr))));
+        return Err(Error::internal(format!(
+            "MFCreateVirtualCamera: {}",
+            windows::core::Error::from(hr)
+        )));
     }
     let camera = IMFVirtualCamera::from_raw(raw);
     let callback: IMFAsyncCallback = Callback(shared.clone()).into();
@@ -431,14 +517,25 @@ unsafe fn start(create: CreateVirtualCamera, slot: u32, name: &str, shared: &Arc
         };
         return Err(e);
     }
-    Ok((camera.clone(), Started { symbolic_link: symbolic_link(&camera) }))
+    Ok((
+        camera.clone(),
+        Started {
+            symbolic_link: symbolic_link(&camera),
+        },
+    ))
 }
 
 /// The camera's device interface path, which `Start` puts in the object's attributes.
 unsafe fn symbolic_link(camera: &IMFVirtualCamera) -> Option<String> {
     let mut text = PWSTR::null();
     let mut len = 0u32;
-    camera.GetAllocatedString(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &mut text, &mut len).ok()?;
+    camera
+        .GetAllocatedString(
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+            &mut text,
+            &mut len,
+        )
+        .ok()?;
     let link = text.to_string().ok();
     CoTaskMemFree(Some(text.0 as *const c_void));
     link
@@ -476,7 +573,9 @@ fn publish(shared: &Shared, writer: &Writer) {
     while !shared.stop.load(Ordering::Acquire) {
         writer.publish(&frame(shared, n, &mut cached));
         n += 1;
-        if let Some(nap) = Duration::from_nanos(n * 1_000_000_000 / fps).checked_sub(started.elapsed()) {
+        if let Some(nap) =
+            Duration::from_nanos(n * 1_000_000_000 / fps).checked_sub(started.elapsed())
+        {
             std::thread::sleep(nap);
         }
     }
@@ -499,7 +598,10 @@ impl VideoSink for MfCamera {
 
 impl Device for MfCamera {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "this device takes no input events"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "this device takes no input events",
+        ))
     }
 
     fn details(&self) -> Value {

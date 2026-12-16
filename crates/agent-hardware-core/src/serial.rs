@@ -36,7 +36,12 @@ pub enum LineEvent {
 }
 
 impl LineEvent {
-    pub const ALL: &'static [LineEvent] = &[LineEvent::Break, LineEvent::Framing, LineEvent::Parity, LineEvent::Overrun];
+    pub const ALL: &'static [LineEvent] = &[
+        LineEvent::Break,
+        LineEvent::Framing,
+        LineEvent::Parity,
+        LineEvent::Overrun,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -51,15 +56,24 @@ impl LineEvent {
 /// Parse `signal` arguments against the current lines: `dcd` or `dcd=on` raises a line,
 /// `dcd=off` drops it (also `1`/`0`, `true`/`false`, `high`/`low`); `break`, `framing`, `parity`
 /// and `overrun` are one-off events, reported in order after the lines change.
-pub fn parse_signals(mut lines: ModemLines, args: &[String]) -> Result<(ModemLines, Vec<LineEvent>)> {
+pub fn parse_signals(
+    mut lines: ModemLines,
+    args: &[String],
+) -> Result<(ModemLines, Vec<LineEvent>)> {
     let valid = || serde_json::json!({ "valid": ["dcd", "dsr", "ri", "break", "framing", "parity", "overrun"] });
     if args.is_empty() {
-        return Err(Error::invalid("name a line (dcd, dsr, ri) or an event (break, framing, parity, overrun)").with_details(valid()));
+        return Err(Error::invalid(
+            "name a line (dcd, dsr, ri) or an event (break, framing, parity, overrun)",
+        )
+        .with_details(valid()));
     }
     let mut events = Vec::new();
     for arg in args {
         let (name, value) = match arg.split_once('=') {
-            Some((n, v)) => (n.trim().to_ascii_lowercase(), Some(v.trim().to_ascii_lowercase())),
+            Some((n, v)) => (
+                n.trim().to_ascii_lowercase(),
+                Some(v.trim().to_ascii_lowercase()),
+            ),
             None => (arg.trim().to_ascii_lowercase(), None),
         };
         let line = match name.as_str() {
@@ -72,15 +86,28 @@ pub fn parse_signals(mut lines: ModemLines, args: &[String]) -> Result<(ModemLin
             *line = match value.as_deref() {
                 None | Some("on" | "1" | "true" | "high") => true,
                 Some("off" | "0" | "false" | "low") => false,
-                Some(other) => return Err(Error::invalid(format!("'{other}' is not on or off, in '{arg}'"))),
+                Some(other) => {
+                    return Err(Error::invalid(format!(
+                        "'{other}' is not on or off, in '{arg}'"
+                    )))
+                }
             };
             continue;
         }
         let event = LineEvent::ALL.iter().copied().find(|e| e.name() == name);
         match (event, value) {
             (Some(e), None) => events.push(e),
-            (Some(e), Some(_)) => return Err(Error::invalid(format!("{} is an event and takes no value", e.name()))),
-            (None, _) => return Err(Error::invalid(format!("unknown line or event '{name}'")).with_details(valid())),
+            (Some(e), Some(_)) => {
+                return Err(Error::invalid(format!(
+                    "{} is an event and takes no value",
+                    e.name()
+                )))
+            }
+            (None, _) => {
+                return Err(
+                    Error::invalid(format!("unknown line or event '{name}'")).with_details(valid())
+                )
+            }
         }
     }
     Ok((lines, events))
@@ -150,7 +177,12 @@ pub struct LineCoding {
 impl LineCoding {
     /// `9600 8N1`-style shorthand.
     pub fn summary(&self) -> String {
-        let p = self.parity.chars().next().unwrap_or('n').to_ascii_uppercase();
+        let p = self
+            .parity
+            .chars()
+            .next()
+            .unwrap_or('n')
+            .to_ascii_uppercase();
         format!("{} {}{}{}", self.baud, self.data_bits, p, self.stop_bits)
     }
 }
@@ -175,15 +207,23 @@ pub fn unescape(text: &str) -> Result<Vec<u8>> {
             Some('\\') => out.push(b'\\'),
             Some('x') => {
                 let hex: String = chars.by_ref().take(2).collect();
-                let byte = (hex.len() == 2).then(|| u8::from_str_radix(&hex, 16).ok()).flatten();
-                out.push(byte.ok_or_else(|| Error::invalid(format!("\\x needs two hex digits, got '\\x{hex}'")))?);
+                let byte = (hex.len() == 2)
+                    .then(|| u8::from_str_radix(&hex, 16).ok())
+                    .flatten();
+                out.push(byte.ok_or_else(|| {
+                    Error::invalid(format!("\\x needs two hex digits, got '\\x{hex}'"))
+                })?);
             }
             Some(other) => {
                 return Err(Error::invalid(format!(
                     "unknown escape '\\{other}' (use \\n \\r \\t \\0 \\e \\\\ or \\xHH)"
                 )))
             }
-            None => return Err(Error::invalid("the text ends in a lone '\\' (write \\\\ for a backslash)")),
+            None => {
+                return Err(Error::invalid(
+                    "the text ends in a lone '\\' (write \\\\ for a backslash)",
+                ))
+            }
         }
     }
     Ok(out)
@@ -191,20 +231,30 @@ pub fn unescape(text: &str) -> Result<Vec<u8>> {
 
 /// Bytes from hex digits, optionally separated by spaces, `:` or `-`: `"41 54 0d"`.
 pub fn parse_hex(text: &str) -> Result<Vec<u8>> {
-    let digits: String = text.chars().filter(|c| !matches!(c, ' ' | ':' | '-' | '\t' | '\n')).collect();
+    let digits: String = text
+        .chars()
+        .filter(|c| !matches!(c, ' ' | ':' | '-' | '\t' | '\n'))
+        .collect();
     if digits.len() % 2 != 0 {
         return Err(Error::invalid("hex needs an even number of digits"));
     }
     (0..digits.len())
         .step_by(2)
         .map(|i| {
-            digits.get(i..i + 2).and_then(|d| u8::from_str_radix(d, 16).ok()).ok_or_else(|| Error::invalid(format!("'{text}' is not hex")))
+            digits
+                .get(i..i + 2)
+                .and_then(|d| u8::from_str_radix(d, 16).ok())
+                .ok_or_else(|| Error::invalid(format!("'{text}' is not hex")))
         })
         .collect()
 }
 
 pub fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+    bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Where `needle` first occurs in `haystack`.
@@ -222,11 +272,32 @@ mod tests {
     #[test]
     fn signals() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let (lines, events) = parse_signals(ModemLines::default(), &args(&["dcd", "DSR=on", "break", "parity"])).unwrap();
-        assert_eq!(lines, ModemLines { dcd: true, dsr: true, ri: false });
+        let (lines, events) = parse_signals(
+            ModemLines::default(),
+            &args(&["dcd", "DSR=on", "break", "parity"]),
+        )
+        .unwrap();
+        assert_eq!(
+            lines,
+            ModemLines {
+                dcd: true,
+                dsr: true,
+                ri: false
+            }
+        );
         assert_eq!(events, vec![LineEvent::Break, LineEvent::Parity]);
         let (lines, events) = parse_signals(lines, &args(&["dcd=off", "ring=1"])).unwrap();
-        assert_eq!((lines, events.len()), (ModemLines { dcd: false, dsr: true, ri: true }, 0));
+        assert_eq!(
+            (lines, events.len()),
+            (
+                ModemLines {
+                    dcd: false,
+                    dsr: true,
+                    ri: true
+                },
+                0
+            )
+        );
         assert!(parse_signals(lines, &args(&["cts"])).is_err());
         assert!(parse_signals(lines, &args(&["dcd=maybe"])).is_err());
         assert!(parse_signals(lines, &args(&["break=on"])).is_err());
@@ -236,7 +307,10 @@ mod tests {
     #[test]
     fn escapes() {
         assert_eq!(unescape(r"AT\r\n").unwrap(), b"AT\r\n");
-        assert_eq!(unescape(r"\x1b[0m\e\0\t\\é").unwrap(), b"\x1b[0m\x1b\0\t\\\xc3\xa9");
+        assert_eq!(
+            unescape(r"\x1b[0m\e\0\t\\é").unwrap(),
+            b"\x1b[0m\x1b\0\t\\\xc3\xa9"
+        );
         assert!(unescape(r"\q").is_err());
         assert!(unescape(r"\x4").is_err());
         assert!(unescape("trailing\\").is_err());

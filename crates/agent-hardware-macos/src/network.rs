@@ -22,8 +22,11 @@
 //!   deletes the queues of daemons that are gone. Without the right, the printer is still
 //!   announced, and `get` says why there is no queue.
 
-use agent_hardware_core::{Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Printer, Result, Scanner, State, Via};
 use agent_hardware_core::http::{self, HttpConnection, HttpEvent};
+use agent_hardware_core::{
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Printer,
+    Result, Scanner, State, Via,
+};
 use agent_hardware_usb::printer::MAX_DOCUMENT;
 use agent_hardware_usb::PrinterServices;
 use serde_json::{json, Value};
@@ -65,15 +68,40 @@ extern "C" {
         callback: QueryReply,
         context: *mut c_void,
     ) -> i32;
-    fn DNSServiceConstructFullName(fullname: *mut c_char, service: *const c_char, regtype: *const c_char, domain: *const c_char) -> i32;
+    fn DNSServiceConstructFullName(
+        fullname: *mut c_char,
+        service: *const c_char,
+        regtype: *const c_char,
+        domain: *const c_char,
+    ) -> i32;
     fn DNSServiceRefSockFD(service: DNSServiceRef) -> i32;
     fn DNSServiceProcessResult(service: DNSServiceRef) -> i32;
     fn DNSServiceRefDeallocate(service: DNSServiceRef);
 }
 
-type RegisterReply = extern "C" fn(DNSServiceRef, u32, i32, *const c_char, *const c_char, *const c_char, *mut c_void);
+type RegisterReply = extern "C" fn(
+    DNSServiceRef,
+    u32,
+    i32,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *mut c_void,
+);
 
-type QueryReply = extern "C" fn(DNSServiceRef, u32, u32, i32, *const c_char, u16, u16, u16, *const c_void, u32, *mut c_void);
+type QueryReply = extern "C" fn(
+    DNSServiceRef,
+    u32,
+    u32,
+    i32,
+    *const c_char,
+    u16,
+    u16,
+    u16,
+    *const c_void,
+    u32,
+    *mut c_void,
+);
 
 /// How long registering waits for mDNSResponder's answer.
 const REGISTER_WAIT_MS: i32 = 3000;
@@ -91,7 +119,11 @@ const MAX_DOMAIN_NAME: usize = 1009;
 /// one came.
 fn process(service: DNSServiceRef, ms: i32) -> std::result::Result<bool, i32> {
     // SAFETY: a live reference's socket, polled once.
-    let mut poll = libc::pollfd { fd: unsafe { DNSServiceRefSockFD(service) }, events: libc::POLLIN, revents: 0 };
+    let mut poll = libc::pollfd {
+        fd: unsafe { DNSServiceRefSockFD(service) },
+        events: libc::POLLIN,
+        revents: 0,
+    };
     // SAFETY: one pollfd.
     if unsafe { libc::poll(&mut poll, 1, ms) } != 1 {
         return Ok(false);
@@ -103,7 +135,19 @@ fn process(service: DNSServiceRef, ms: i32) -> std::result::Result<bool, i32> {
     }
 }
 
-extern "C" fn found(_: DNSServiceRef, flags: u32, _: u32, error: i32, _: *const c_char, _: u16, _: u16, _: u16, _: *const c_void, _: u32, context: *mut c_void) {
+extern "C" fn found(
+    _: DNSServiceRef,
+    flags: u32,
+    _: u32,
+    error: i32,
+    _: *const c_char,
+    _: u16,
+    _: u16,
+    _: u16,
+    _: *const c_void,
+    _: u32,
+    context: *mut c_void,
+) {
     // SAFETY: `context` is the bool that `taken` passes, alive while it processes results.
     unsafe { *context.cast::<bool>() |= error == 0 && flags & FLAG_ADD != 0 };
 }
@@ -112,17 +156,41 @@ extern "C" fn found(_: DNSServiceRef, flags: u32, _: u32, error: i32, _: *const 
 /// daemon or another. Registrations on this Mac only are not probed for conflicts, as those
 /// on a network are, so two of one name would both stand and clients would see one.
 fn taken(name: &str, regtype: &str) -> bool {
-    let (Ok(name), Ok(regtype), Ok(domain)) = (CString::new(name), CString::new(regtype), CString::new("local.")) else { return false };
+    let (Ok(name), Ok(regtype), Ok(domain)) = (
+        CString::new(name),
+        CString::new(regtype),
+        CString::new("local."),
+    ) else {
+        return false;
+    };
     let mut fullname = [0 as c_char; MAX_DOMAIN_NAME];
     // SAFETY: a buffer of kDNSServiceMaxDomainName bytes and live strings.
-    if unsafe { DNSServiceConstructFullName(fullname.as_mut_ptr(), name.as_ptr(), regtype.as_ptr(), domain.as_ptr()) } != 0 {
+    if unsafe {
+        DNSServiceConstructFullName(
+            fullname.as_mut_ptr(),
+            name.as_ptr(),
+            regtype.as_ptr(),
+            domain.as_ptr(),
+        )
+    } != 0
+    {
         return false;
     }
     let mut seen = false;
     let mut query: DNSServiceRef = std::ptr::null_mut();
     // SAFETY: the callback's context is `seen`, which outlives the query, deallocated below.
     unsafe {
-        if DNSServiceQueryRecord(&mut query, 0, LOCAL_ONLY, fullname.as_ptr(), SRV, IN, found, (&mut seen as *mut bool).cast()) != 0 {
+        if DNSServiceQueryRecord(
+            &mut query,
+            0,
+            LOCAL_ONLY,
+            fullname.as_ptr(),
+            SRV,
+            IN,
+            found,
+            (&mut seen as *mut bool).cast(),
+        ) != 0
+        {
             return false;
         }
         while !seen && process(query, LOOKUP_WAIT_MS).unwrap_or(false) {}
@@ -134,7 +202,16 @@ fn taken(name: &str, regtype: &str) -> bool {
 /// `name`, or the first of `name (2)`, `name (3)`, ... that no service of `regtype` on this
 /// Mac has, as Bonjour renames a service whose name is taken on a network.
 fn free_name(name: &str, regtype: &str) -> String {
-    (1..100).map(|n| if n == 1 { name.to_string() } else { format!("{name} ({n})") }).find(|n| !taken(n, regtype)).unwrap_or_else(|| name.to_string())
+    (1..100)
+        .map(|n| {
+            if n == 1 {
+                name.to_string()
+            } else {
+                format!("{name} ({n})")
+            }
+        })
+        .find(|n| !taken(n, regtype))
+        .unwrap_or_else(|| name.to_string())
 }
 
 /// The CUPS queue name for a printer Bonjour announces as `service`: what `lpstat -e` lists
@@ -159,13 +236,25 @@ struct Reply {
     name: Option<String>,
 }
 
-extern "C" fn registered(_: DNSServiceRef, _: u32, error: i32, name: *const c_char, _: *const c_char, _: *const c_char, context: *mut c_void) {
+extern "C" fn registered(
+    _: DNSServiceRef,
+    _: u32,
+    error: i32,
+    name: *const c_char,
+    _: *const c_char,
+    _: *const c_char,
+    context: *mut c_void,
+) {
     // SAFETY: `context` is the Reply that Registration::new passes, alive while it processes
     // the result; `name` is a C string for the call's length.
     unsafe {
         let reply = &mut *context.cast::<Reply>();
         reply.error = error;
-        reply.name = (!name.is_null()).then(|| std::ffi::CStr::from_ptr(name).to_string_lossy().into_owned());
+        reply.name = (!name.is_null()).then(|| {
+            std::ffi::CStr::from_ptr(name)
+                .to_string_lossy()
+                .into_owned()
+        });
     }
 }
 
@@ -208,17 +297,30 @@ impl Registration {
                 (&mut reply as *mut Reply).cast(),
             )
         };
-        let failed = |what: String| Error::new(ErrorCode::BackendUnavailable, format!("registering {name:?} as {regtype} with Bonjour: {what}"));
+        let failed = |what: String| {
+            Error::new(
+                ErrorCode::BackendUnavailable,
+                format!("registering {name:?} as {regtype} with Bonjour: {what}"),
+            )
+        };
         if error != 0 {
             return Err(failed(format!("DNSServiceRegister failed ({error})")));
         }
         // Made now, so an early return below withdraws it.
-        let mut registration = Registration { service, name: name.to_string() };
+        let mut registration = Registration {
+            service,
+            name: name.to_string(),
+        };
         // Wait for the answer, which says the name registered.
         match process(service, REGISTER_WAIT_MS) {
             Ok(false) => return Err(failed("mDNSResponder did not answer".into())),
             Err(error) => return Err(failed(format!("mDNSResponder refused it ({error})"))),
-            Ok(true) if reply.error != 0 => return Err(failed(format!("mDNSResponder refused it ({})", reply.error))),
+            Ok(true) if reply.error != 0 => {
+                return Err(failed(format!(
+                    "mDNSResponder refused it ({})",
+                    reply.error
+                )))
+            }
             Ok(true) => {}
         }
         if let Some(registered) = reply.name {
@@ -241,7 +343,8 @@ fn txt_record(pairs: &[(&str, String)]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     for (key, value) in pairs {
         let entry = format!("{key}={value}");
-        let len = u8::try_from(entry.len()).map_err(|_| Error::invalid(format!("TXT entry {key} is over 255 bytes")))?;
+        let len = u8::try_from(entry.len())
+            .map_err(|_| Error::invalid(format!("TXT entry {key} is over 255 bytes")))?;
         out.push(len);
         out.extend_from_slice(entry.as_bytes());
     }
@@ -260,8 +363,23 @@ impl Queue {
     /// the printer for its attributes (IPP Everywhere) to make the queue's PPD.
     fn add(name: &str, description: &str, port: u16) -> std::result::Result<Queue, String> {
         let out = Command::new("lpadmin")
-            .args(["-p", name, "-D", description, "-L", &format!("{QUEUE_LOCATION}{}", std::process::id())])
-            .args(["-v", &format!("ipp://localhost:{port}/ipp/print"), "-m", "everywhere", "-o", "printer-is-shared=false", "-E"])
+            .args([
+                "-p",
+                name,
+                "-D",
+                description,
+                "-L",
+                &format!("{QUEUE_LOCATION}{}", std::process::id()),
+            ])
+            .args([
+                "-v",
+                &format!("ipp://localhost:{port}/ipp/print"),
+                "-m",
+                "everywhere",
+                "-o",
+                "printer-is-shared=false",
+                "-E",
+            ])
             .output()
             .map_err(|e| format!("running lpadmin: {e}"))?;
         if !out.status.success() {
@@ -280,14 +398,22 @@ impl Drop for Queue {
 /// Delete the queues that daemons which are gone added: each whose location is
 /// [`QUEUE_LOCATION`] and a pid no process has.
 fn recover_queues() {
-    let Ok(out) = Command::new("lpstat").args(["-l", "-p"]).output() else { return };
+    let Ok(out) = Command::new("lpstat").args(["-l", "-p"]).output() else {
+        return;
+    };
     for (queue, pid) in leftover_queues(&String::from_utf8_lossy(&out.stdout)) {
         // SAFETY: kill with signal 0 only checks that the process exists.
         if pid == std::process::id() || unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
             continue;
         }
-        if Command::new("lpadmin").args(["-x", &queue]).output().is_ok_and(|o| o.status.success()) {
-            eprintln!("deleted printer queue {queue}, which a daemon (pid {pid}) that is gone added");
+        if Command::new("lpadmin")
+            .args(["-x", &queue])
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            eprintln!(
+                "deleted printer queue {queue}, which a daemon (pid {pid}) that is gone added"
+            );
         }
     }
 }
@@ -299,7 +425,12 @@ fn leftover_queues(lpstat: &str) -> Vec<(String, u32)> {
     for line in lpstat.lines() {
         if let Some(rest) = line.strip_prefix("printer ") {
             queue = rest.split_whitespace().next().map(str::to_string);
-        } else if let (Some(q), Some(pid)) = (&queue, line.trim().strip_prefix("Location: ").and_then(|l| l.strip_prefix(QUEUE_LOCATION))) {
+        } else if let (Some(q), Some(pid)) = (
+            &queue,
+            line.trim()
+                .strip_prefix("Location: ")
+                .and_then(|l| l.strip_prefix(QUEUE_LOCATION)),
+        ) {
             if let Ok(pid) = pid.trim().parse() {
                 found.push((q.clone(), pid));
             }
@@ -320,16 +451,30 @@ impl Backend for NetworkBackend {
     }
 
     fn status(&self) -> BackendStatus {
-        BackendStatus { via: Via::Network, available: true, kinds: self.kinds().to_vec(), reason: None, fix: None }
+        BackendStatus {
+            via: Via::Network,
+            available: true,
+            kinds: self.kinds().to_vec(),
+            reason: None,
+            fix: None,
+        }
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         // The product, as the USB device's iProduct: the services add "agent-hardware".
-        let product = spec.name.strip_prefix("agent-hardware ").unwrap_or(&spec.name);
+        let product = spec
+            .name
+            .strip_prefix("agent-hardware ")
+            .unwrap_or(&spec.name);
         let services = match spec.kind {
             DeviceKind::Printer => PrinterServices::printer(product, &spec.serial, spec.scanner),
             DeviceKind::Scanner => PrinterServices::scanner(product, &spec.serial),
-            other => return Err(Error::new(ErrorCode::Unsupported, format!("a network printer cannot be a {}", other.name()))),
+            other => {
+                return Err(Error::new(
+                    ErrorCode::Unsupported,
+                    format!("a network printer cannot be a {}", other.name()),
+                ))
+            }
         };
         let server = Server::start(Arc::new(services), &spec.id)?;
         let port = server.port;
@@ -347,7 +492,10 @@ impl Backend for NetworkBackend {
                 ("product", format!("({})", printer.make_and_model())),
                 ("adminurl", format!("http://localhost:{port}/")),
                 ("note", String::new()),
-                ("pdl", "application/pdf,image/urf,image/pwg-raster".to_string()),
+                (
+                    "pdl",
+                    "application/pdf,image/urf,image/pwg-raster".to_string(),
+                ),
                 ("URF", agent_hardware_usb::printer::URF_SUPPORTED.join(",")),
                 ("Color", "T".to_string()),
                 ("Duplex", "F".to_string()),
@@ -357,7 +505,12 @@ impl Backend for NetworkBackend {
                 ("printer-state", "3".to_string()),
             ];
             let name = free_name(&spec.name, "_ipp._tcp");
-            registrations.push(Registration::new(&name, "_ipp._tcp,_universal,_print", port, &txt)?);
+            registrations.push(Registration::new(
+                &name,
+                "_ipp._tcp,_universal,_print",
+                port,
+                &txt,
+            )?);
         }
         if let Some(scanner) = server.services.scan_service() {
             // eSCL's TXT keys (Mopria eSCL Technical Specification 2.x, "DNS-SD"), as the
@@ -374,13 +527,21 @@ impl Backend for NetworkBackend {
                 ("cs", "color,grayscale,binary".to_string()),
                 ("is", "platen,adf".to_string()),
                 ("duplex", "F".to_string()),
-                ("UUID", scanner.uuid().trim_start_matches("urn:uuid:").to_string()),
+                (
+                    "UUID",
+                    scanner.uuid().trim_start_matches("urn:uuid:").to_string(),
+                ),
             ];
             // A multifunction printer's scanner has the printer's name, as on a network.
-            let name = registrations.first().map_or_else(|| free_name(&spec.name, "_uscan._tcp"), |r: &Registration| r.name.clone());
+            let name = registrations.first().map_or_else(
+                || free_name(&spec.name, "_uscan._tcp"),
+                |r: &Registration| r.name.clone(),
+            );
             registrations.push(Registration::new(&name, "_uscan._tcp", port, &txt)?);
         }
-        let announced = registrations.first().map_or_else(|| spec.name.clone(), |r| r.name.clone());
+        let announced = registrations
+            .first()
+            .map_or_else(|| spec.name.clone(), |r| r.name.clone());
         // The queue takes the name CUPS would give the announced printer, so `lp -d` names
         // one printer either way, and apps list it by the announced name.
         let (queue, queue_note) = if server.services.service().is_some() {
@@ -392,7 +553,14 @@ impl Backend for NetworkBackend {
         } else {
             (None, None)
         };
-        Ok(Box::new(NetworkDevice { server, registrations, name: spec.name.clone(), announced, queue: Mutex::new(queue), queue_note }))
+        Ok(Box::new(NetworkDevice {
+            server,
+            registrations,
+            name: spec.name.clone(),
+            announced,
+            queue: Mutex::new(queue),
+            queue_note,
+        }))
     }
 }
 
@@ -408,10 +576,25 @@ struct Server {
 
 impl Server {
     fn start(services: Arc<PrinterServices>, id: &str) -> Result<Server> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| Error::from_io("listening on a localhost port", &e))?;
-        let port = listener.local_addr().map_err(|e| Error::from_io("reading the port", &e))?.port();
-        let server = Server { services, port, stop: Arc::new(AtomicBool::new(false)), open: Arc::default(), connections: Arc::default() };
-        let (services, stop, open, connections) = (server.services.clone(), server.stop.clone(), server.open.clone(), server.connections.clone());
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|e| Error::from_io("listening on a localhost port", &e))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| Error::from_io("reading the port", &e))?
+            .port();
+        let server = Server {
+            services,
+            port,
+            stop: Arc::new(AtomicBool::new(false)),
+            open: Arc::default(),
+            connections: Arc::default(),
+        };
+        let (services, stop, open, connections) = (
+            server.services.clone(),
+            server.stop.clone(),
+            server.open.clone(),
+            server.connections.clone(),
+        );
         let id = id.to_string();
         std::thread::Builder::new()
             .name(format!("ipp {id}"))
@@ -428,7 +611,9 @@ impl Server {
                         open.push(clone);
                     }
                     let services = services.clone();
-                    let _ = std::thread::Builder::new().name(format!("ipp {id} client")).spawn(move || serve(stream, &services));
+                    let _ = std::thread::Builder::new()
+                        .name(format!("ipp {id} client"))
+                        .spawn(move || serve(stream, &services));
                 }
             })
             .map_err(|e| Error::from_io("starting the server thread", &e))?;
@@ -439,7 +624,12 @@ impl Server {
         self.stop.store(true, Ordering::Release);
         // Wake the accept loop to see `stop`.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
-        for stream in self.open.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        for stream in self
+            .open
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
             let _ = stream.shutdown(Shutdown::Both);
         }
     }
@@ -460,10 +650,15 @@ fn serve(mut stream: TcpStream, services: &PrinterServices) {
             let (reply, close) = match event {
                 HttpEvent::Continue => (b"HTTP/1.1 100 Continue\r\n\r\n".to_vec(), false),
                 HttpEvent::Request(req) => {
-                    let close = req.header("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
+                    let close = req
+                        .header("connection")
+                        .is_some_and(|c| c.eq_ignore_ascii_case("close"));
                     (services.answer(req).now(), close)
                 }
-                HttpEvent::Malformed => (http::response(400, "Bad Request", "text/plain", b"malformed request\n"), true),
+                HttpEvent::Malformed => (
+                    http::response(400, "Bad Request", "text/plain", b"malformed request\n"),
+                    true,
+                ),
             };
             if stream.write_all(&reply).is_err() || close {
                 let _ = stream.shutdown(Shutdown::Both);
@@ -487,7 +682,10 @@ pub struct NetworkDevice {
 
 impl Device for NetworkDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a printer takes no input events"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a printer takes no input events",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -498,7 +696,11 @@ impl Device for NetworkDevice {
             // What `lp -d` takes; apps list the queue by the announced name. Without a queue
             // of its own, CUPS makes one under this name when the first job is sent.
             d["queue"] = json!(queue_name(&self.announced));
-            d["queue_added"] = json!(self.queue.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+            d["queue_added"] = json!(self
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some());
             d["queue_note"] = json!(self.queue_note);
         }
         if self.server.services.scan_service().is_some() {
@@ -518,14 +720,22 @@ impl Device for NetworkDevice {
     }
 
     fn scanner(&self) -> Option<&dyn Scanner> {
-        self.server.services.scan_service().map(|s| s as &dyn Scanner)
+        self.server
+            .services
+            .scan_service()
+            .map(|s| s as &dyn Scanner)
     }
 
     fn report(&self, state: &State) -> Result<()> {
         match state {
             State::Printer(state) => self.server.services.set_state(*state),
             State::Scanner(state) => self.server.services.set_scanner_state(*state),
-            other => return Err(Error::new(ErrorCode::WrongKind, format!("a printer has no {} state", other.kind().name()))),
+            other => {
+                return Err(Error::new(
+                    ErrorCode::WrongKind,
+                    format!("a printer has no {} state", other.kind().name()),
+                ))
+            }
         }
         Ok(())
     }
@@ -552,19 +762,31 @@ mod tests {
 
     #[test]
     fn txt_records_are_length_prefixed() {
-        assert_eq!(txt_record(&[("txtvers", "1".into()), ("note", String::new())]).unwrap(), b"\x09txtvers=1\x05note=");
+        assert_eq!(
+            txt_record(&[("txtvers", "1".into()), ("note", String::new())]).unwrap(),
+            b"\x09txtvers=1\x05note="
+        );
         assert!(txt_record(&[("ty", "x".repeat(300))]).is_err());
     }
 
     #[test]
     fn leftover_queues_are_found_by_location() {
         let lpstat = "printer agent_hardware_Printer is idle.  enabled since Fri Dec 11 04:33:12 2026\n\tForm mounted:\n\tLocation: agent-hardware daemon 4242\nprinter Office is idle.\n\tLocation: Room 2\n";
-        assert_eq!(leftover_queues(lpstat), vec![("agent_hardware_Printer".to_string(), 4242)]);
+        assert_eq!(
+            leftover_queues(lpstat),
+            vec![("agent_hardware_Printer".to_string(), 4242)]
+        );
     }
 
     #[test]
     fn queue_names_are_as_cups_makes_them() {
-        assert_eq!(queue_name("agent-hardware Printer"), "agent_hardware_Printer");
-        assert_eq!(queue_name("agent-hardware Printer (2)"), "agent_hardware_Printer_2_");
+        assert_eq!(
+            queue_name("agent-hardware Printer"),
+            "agent_hardware_Printer"
+        );
+        assert_eq!(
+            queue_name("agent-hardware Printer (2)"),
+            "agent_hardware_Printer_2_"
+        );
     }
 }

@@ -29,9 +29,12 @@
 use crate::descriptors::{self, Identity};
 use crate::escl::{Answer, ScanService};
 use crate::ipp::{self, status, Request, Writer};
-use agent_hardware_core::http::{self, HttpConnection, HttpEvent, HttpRequest};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{count_pages, sniff, JobState, PrintChannel, PrintJob, Printer, PrinterState, ScannerState, OCTET_STREAM, PDF, PWG_RASTER, URF};
+use agent_hardware_core::http::{self, HttpConnection, HttpEvent, HttpRequest};
+use agent_hardware_core::{
+    count_pages, sniff, JobState, PrintChannel, PrintJob, Printer, PrinterState, ScannerState,
+    OCTET_STREAM, PDF, PWG_RASTER, URF,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
@@ -62,7 +65,10 @@ const DPI: i32 = 300;
 pub const URF_SUPPORTED: &[&str] = &["V1.4", "CP1", "PQ3-4-5", "RS300", "SRGB24", "W8"];
 
 /// Media sizes offered, in hundredths of a millimetre (PWG 5101.1 self-describing names).
-const MEDIA: &[(&str, i32, i32)] = &[("iso_a4_210x297mm", 21000, 29700), ("na_letter_8.5x11in", 21590, 27940)];
+const MEDIA: &[(&str, i32, i32)] = &[
+    ("iso_a4_210x297mm", 21000, 29700),
+    ("na_letter_8.5x11in", 21590, 27940),
+];
 /// The unprintable margin on every side, hundredths of a millimetre: 4.23 mm (1/6 inch).
 const MARGIN: i32 = 423;
 
@@ -75,7 +81,16 @@ const CANCEL_JOB: u16 = 0x0008;
 const GET_JOB_ATTRIBUTES: u16 = 0x0009;
 const GET_JOBS: u16 = 0x000A;
 const GET_PRINTER_ATTRIBUTES: u16 = 0x000B;
-const OPERATIONS: &[u16] = &[PRINT_JOB, VALIDATE_JOB, CREATE_JOB, SEND_DOCUMENT, CANCEL_JOB, GET_JOB_ATTRIBUTES, GET_JOBS, GET_PRINTER_ATTRIBUTES];
+const OPERATIONS: &[u16] = &[
+    PRINT_JOB,
+    VALIDATE_JOB,
+    CREATE_JOB,
+    SEND_DOCUMENT,
+    CANCEL_JOB,
+    GET_JOB_ATTRIBUTES,
+    GET_JOBS,
+    GET_PRINTER_ATTRIBUTES,
+];
 
 struct Record {
     job: PrintJob,
@@ -123,7 +138,12 @@ impl PrintService {
             product: product.into(),
             serial: serial.into(),
             started: Instant::now(),
-            inner: Mutex::new(ServiceInner { state: PrinterState::default(), jobs: Vec::new(), next_id: 1, requests: 0 }),
+            inner: Mutex::new(ServiceInner {
+                state: PrinterState::default(),
+                jobs: Vec::new(),
+                next_id: 1,
+                requests: 0,
+            }),
         })
     }
 
@@ -143,7 +163,12 @@ impl PrintService {
     /// The IEEE 1284 device id (IEEE 1284-2000 §7.6): manufacturer, model, the languages it
     /// reads, class. Driverless hosts match on CMD.
     pub fn device_id(&self) -> String {
-        format!("MFG:agent-hardware;MDL:{};CMD:PDF,PWGRaster,URF;CLS:PRINTER;DES:{};SN:{};", self.product, self.make_and_model(), self.serial)
+        format!(
+            "MFG:agent-hardware;MDL:{};CMD:PDF,PWGRaster,URF;CLS:PRINTER;DES:{};SN:{};",
+            self.product,
+            self.make_and_model(),
+            self.serial
+        )
     }
 
     /// A stable UUID for `printer-uuid` (PWG 5100.13): the serial, hashed.
@@ -161,7 +186,11 @@ impl PrintService {
         let mut s = self.lock();
         s.state = state;
         if !state.stopped() {
-            for r in s.jobs.iter_mut().filter(|r| r.job.state == JobState::ProcessingStopped) {
+            for r in s
+                .jobs
+                .iter_mut()
+                .filter(|r| r.job.state == JobState::ProcessingStopped)
+            {
                 r.job.state = JobState::Completed;
                 r.completed = Some(now);
             }
@@ -207,7 +236,12 @@ impl PrintService {
             r.completed = Some(now);
         }
         // Drop the oldest documents past the limit; the one just received is always kept.
-        let mut kept: usize = s.jobs.iter().filter_map(|r| r.document.as_ref()).map(|d| d.len()).sum();
+        let mut kept: usize = s
+            .jobs
+            .iter()
+            .filter_map(|r| r.document.as_ref())
+            .map(|d| d.len())
+            .sum();
         for r in s.jobs.iter_mut() {
             if kept <= MAX_KEPT {
                 break;
@@ -222,11 +256,27 @@ impl PrintService {
         }
     }
 
-    fn create(&self, s: &mut ServiceInner, name: String, user: Option<String>, channel: PrintChannel) -> usize {
+    fn create(
+        &self,
+        s: &mut ServiceInner,
+        name: String,
+        user: Option<String>,
+        channel: PrintChannel,
+    ) -> usize {
         let id = s.next_id;
         s.next_id += 1;
         s.jobs.push(Record {
-            job: PrintJob { id, name, user, format: OCTET_STREAM.into(), pages: None, bytes: 0, state: JobState::Pending, channel, kept: false },
+            job: PrintJob {
+                id,
+                name,
+                user,
+                format: OCTET_STREAM.into(),
+                pages: None,
+                bytes: 0,
+                state: JobState::Pending,
+                channel,
+                kept: false,
+            },
             document: None,
             created: self.up_time(),
             active: self.up_time(),
@@ -242,7 +292,10 @@ impl PrintService {
 
     fn expire_at(&self, now: u32) {
         let mut s = self.lock();
-        for r in s.jobs.iter_mut().filter(|r| r.job.state == JobState::Pending && now.saturating_sub(r.active) > MULTIPLE_OPERATION_TIME_OUT) {
+        for r in s.jobs.iter_mut().filter(|r| {
+            r.job.state == JobState::Pending
+                && now.saturating_sub(r.active) > MULTIPLE_OPERATION_TIME_OUT
+        }) {
             r.end_unfinished(JobState::Aborted, now);
         }
     }
@@ -271,18 +324,36 @@ impl PrintService {
 
     /// Answer one HTTP request: IPP, or the status page.
     pub fn http(&self, mut req: HttpRequest) -> Vec<u8> {
-        let host = req.header("host").filter(|h| !h.is_empty()).unwrap_or("localhost").to_string();
-        if req.method == "POST" && req.header("content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("application/ipp")) {
+        let host = req
+            .header("host")
+            .filter(|h| !h.is_empty())
+            .unwrap_or("localhost")
+            .to_string();
+        if req.method == "POST"
+            && req
+                .header("content-type")
+                .is_some_and(|t| t.to_ascii_lowercase().starts_with("application/ipp"))
+        {
             let Some((ipp_req, data)) = Request::parse(&req.body) else {
                 return http::response(400, "Bad Request", "text/plain", b"not an IPP request\n");
             };
             // The document is the rest of the body: keep it in place rather than copy it.
             let attributes = req.body.len() - data.len();
             req.body.drain(..attributes);
-            return http::response(200, "OK", "application/ipp", &self.ipp(&ipp_req, req.body, req.truncated, &host));
+            return http::response(
+                200,
+                "OK",
+                "application/ipp",
+                &self.ipp(&ipp_req, req.body, req.truncated, &host),
+            );
         }
         match (req.method.as_str(), req.path.as_str()) {
-            ("GET", "/") => http::response(200, "OK", "text/html; charset=utf-8", self.status_page().as_bytes()),
+            ("GET", "/") => http::response(
+                200,
+                "OK",
+                "text/html; charset=utf-8",
+                self.status_page().as_bytes(),
+            ),
             _ => http::response(404, "Not Found", "text/plain", b"not found\n"),
         }
     }
@@ -294,7 +365,15 @@ impl PrintService {
             .jobs
             .iter()
             .rev()
-            .map(|r| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>", r.job.id, escape(&r.job.name), r.job.format, job_state_name(r.job.state)))
+            .map(|r| {
+                format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    r.job.id,
+                    escape(&r.job.name),
+                    r.job.format,
+                    job_state_name(r.job.state)
+                )
+            })
             .collect();
         format!(
             "<!DOCTYPE html><html><head><title>{0}</title></head><body><h1>{0}</h1><p>{1}</p><table><tr><th>Job</th><th>Name</th><th>Format</th><th>State</th></tr>{2}</table></body></html>",
@@ -334,7 +413,10 @@ impl PrintService {
                     return Writer::new(req, status::TOO_LARGE).finish();
                 }
                 let mut s = self.lock();
-                let name = req.op("job-name").and_then(|a| a.text()).unwrap_or_else(|| format!("Job {}", s.next_id));
+                let name = req
+                    .op("job-name")
+                    .and_then(|a| a.text())
+                    .unwrap_or_else(|| format!("Job {}", s.next_id));
                 let user = req.op("requesting-user-name").and_then(|a| a.text());
                 let i = self.create(&mut s, name, user, PrintChannel::Ipp);
                 if req.operation == PRINT_JOB {
@@ -351,7 +433,9 @@ impl PrintService {
             SEND_DOCUMENT => {
                 let now = self.up_time();
                 let mut s = self.lock();
-                let Some(i) = job_index(req, &s.jobs) else { return Writer::new(req, status::NOT_FOUND).finish() };
+                let Some(i) = job_index(req, &s.jobs) else {
+                    return Writer::new(req, status::NOT_FOUND).finish();
+                };
                 if s.jobs[i].job.state != JobState::Pending {
                     return Writer::new(req, status::NOT_POSSIBLE).finish();
                 }
@@ -366,15 +450,25 @@ impl PrintService {
                 // One document a job (multiple-document-jobs-supported is false), sent at once
                 // or in parts with last-document false until the last. Only this record holds
                 // a pending job's parts (document() serves none), so they extend in place.
-                let doc = match s.jobs[i].document.take().map(|d| Arc::try_unwrap(d).unwrap_or_else(|d| (*d).clone())) {
+                let doc = match s.jobs[i]
+                    .document
+                    .take()
+                    .map(|d| Arc::try_unwrap(d).unwrap_or_else(|d| (*d).clone()))
+                {
                     Some(mut doc) => {
                         doc.extend_from_slice(&data);
                         doc
                     }
                     None => data,
                 };
-                let last = req.op("last-document").and_then(|a| a.int()).is_none_or(|v| v != 0);
-                let format = req.op("document-format").and_then(|a| a.text()).or_else(|| Some(s.jobs[i].job.format.clone()));
+                let last = req
+                    .op("last-document")
+                    .and_then(|a| a.int())
+                    .is_none_or(|v| v != 0);
+                let format = req
+                    .op("document-format")
+                    .and_then(|a| a.text())
+                    .or_else(|| Some(s.jobs[i].job.format.clone()));
                 if last {
                     self.finish(&mut s, i, doc, format);
                 } else {
@@ -388,7 +482,9 @@ impl PrintService {
             CANCEL_JOB => {
                 let now = self.up_time();
                 let mut s = self.lock();
-                let Some(i) = job_index(req, &s.jobs) else { return Writer::new(req, status::NOT_FOUND).finish() };
+                let Some(i) = job_index(req, &s.jobs) else {
+                    return Writer::new(req, status::NOT_FOUND).finish();
+                };
                 let r = &mut s.jobs[i];
                 if r.job.state.done() {
                     return Writer::new(req, status::NOT_POSSIBLE).finish();
@@ -404,26 +500,47 @@ impl PrintService {
             }
             GET_JOB_ATTRIBUTES => {
                 let s = self.lock();
-                let Some(i) = job_index(req, &s.jobs) else { return Writer::new(req, status::NOT_FOUND).finish() };
+                let Some(i) = job_index(req, &s.jobs) else {
+                    return Writer::new(req, status::NOT_FOUND).finish();
+                };
                 let mut w = Writer::new(req, status::OK);
                 w.group(ipp::JOB_GROUP);
-                job_attributes(&mut w, &s.jobs[i], &printer_uri, &s.state, requested.as_deref());
+                job_attributes(
+                    &mut w,
+                    &s.jobs[i],
+                    &printer_uri,
+                    &s.state,
+                    requested.as_deref(),
+                );
                 w.finish()
             }
             GET_JOBS => {
                 let s = self.lock();
-                let which = req.op("which-jobs").and_then(|a| a.text()).unwrap_or_else(|| "not-completed".into());
-                let limit = req.op("limit").and_then(|a| a.int()).filter(|l| *l > 0).map_or(usize::MAX, |l| l as usize);
+                let which = req
+                    .op("which-jobs")
+                    .and_then(|a| a.text())
+                    .unwrap_or_else(|| "not-completed".into());
+                let limit = req
+                    .op("limit")
+                    .and_then(|a| a.int())
+                    .filter(|l| *l > 0)
+                    .map_or(usize::MAX, |l| l as usize);
                 // Without requested-attributes, a job's id and URI only (RFC 8011 §4.2.6.1).
                 let minimal = ["job-id".to_string(), "job-uri".to_string()];
                 let wanted = requested.as_deref().unwrap_or(&minimal[..]);
                 let mut w = Writer::new(req, status::OK);
                 // Newest first, as printers list them.
-                for r in s.jobs.iter().rev().filter(|r| match which.as_str() {
-                    "completed" => r.job.state.done(),
-                    "all" => true,
-                    _ => !r.job.state.done(),
-                }).take(limit) {
+                for r in s
+                    .jobs
+                    .iter()
+                    .rev()
+                    .filter(|r| match which.as_str() {
+                        "completed" => r.job.state.done(),
+                        "all" => true,
+                        _ => !r.job.state.done(),
+                    })
+                    .take(limit)
+                {
                     w.group(ipp::JOB_GROUP);
                     job_attributes(&mut w, r, &printer_uri, &s.state, Some(wanted));
                 }
@@ -438,7 +555,15 @@ impl PrintService {
     fn printer_attributes(&self, w: &mut Writer, uri: &str, requested: Option<&[String]>) {
         let s = self.lock();
         let want = |name: &str| {
-            requested.is_none_or(|r| r.iter().any(|a| a == name || matches!(a.as_str(), "all" | "printer-description" | "job-template" | "media-col-database")))
+            requested.is_none_or(|r| {
+                r.iter().any(|a| {
+                    a == name
+                        || matches!(
+                            a.as_str(),
+                            "all" | "printer-description" | "job-template" | "media-col-database"
+                        )
+                })
+            })
         };
         use ipp::{CHARSET, KEYWORD, LANGUAGE, MIME, NAME, TEXT, URI as URI_TAG};
         macro_rules! put {
@@ -545,7 +670,14 @@ pub fn name_uuid(name: &str) -> String {
     b[6] = (b[6] & 0x0F) | 0x50;
     b[8] = (b[8] & 0x3F) | 0x80;
     let x: String = b.iter().map(|v| format!("{v:02x}")).collect();
-    format!("urn:uuid:{}-{}-{}-{}-{}", &x[..8], &x[8..12], &x[12..16], &x[16..20], &x[20..])
+    format!(
+        "urn:uuid:{}-{}-{}-{}-{}",
+        &x[..8],
+        &x[8..12],
+        &x[12..16],
+        &x[16..20],
+        &x[20..]
+    )
 }
 
 /// A media-col value: size and margins (PWG 5100.7 §6.3).
@@ -574,8 +706,24 @@ fn job_state_name(state: JobState) -> &'static str {
 }
 
 /// A job's attributes (RFC 8011 §5.3), limited to `requested` when given.
-fn job_attributes(w: &mut Writer, r: &Record, printer_uri: &str, state: &PrinterState, requested: Option<&[String]>) {
-    let want = |name: &str| requested.is_none_or(|q| q.iter().any(|a| a == name || matches!(a.as_str(), "all" | "job-description" | "job-status" | "job-template")));
+fn job_attributes(
+    w: &mut Writer,
+    r: &Record,
+    printer_uri: &str,
+    state: &PrinterState,
+    requested: Option<&[String]>,
+) {
+    let want = |name: &str| {
+        requested.is_none_or(|q| {
+            q.iter().any(|a| {
+                a == name
+                    || matches!(
+                        a.as_str(),
+                        "all" | "job-description" | "job-status" | "job-template"
+                    )
+            })
+        })
+    };
     let j = &r.job;
     if want("job-id") {
         w.int("job-id", j.id as i32);
@@ -590,7 +738,11 @@ fn job_attributes(w: &mut Writer, r: &Record, printer_uri: &str, state: &Printer
         w.str(ipp::NAME, "job-name", &j.name);
     }
     if want("job-originating-user-name") {
-        w.str(ipp::NAME, "job-originating-user-name", j.user.as_deref().unwrap_or("anonymous"));
+        w.str(
+            ipp::NAME,
+            "job-originating-user-name",
+            j.user.as_deref().unwrap_or("anonymous"),
+        );
     }
     if want("job-state") {
         w.enm("job-state", j.state.ipp());
@@ -616,11 +768,18 @@ fn job_attributes(w: &mut Writer, r: &Record, printer_uri: &str, state: &Printer
         w.str(ipp::MIME, "document-format", &j.format);
     }
     if want("job-impressions-completed") {
-        let done = if j.state == JobState::Completed { j.pages.unwrap_or(0) } else { 0 };
+        let done = if j.state == JobState::Completed {
+            j.pages.unwrap_or(0)
+        } else {
+            0
+        };
         w.int("job-impressions-completed", done as i32);
     }
     if want("job-k-octets") {
-        w.int("job-k-octets", j.bytes.div_ceil(1024).min(i32::MAX as u64) as i32);
+        w.int(
+            "job-k-octets",
+            j.bytes.div_ceil(1024).min(i32::MAX as u64) as i32,
+        );
     }
     if want("time-at-creation") {
         w.int("time-at-creation", r.created as i32);
@@ -641,7 +800,13 @@ fn job_attributes(w: &mut Writer, r: &Record, printer_uri: &str, state: &Printer
 fn job_index(req: &Request, jobs: &[Record]) -> Option<usize> {
     let id = match req.op("job-id").and_then(|a| a.int()) {
         Some(id) => id as u32,
-        None => req.op("job-uri")?.text()?.rsplit('/').next()?.parse().ok()?,
+        None => req
+            .op("job-uri")?
+            .text()?
+            .rsplit('/')
+            .next()?
+            .parse()
+            .ok()?,
     };
     jobs.iter().position(|r| r.job.id == id)
 }
@@ -652,7 +817,11 @@ fn raw_title(data: &[u8]) -> Option<String> {
     let title = head.lines().find_map(|l| {
         let l = l.trim_start_matches('\u{1b}');
         if let Some(rest) = l.strip_prefix("%%Title:") {
-            return Some(rest.trim().trim_matches(|c| c == '(' || c == ')').to_string());
+            return Some(
+                rest.trim()
+                    .trim_matches(|c| c == '(' || c == ')')
+                    .to_string(),
+            );
         }
         let at = l.find("@PJL JOB NAME")?;
         Some(l[at..].split('"').nth(1)?.to_string())
@@ -661,7 +830,9 @@ fn raw_title(data: &[u8]) -> Option<String> {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 impl Printer for PrintService {
@@ -688,9 +859,22 @@ pub fn descriptors(identity: &Identity, raw: bool) -> (Vec<u8>, Vec<u8>) {
     let device = descriptors::device(identity, 64, 0, 0, 0);
     let mut body = Vec::new();
     let raw_interface = raw.then_some((RAW_EP, 2u8));
-    let interfaces: Vec<(u8, u8)> = raw_interface.into_iter().chain([(IPP_EPS[0], 4), (IPP_EPS[1], 4)]).collect();
+    let interfaces: Vec<(u8, u8)> = raw_interface
+        .into_iter()
+        .chain([(IPP_EPS[0], 4), (IPP_EPS[1], 4)])
+        .collect();
     for (number, (ep, protocol)) in interfaces.iter().copied().enumerate() {
-        body.extend_from_slice(&[9, descriptors::DT_INTERFACE, number as u8, 0, 2, 0x07, 0x01, protocol, 0]);
+        body.extend_from_slice(&[
+            9,
+            descriptors::DT_INTERFACE,
+            number as u8,
+            0,
+            2,
+            0x07,
+            0x01,
+            protocol,
+            0,
+        ]);
         for address in [ep, 0x80 | ep] {
             body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, address, 0x02]);
             body.extend_from_slice(&MAX_PACKET.to_le_bytes());
@@ -755,13 +939,23 @@ impl PrinterServices {
         // One device, one UUID: the scanner's is the printer's, as ipp-usb and Bonjour
         // advertise both under it.
         let scanner = scan.then(|| ScanService::new(product, serial, &service.uuid()));
-        PrinterServices { service: Some(service), scanner }
+        PrinterServices {
+            service: Some(service),
+            scanner,
+        }
     }
 
     /// A scanner, with no printer.
     pub fn scanner(product: &str, serial: &str) -> Self {
-        let scanner = ScanService::new(product, serial, &name_uuid(&format!("agent-hardware scanner {serial}")));
-        PrinterServices { service: None, scanner: Some(scanner) }
+        let scanner = ScanService::new(
+            product,
+            serial,
+            &name_uuid(&format!("agent-hardware scanner {serial}")),
+        );
+        PrinterServices {
+            service: None,
+            scanner: Some(scanner),
+        }
     }
 
     /// The print service, on a device that prints.
@@ -810,7 +1004,10 @@ impl PrinterServices {
     pub fn answer(&self, req: HttpRequest) -> Answer {
         let not_found = || http::response(404, "Not Found", "text/plain", b"not found\n");
         if req.path.starts_with("/eSCL/") {
-            return self.scanner.as_ref().map_or_else(|| Answer::Now(not_found()), |s| s.answer(&req));
+            return self
+                .scanner
+                .as_ref()
+                .map_or_else(|| Answer::Now(not_found()), |s| s.answer(&req));
         }
         Answer::Now(match (&self.service, &self.scanner) {
             (Some(service), _) => service.http(req),
@@ -863,7 +1060,10 @@ impl UsbPrinter {
             services,
             inner: Mutex::new(UsbInner {
                 configured: false,
-                connections: [HttpConnection::new(MAX_DOCUMENT + 64 * 1024), HttpConnection::new(MAX_DOCUMENT + 64 * 1024)],
+                connections: [
+                    HttpConnection::new(MAX_DOCUMENT + 64 * 1024),
+                    HttpConnection::new(MAX_DOCUMENT + 64 * 1024),
+                ],
                 responses: [VecDeque::new(), VecDeque::new()],
                 waiting: [VecDeque::new(), VecDeque::new()],
                 answering: [false; 2],
@@ -932,7 +1132,12 @@ impl UsbPrinter {
             let answer = match event {
                 HttpEvent::Continue => Answer::Now(b"HTTP/1.1 100 Continue\r\n\r\n".to_vec()),
                 HttpEvent::Request(req) => self.services.answer(req),
-                HttpEvent::Malformed => Answer::Now(http::response(400, "Bad Request", "text/plain", b"malformed request\n")),
+                HttpEvent::Malformed => Answer::Now(http::response(
+                    400,
+                    "Bad Request",
+                    "text/plain",
+                    b"malformed request\n",
+                )),
             };
             let bytes = match answer {
                 Answer::Now(bytes) => bytes,
@@ -974,13 +1179,19 @@ impl UsbPrinter {
     fn device_id(&self) -> String {
         match &self.services.service {
             Some(service) => service.device_id(),
-            None => format!("MFG:agent-hardware;MDL:{0};CLS:SCANNER;DES:agent-hardware {0};SN:{1};", self.identity.product, self.identity.serial),
+            None => format!(
+                "MFG:agent-hardware;MDL:{0};CLS:SCANNER;DES:agent-hardware {0};SN:{1};",
+                self.identity.product, self.identity.serial
+            ),
         }
     }
 
     /// GET_PORT_STATUS' byte: the printer's, or on a scanner on line with no error.
     fn port_status(&self) -> u8 {
-        self.services.service.as_ref().map_or(0x18, |s| s.port_status())
+        self.services
+            .service
+            .as_ref()
+            .map_or(0x18, |s| s.port_status())
     }
 
     /// End the raw job if its bytes stopped coming, or at once with `force`.
@@ -1052,7 +1263,13 @@ impl Function for UsbPrinter {
                 }
                 ControlReply::Ack
             }
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -1072,7 +1289,9 @@ impl Function for UsbPrinter {
     fn unpoll_in(&self, ep: u32, data: Vec<u8>) {
         let Some(i) = Self::ipp_slot(ep) else { return };
         let mut s = self.lock();
-        data.into_iter().rev().for_each(|b| s.responses[i].push_front(b));
+        data.into_iter()
+            .rev()
+            .for_each(|b| s.responses[i].push_front(b));
     }
 
     fn has_in(&self, ep: u32) -> bool {
@@ -1096,7 +1315,9 @@ impl Function for UsbPrinter {
             s.raw_last = Some(Instant::now());
             return true;
         }
-        let Some(i) = Self::ipp_slot(ep) else { return false };
+        let Some(i) = Self::ipp_slot(ep) else {
+            return false;
+        };
         let events = self.lock().connections[i].push(data);
         if events.is_empty() {
             return true;
@@ -1158,7 +1379,13 @@ mod tests {
         b.extend_from_slice(&op.to_be_bytes());
         b.extend_from_slice(&1u32.to_be_bytes());
         b.push(ipp::OPERATION_GROUP);
-        for (tag, name, value) in [(ipp::CHARSET, "attributes-charset", &b"utf-8"[..]), (ipp::LANGUAGE, "attributes-natural-language", b"en")].iter().chain(attrs) {
+        for (tag, name, value) in [
+            (ipp::CHARSET, "attributes-charset", &b"utf-8"[..]),
+            (ipp::LANGUAGE, "attributes-natural-language", b"en"),
+        ]
+        .iter()
+        .chain(attrs)
+        {
             b.push(*tag);
             b.extend_from_slice(&(name.len() as u16).to_be_bytes());
             b.extend_from_slice(name.as_bytes());
@@ -1200,18 +1427,45 @@ mod tests {
     #[test]
     fn class_requests() {
         let p = UsbPrinter::new(identity(), false);
-        let id = |p: &UsbPrinter| match p.control(Setup { request_type: 0xA1, request: 0, value: 0, index: 0, length: 1024 }, &[]) {
+        let id = |p: &UsbPrinter| match p.control(
+            Setup {
+                request_type: 0xA1,
+                request: 0,
+                value: 0,
+                index: 0,
+                length: 1024,
+            },
+            &[],
+        ) {
             ControlReply::Data(d) => d,
             other => panic!("{other:?}"),
         };
         let d = id(&p);
         assert_eq!(u16::from_be_bytes([d[0], d[1]]) as usize, d.len());
-        assert!(String::from_utf8_lossy(&d[2..]).starts_with("MFG:agent-hardware;MDL:Printer;CMD:PDF,PWGRaster,URF;"));
-        let status = |p: &UsbPrinter| p.control(Setup { request_type: 0xA1, request: 1, value: 0, index: 0, length: 1 }, &[]);
+        assert!(String::from_utf8_lossy(&d[2..])
+            .starts_with("MFG:agent-hardware;MDL:Printer;CMD:PDF,PWGRaster,URF;"));
+        let status = |p: &UsbPrinter| {
+            p.control(
+                Setup {
+                    request_type: 0xA1,
+                    request: 1,
+                    value: 0,
+                    index: 0,
+                    length: 1,
+                },
+                &[],
+            )
+        };
         assert_eq!(status(&p), ControlReply::Data(vec![0x18]));
-        p.services().set_state(PrinterState { out_of_paper: true, ..Default::default() });
+        p.services().set_state(PrinterState {
+            out_of_paper: true,
+            ..Default::default()
+        });
         assert_eq!(status(&p), ControlReply::Data(vec![0x30]));
-        p.services().set_state(PrinterState { offline: true, ..Default::default() });
+        p.services().set_state(PrinterState {
+            offline: true,
+            ..Default::default()
+        });
         assert_eq!(status(&p), ControlReply::Data(vec![0x00]));
     }
 
@@ -1219,19 +1473,71 @@ mod tests {
     fn prints_over_ipp_usb() {
         let p = UsbPrinter::new(identity(), false);
         let attrs = call(&p, &ipp_request(GET_PRINTER_ATTRIBUTES, &[], b""));
-        assert_eq!(attrs.attr(ipp::PRINTER_GROUP, "printer-state").unwrap().int(), Some(3));
-        assert_eq!(attrs.attr(ipp::PRINTER_GROUP, "printer-uri-supported").unwrap().text().as_deref(), Some("ipp://localhost:60000/ipp/print"));
-        assert_eq!(attrs.attr(ipp::PRINTER_GROUP, "document-format-supported").unwrap().texts(), FORMATS);
+        assert_eq!(
+            attrs
+                .attr(ipp::PRINTER_GROUP, "printer-state")
+                .unwrap()
+                .int(),
+            Some(3)
+        );
+        assert_eq!(
+            attrs
+                .attr(ipp::PRINTER_GROUP, "printer-uri-supported")
+                .unwrap()
+                .text()
+                .as_deref(),
+            Some("ipp://localhost:60000/ipp/print")
+        );
+        assert_eq!(
+            attrs
+                .attr(ipp::PRINTER_GROUP, "document-format-supported")
+                .unwrap()
+                .texts(),
+            FORMATS
+        );
 
         let pdf = b"%PDF-1.4\n<</Type /Page>> <</Type /Page>>";
-        let r = call(&p, &ipp_request(PRINT_JOB, &[(ipp::NAME, "job-name", b"report"), (ipp::MIME, "document-format", PDF.as_bytes())], pdf));
+        let r = call(
+            &p,
+            &ipp_request(
+                PRINT_JOB,
+                &[
+                    (ipp::NAME, "job-name", b"report"),
+                    (ipp::MIME, "document-format", PDF.as_bytes()),
+                ],
+                pdf,
+            ),
+        );
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-id").unwrap().int(), Some(1));
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-state").unwrap().int(), Some(9));
         let jobs = p.services().service().unwrap().jobs();
-        assert_eq!((jobs[0].name.as_str(), jobs[0].format.as_str(), jobs[0].pages, jobs[0].bytes), ("report", PDF, Some(2), pdf.len() as u64));
-        assert_eq!(p.services().service().unwrap().document(1).unwrap().as_slice(), pdf);
+        assert_eq!(
+            (
+                jobs[0].name.as_str(),
+                jobs[0].format.as_str(),
+                jobs[0].pages,
+                jobs[0].bytes
+            ),
+            ("report", PDF, Some(2), pdf.len() as u64)
+        );
+        assert_eq!(
+            p.services()
+                .service()
+                .unwrap()
+                .document(1)
+                .unwrap()
+                .as_slice(),
+            pdf
+        );
 
-        let r = call(&p, &ipp_request(PRINT_JOB, &[(ipp::MIME, "document-format", b"text/plain")], b"hi"));
+        let r = call(
+            &p,
+            &ipp_request(
+                PRINT_JOB,
+                &[(ipp::MIME, "document-format", b"text/plain")],
+                b"hi",
+            ),
+        );
         let (version, status) = (r.version, r.operation);
         assert_eq!((version, status), ([2, 0], status::FORMAT_NOT_SUPPORTED));
     }
@@ -1239,32 +1545,101 @@ mod tests {
     #[test]
     fn stopped_printers_hold_jobs() {
         let p = UsbPrinter::new(identity(), false);
-        p.services().set_state(PrinterState { jam: true, ..Default::default() });
-        let attrs = call(&p, &ipp_request(GET_PRINTER_ATTRIBUTES, &[(ipp::KEYWORD, "requested-attributes", b"printer-state"), (ipp::KEYWORD, "", b"printer-state-reasons")], b""));
-        assert_eq!(attrs.attr(ipp::PRINTER_GROUP, "printer-state").unwrap().int(), Some(5));
-        assert_eq!(attrs.attr(ipp::PRINTER_GROUP, "printer-state-reasons").unwrap().texts(), ["media-jam-error"]);
-        assert!(attrs.attr(ipp::PRINTER_GROUP, "printer-name").is_none(), "only what was asked");
+        p.services().set_state(PrinterState {
+            jam: true,
+            ..Default::default()
+        });
+        let attrs = call(
+            &p,
+            &ipp_request(
+                GET_PRINTER_ATTRIBUTES,
+                &[
+                    (ipp::KEYWORD, "requested-attributes", b"printer-state"),
+                    (ipp::KEYWORD, "", b"printer-state-reasons"),
+                ],
+                b"",
+            ),
+        );
+        assert_eq!(
+            attrs
+                .attr(ipp::PRINTER_GROUP, "printer-state")
+                .unwrap()
+                .int(),
+            Some(5)
+        );
+        assert_eq!(
+            attrs
+                .attr(ipp::PRINTER_GROUP, "printer-state-reasons")
+                .unwrap()
+                .texts(),
+            ["media-jam-error"]
+        );
+        assert!(
+            attrs.attr(ipp::PRINTER_GROUP, "printer-name").is_none(),
+            "only what was asked"
+        );
 
         // Create-Job, then Send-Document with the document, as CUPS sends it.
-        let r = call(&p, &ipp_request(CREATE_JOB, &[(ipp::NAME, "job-name", b"memo")], b""));
+        let r = call(
+            &p,
+            &ipp_request(CREATE_JOB, &[(ipp::NAME, "job-name", b"memo")], b""),
+        );
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-state").unwrap().int(), Some(3));
-        let r = call(&p, &ipp_request(SEND_DOCUMENT, &[(ipp::INTEGER, "job-id", &1i32.to_be_bytes()), (ipp::BOOLEAN, "last-document", &[1]), (ipp::MIME, "document-format", OCTET_STREAM.as_bytes())], b"%PDF-1.7 x"));
+        let r = call(
+            &p,
+            &ipp_request(
+                SEND_DOCUMENT,
+                &[
+                    (ipp::INTEGER, "job-id", &1i32.to_be_bytes()),
+                    (ipp::BOOLEAN, "last-document", &[1]),
+                    (ipp::MIME, "document-format", OCTET_STREAM.as_bytes()),
+                ],
+                b"%PDF-1.7 x",
+            ),
+        );
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-state").unwrap().int(), Some(6));
-        assert_eq!(p.services().service().unwrap().jobs()[0].format, PDF, "sniffed");
+        assert_eq!(
+            p.services().service().unwrap().jobs()[0].format,
+            PDF,
+            "sniffed"
+        );
 
         let r = call(&p, &ipp_request(GET_JOBS, &[], b""));
-        assert_eq!(r.groups.iter().filter(|(g, _)| *g == ipp::JOB_GROUP).count(), 1, "one job not completed");
+        assert_eq!(
+            r.groups
+                .iter()
+                .filter(|(g, _)| *g == ipp::JOB_GROUP)
+                .count(),
+            1,
+            "one job not completed"
+        );
         p.services().set_state(PrinterState::default());
-        let r = call(&p, &ipp_request(GET_JOB_ATTRIBUTES, &[(ipp::URI, "job-uri", b"ipp://localhost/ipp/print/1")], b""));
+        let r = call(
+            &p,
+            &ipp_request(
+                GET_JOB_ATTRIBUTES,
+                &[(ipp::URI, "job-uri", b"ipp://localhost/ipp/print/1")],
+                b"",
+            ),
+        );
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-state").unwrap().int(), Some(9));
-        let r = call(&p, &ipp_request(CANCEL_JOB, &[(ipp::INTEGER, "job-id", &1i32.to_be_bytes())], b""));
+        let r = call(
+            &p,
+            &ipp_request(
+                CANCEL_JOB,
+                &[(ipp::INTEGER, "job-id", &1i32.to_be_bytes())],
+                b"",
+            ),
+        );
         assert_eq!(r.operation, status::NOT_POSSIBLE);
     }
 
     /// An IPP request straight to the service, as if its HTTP body had been cut short or not.
     fn direct(p: &PrintService, body: &[u8], truncated: bool) -> Request {
         let (req, data) = Request::parse(body).unwrap();
-        Request::parse(&p.ipp(&req, data.to_vec(), truncated, "localhost")).unwrap().0
+        Request::parse(&p.ipp(&req, data.to_vec(), truncated, "localhost"))
+            .unwrap()
+            .0
     }
 
     fn job_id(id: i32) -> (u8, &'static str, [u8; 4]) {
@@ -1279,17 +1654,42 @@ mod tests {
         let mut http = format!("POST /ipp/print HTTP/1.1\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
         http.extend_from_slice(&body);
         assert!(p.bulk_out(2, &http));
-        assert!(p.bulk_out(2, b"POST /ipp/print HTTP/1.1\r\nContent-Length: 500\r\n\r\nhalf"));
+        assert!(p.bulk_out(
+            2,
+            b"POST /ipp/print HTTP/1.1\r\nContent-Length: 500\r\n\r\nhalf"
+        ));
         assert!(p.bulk_out(1, b"%!PS"));
-        assert!(p.has_in(2) && p.poll_in(2, 1).is_some(), "an answer is queued");
+        assert!(
+            p.has_in(2) && p.poll_in(2, 1).is_some(),
+            "an answer is queued"
+        );
 
-        assert_eq!(p.control(Setup { request_type: 0x00, request: 0x09, value: 1, index: 0, length: 0 }, &[]), ControlReply::Ack);
+        assert_eq!(
+            p.control(
+                Setup {
+                    request_type: 0x00,
+                    request: 0x09,
+                    value: 1,
+                    index: 0,
+                    length: 0
+                },
+                &[]
+            ),
+            ControlReply::Ack
+        );
         assert_eq!(p.poll_in(2, 512), None, "the old answer is gone");
         let jobs = p.services().service().unwrap().jobs();
-        assert_eq!((jobs.len(), jobs[0].channel, jobs[0].format.as_str()), (1, PrintChannel::Raw, agent_hardware_core::POSTSCRIPT), "the raw job ended");
+        assert_eq!(
+            (jobs.len(), jobs[0].channel, jobs[0].format.as_str()),
+            (1, PrintChannel::Raw, agent_hardware_core::POSTSCRIPT),
+            "the raw job ended"
+        );
         // The next client's request is answered from its first byte.
         let r = call(&p, &ipp_request(GET_PRINTER_ATTRIBUTES, &[], b""));
-        assert_eq!(r.attr(ipp::PRINTER_GROUP, "printer-state").unwrap().int(), Some(3));
+        assert_eq!(
+            r.attr(ipp::PRINTER_GROUP, "printer-state").unwrap().int(),
+            Some(3)
+        );
     }
 
     #[test]
@@ -1297,16 +1697,40 @@ mod tests {
         let p = PrintService::new("Printer", "AH-prn1");
         direct(&p, &ipp_request(CREATE_JOB, &[], b""), false);
         let (tag, name, id) = job_id(1);
-        let r = direct(&p, &ipp_request(SEND_DOCUMENT, &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[0])], b"%PDF-1.7 part"), false);
+        let r = direct(
+            &p,
+            &ipp_request(
+                SEND_DOCUMENT,
+                &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[0])],
+                b"%PDF-1.7 part",
+            ),
+            false,
+        );
         assert_eq!(r.operation, status::OK);
-        let r = direct(&p, &ipp_request(SEND_DOCUMENT, &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[1])], b"and the rest"), true);
+        let r = direct(
+            &p,
+            &ipp_request(
+                SEND_DOCUMENT,
+                &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[1])],
+                b"and the rest",
+            ),
+            true,
+        );
         assert_eq!(r.operation, status::TOO_LARGE);
         let job = &p.jobs()[0];
         assert_eq!((job.state, job.kept), (JobState::Aborted, false));
         assert!(p.document(1).is_none());
-        let r = direct(&p, &ipp_request(GET_JOB_ATTRIBUTES, &[(tag, name, &id)], b""), false);
+        let r = direct(
+            &p,
+            &ipp_request(GET_JOB_ATTRIBUTES, &[(tag, name, &id)], b""),
+            false,
+        );
         assert_eq!(r.attr(ipp::JOB_GROUP, "job-state").unwrap().int(), Some(8));
-        assert!(r.attr(ipp::JOB_GROUP, "time-at-completed").unwrap().int().is_some());
+        assert!(r
+            .attr(ipp::JOB_GROUP, "time-at-completed")
+            .unwrap()
+            .int()
+            .is_some());
     }
 
     #[test]
@@ -1314,12 +1738,27 @@ mod tests {
         let p = PrintService::new("Printer", "AH-prn1");
         direct(&p, &ipp_request(CREATE_JOB, &[], b""), false);
         let (tag, name, id) = job_id(1);
-        direct(&p, &ipp_request(SEND_DOCUMENT, &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[0])], b"%PDF-1.7 part"), false);
-        let r = direct(&p, &ipp_request(CANCEL_JOB, &[(tag, name, &id)], b""), false);
+        direct(
+            &p,
+            &ipp_request(
+                SEND_DOCUMENT,
+                &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[0])],
+                b"%PDF-1.7 part",
+            ),
+            false,
+        );
+        let r = direct(
+            &p,
+            &ipp_request(CANCEL_JOB, &[(tag, name, &id)], b""),
+            false,
+        );
         assert_eq!(r.operation, status::OK);
         let job = &p.jobs()[0];
         assert_eq!((job.state, job.kept), (JobState::Canceled, false));
-        assert!(p.document(1).is_none(), "the partial document is not served as the job's");
+        assert!(
+            p.document(1).is_none(),
+            "the partial document is not served as the job's"
+        );
     }
 
     #[test]
@@ -1327,16 +1766,43 @@ mod tests {
         let p = PrintService::new("Printer", "AH-prn1");
         direct(&p, &ipp_request(CREATE_JOB, &[], b""), false);
         let (tag, name, id) = job_id(1);
-        direct(&p, &ipp_request(SEND_DOCUMENT, &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[0])], b"%PDF-1.7 "), false);
-        direct(&p, &ipp_request(SEND_DOCUMENT, &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[1])], b"<</Type /Page>>"), false);
-        assert_eq!(p.document(1).unwrap().as_slice(), b"%PDF-1.7 <</Type /Page>>");
+        direct(
+            &p,
+            &ipp_request(
+                SEND_DOCUMENT,
+                &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[0])],
+                b"%PDF-1.7 ",
+            ),
+            false,
+        );
+        direct(
+            &p,
+            &ipp_request(
+                SEND_DOCUMENT,
+                &[(tag, name, &id), (ipp::BOOLEAN, "last-document", &[1])],
+                b"<</Type /Page>>",
+            ),
+            false,
+        );
+        assert_eq!(
+            p.document(1).unwrap().as_slice(),
+            b"%PDF-1.7 <</Type /Page>>"
+        );
 
         direct(&p, &ipp_request(CREATE_JOB, &[], b""), false);
         p.expire_at(p.up_time() + MULTIPLE_OPERATION_TIME_OUT);
-        assert_eq!(p.jobs()[1].state, JobState::Pending, "still within the time-out");
+        assert_eq!(
+            p.jobs()[1].state,
+            JobState::Pending,
+            "still within the time-out"
+        );
         p.expire_at(p.up_time() + MULTIPLE_OPERATION_TIME_OUT + 1);
         assert_eq!(p.jobs()[1].state, JobState::Aborted);
-        assert_eq!(p.jobs()[0].state, JobState::Completed, "a finished job stays");
+        assert_eq!(
+            p.jobs()[0].state,
+            JobState::Completed,
+            "a finished job stays"
+        );
     }
 
     #[test]
@@ -1345,17 +1811,29 @@ mod tests {
         assert!(p.bulk_out(1, b"\x1b%-12345X@PJL JOB NAME=\"letter\"\r\n"));
         assert!(p.bulk_out(1, b"@PJL ENTER LANGUAGE=PDF\r\n%PDF-1.4 <</Type /Page>>"));
         p.tick();
-        assert!(p.services().service().unwrap().jobs().is_empty(), "still coming");
+        assert!(
+            p.services().service().unwrap().jobs().is_empty(),
+            "still coming"
+        );
         p.flush_raw(true);
         let jobs = p.services().service().unwrap().jobs();
-        assert_eq!((jobs[0].name.as_str(), jobs[0].format.as_str(), jobs[0].channel), ("letter", PDF, PrintChannel::Raw));
+        assert_eq!(
+            (
+                jobs[0].name.as_str(),
+                jobs[0].format.as_str(),
+                jobs[0].channel
+            ),
+            ("letter", PDF, PrintChannel::Raw)
+        );
     }
 
     #[test]
     fn http_status_page_and_unknown_paths() {
         let mut c = HttpConnection::new(1024);
         let ev = c.push(b"GET / HTTP/1.1\r\n\r\nGET /eSCL/ScannerCapabilities HTTP/1.1\r\n\r\n");
-        let [HttpEvent::Request(page), HttpEvent::Request(scan)] = &ev[..] else { panic!("{ev:?}") };
+        let [HttpEvent::Request(page), HttpEvent::Request(scan)] = &ev[..] else {
+            panic!("{ev:?}")
+        };
         // A printer has no scanner; a multifunction printer and a scanner do.
         let p = UsbPrinter::new(identity(), false);
         assert!(p.http(page.clone()).starts_with(b"HTTP/1.1 200 OK"));
@@ -1383,7 +1861,16 @@ mod tests {
         http.extend_from_slice(&body);
         assert!(p.bulk_out(2, &http));
         assert!(p.poll_in(2, 512).unwrap().starts_with(b"HTTP/1.1 404"));
-        let id = match p.control(Setup { request_type: 0xA1, request: 0, value: 0, index: 0, length: 1024 }, &[]) {
+        let id = match p.control(
+            Setup {
+                request_type: 0xA1,
+                request: 0,
+                value: 0,
+                index: 0,
+                length: 1024,
+            },
+            &[],
+        ) {
             ControlReply::Data(d) => d,
             other => panic!("{other:?}"),
         };
@@ -1393,21 +1880,39 @@ mod tests {
     #[test]
     fn multifunction_conditions_reach_the_scanner() {
         let p = UsbPrinter::new(identity(), true);
-        p.services().set_state(PrinterState { jam: true, scanner: Some(ScannerState { cover_open: true, ..Default::default() }), ..Default::default() });
+        p.services().set_state(PrinterState {
+            jam: true,
+            scanner: Some(ScannerState {
+                cover_open: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
         assert!(p.services().service().unwrap().state().jam);
         assert!(p.services().scan_service().unwrap().state().cover_open);
         assert_eq!(p.view()["scanner"]["adf"], "cover-open");
     }
     /// SET_CONFIGURATION 1 (USB 2.0 §9.4.7), as the host sends it on enumeration.
     fn configure(p: &UsbPrinter) {
-        p.control(Setup { request_type: 0, request: 0x09, value: 1, index: 0, length: 0 }, &[]);
+        p.control(
+            Setup {
+                request_type: 0,
+                request: 0x09,
+                value: 1,
+                index: 0,
+                length: 0,
+            },
+            &[],
+        );
     }
 
     /// Everything queued on bulk IN `ep`, waiting up to 30 s for `n` responses' status lines.
     fn read_responses(p: &UsbPrinter, ep: u32, n: usize) -> String {
         let mut got = Vec::new();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while String::from_utf8_lossy(&got).matches("HTTP/1.1 ").count() < n && std::time::Instant::now() < until {
+        while String::from_utf8_lossy(&got).matches("HTTP/1.1 ").count() < n
+            && std::time::Instant::now() < until
+        {
             match p.poll_in(ep, 1 << 20) {
                 Some(d) => got.extend(d),
                 None => std::thread::sleep(std::time::Duration::from_millis(5)),
@@ -1425,19 +1930,32 @@ mod tests {
         let post = format!("POST /eSCL/ScanJobs HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{settings}", settings.len());
         assert!(p.bulk_out(2, post.as_bytes()));
         let created = read_responses(&p, 2, 1);
-        let location = created.lines().find_map(|l| l.strip_prefix("Location: http://localhost")).expect("a Location").to_string();
+        let location = created
+            .lines()
+            .find_map(|l| l.strip_prefix("Location: http://localhost"))
+            .expect("a Location")
+            .to_string();
         // A 600 dpi page, then a status request behind it on the same connection.
         let next = format!("GET {location}/NextDocument HTTP/1.1\r\nHost: localhost\r\n\r\nGET /eSCL/ScannerStatus HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(p.bulk_out(2, next.as_bytes()));
         // The other connection answers at once, the page still rendering or not.
-        assert!(p.bulk_out(3, b"GET /eSCL/ScannerStatus HTTP/1.1\r\nHost: localhost\r\n\r\n"));
-        assert!(p.poll_in(3, 1 << 20).is_some_and(|d| d.starts_with(b"HTTP/1.1 200 OK")));
+        assert!(p.bulk_out(
+            3,
+            b"GET /eSCL/ScannerStatus HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        ));
+        assert!(p
+            .poll_in(3, 1 << 20)
+            .is_some_and(|d| d.starts_with(b"HTTP/1.1 200 OK")));
         // On the first connection, in the order asked: the page, then the status.
         let answers = read_responses(&p, 2, 2);
         let page = answers.find("Content-Type: image/png").expect("the page");
         let status = answers.find("<scan:ScannerStatus").expect("the status");
         assert!(page < status, "answers in the order asked");
-        assert_eq!(agent_hardware_core::Scanner::scans(p.services().scan_service().unwrap())[0].pages[0].pixels, [5100, 7016]);
+        assert_eq!(
+            agent_hardware_core::Scanner::scans(p.services().scan_service().unwrap())[0].pages[0]
+                .pixels,
+            [5100, 7016]
+        );
     }
 
     #[test]
@@ -1445,17 +1963,31 @@ mod tests {
         let p = UsbPrinter::scanner(identity());
         configure(&p);
         let settings = "<scan:ScanSettings><scan:XResolution>600</scan:XResolution><scan:YResolution>600</scan:YResolution></scan:ScanSettings>";
-        let post = format!("POST /eSCL/ScanJobs HTTP/1.1\r\nContent-Length: {}\r\n\r\n{settings}", settings.len());
+        let post = format!(
+            "POST /eSCL/ScanJobs HTTP/1.1\r\nContent-Length: {}\r\n\r\n{settings}",
+            settings.len()
+        );
         assert!(p.bulk_out(2, post.as_bytes()));
         let created = read_responses(&p, 2, 1);
-        let location = created.lines().find_map(|l| l.strip_prefix("Location: http://localhost")).expect("a Location").to_string();
-        assert!(p.bulk_out(2, format!("GET {location}/NextDocument HTTP/1.1\r\n\r\n").as_bytes()));
+        let location = created
+            .lines()
+            .find_map(|l| l.strip_prefix("Location: http://localhost"))
+            .expect("a Location")
+            .to_string();
+        assert!(p.bulk_out(
+            2,
+            format!("GET {location}/NextDocument HTTP/1.1\r\n\r\n").as_bytes()
+        ));
         // ipp-usb restarts while the page renders: the new client's answers come alone.
         configure(&p);
         assert!(p.bulk_out(2, b"GET /eSCL/ScannerStatus HTTP/1.1\r\n\r\n"));
         std::thread::sleep(std::time::Duration::from_secs(3));
         let answers = read_responses(&p, 2, 1);
-        assert!(answers.starts_with("HTTP/1.1 200 OK") && answers.contains("<scan:ScannerStatus"), "{}", &answers[..answers.len().min(200)]);
+        assert!(
+            answers.starts_with("HTTP/1.1 200 OK") && answers.contains("<scan:ScannerStatus"),
+            "{}",
+            &answers[..answers.len().min(200)]
+        );
         assert!(!answers.contains("image/jpeg"), "the old page is not sent");
     }
 }

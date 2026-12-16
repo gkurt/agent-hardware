@@ -14,8 +14,8 @@
 
 use crate::coreaudio::{self, AudioObjectID, PLUGIN_VERSION};
 use agent_hardware_core::{
-    dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Player, PlugSpec, Recorder, Recording,
-    Result, Sound, State, Tape, Via, SAMPLE_RATE,
+    dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent,
+    Player, PlugSpec, Recorder, Recording, Result, Sound, State, Tape, Via, SAMPLE_RATE,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -49,9 +49,15 @@ impl HalBackend {
         }
         let Some(plugin) = coreaudio::plugin() else {
             return Err(if std::path::Path::new(BUNDLE).exists() {
-                ("the audio plug-in is installed but coreaudiod has not loaded it".into(), "sudo killall coreaudiod")
+                (
+                    "the audio plug-in is installed but coreaudiod has not loaded it".into(),
+                    "sudo killall coreaudiod",
+                )
             } else {
-                ("agent-hardware's audio plug-in is not installed".into(), FIX)
+                (
+                    "agent-hardware's audio plug-in is not installed".into(),
+                    FIX,
+                )
             });
         };
         match coreaudio::plugin_version(plugin) {
@@ -73,7 +79,11 @@ impl Backend for HalBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        &[DeviceKind::Microphone, DeviceKind::Speaker, DeviceKind::Headset]
+        &[
+            DeviceKind::Microphone,
+            DeviceKind::Speaker,
+            DeviceKind::Headset,
+        ]
     }
 
     fn caveat(&self, kind: DeviceKind) -> Option<String> {
@@ -93,12 +103,17 @@ impl Backend for HalBackend {
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         match spec.kind {
-            DeviceKind::Microphone | DeviceKind::Speaker => Ok(Box::new(self.make(spec, spec.kind, "")?)),
+            DeviceKind::Microphone | DeviceKind::Speaker => {
+                Ok(Box::new(self.make(spec, spec.kind, "")?))
+            }
             DeviceKind::Headset => {
                 // The microphone first: if the speaker fails, the microphone drops with it.
                 let microphone = self.make(spec, DeviceKind::Microphone, ".mic")?;
                 let speaker = self.make(spec, DeviceKind::Speaker, ".spk")?;
-                Ok(Box::new(HalHeadset { microphone, speaker }))
+                Ok(Box::new(HalHeadset {
+                    microphone,
+                    speaker,
+                }))
             }
             DeviceKind::Keyboard
             | DeviceKind::Mouse
@@ -119,7 +134,10 @@ impl Backend for HalBackend {
             | DeviceKind::Scanner
             | DeviceKind::Network
             | DeviceKind::Bluetooth
-            | DeviceKind::Ble => Err(Error::new(ErrorCode::Unsupported, format!("the audio plug-in cannot make a {}", spec.kind.name()))),
+            | DeviceKind::Ble => Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("the audio plug-in cannot make a {}", spec.kind.name()),
+            )),
         }
     }
 }
@@ -129,10 +147,16 @@ impl HalBackend {
     /// a headset's two apart in their UIDs.
     fn make(&self, spec: &PlugSpec, kind: DeviceKind, suffix: &str) -> Result<HalDevice> {
         let input = kind == DeviceKind::Microphone;
-        let plugin = self.plugin().map_err(|(reason, fix)| Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix))?;
+        let plugin = self.plugin().map_err(|(reason, fix)| {
+            Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix)
+        })?;
         // The UID names the daemon, so two sessions' devices never collide, and is what the
         // OS's default-device settings remember the device by.
-        let uid = format!("dev.agent-hardware.{}.{}{suffix}", std::process::id(), spec.serial);
+        let uid = format!(
+            "dev.agent-hardware.{}.{}{suffix}",
+            std::process::id(),
+            spec.serial
+        );
         let device = add(plugin, &uid, &spec.name, input)?;
         let shared = Arc::new(Mutex::new(Shared::default()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -149,7 +173,15 @@ impl HalBackend {
             .name(format!("hal-{}", spec.id))
             .spawn(move || pump.run())
             .map_err(|e| Error::internal(format!("starting the audio thread: {e}")))?;
-        Ok(HalDevice { kind, uid, name: spec.name.clone(), shared, stop, object, thread: Mutex::new(Some(thread)) })
+        Ok(HalDevice {
+            kind,
+            uid,
+            name: spec.name.clone(),
+            shared,
+            stop,
+            object,
+            thread: Mutex::new(Some(thread)),
+        })
     }
 }
 
@@ -200,7 +232,10 @@ fn add(plugin: AudioObjectID, uid: &str, name: &str, input: bool) -> Result<Audi
         }
         if Instant::now() > deadline {
             let _ = coreaudio::unplug(plugin, uid);
-            return Err(Error::new(ErrorCode::Timeout, "the audio plug-in added the device but CoreAudio never listed it"));
+            return Err(Error::new(
+                ErrorCode::Timeout,
+                "the audio plug-in added the device but CoreAudio never listed it",
+            ));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -270,7 +305,9 @@ impl Pump {
                     {
                         let mut s = self.lock();
                         s.streaming = false;
-                        s.error = Some(format!("the audio plug-in stopped answering (CoreAudio error {code})"));
+                        s.error = Some(format!(
+                            "the audio plug-in stopped answering (CoreAudio error {code})"
+                        ));
                     }
                     if since.elapsed() > Duration::from_millis(500) {
                         if let Some(plugin) = coreaudio::plugin() {
@@ -320,10 +357,16 @@ impl Pump {
             drop(s);
             let floats: Vec<f32> = samples.iter().map(|&v| v as f32 / 32768.0).collect();
             if let Err(code) = coreaudio::mic_samples(device, &floats) {
-                self.lock().error = Some(format!("sending the microphone's sound failed (CoreAudio error {code})"));
+                self.lock().error = Some(format!(
+                    "sending the microphone's sound failed (CoreAudio error {code})"
+                ));
             }
         } else if !status.played.is_empty() {
-            let samples: Vec<i16> = status.played.iter().map(|&v| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect();
+            let samples: Vec<i16> = status
+                .played
+                .iter()
+                .map(|&v| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+                .collect();
             s.frames_received += samples.len() as u64 / SPEAKER_CHANNELS as u64;
             s.tape.push(&samples);
             let peak = samples.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
@@ -373,7 +416,10 @@ impl Drop for HalDevice {
 
 impl Device for HalDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, format!("a {} takes no input events", self.kind.name())))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            format!("a {} takes no input events", self.kind.name()),
+        ))
     }
 
     fn details(&self) -> Value {

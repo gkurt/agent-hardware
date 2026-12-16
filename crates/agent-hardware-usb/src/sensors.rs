@@ -24,13 +24,16 @@
 //! OrientationSensor read it.
 
 use crate::descriptors::Identity;
-use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, DATA_ARRAY, DATA_VAR, LOGICAL, PHYSICAL};
+use crate::hid_reports::{
+    HidShell, Items, ReportKind, ReportRequest, APPLICATION, DATA_ARRAY, DATA_VAR, LOGICAL,
+    PHYSICAL,
+};
 use crate::server::{ControlReply, Function, Setup};
 use agent_hardware_core::{Readings, Sensor, G};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
-use web_time::{Duration, Instant};
 use tokio::sync::Notify;
+use web_time::{Duration, Instant};
 
 const PAGE_SENSOR: u16 = 0x20;
 const SENSOR_COLLECTION: u16 = 0x01;
@@ -208,7 +211,10 @@ fn report_id(k: usize) -> u8 {
 /// A named array: one byte choosing among `selectors`, inside a logical collection named by
 /// `usage`.
 fn named_array(d: &mut Items, usage: u16, selectors: &[u16], input: bool) {
-    d.usage(usage).logical(1, selectors.len() as i32).fields(8, 1).collection(LOGICAL);
+    d.usage(usage)
+        .logical(1, selectors.len() as i32)
+        .fields(8, 1)
+        .collection(LOGICAL);
     for s in selectors {
         d.usage(*s);
     }
@@ -222,9 +228,14 @@ fn named_array(d: &mut Items, usage: u16, selectors: &[u16], input: bool) {
 
 pub fn report_descriptor() -> Vec<u8> {
     let mut d = Items::default();
-    d.usage_page(PAGE_SENSOR).usage(SENSOR_COLLECTION).collection(APPLICATION);
+    d.usage_page(PAGE_SENSOR)
+        .usage(SENSOR_COLLECTION)
+        .collection(APPLICATION);
     for (i, k) in KINDS.iter().enumerate() {
-        d.usage_page(PAGE_SENSOR).usage(k.usage).collection(PHYSICAL).report_id(report_id(i));
+        d.usage_page(PAGE_SENSOR)
+            .usage(k.usage)
+            .collection(PHYSICAL)
+            .report_id(report_id(i));
         // Feature report: [id, connection, reporting, power, state, min interval, interval,
         // sensitivity].
         d.unit_exponent(0);
@@ -234,20 +245,36 @@ pub fn report_descriptor() -> Vec<u8> {
         named_array(&mut d, SENSOR_STATE, &SENSOR_STATES, false);
         // Intervals in milliseconds: unit 0 is the property's default unit, which Linux
         // takes as milliseconds (hid_sensor_parse_common_attributes).
-        d.usage(PROP_MIN_REPORT_INTERVAL).logical(0, i32::MAX).fields(32, 1).feature(DATA_VAR);
-        d.usage(PROP_REPORT_INTERVAL).logical(0, i32::MAX).fields(32, 1).feature(DATA_VAR);
-        d.usage(k.sensitivity).logical(0, k.max).fields(32, 1).unit_exponent(k.exponent).feature(DATA_VAR);
+        d.usage(PROP_MIN_REPORT_INTERVAL)
+            .logical(0, i32::MAX)
+            .fields(32, 1)
+            .feature(DATA_VAR);
+        d.usage(PROP_REPORT_INTERVAL)
+            .logical(0, i32::MAX)
+            .fields(32, 1)
+            .feature(DATA_VAR);
+        d.usage(k.sensitivity)
+            .logical(0, k.max)
+            .fields(32, 1)
+            .unit_exponent(k.exponent)
+            .feature(DATA_VAR);
         // Input report: [id, state, event, data...].
         d.unit_exponent(0);
         named_array(&mut d, SENSOR_STATE, &SENSOR_STATES, true);
         named_array(&mut d, SENSOR_EVENT, &SENSOR_EVENTS, true);
         d.unit_exponent(k.exponent);
         for axis in k.axes {
-            d.usage(*axis).logical(k.min, k.max).fields(k.bits, k.count).input(DATA_VAR);
+            d.usage(*axis)
+                .logical(k.min, k.max)
+                .fields(k.bits, k.count)
+                .input(DATA_VAR);
         }
         // After the axes, so the axes keep their offsets: Linux and the tests read them there.
         if k.heading {
-            d.usage(COMPASS_HEADING).logical(0, 360_000).fields(32, 1).input(DATA_VAR);
+            d.usage(COMPASS_HEADING)
+                .logical(0, 360_000)
+                .fields(32, 1)
+                .input(DATA_VAR);
         }
         if k.accuracy {
             d.unit_exponent(0);
@@ -287,16 +314,30 @@ impl SensorHub {
     pub fn new(identity: Identity) -> Arc<Self> {
         // Reporting every change at full power until told otherwise, so a host that never
         // configures the sensors (a program reading the raw HID device) still sees data.
-        let props = Props { reporting: REPORTING_ALL, power: POWER_D0, interval_ms: DEFAULT_INTERVAL_MS, sensitivity: 0, last: None };
+        let props = Props {
+            reporting: REPORTING_ALL,
+            power: POWER_D0,
+            interval_ms: DEFAULT_INTERVAL_MS,
+            sensitivity: 0,
+            last: None,
+        };
         let hub = Arc::new(SensorHub {
             shell: HidShell::new(identity, report_descriptor(), 10, Vec::new()),
-            hub: Mutex::new(Hub { readings: Readings::default(), props: [props; KINDS.len()], sets: 0, polls: 0 }),
+            hub: Mutex::new(Hub {
+                readings: Readings::default(),
+                props: [props; KINDS.len()],
+                sets: 0,
+                polls: 0,
+            }),
         });
         // A web page has no threads: there agent-hardware-wasm calls `tick` when it asks.
         #[cfg(not(target_arch = "wasm32"))]
         {
             let weak = Arc::downgrade(&hub);
-            std::thread::Builder::new().name("sensors".into()).spawn(move || run(weak)).expect("spawning the sensor thread");
+            std::thread::Builder::new()
+                .name("sensors".into())
+                .spawn(move || run(weak))
+                .expect("spawning the sensor thread");
         }
         hub
     }
@@ -321,8 +362,12 @@ impl SensorHub {
         hub.readings = *readings;
         for (i, k) in KINDS.iter().enumerate() {
             let p = hub.props[i];
-            if values(&before, k.source) != values(readings, k.source) && p.reporting != REPORTING_NONE && p.power == POWER_D0 {
-                self.shell.push_latest(input_report(i, readings, EVENT_DATA_UPDATED));
+            if values(&before, k.source) != values(readings, k.source)
+                && p.reporting != REPORTING_NONE
+                && p.power == POWER_D0
+            {
+                self.shell
+                    .push_latest(input_report(i, readings, EVENT_DATA_UPDATED));
                 hub.props[i].last = Some(Instant::now());
             }
         }
@@ -339,9 +384,12 @@ impl SensorHub {
                 continue;
             }
             let every = Duration::from_millis(p.interval_ms.max(MIN_INTERVAL_MS) as u64);
-            let due = p.last.map_or(Duration::ZERO, |l| every.saturating_sub(now - l));
+            let due = p
+                .last
+                .map_or(Duration::ZERO, |l| every.saturating_sub(now - l));
             if due.is_zero() {
-                self.shell.push_latest(input_report(i, &hub.readings, EVENT_DATA_UPDATED));
+                self.shell
+                    .push_latest(input_report(i, &hub.readings, EVENT_DATA_UPDATED));
                 hub.props[i].last = Some(now);
                 next = next.min(every);
             } else {
@@ -357,9 +405,21 @@ impl SensorHub {
             .iter()
             .zip(hub.props.iter())
             .map(|(k, p)| {
-                let reporting = ["none", "all", "threshold", "none-wake", "all-wake", "threshold-wake"];
+                let reporting = [
+                    "none",
+                    "all",
+                    "threshold",
+                    "none-wake",
+                    "all-wake",
+                    "threshold-wake",
+                ];
                 let power = ["undefined", "D0", "D1", "D2", "D3", "D4"];
-                let name = |names: &[&'static str], v: u8| -> &'static str { names.get((v as usize).wrapping_sub(1)).copied().unwrap_or("invalid") };
+                let name = |names: &[&'static str], v: u8| -> &'static str {
+                    names
+                        .get((v as usize).wrapping_sub(1))
+                        .copied()
+                        .unwrap_or("invalid")
+                };
                 (
                     k.source.name().to_string(),
                     json!({
@@ -381,9 +441,16 @@ impl SensorHub {
     }
 
     fn report(&self, request: ReportRequest) -> ControlReply {
-        let index = |id: u8| (1..=KINDS.len() as u8).contains(&id).then(|| id as usize - 1);
+        let index = |id: u8| {
+            (1..=KINDS.len() as u8)
+                .contains(&id)
+                .then(|| id as usize - 1)
+        };
         match request {
-            ReportRequest::Get { kind: ReportKind::Input, id } => match index(id) {
+            ReportRequest::Get {
+                kind: ReportKind::Input,
+                id,
+            } => match index(id) {
                 Some(i) => {
                     let mut hub = self.lock();
                     hub.polls += 1;
@@ -391,13 +458,24 @@ impl SensorHub {
                 }
                 None => ControlReply::Stall,
             },
-            ReportRequest::Get { kind: ReportKind::Feature, id } => match index(id) {
+            ReportRequest::Get {
+                kind: ReportKind::Feature,
+                id,
+            } => match index(id) {
                 Some(i) => ControlReply::Data(feature_report(i, &self.lock().props[i])),
                 None => ControlReply::Stall,
             },
-            ReportRequest::Set { kind: ReportKind::Feature, id, data } => {
-                let (Some(i), Some(body)) = (index(id), data.get(1..17)) else { return ControlReply::Stall };
-                let word = |at: usize| i32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]]);
+            ReportRequest::Set {
+                kind: ReportKind::Feature,
+                id,
+                data,
+            } => {
+                let (Some(i), Some(body)) = (index(id), data.get(1..17)) else {
+                    return ControlReply::Stall;
+                };
+                let word = |at: usize| {
+                    i32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]])
+                };
                 let mut hub = self.lock();
                 hub.sets += 1;
                 let p = &mut hub.props[i];
@@ -414,9 +492,14 @@ impl SensorHub {
                 p.last = None;
                 ControlReply::Ack
             }
-            ReportRequest::Get { kind: ReportKind::Output, .. } | ReportRequest::Set { kind: ReportKind::Input | ReportKind::Output, .. } => {
-                ControlReply::Stall
+            ReportRequest::Get {
+                kind: ReportKind::Output,
+                ..
             }
+            | ReportRequest::Set {
+                kind: ReportKind::Input | ReportKind::Output,
+                ..
+            } => ControlReply::Stall,
         }
     }
 }
@@ -433,7 +516,11 @@ fn values(r: &Readings, source: Source) -> Vec<f32> {
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
@@ -449,24 +536,48 @@ fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
 /// method. With no gravity, or a field along it, there is no heading: identity.
 fn orientation(accel: &[f32; 3], field: &[f32; 3]) -> [f32; 4] {
     const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
-    let Some(up) = unit(accel.map(|a| -a)) else { return IDENTITY };
-    let Some(east) = unit(cross(*field, up)) else { return IDENTITY };
+    let Some(up) = unit(accel.map(|a| -a)) else {
+        return IDENTITY;
+    };
+    let Some(east) = unit(cross(*field, up)) else {
+        return IDENTITY;
+    };
     let north = cross(up, east);
     // r[i][j]: how much device axis j points along earth axis i.
     let r = [east, north, up];
     let trace = r[0][0] + r[1][1] + r[2][2];
     let q = if trace > 0.0 {
         let s = (trace + 1.0).sqrt() * 2.0;
-        [(r[2][1] - r[1][2]) / s, (r[0][2] - r[2][0]) / s, (r[1][0] - r[0][1]) / s, s / 4.0]
+        [
+            (r[2][1] - r[1][2]) / s,
+            (r[0][2] - r[2][0]) / s,
+            (r[1][0] - r[0][1]) / s,
+            s / 4.0,
+        ]
     } else if r[0][0] > r[1][1] && r[0][0] > r[2][2] {
         let s = (1.0 + r[0][0] - r[1][1] - r[2][2]).sqrt() * 2.0;
-        [s / 4.0, (r[0][1] + r[1][0]) / s, (r[0][2] + r[2][0]) / s, (r[2][1] - r[1][2]) / s]
+        [
+            s / 4.0,
+            (r[0][1] + r[1][0]) / s,
+            (r[0][2] + r[2][0]) / s,
+            (r[2][1] - r[1][2]) / s,
+        ]
     } else if r[1][1] > r[2][2] {
         let s = (1.0 + r[1][1] - r[0][0] - r[2][2]).sqrt() * 2.0;
-        [(r[0][1] + r[1][0]) / s, s / 4.0, (r[1][2] + r[2][1]) / s, (r[0][2] - r[2][0]) / s]
+        [
+            (r[0][1] + r[1][0]) / s,
+            s / 4.0,
+            (r[1][2] + r[2][1]) / s,
+            (r[0][2] - r[2][0]) / s,
+        ]
     } else {
         let s = (1.0 + r[2][2] - r[0][0] - r[1][1]).sqrt() * 2.0;
-        [(r[0][2] + r[2][0]) / s, (r[1][2] + r[2][1]) / s, s / 4.0, (r[1][0] - r[0][1]) / s]
+        [
+            (r[0][2] + r[2][0]) / s,
+            (r[1][2] + r[2][1]) / s,
+            s / 4.0,
+            (r[1][0] - r[0][1]) / s,
+        ]
     };
     // q and -q are the same attitude: w not negative, so an unchanged one reports the same.
     if q[3] < 0.0 {
@@ -480,7 +591,9 @@ fn input_report(i: usize, readings: &Readings, event: u8) -> Vec<u8> {
     let k = &KINDS[i];
     let mut r = vec![report_id(i), STATE_READY, event];
     for v in values(readings, k.source) {
-        let raw = (v * k.scale * 10f32.powi(-k.exponent as i32)).round().clamp(k.min as f32, k.max as f32) as i32;
+        let raw = (v * k.scale * 10f32.powi(-k.exponent as i32))
+            .round()
+            .clamp(k.min as f32, k.max as f32) as i32;
         // Little-endian: the low bytes are the field, for 16 bits as for 32.
         r.extend_from_slice(&raw.to_le_bytes()[..k.bits as usize / 8]);
     }
@@ -501,7 +614,11 @@ fn input_report(i: usize, readings: &Readings, event: u8) -> Vec<u8> {
 /// lies flat, as the agent's field has no tilt to compensate against.
 fn heading(field: &[f32; 3]) -> f32 {
     let degrees = (-field[0]).atan2(field[1]).to_degrees();
-    let degrees = if degrees < 0.0 { degrees + 360.0 } else { degrees };
+    let degrees = if degrees < 0.0 {
+        degrees + 360.0
+    } else {
+        degrees
+    };
     // 359.9996 rounds to 360, which is north again.
     if degrees >= 359.9995 {
         0.0
@@ -533,7 +650,8 @@ fn run(hub: std::sync::Weak<SensorHub>) {
 
 impl Function for SensorHub {
     fn control(&self, setup: Setup, data: &[u8]) -> ControlReply {
-        self.shell.control(setup, data, |request| self.report(request))
+        self.shell
+            .control(setup, data, |request| self.report(request))
     }
 
     fn poll_in(&self, ep: u32, max_len: usize) -> Option<Vec<u8>> {
@@ -594,7 +712,11 @@ pub(crate) mod tests {
             }
             at += 1 + len;
         }
-        assert_eq!((at, depth), (d.len(), 0), "items end exactly and every collection closes");
+        assert_eq!(
+            (at, depth),
+            (d.len(), 0),
+            "items end exactly and every collection closes"
+        );
         bits
     }
 
@@ -604,16 +726,37 @@ pub(crate) mod tests {
         let readings = Readings::default();
         for i in 0..KINDS.len() {
             let id = report_id(i);
-            assert_eq!(bits[&(1, id)], (input_report(i, &readings, 0).len() as u32 - 1) * 8, "input {id}");
-            let p = Props { reporting: 2, power: 2, interval_ms: 100, sensitivity: 0, last: None };
-            assert_eq!(bits[&(3, id)], (feature_report(i, &p).len() as u32 - 1) * 8, "feature {id}");
+            assert_eq!(
+                bits[&(1, id)],
+                (input_report(i, &readings, 0).len() as u32 - 1) * 8,
+                "input {id}"
+            );
+            let p = Props {
+                reporting: 2,
+                power: 2,
+                interval_ms: 100,
+                sensitivity: 0,
+                last: None,
+            };
+            assert_eq!(
+                bits[&(3, id)],
+                (feature_report(i, &p).len() as u32 - 1) * 8,
+                "feature {id}"
+            );
         }
         // Flat on its back: z is -1 g, in milli-g.
         let accel = input_report(0, &readings, EVENT_DATA_UPDATED);
         assert_eq!(i32::from_le_bytes(accel[11..15].try_into().unwrap()), -1000);
         // The field along the top: facing north. Along -x: facing east.
         let compass = |field: [f32; 3]| {
-            let r = input_report(2, &Readings { magnet: field, ..readings }, EVENT_DATA_UPDATED);
+            let r = input_report(
+                2,
+                &Readings {
+                    magnet: field,
+                    ..readings
+                },
+                EVENT_DATA_UPDATED,
+            );
             (i32::from_le_bytes(r[15..19].try_into().unwrap()), r[19])
         };
         assert_eq!(compass([0.0, 30.0, -40.0]), (0, ACCURACY_HIGH));
@@ -623,10 +766,26 @@ pub(crate) mod tests {
         // Face up, top to magnetic north: no rotation. Top to the east: a quarter turn
         // clockwise seen from above, -90° about up, [0, 0, -sin 45°, cos 45°].
         let attitude = |field: [f32; 3]| {
-            let r = input_report(4, &Readings { magnet: field, ..readings }, EVENT_DATA_UPDATED);
-            (r[3..11].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>(), r[11])
+            let r = input_report(
+                4,
+                &Readings {
+                    magnet: field,
+                    ..readings
+                },
+                EVENT_DATA_UPDATED,
+            );
+            (
+                r[3..11]
+                    .chunks(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                    .collect::<Vec<_>>(),
+                r[11],
+            )
         };
-        assert_eq!(attitude(readings.magnet), (vec![0, 0, 0, 10_000], ACCURACY_HIGH));
+        assert_eq!(
+            attitude(readings.magnet),
+            (vec![0, 0, 0, 10_000], ACCURACY_HIGH)
+        );
         assert_eq!(attitude([-20.0, 0.0, -44.0]).0, vec![0, 0, -7071, 7071]);
         // 320 lux in hundredths.
         let light = input_report(3, &readings, EVENT_DATA_UPDATED);
@@ -637,22 +796,62 @@ pub(crate) mod tests {
     fn host_turns_sensors_on_and_off() {
         let hub = SensorHub::new(identity());
         // Linux turning the accelerometer off: no events, D4, then back on at 50 ms.
-        let mut off = feature_report(0, &Props { reporting: 1, power: 6, interval_ms: 100, sensitivity: 0, last: None });
-        assert_eq!(hub.report(ReportRequest::Set { kind: ReportKind::Feature, id: 1, data: &off }), ControlReply::Ack);
+        let mut off = feature_report(
+            0,
+            &Props {
+                reporting: 1,
+                power: 6,
+                interval_ms: 100,
+                sensitivity: 0,
+                last: None,
+            },
+        );
+        assert_eq!(
+            hub.report(ReportRequest::Set {
+                kind: ReportKind::Feature,
+                id: 1,
+                data: &off
+            }),
+            ControlReply::Ack
+        );
         // Take what it reported while on (the reporting thread starts with every sensor due).
         while hub.shell.poll_in(1, 64).is_some() {}
-        let changed = Readings { accel: [0.0, -G, 0.0], ..Readings::default() };
+        let changed = Readings {
+            accel: [0.0, -G, 0.0],
+            ..Readings::default()
+        };
         hub.set(&changed);
-        std::iter::from_fn(|| hub.shell.poll_in(1, 64)).for_each(|r| assert_ne!(r[0], 1, "an accelerometer turned off reports nothing"));
+        std::iter::from_fn(|| hub.shell.poll_in(1, 64))
+            .for_each(|r| assert_ne!(r[0], 1, "an accelerometer turned off reports nothing"));
         off[2] = REPORTING_ALL;
         off[3] = POWER_D0;
         off[9..13].copy_from_slice(&50u32.to_le_bytes());
-        hub.report(ReportRequest::Set { kind: ReportKind::Feature, id: 1, data: &off });
-        let ControlReply::Data(f) = hub.report(ReportRequest::Get { kind: ReportKind::Feature, id: 1 }) else { panic!() };
-        assert_eq!((f[2], f[3], u32::from_le_bytes(f[9..13].try_into().unwrap())), (REPORTING_ALL, POWER_D0, 50));
+        hub.report(ReportRequest::Set {
+            kind: ReportKind::Feature,
+            id: 1,
+            data: &off,
+        });
+        let ControlReply::Data(f) = hub.report(ReportRequest::Get {
+            kind: ReportKind::Feature,
+            id: 1,
+        }) else {
+            panic!()
+        };
+        assert_eq!(
+            (f[2], f[3], u32::from_le_bytes(f[9..13].try_into().unwrap())),
+            (REPORTING_ALL, POWER_D0, 50)
+        );
         // A poll answers with the current value.
-        let ControlReply::Data(r) = hub.report(ReportRequest::Get { kind: ReportKind::Input, id: 1 }) else { panic!() };
-        assert_eq!((r[2], i32::from_le_bytes(r[7..11].try_into().unwrap())), (EVENT_POLL_RESPONSE, -1000));
+        let ControlReply::Data(r) = hub.report(ReportRequest::Get {
+            kind: ReportKind::Input,
+            id: 1,
+        }) else {
+            panic!()
+        };
+        assert_eq!(
+            (r[2], i32::from_le_bytes(r[7..11].try_into().unwrap())),
+            (EVENT_POLL_RESPONSE, -1000)
+        );
         assert_eq!(hub.view()["sensors"]["accel"]["interval_ms"], 50);
     }
 }

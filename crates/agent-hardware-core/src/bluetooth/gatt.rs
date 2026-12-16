@@ -40,16 +40,27 @@ impl Uuid {
     /// `180d`, `0x180d`, a 32-bit `0000180d`, or a full `0000180d-0000-1000-8000-00805f9b34fb`.
     pub fn parse(text: &str) -> Result<Self> {
         let t = text.trim();
-        let hex = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
-        let bad = || Error::invalid(format!("'{text}' is not a UUID: give 4 hex digits (180d), 8, or a full 128-bit UUID"));
+        let hex = t
+            .strip_prefix("0x")
+            .or_else(|| t.strip_prefix("0X"))
+            .unwrap_or(t);
+        let bad = || {
+            Error::invalid(format!(
+                "'{text}' is not a UUID: give 4 hex digits (180d), 8, or a full 128-bit UUID"
+            ))
+        };
         match hex.len() {
-            4 | 8 => u32::from_str_radix(hex, 16).map(|v| Uuid(BASE | (v as u128) << 96)).map_err(|_| bad()),
+            4 | 8 => u32::from_str_radix(hex, 16)
+                .map(|v| Uuid(BASE | (v as u128) << 96))
+                .map_err(|_| bad()),
             36 => {
                 let dashes: Vec<usize> = hex.match_indices('-').map(|(i, _)| i).collect();
                 if dashes != [8, 13, 18, 23] {
                     return Err(bad());
                 }
-                u128::from_str_radix(&hex.replace('-', ""), 16).map(Uuid).map_err(|_| bad())
+                u128::from_str_radix(&hex.replace('-', ""), 16)
+                    .map(Uuid)
+                    .map_err(|_| bad())
             }
             _ => Err(bad()),
         }
@@ -91,7 +102,15 @@ impl fmt::Display for Uuid {
             return write!(f, "{v:04x}");
         }
         let h = format!("{:032x}", self.0);
-        write!(f, "{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+        write!(
+            f,
+            "{}-{}-{}-{}-{}",
+            &h[..8],
+            &h[8..12],
+            &h[12..16],
+            &h[16..20],
+            &h[20..]
+        )
     }
 }
 
@@ -165,7 +184,11 @@ impl Security {
             "none" => Security::None,
             "encryption" => Security::Encryption,
             "authentication" => Security::Authentication,
-            _ => return Err(Error::invalid(format!("'{s}' is not a security requirement: none, encryption or authentication"))),
+            _ => {
+                return Err(Error::invalid(format!(
+                    "'{s}' is not a security requirement: none, encryption or authentication"
+                )))
+            }
         })
     }
 
@@ -251,31 +274,78 @@ struct RawDescriptor {
 impl GattSpec {
     /// A preset by name, or `None` if there is none of that name.
     pub fn preset(name: &str) -> Option<Self> {
-        let c = |uuid: u16, properties: &[Property], value: &[u8]| Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value: value.to_vec(), security: Security::None, descriptors: Vec::new() };
+        let c = |uuid: u16, properties: &[Property], value: &[u8]| Characteristic {
+            uuid: Uuid::from_u16(uuid),
+            properties: properties.to_vec(),
+            value: value.to_vec(),
+            security: Security::None,
+            descriptors: Vec::new(),
+        };
         let sig = |uuid: u16, characteristics| (Uuid::from_u16(uuid), characteristics);
         let (title, appearance, services) = match name {
             // Heart Rate Service 1.0: Heart Rate Measurement (flags 0: an 8-bit rate, 72 bpm)
             // and Body Sensor Location (1, chest).
-            "heart-rate" => ("Heart Rate", 0x0340, vec![sig(0x180D, vec![c(0x2A37, &[Property::Notify], &[0x00, 72]), c(0x2A38, &[Property::Read], &[0x01])])]),
+            "heart-rate" => (
+                "Heart Rate",
+                0x0340,
+                vec![sig(
+                    0x180D,
+                    vec![
+                        c(0x2A37, &[Property::Notify], &[0x00, 72]),
+                        c(0x2A38, &[Property::Read], &[0x01]),
+                    ],
+                )],
+            ),
             // Battery Service 1.0: Battery Level, 100%.
-            "battery" => ("Battery", 0x0000, vec![sig(0x180F, vec![c(0x2A19, &[Property::Read, Property::Notify], &[100])])]),
+            "battery" => (
+                "Battery",
+                0x0000,
+                vec![sig(
+                    0x180F,
+                    vec![c(0x2A19, &[Property::Read, Property::Notify], &[100])],
+                )],
+            ),
             // Health Thermometer Service 1.0: Temperature Measurement (flags 0, Celsius, as an
             // IEEE 11073 FLOAT: 36.6 is 366 at exponent -1) and Temperature Type (2, body).
-            "thermometer" => {
-                ("Thermometer", 0x0300, vec![sig(0x1809, vec![c(0x2A1C, &[Property::Indicate], &[0x00, 0x6E, 0x01, 0x00, 0xFF]), c(0x2A1D, &[Property::Read], &[0x02])])])
-            }
+            "thermometer" => (
+                "Thermometer",
+                0x0300,
+                vec![sig(
+                    0x1809,
+                    vec![
+                        c(
+                            0x2A1C,
+                            &[Property::Indicate],
+                            &[0x00, 0x6E, 0x01, 0x00, 0xFF],
+                        ),
+                        c(0x2A1D, &[Property::Read], &[0x02]),
+                    ],
+                )],
+            ),
             // Nordic's UART Service, the vendor service many devices carry serial data over:
             // the host writes to RX (with or without a response) and is notified on TX.
             "uart" => {
                 let nus = |n: u128| Uuid(0x6E40_0000_B5A3_F393_E0A9_E50E_24DC_CA9E | n << 96);
-                let characteristic = |uuid, properties: &[Property]| Characteristic { uuid, properties: properties.to_vec(), value: Vec::new(), security: Security::None, descriptors: Vec::new() };
+                let characteristic = |uuid, properties: &[Property]| Characteristic {
+                    uuid,
+                    properties: properties.to_vec(),
+                    value: Vec::new(),
+                    security: Security::None,
+                    descriptors: Vec::new(),
+                };
                 let rx = characteristic(nus(2), &[Property::Write, Property::WriteWithoutResponse]);
                 let tx = characteristic(nus(3), &[Property::Notify]);
                 ("UART", 0x0000, vec![(nus(1), vec![rx, tx])])
             }
             _ => return None,
         };
-        let services: Vec<Service> = services.into_iter().map(|(uuid, characteristics)| Service { uuid, characteristics }).collect();
+        let services: Vec<Service> = services
+            .into_iter()
+            .map(|(uuid, characteristics)| Service {
+                uuid,
+                characteristics,
+            })
+            .collect();
         Some(GattSpec {
             source: name.to_string(),
             name: Some(format!("agent-hardware {title}")),
@@ -288,13 +358,16 @@ impl GattSpec {
 
     /// A file's JSON. `source` is where it came from, for `get` and for messages.
     pub fn parse(json: &str, source: &str) -> Result<Self> {
-        let raw: RawSpec = serde_json::from_str(json).map_err(|e| Error::invalid(format!("{source}: {e}")))?;
+        let raw: RawSpec =
+            serde_json::from_str(json).map_err(|e| Error::invalid(format!("{source}: {e}")))?;
         let at = |what: String| Error::invalid(format!("{source}: {what}"));
         let mut services = Vec::new();
         for s in raw.services {
             let uuid = Uuid::parse(&s.uuid).map_err(|e| at(e.message))?;
             if uuid.short().is_some_and(|v| BUILT_IN.contains(&v)) {
-                return Err(at(format!("service {uuid} is one every peripheral has, and is added for it: leave it out")));
+                return Err(at(format!(
+                    "service {uuid} is one every peripheral has, and is added for it: leave it out"
+                )));
             }
             let mut characteristics = Vec::new();
             for ch in s.characteristics {
@@ -302,41 +375,82 @@ impl GattSpec {
                 if ch.properties.is_empty() {
                     return Err(at(format!("characteristic {uuid} has no properties")));
                 }
-                let properties = ch.properties.iter().map(|p| Property::parse(p)).collect::<Result<Vec<_>>>().map_err(|e| at(e.message))?;
-                let value = parse_hex(&ch.value).map_err(|e| at(format!("characteristic {uuid}: {}", e.message)))?;
+                let properties = ch
+                    .properties
+                    .iter()
+                    .map(|p| Property::parse(p))
+                    .collect::<Result<Vec<_>>>()
+                    .map_err(|e| at(e.message))?;
+                let value = parse_hex(&ch.value)
+                    .map_err(|e| at(format!("characteristic {uuid}: {}", e.message)))?;
                 if value.len() > MAX_VALUE {
-                    return Err(at(format!("characteristic {uuid}'s value is {} bytes; at most {MAX_VALUE}", value.len())));
+                    return Err(at(format!(
+                        "characteristic {uuid}'s value is {} bytes; at most {MAX_VALUE}",
+                        value.len()
+                    )));
                 }
-                let security = ch.security.as_deref().map_or(Ok(Security::None), Security::parse).map_err(|e| at(format!("characteristic {uuid}: {}", e.message)))?;
+                let security = ch
+                    .security
+                    .as_deref()
+                    .map_or(Ok(Security::None), Security::parse)
+                    .map_err(|e| at(format!("characteristic {uuid}: {}", e.message)))?;
                 let mut descriptors = Vec::new();
                 for d in ch.descriptors {
-                    let at_descriptor = |what: String| at(format!("characteristic {uuid}'s descriptor {}: {what}", d.uuid));
+                    let at_descriptor = |what: String| {
+                        at(format!(
+                            "characteristic {uuid}'s descriptor {}: {what}",
+                            d.uuid
+                        ))
+                    };
                     let duuid = Uuid::parse(&d.uuid).map_err(|e| at_descriptor(e.message))?;
                     if duuid == Uuid::from_u16(CLIENT_CONFIGURATION) {
                         return Err(at_descriptor("a characteristic that notifies or indicates gets its Client Characteristic Configuration on its own: leave it out".into()));
                     }
                     let value = parse_hex(&d.value).map_err(|e| at_descriptor(e.message))?;
                     if value.len() > MAX_VALUE {
-                        return Err(at_descriptor(format!("its value is {} bytes; at most {MAX_VALUE}", value.len())));
+                        return Err(at_descriptor(format!(
+                            "its value is {} bytes; at most {MAX_VALUE}",
+                            value.len()
+                        )));
                     }
                     descriptors.push(Descriptor { uuid: duuid, value });
                 }
-                characteristics.push(Characteristic { uuid, properties, value, security, descriptors });
+                characteristics.push(Characteristic {
+                    uuid,
+                    properties,
+                    value,
+                    security,
+                    descriptors,
+                });
             }
-            services.push(Service { uuid, characteristics });
+            services.push(Service {
+                uuid,
+                characteristics,
+            });
         }
         let appearance = match raw.appearance {
             None => 0,
-            Some(Value::Number(n)) => n.as_u64().and_then(|v| u16::try_from(v).ok()).ok_or_else(|| at(format!("appearance {n} is not 0 to 65535")))?,
+            Some(Value::Number(n)) => n
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| at(format!("appearance {n} is not 0 to 65535")))?,
             Some(Value::String(s)) => {
                 let hex = s.trim().strip_prefix("0x").unwrap_or(s.trim());
-                u16::from_str_radix(hex, 16).map_err(|_| at(format!("appearance '{s}' is not a 16-bit number")))?
+                u16::from_str_radix(hex, 16)
+                    .map_err(|_| at(format!("appearance '{s}' is not a 16-bit number")))?
             }
             Some(other) => return Err(at(format!("appearance {other} is not a number"))),
         };
-        let advertise = raw.advertise.unwrap_or(RawAdvertise { services: None, manufacturer: None });
+        let advertise = raw.advertise.unwrap_or(RawAdvertise {
+            services: None,
+            manufacturer: None,
+        });
         let advertised = match advertise.services {
-            Some(list) => list.iter().map(|u| Uuid::parse(u)).collect::<Result<Vec<_>>>().map_err(|e| at(e.message))?,
+            Some(list) => list
+                .iter()
+                .map(|u| Uuid::parse(u))
+                .collect::<Result<Vec<_>>>()
+                .map_err(|e| at(e.message))?,
             None => services.iter().map(|s| s.uuid).collect(),
         };
         let manufacturer = match advertise.manufacturer {
@@ -344,11 +458,22 @@ impl GattSpec {
             Some(m) => {
                 let (company, data) = m.split_once(':').unwrap_or((&m, ""));
                 let company = u16::from_str_radix(company.trim().trim_start_matches("0x"), 16)
-                    .map_err(|_| at(format!("manufacturer '{m}' is <company id in hex>:<data in hex>, as ffff:0102")))?;
+                    .map_err(|_| {
+                        at(format!(
+                            "manufacturer '{m}' is <company id in hex>:<data in hex>, as ffff:0102"
+                        ))
+                    })?;
                 (company, parse_hex(data).map_err(|e| at(e.message))?)
             }
         };
-        Ok(GattSpec { source: source.to_string(), name: raw.name, appearance, advertised, manufacturer, services })
+        Ok(GattSpec {
+            source: source.to_string(),
+            name: raw.name,
+            appearance,
+            advertised,
+            manufacturer,
+            services,
+        })
     }
 }
 
@@ -360,7 +485,10 @@ mod tests {
     fn uuids_parse_and_print_short_when_they_can() {
         assert_eq!(Uuid::parse("180d").unwrap(), Uuid::from_u16(0x180D));
         assert_eq!(Uuid::parse("0x180D").unwrap().short(), Some(0x180D));
-        assert_eq!(Uuid::parse("0000180d-0000-1000-8000-00805f9b34fb").unwrap(), Uuid::from_u16(0x180D));
+        assert_eq!(
+            Uuid::parse("0000180d-0000-1000-8000-00805f9b34fb").unwrap(),
+            Uuid::from_u16(0x180D)
+        );
         let long = Uuid::parse("12345678-1234-5678-9abc-def012345678").unwrap();
         assert_eq!(long.short(), None);
         assert_eq!(long.to_string(), "12345678-1234-5678-9abc-def012345678");
@@ -380,7 +508,10 @@ mod tests {
     fn presets_advertise_their_services() {
         for name in PRESETS {
             let spec = GattSpec::preset(name).expect("a preset");
-            assert_eq!(spec.advertised, spec.services.iter().map(|s| s.uuid).collect::<Vec<_>>());
+            assert_eq!(
+                spec.advertised,
+                spec.services.iter().map(|s| s.uuid).collect::<Vec<_>>()
+            );
             assert_eq!(spec.manufacturer.0, COMPANY_TESTING);
         }
         assert!(GattSpec::preset("toaster").is_none());
@@ -389,12 +520,18 @@ mod tests {
     #[test]
     fn the_uart_preset_is_nordics() {
         let spec = GattSpec::preset("uart").unwrap();
-        assert_eq!(spec.services[0].uuid.to_string(), "6e400001-b5a3-f393-e0a9-e50e24dcca9e");
-        let [rx, tx] = &spec.services[0].characteristics[..] else { panic!("two characteristics") };
+        assert_eq!(
+            spec.services[0].uuid.to_string(),
+            "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+        );
+        let [rx, tx] = &spec.services[0].characteristics[..] else {
+            panic!("two characteristics")
+        };
         assert_eq!(rx.uuid.to_string(), "6e400002-b5a3-f393-e0a9-e50e24dcca9e");
         assert_eq!(tx.uuid.to_string(), "6e400003-b5a3-f393-e0a9-e50e24dcca9e");
         // Its 128-bit service UUID fits in the advertising.
-        super::super::Peripheral::new(&spec, "agent-hardware UART", "s", Default::default()).unwrap();
+        super::super::Peripheral::new(&spec, "agent-hardware UART", "s", Default::default())
+            .unwrap();
     }
 
     #[test]
@@ -417,8 +554,14 @@ mod tests {
         assert_eq!(spec.name.as_deref(), Some("Thermo"));
         assert_eq!(spec.appearance, 0x0300);
         assert_eq!(spec.manufacturer, (0xFFFF, vec![0x01, 0x02]));
-        assert_eq!(spec.services[0].characteristics[0].value, [0x00, 0xA0, 0x01, 0x00, 0xFF]);
-        assert_eq!(spec.services[0].characteristics[1].properties, [Property::Read, Property::Write]);
+        assert_eq!(
+            spec.services[0].characteristics[0].value,
+            [0x00, 0xA0, 0x01, 0x00, 0xFF]
+        );
+        assert_eq!(
+            spec.services[0].characteristics[1].properties,
+            [Property::Read, Property::Write]
+        );
         assert!(spec.services[0].characteristics[1].value.is_empty());
     }
 

@@ -5,9 +5,17 @@
 use crate::gesture::{self, FRAME};
 use crate::{ble, capture, disk, feed, host, midi, net, paths, serial, timeline, vm};
 use agent_hardware_core::{
-    check_card_pin, chosen_roles, plan_arrangement, plan_layout_restore, plan_restore, DisplayChange, DisplayLayout, PlacementArgs, parse_bytes, AudioDefaultChange, AudioDirection, AudioRole, BleCommand, CardAlgorithm, HostSettings, Restore, parse_combo, parse_coord, parse_signals, pem_or_der, point, Backend, BatteryState, battery_kinds, CardSpec, GamepadModel, Motion, Readings, PAD_TOUCHES, CriticalPolicy, Device, DeviceKind, DiskSpec, EarSide, EarState, EarbudsSpec, Envelope,
-    DisplayMode, Error, ErrorCode, Fix, GamepadButton, GpsState, HeadsetButton, InputEvent, Io, JobState, Key, KeySpec, Keymap, Layout, MidiMessage, MidiPort, MidiState, MouseButton, PairingConfig, Peripheral, Pattern, PenState, PlugSpec, PresenceMode, Point, Request,
-    PrinterState, Result, ScannerState, Sensor, Internet, IpMode, Mac, NetworkArgs, NetworkSpec, NetworkState, RouteMode, Subnet, ula_prefix, Sound, State, Stick, Trigger, Tray, Via, Wear, VideoFormat, VideoSink, DEFAULT_CARD_PIN, MAX_TOUCHES, VERSION,
+    battery_kinds, check_card_pin, chosen_roles, parse_bytes, parse_combo, parse_coord,
+    parse_signals, pem_or_der, plan_arrangement, plan_layout_restore, plan_restore, point,
+    ula_prefix, AudioDefaultChange, AudioDirection, AudioRole, Backend, BatteryState, BleCommand,
+    CardAlgorithm, CardSpec, CriticalPolicy, Device, DeviceKind, DiskSpec, DisplayChange,
+    DisplayLayout, DisplayMode, EarSide, EarState, EarbudsSpec, Envelope, Error, ErrorCode, Fix,
+    GamepadButton, GamepadModel, GpsState, HeadsetButton, HostSettings, InputEvent, Internet, Io,
+    IpMode, JobState, Key, KeySpec, Keymap, Layout, Mac, MidiMessage, MidiPort, MidiState, Motion,
+    MouseButton, NetworkArgs, NetworkSpec, NetworkState, PairingConfig, Pattern, PenState,
+    Peripheral, PlacementArgs, PlugSpec, Point, PresenceMode, PrinterState, Readings, Request,
+    Restore, Result, RouteMode, ScannerState, Sensor, Sound, State, Stick, Subnet, Tray, Trigger,
+    Via, VideoFormat, VideoSink, Wear, DEFAULT_CARD_PIN, MAX_TOUCHES, PAD_TOUCHES, VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -32,7 +40,11 @@ pub fn run(session: &str) -> i32 {
     // OS, which may in turn be waiting for a device: asking Windows for a USB stick's drive
     // letter waits for its disk. Were both on one runtime, the device's task could be queued
     // behind the blocked request, and neither would ever go on.
-    let runtime = || tokio::runtime::Builder::new_multi_thread().enable_all().build();
+    let runtime = || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+    };
     let (rt, devices) = match runtime().and_then(|rt| Ok((rt, runtime()?))) {
         Ok(both) => both,
         Err(e) => {
@@ -101,9 +113,15 @@ impl feed::AsVideo for Slot {
 impl Slot {
     /// Stop any feed or recording, then remove the device from the OS.
     fn unplug(&self) -> Result<()> {
-        self.feeding.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.feeding
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         // The recording thread holds the slot; ending it here lets the slot go.
-        self.filming.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.filming
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         self.device.unplug()
     }
 }
@@ -131,7 +149,10 @@ fn sample_forever(hub: std::sync::Weak<Hub>) {
         std::thread::sleep(timeline::PERIOD);
         let Some(hub) = hub.upgrade() else { return };
         let slots: Vec<Arc<Slot>> = hub.lock().values().cloned().collect();
-        let observed = slots.iter().map(|s| (s.id.clone(), s.device.observed())).collect();
+        let observed = slots
+            .iter()
+            .map(|s| (s.id.clone(), s.device.observed()))
+            .collect();
         hub.timeline().sample(observed);
     }
 }
@@ -142,7 +163,10 @@ async fn serve(session: String, device_rt: tokio::runtime::Handle) -> std::io::R
         eprintln!("a daemon is already serving session '{session}'");
         return Ok(());
     };
-    eprintln!("agent-hardware {VERSION} daemon for session '{session}' (pid {})", std::process::id());
+    eprintln!(
+        "agent-hardware {VERSION} daemon for session '{session}' (pid {})",
+        std::process::id()
+    );
 
     let hub = Arc::new(Hub {
         session,
@@ -158,13 +182,17 @@ async fn serve(session: String, device_rt: tokio::runtime::Handle) -> std::io::R
     });
     // Before any request: put back what a daemon that died left changed.
     if let Some(settings) = hub.host.clone() {
-        let recovered = tokio::task::spawn_blocking(move || host::recover(settings.as_ref())).await.unwrap_or_default();
+        let recovered = tokio::task::spawn_blocking(move || host::recover(settings.as_ref()))
+            .await
+            .unwrap_or_default();
         for line in recovered {
             eprintln!("host settings left by a daemon that is gone: {line}");
         }
     }
     let weak = Arc::downgrade(&hub);
-    std::thread::Builder::new().name("timeline".into()).spawn(move || sample_forever(weak))?;
+    std::thread::Builder::new()
+        .name("timeline".into())
+        .spawn(move || sample_forever(weak))?;
 
     let mut terminate = listen::terminate()?;
     let mut idle = tokio::time::interval(Duration::from_secs(30));
@@ -246,8 +274,14 @@ mod listen {
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
-    use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
-    use windows::Win32::Security::{GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+        TOKEN_USER,
+    };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     pub struct Listener {
@@ -284,23 +318,41 @@ mod listen {
             let mut len = 0u32;
             let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
             let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-            let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
+            let got = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr().cast()),
+                len,
+                &mut len,
+            );
             let _ = CloseHandle(token);
             got?;
             let user = &*(buf.as_ptr() as *const TOKEN_USER);
             let mut text = windows::core::PWSTR::null();
             ConvertSidToStringSidW(user.User.Sid, &mut text)?;
-            let sid = text.to_string().map_err(|e| std::io::Error::other(e.to_string()));
+            let sid = text
+                .to_string()
+                .map_err(|e| std::io::Error::other(e.to_string()));
             let _ = LocalFree(HLOCAL(text.0.cast()));
             sid
         }
     }
 
     fn security() -> std::io::Result<Security> {
-        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{})", user_sid()?).encode_utf16().chain(Some(0)).collect();
+        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{})", user_sid()?)
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
         let mut sd = PSECURITY_DESCRIPTOR::default();
         // SAFETY: `sddl` is NUL-terminated; the descriptor is freed by `Security`'s drop.
-        unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(sddl.as_ptr()), SDDL_REVISION_1, &mut sd, None)? };
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(sddl.as_ptr()),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )?
+        };
         Ok(Security(sd))
     }
 
@@ -315,7 +367,10 @@ mod listen {
             ServerOptions::new()
                 .first_pipe_instance(first)
                 .reject_remote_clients(true)
-                .create_with_security_attributes_raw(name, &mut attributes as *mut _ as *mut std::ffi::c_void)
+                .create_with_security_attributes_raw(
+                    name,
+                    &mut attributes as *mut _ as *mut std::ffi::c_void,
+                )
         }
     }
 
@@ -330,7 +385,11 @@ mod listen {
                 Err(e) if e.raw_os_error() == Some(5) => return Ok(None),
                 Err(e) => return Err(e),
             };
-            Ok(Some(Listener { name, next, security }))
+            Ok(Some(Listener {
+                name,
+                next,
+                security,
+            }))
         }
 
         /// Wait for a client, and have the next instance ready before handing this one over,
@@ -356,15 +415,24 @@ mod listen {
 fn backends(rt: &tokio::runtime::Handle) -> Vec<Arc<dyn Backend>> {
     #[cfg(target_os = "linux")]
     {
-        agent_hardware_linux::backends(rt.clone()).into_iter().map(Arc::from).collect()
+        agent_hardware_linux::backends(rt.clone())
+            .into_iter()
+            .map(Arc::from)
+            .collect()
     }
     #[cfg(windows)]
     {
-        agent_hardware_windows::backends(rt.clone()).into_iter().map(Arc::from).collect()
+        agent_hardware_windows::backends(rt.clone())
+            .into_iter()
+            .map(Arc::from)
+            .collect()
     }
     #[cfg(target_os = "macos")]
     {
-        agent_hardware_macos::backends().into_iter().map(Arc::from).collect()
+        agent_hardware_macos::backends()
+            .into_iter()
+            .map(Arc::from)
+            .collect()
     }
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
@@ -388,14 +456,21 @@ impl Hub {
     fn vm(&self, name: &str) -> Result<Arc<vm::Vm>> {
         let vms = self.vms();
         vms.get(name).cloned().ok_or_else(|| {
-            Error::new(ErrorCode::UnknownVm, format!("no VM '{name}' in session '{}'", self.session))
-                .with_details(json!({ "vms": vms.keys().collect::<Vec<_>>() }))
+            Error::new(
+                ErrorCode::UnknownVm,
+                format!("no VM '{name}' in session '{}'", self.session),
+            )
+            .with_details(json!({ "vms": vms.keys().collect::<Vec<_>>() }))
         })
     }
 
     /// Ids of the devices plugged into a VM.
     fn devices_in(&self, name: &str) -> Vec<String> {
-        self.lock().values().filter(|s| s.vm.as_deref() == Some(name)).map(|s| s.id.clone()).collect()
+        self.lock()
+            .values()
+            .filter(|s| s.vm.as_deref() == Some(name))
+            .map(|s| s.id.clone())
+            .collect()
     }
 
     /// Unplug the devices of the named VM (or all VMs), then power them off. Returns the names.
@@ -410,7 +485,11 @@ impl Hub {
         for v in &vms {
             let slots: Vec<Arc<Slot>> = {
                 let mut devices = self.lock();
-                let ids: Vec<String> = devices.values().filter(|s| s.vm.as_deref() == Some(v.name.as_str())).map(|s| s.id.clone()).collect();
+                let ids: Vec<String> = devices
+                    .values()
+                    .filter(|s| s.vm.as_deref() == Some(v.name.as_str()))
+                    .map(|s| s.id.clone())
+                    .collect();
                 ids.iter().filter_map(|id| devices.remove(id)).collect()
             };
             for slot in slots {
@@ -422,19 +501,42 @@ impl Hub {
     }
 
     async fn vm_start(&self, request: Request) -> Result<Value> {
-        let Request::VmStart { name, image, memory, cpus, persist, os, user_data, guest_agent, no_seed, cdrom, accel } = request else {
+        let Request::VmStart {
+            name,
+            image,
+            memory,
+            cpus,
+            persist,
+            os,
+            user_data,
+            guest_agent,
+            no_seed,
+            cdrom,
+            accel,
+        } = request
+        else {
             return Err(Error::internal("vm_start called with another request"));
         };
         let name = match name {
             Some(n) => {
-                if n.is_empty() || n.len() > 32 || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-                    return Err(Error::invalid("VM names are 1-32 letters, digits, '-' or '_'"));
+                if n.is_empty()
+                    || n.len() > 32
+                    || !n
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return Err(Error::invalid(
+                        "VM names are 1-32 letters, digits, '-' or '_'",
+                    ));
                 }
                 n
             }
             None => {
                 let vms = self.vms();
-                (1..).map(|n| format!("vm{n}")).find(|c| !vms.contains_key(c)).expect("unbounded")
+                (1..)
+                    .map(|n| format!("vm{n}"))
+                    .find(|c| !vms.contains_key(c))
+                    .expect("unbounded")
             }
         };
         if self.vms().contains_key(&name) {
@@ -442,9 +544,15 @@ impl Hub {
         }
         let absolute = |p: &str| {
             let path = std::path::PathBuf::from(p);
-            if path.is_absolute() { Ok(path) } else { Err(Error::invalid(format!("{p} is not an absolute path"))) }
+            if path.is_absolute() {
+                Ok(path)
+            } else {
+                Err(Error::invalid(format!("{p} is not an absolute path")))
+            }
         };
-        let os = os.as_deref().map_or(Ok(vm::GuestOs::Linux), vm::GuestOs::parse)?;
+        let os = os
+            .as_deref()
+            .map_or(Ok(vm::GuestOs::Linux), vm::GuestOs::parse)?;
         let memory_mb = match memory {
             Some(m) => {
                 let mb = parse_bytes(&m)? >> 20;
@@ -465,12 +573,17 @@ impl Hub {
             return Err(Error::invalid("--guest-agent goes on a Windows guest's seed disk: give --os windows, without --no-seed"));
         }
         if no_seed && user_data.is_some() {
-            return Err(Error::invalid("--user-data goes on the seed disk, which --no-seed leaves out"));
+            return Err(Error::invalid(
+                "--user-data goes on the seed disk, which --no-seed leaves out",
+            ));
         }
         let user_data = match user_data {
             Some(p) => {
                 let path = absolute(&p)?;
-                Some(std::fs::read_to_string(&path).map_err(|e| Error::from_io(&format!("reading {}", path.display()), &e))?)
+                Some(
+                    std::fs::read_to_string(&path)
+                        .map_err(|e| Error::from_io(&format!("reading {}", path.display()), &e))?,
+                )
             }
             None => None,
         };
@@ -497,7 +610,9 @@ impl Hub {
         if vms.contains_key(&name) {
             drop(vms);
             started.stop();
-            return Err(Error::invalid(format!("a VM '{name}' was started concurrently")));
+            return Err(Error::invalid(format!(
+                "a VM '{name}' was started concurrently"
+            )));
         }
         vms.insert(name, started.clone());
         drop(vms);
@@ -517,7 +632,8 @@ impl Hub {
                 let command = request.command();
                 let stop = matches!(request, Request::Stop);
                 // Logged as it starts, so what the OS does in answer comes after it.
-                let logged = timeline::acts_on(&request).map(|device| self.timeline().agent(device, &request));
+                let logged = timeline::acts_on(&request)
+                    .map(|device| self.timeline().agent(device, &request));
                 let plug = matches!(request, Request::Plug { .. }).then(|| request.clone());
                 let result = self.handle(request).await;
                 if let Some(seq) = logged {
@@ -528,7 +644,10 @@ impl Hub {
                 }
                 (Envelope::from_result(command, result), stop)
             }
-            Err(e) => (Envelope::err("unknown", Error::invalid(format!("malformed request: {e}"))), false),
+            Err(e) => (
+                Envelope::err("unknown", Error::invalid(format!("malformed request: {e}"))),
+                false,
+            ),
         };
         let mut out = serde_json::to_vec(&envelope).unwrap_or_default();
         out.push(b'\n');
@@ -557,7 +676,11 @@ impl Hub {
                 Ok(self.timeline().read(device.as_deref(), since.unwrap_or(0)))
             }
             plug @ Request::Plug { .. } => self.plug(plug).await,
-            Request::Feed { device, source, looped } => {
+            Request::Feed {
+                device,
+                source,
+                looped,
+            } => {
                 let slot = self.slot(&device)?;
                 if slot.device.audio().is_some() {
                     self.feed_audio(slot, source, looped).await
@@ -573,17 +696,28 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 scans(&slot, out, job).await
             }
-            Request::Load { device, sources, adf } => {
+            Request::Load {
+                device,
+                sources,
+                adf,
+            } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
                 if slot.device.scanner().is_none() {
-                    return Err(wrong_kind(&slot, "load takes a scanner, or a printer plugged with --scanner"));
+                    return Err(wrong_kind(
+                        &slot,
+                        "load takes a scanner, or a printer plugged with --scanner",
+                    ));
                 }
                 let tray = if adf { Tray::Feeder } else { Tray::Platen };
-                let pages = tokio::task::spawn_blocking(move || crate::paper::pages(&sources, tray))
-                    .await
-                    .map_err(|e| Error::internal(format!("loading task failed: {e}")))??;
-                let scanner = slot.device.scanner().ok_or_else(|| Error::internal("the scanner went away"))?;
+                let pages =
+                    tokio::task::spawn_blocking(move || crate::paper::pages(&sources, tray))
+                        .await
+                        .map_err(|e| Error::internal(format!("loading task failed: {e}")))??;
+                let scanner = slot
+                    .device
+                    .scanner()
+                    .ok_or_else(|| Error::internal("the scanner went away"))?;
                 scanner.load(tray, pages)?;
                 Ok(describe(&slot))
             }
@@ -595,49 +729,75 @@ impl Hub {
             Request::VmStop { name, all } => {
                 let stopped = if all {
                     let hub = self.clone();
-                    tokio::task::spawn_blocking(move || hub.stop_vms(None)).await.map_err(|e| Error::internal(e.to_string()))?
+                    tokio::task::spawn_blocking(move || hub.stop_vms(None))
+                        .await
+                        .map_err(|e| Error::internal(e.to_string()))?
                 } else {
-                    let name = name.ok_or_else(|| Error::invalid("name a VM to stop, or pass --all"))?;
+                    let name =
+                        name.ok_or_else(|| Error::invalid("name a VM to stop, or pass --all"))?;
                     self.vm(&name)?;
                     let hub = self.clone();
-                    tokio::task::spawn_blocking(move || hub.stop_vms(Some(&name))).await.map_err(|e| Error::internal(e.to_string()))?
+                    tokio::task::spawn_blocking(move || hub.stop_vms(Some(&name)))
+                        .await
+                        .map_err(|e| Error::internal(e.to_string()))?
                 };
                 Ok(json!({ "stopped": stopped }))
             }
             Request::VmList => {
                 let vms: Vec<_> = self.vms().values().cloned().collect();
-                let list: Vec<Value> = vms.iter().map(|v| v.describe(self.devices_in(&v.name))).collect();
+                let list: Vec<Value> = vms
+                    .iter()
+                    .map(|v| v.describe(self.devices_in(&v.name)))
+                    .collect();
                 Ok(json!({ "vms": list }))
             }
             Request::VmGet { name } => {
                 let v = self.vm(&name)?;
                 let devices = self.devices_in(&name);
-                tokio::task::spawn_blocking(move || v.details(devices)).await.map_err(|e| Error::internal(e.to_string()))
+                tokio::task::spawn_blocking(move || v.details(devices))
+                    .await
+                    .map_err(|e| Error::internal(e.to_string()))
             }
             Request::VmWait { name, timeout_ms } => {
                 let v = self.vm(&name)?;
                 let timeout = Duration::from_millis(timeout_ms.min(vm::MAX_WAIT_MS));
-                tokio::task::spawn_blocking(move || v.wait(timeout)).await.map_err(|e| Error::internal(e.to_string()))?
+                tokio::task::spawn_blocking(move || v.wait(timeout))
+                    .await
+                    .map_err(|e| Error::internal(e.to_string()))?
             }
-            Request::VmExec { name, argv, timeout_ms } => {
+            Request::VmExec {
+                name,
+                argv,
+                timeout_ms,
+            } => {
                 let v = self.vm(&name)?;
                 let timeout = Duration::from_millis(timeout_ms.min(vm::MAX_WAIT_MS));
-                tokio::task::spawn_blocking(move || v.exec(&argv, timeout)).await.map_err(|e| Error::internal(e.to_string()))?
+                tokio::task::spawn_blocking(move || v.exec(&argv, timeout))
+                    .await
+                    .map_err(|e| Error::internal(e.to_string()))?
             }
             Request::VmScreenshot { name, out } => {
                 let v = self.vm(&name)?;
                 let path = std::path::PathBuf::from(&out);
                 if !path.is_absolute() || !path.parent().is_some_and(|d| d.is_dir()) {
-                    return Err(Error::invalid(format!("{out} is not an absolute path in an existing directory")));
+                    return Err(Error::invalid(format!(
+                        "{out} is not an absolute path in an existing directory"
+                    )));
                 }
-                tokio::task::spawn_blocking(move || v.screenshot(&path)).await.map_err(|e| Error::internal(e.to_string()))?
+                tokio::task::spawn_blocking(move || v.screenshot(&path))
+                    .await
+                    .map_err(|e| Error::internal(e.to_string()))?
             }
             Request::Send { device, data, hex } => {
                 let slot = self.slot(&device)?;
                 let sent = serial::send(serial_port(&slot)?, &data, hex)?;
                 Ok(json!({ "sent": sent, "device": describe(&slot) }))
             }
-            Request::Read { device, wait_ms, max } => {
+            Request::Read {
+                device,
+                wait_ms,
+                max,
+            } => {
                 let slot = self.slot(&device)?;
                 if let Some(port) = slot.device.midi() {
                     let _reading = slot.reading.lock().await;
@@ -648,7 +808,12 @@ impl Hub {
                 let _seq = slot.sequence.lock().await;
                 serial::read(port, wait_ms, max).await
             }
-            Request::Expect { device, pattern, regex, timeout_ms } => {
+            Request::Expect {
+                device,
+                pattern,
+                regex,
+                timeout_ms,
+            } => {
                 let slot = self.slot(&device)?;
                 if let Some(port) = slot.device.midi() {
                     let _reading = slot.reading.lock().await;
@@ -662,7 +827,12 @@ impl Hub {
                 let _seq = slot.sequence.lock().await;
                 serial::expect(port, &pattern, regex, timeout_ms).await
             }
-            Request::Record { device, stop, out, fps } => {
+            Request::Record {
+                device,
+                stop,
+                out,
+                fps,
+            } => {
                 let slot = self.slot(&device)?;
                 if slot.device.monitor().is_some() {
                     return record_display(slot, stop, out, fps).await;
@@ -679,13 +849,18 @@ impl Hub {
                 let (ids, restored) = if all {
                     self.unplug_all()
                 } else {
-                    let id = device.ok_or_else(|| Error::invalid("name a device to unplug, or pass --all"))?;
+                    let id = device
+                        .ok_or_else(|| Error::invalid("name a device to unplug, or pass --all"))?;
                     let slot = self.slot(&id)?;
                     // An adapter's peripherals go out of range with it, first.
                     let peripherals: Vec<Arc<Slot>> = {
                         let mut devices = self.lock();
                         devices.remove(&id);
-                        let theirs: Vec<String> = devices.values().filter(|s| s.adapter.as_deref() == Some(&id)).map(|s| s.id.clone()).collect();
+                        let theirs: Vec<String> = devices
+                            .values()
+                            .filter(|s| s.adapter.as_deref() == Some(&id))
+                            .map(|s| s.id.clone())
+                            .collect();
                         theirs.iter().filter_map(|p| devices.remove(p)).collect()
                     };
                     let mut ids = Vec::new();
@@ -708,7 +883,13 @@ impl Hub {
                 }
                 Ok(v)
             }
-            Request::Configure { device, default, role, reset, placement } => {
+            Request::Configure {
+                device,
+                default,
+                role,
+                reset,
+                placement,
+            } => {
                 let slot = self.slot(&device)?;
                 let hub = Arc::clone(self);
                 let s = Arc::clone(&slot);
@@ -755,7 +936,12 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 Ok(describe(&slot))
             }
-            Request::Press { device, target, hold_ms, count } => {
+            Request::Press {
+                device,
+                target,
+                hold_ms,
+                count,
+            } => {
                 let slot = self.slot(&device)?;
                 let buttons = targets(slot.kind, &target)?;
                 if count == 0 || count > 1000 {
@@ -790,18 +976,34 @@ impl Hub {
                     return Ok(describe(&slot));
                 }
                 let events = match target {
-                    Some(t) => targets(slot.kind, &t)?.iter().rev().map(|b| b.event(false)).collect(),
-                    None => slot.state.lock().unwrap_or_else(|e| e.into_inner()).release_all(),
+                    Some(t) => targets(slot.kind, &t)?
+                        .iter()
+                        .rev()
+                        .map(|b| b.event(false))
+                        .collect(),
+                    None => slot
+                        .state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .release_all(),
                 };
                 for e in events {
                     apply(&slot, e)?;
                 }
                 Ok(describe(&slot))
             }
-            Request::Type { device, text, delay_ms, layout } => {
+            Request::Type {
+                device,
+                text,
+                delay_ms,
+                layout,
+            } => {
                 let slot = self.slot(&device)?;
                 if slot.kind != DeviceKind::Keyboard {
-                    return Err(Error::new(ErrorCode::WrongKind, format!("{device} is a {}, not a keyboard", slot.kind.name())));
+                    return Err(Error::new(
+                        ErrorCode::WrongKind,
+                        format!("{device} is a {}, not a keyboard", slot.kind.name()),
+                    ));
                 }
                 let (layout, source) = match layout.as_deref() {
                     Some(name) => (Layout::parse(name)?, "given"),
@@ -824,7 +1026,11 @@ impl Hub {
                 let strokes = Keymap::new(layout).text(&text)?;
                 let delay = Duration::from_millis(delay_ms.min(10_000));
                 let _seq = slot.sequence.lock().await;
-                let held = |slot: &Slot, keys: &[Key]| match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+                let held = |slot: &Slot, keys: &[Key]| match &*slot
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                {
                     State::Keyboard { held } => keys.iter().any(|k| held.contains(k)),
                     _ => false,
                 };
@@ -834,27 +1040,47 @@ impl Hub {
                     }
                     // AltGr is the right Alt key on every layout here (XKB's lv3:ralt_switch,
                     // Windows' KLLF_ALTGR); either Shift does.
-                    let add_shift = stroke.shift && !held(&slot, &[Key::LeftShift, Key::RightShift]);
+                    let add_shift =
+                        stroke.shift && !held(&slot, &[Key::LeftShift, Key::RightShift]);
                     let add_altgr = stroke.altgr && !held(&slot, &[Key::RightAlt]);
                     for (add, key) in [(add_shift, Key::LeftShift), (add_altgr, Key::RightAlt)] {
                         if add {
                             apply(&slot, InputEvent::Key { key, down: true })?;
                         }
                     }
-                    apply(&slot, InputEvent::Key { key: stroke.key, down: true })?;
-                    apply(&slot, InputEvent::Key { key: stroke.key, down: false })?;
+                    apply(
+                        &slot,
+                        InputEvent::Key {
+                            key: stroke.key,
+                            down: true,
+                        },
+                    )?;
+                    apply(
+                        &slot,
+                        InputEvent::Key {
+                            key: stroke.key,
+                            down: false,
+                        },
+                    )?;
                     for (add, key) in [(add_altgr, Key::RightAlt), (add_shift, Key::LeftShift)] {
                         if add {
                             apply(&slot, InputEvent::Key { key, down: false })?;
                         }
                     }
                 }
-                Ok(json!({ "typed": text.chars().count(), "layout": layout.name(), "layout_source": source, "device": describe(&slot) }))
+                Ok(
+                    json!({ "typed": text.chars().count(), "layout": layout.name(), "layout_source": source, "device": describe(&slot) }),
+                )
             }
             Request::Move { device, dx, dy, to } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
-                apply(&slot, to.map_or(InputEvent::MouseMove { dx, dy }, |at| InputEvent::MouseMoveTo { at }))?;
+                apply(
+                    &slot,
+                    to.map_or(InputEvent::MouseMove { dx, dy }, |at| {
+                        InputEvent::MouseMoveTo { at }
+                    }),
+                )?;
                 Ok(describe(&slot))
             }
             Request::Scroll { device, dx, dy } => {
@@ -863,14 +1089,23 @@ impl Hub {
                 apply(&slot, InputEvent::MouseWheel { dx, dy })?;
                 Ok(describe(&slot))
             }
-            Request::Stick { device, stick, x, y } => {
+            Request::Stick {
+                device,
+                stick,
+                x,
+                y,
+            } => {
                 let slot = self.slot(&device)?;
                 let stick = Stick::parse(&stick)?;
                 let _seq = slot.sequence.lock().await;
                 apply(&slot, InputEvent::Stick { stick, x, y })?;
                 Ok(describe(&slot))
             }
-            Request::Trigger { device, trigger, value } => {
+            Request::Trigger {
+                device,
+                trigger,
+                value,
+            } => {
                 let slot = self.slot(&device)?;
                 let trigger = Trigger::parse(&trigger)?;
                 let _seq = slot.sequence.lock().await;
@@ -881,13 +1116,22 @@ impl Hub {
                 let slot = self.slot(&device)?;
                 let port = serial_port(&slot)?;
                 if !port.has_lines() {
-                    return Err(Error::new(ErrorCode::Unsupported, format!("{} is a {} port, which has no modem lines or line events", slot.id, slot.via.name()))
-                        .with_fix("plug the port --via usb for dcd, dsr, ri and breaks"));
+                    return Err(Error::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "{} is a {} port, which has no modem lines or line events",
+                            slot.id,
+                            slot.via.name()
+                        ),
+                    )
+                    .with_fix("plug the port --via usb for dcd, dsr, ri and breaks"));
                 }
                 let _seq = slot.sequence.lock().await;
                 let events = {
                     let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
-                    let State::Serial(lines) = *state else { return Err(Error::internal("a serial port without serial state")) };
+                    let State::Serial(lines) = *state else {
+                        return Err(Error::internal("a serial port without serial state"));
+                    };
                     let (lines, events) = parse_signals(lines, &signals)?;
                     port.signal(lines, &events)?;
                     *state = State::Serial(lines);
@@ -895,13 +1139,25 @@ impl Hub {
                 };
                 Ok(json!({ "events": events, "device": describe(&slot) }))
             }
-            Request::Screenshot { device, out, settle_ms, timeout_ms } => {
+            Request::Screenshot {
+                device,
+                out,
+                settle_ms,
+                timeout_ms,
+            } => {
                 let slot = self.slot(&device)?;
                 screenshot(&slot, out, settle_ms, timeout_ms).await
             }
-            Request::Approve { device, deny, timeout_ms } => {
+            Request::Approve {
+                device,
+                deny,
+                timeout_ms,
+            } => {
                 let slot = self.slot(&device)?;
-                let key = slot.device.security_key().ok_or_else(|| wrong_kind(&slot, "approve takes a security key"))?;
+                let key = slot
+                    .device
+                    .security_key()
+                    .ok_or_else(|| wrong_kind(&slot, "approve takes a security key"))?;
                 if key.presence() == PresenceMode::Auto {
                     return Err(Error::invalid(format!(
                         "{} touches every request itself (--presence auto); plug it with --presence manual to approve each",
@@ -909,29 +1165,62 @@ impl Hub {
                     )));
                 }
                 if timeout_ms > serial::MAX_WAIT_MS {
-                    return Err(Error::invalid(format!("--timeout-ms is at most {}", serial::MAX_WAIT_MS)));
+                    return Err(Error::invalid(format!(
+                        "--timeout-ms is at most {}",
+                        serial::MAX_WAIT_MS
+                    )));
                 }
                 let _seq = slot.sequence.lock().await;
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
                 loop {
                     if let Some(request) = key.answer(!deny) {
-                        return Ok(json!({ "approved": !deny, "request": request, "device": describe(&slot) }));
+                        return Ok(
+                            json!({ "approved": !deny, "request": request, "device": describe(&slot) }),
+                        );
                     }
                     if tokio::time::Instant::now() >= deadline {
-                        return Err(Error::new(ErrorCode::Timeout, format!("no request waited for a touch on {} within {timeout_ms} ms", slot.id)));
+                        return Err(Error::new(
+                            ErrorCode::Timeout,
+                            format!(
+                                "no request waited for a touch on {} within {timeout_ms} ms",
+                                slot.id
+                            ),
+                        ));
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             }
-            Request::Position { device, points, alt, speed, heading, satellites, hdop, lost } => {
+            Request::Position {
+                device,
+                points,
+                alt,
+                speed,
+                heading,
+                satellites,
+                hdop,
+                lost,
+            } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
-                let State::Gps(now) = current(&slot) else { return Err(wrong_kind(&slot, "position takes a GPS receiver")) };
+                let State::Gps(now) = current(&slot) else {
+                    return Err(wrong_kind(&slot, "position takes a GPS receiver"));
+                };
                 let next = if lost {
-                    if !points.is_empty() || alt.is_some() || speed.is_some() || heading.is_some() || satellites.is_some() || hdop.is_some() {
-                        return Err(Error::invalid("--lost takes no place or values: the receiver has no fix"));
+                    if !points.is_empty()
+                        || alt.is_some()
+                        || speed.is_some()
+                        || heading.is_some()
+                        || satellites.is_some()
+                        || hdop.is_some()
+                    {
+                        return Err(Error::invalid(
+                            "--lost takes no place or values: the receiver has no fix",
+                        ));
                     }
-                    GpsState { fix: None, route: Vec::new() }
+                    GpsState {
+                        fix: None,
+                        route: Vec::new(),
+                    }
                 } else if points.is_empty() {
                     // New values for the fix where it is.
                     let Some(fix) = now.fix else {
@@ -948,9 +1237,15 @@ impl Hub {
                         hdop: hdop.unwrap_or(fix.hdop),
                         ..fix
                     };
-                    GpsState { fix: Some(fix), route: Vec::new() }
+                    GpsState {
+                        fix: Some(fix),
+                        route: Vec::new(),
+                    }
                 } else {
-                    let coords = points.iter().map(|p| parse_coord(p)).collect::<Result<Vec<_>>>()?;
+                    let coords = points
+                        .iter()
+                        .map(|p| parse_coord(p))
+                        .collect::<Result<Vec<_>>>()?;
                     // A new place starts still, keeping the receiver's altitude and signal.
                     let base = now.fix.unwrap_or_else(|| Fix::at(coords[0]));
                     let fix = Fix {
@@ -963,13 +1258,20 @@ impl Hub {
                         satellites: satellites.unwrap_or(base.satellites),
                         hdop: hdop.unwrap_or(base.hdop),
                     };
-                    GpsState { fix: Some(fix), route: coords[1..].to_vec() }
+                    GpsState {
+                        fix: Some(fix),
+                        route: coords[1..].to_vec(),
+                    }
                 };
                 next.validate()?;
                 report(&slot, State::Gps(next))?;
                 Ok(describe(&slot))
             }
-            Request::Sensor { device, sensor, values } => {
+            Request::Sensor {
+                device,
+                sensor,
+                values,
+            } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
                 let sensor = Sensor::parse(&sensor)?;
@@ -991,7 +1293,14 @@ impl Hub {
                 }
                 Ok(describe(&slot))
             }
-            Request::Battery { device, level, plugged, charging, minutes, allow_critical } => {
+            Request::Battery {
+                device,
+                level,
+                plugged,
+                charging,
+                minutes,
+                allow_critical,
+            } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
                 let state = current(&slot);
@@ -1002,7 +1311,13 @@ impl Hub {
                         return Err(Error::invalid("--minutes is for a battery device: a peripheral reports only its charge"));
                     }
                     // A device without one is refused by set_battery, whatever the change.
-                    update(&slot, |s| s.set_battery(s.battery().unwrap_or_default().with(level, plugged, charging)?))?;
+                    update(&slot, |s| {
+                        s.set_battery(
+                            s.battery()
+                                .unwrap_or_default()
+                                .with(level, plugged, charging)?,
+                        )
+                    })?;
                     return Ok(describe(&slot));
                 };
                 let next = now.with(level, plugged, charging, minutes)?;
@@ -1017,49 +1332,92 @@ impl Hub {
                 Ok(describe(&slot))
             }
             Request::Wear { device, to, side } => {
-                let (to, side) = (EarState::parse(&to)?, side.as_deref().map(EarSide::parse).transpose()?);
+                let (to, side) = (
+                    EarState::parse(&to)?,
+                    side.as_deref().map(EarSide::parse).transpose()?,
+                );
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
                 update(&slot, |s| s.set_wear(side, to))?;
                 Ok(describe(&slot))
             }
-            Request::Midi { device, message, channel, velocity, port } => {
+            Request::Midi {
+                device,
+                message,
+                channel,
+                velocity,
+                port,
+            } => {
                 let slot = self.slot(&device)?;
                 let midi = midi_port(&slot)?;
                 let channel = agent_hardware_core::parse_channel(channel.unwrap_or(1))?;
-                let velocity = agent_hardware_core::parse_velocity(velocity.unwrap_or(agent_hardware_core::DEFAULT_VELOCITY))?;
+                let velocity = agent_hardware_core::parse_velocity(
+                    velocity.unwrap_or(agent_hardware_core::DEFAULT_VELOCITY),
+                )?;
                 let port = agent_hardware_core::parse_port(port.unwrap_or(1), midi.ports())?;
                 let messages = agent_hardware_core::parse_command(&message, channel, velocity)?;
                 let _seq = slot.sequence.lock().await;
                 send_midi(&slot, port, &messages)?;
-                Ok(json!({ "sent": messages.iter().map(MidiMessage::json).collect::<Vec<_>>(), "port": port, "device": describe(&slot) }))
+                Ok(
+                    json!({ "sent": messages.iter().map(MidiMessage::json).collect::<Vec<_>>(), "port": port, "device": describe(&slot) }),
+                )
             }
-            Request::Play { device, score, ms, channel, velocity, port } => {
+            Request::Play {
+                device,
+                score,
+                ms,
+                channel,
+                velocity,
+                port,
+            } => {
                 let slot = self.slot(&device)?;
                 let midi = midi_port(&slot)?;
                 let channel = agent_hardware_core::parse_channel(channel.unwrap_or(1))?;
-                let velocity = agent_hardware_core::parse_velocity(velocity.unwrap_or(agent_hardware_core::DEFAULT_VELOCITY))?;
+                let velocity = agent_hardware_core::parse_velocity(
+                    velocity.unwrap_or(agent_hardware_core::DEFAULT_VELOCITY),
+                )?;
                 let port = agent_hardware_core::parse_port(port.unwrap_or(1), midi.ports())?;
                 let steps = agent_hardware_core::parse_score(&score, ms, velocity)?;
                 let total: u64 = steps.iter().map(|s| s.ms).sum();
                 if total > serial::MAX_WAIT_MS {
-                    return Err(Error::invalid(format!("the score lasts {total} ms; play at most {} ms at once", serial::MAX_WAIT_MS)));
+                    return Err(Error::invalid(format!(
+                        "the score lasts {total} ms; play at most {} ms at once",
+                        serial::MAX_WAIT_MS
+                    )));
                 }
                 let _seq = slot.sequence.lock().await;
                 let started = tokio::time::Instant::now();
                 let mut at = Duration::ZERO;
                 for step in &steps {
-                    let on: Vec<_> = step.notes.iter().map(|&(note, velocity)| MidiMessage::NoteOn { channel, note, velocity }).collect();
+                    let on: Vec<_> = step
+                        .notes
+                        .iter()
+                        .map(|&(note, velocity)| MidiMessage::NoteOn {
+                            channel,
+                            note,
+                            velocity,
+                        })
+                        .collect();
                     send_midi(&slot, port, &on)?;
                     // Each step ends at its time from the start, so the sleeps' lateness does
                     // not add up over a long score.
                     at += Duration::from_millis(step.ms);
                     tokio::time::sleep_until(started + at).await;
-                    let off: Vec<_> = step.notes.iter().map(|&(note, _)| MidiMessage::NoteOff { channel, note, velocity: 64 }).collect();
+                    let off: Vec<_> = step
+                        .notes
+                        .iter()
+                        .map(|&(note, _)| MidiMessage::NoteOff {
+                            channel,
+                            note,
+                            velocity: 64,
+                        })
+                        .collect();
                     send_midi(&slot, port, &off)?;
                 }
                 let notes: usize = steps.iter().map(|s| s.notes.len()).sum();
-                Ok(json!({ "steps": steps.len(), "notes": notes, "ms": started.elapsed().as_millis() as u64, "port": port, "device": describe(&slot) }))
+                Ok(
+                    json!({ "steps": steps.len(), "notes": notes, "ms": started.elapsed().as_millis() as u64, "port": port, "device": describe(&slot) }),
+                )
             }
             Request::Card { device, action } => {
                 let slot = self.slot(&device)?;
@@ -1071,7 +1429,8 @@ impl Hub {
                     "insert" | "in" => true,
                     "remove" | "out" | "eject" => false,
                     other => {
-                        return Err(Error::invalid(format!("unknown card action '{other}'")).with_details(json!({ "valid": ["insert", "remove"] })))
+                        return Err(Error::invalid(format!("unknown card action '{other}'"))
+                            .with_details(json!({ "valid": ["insert", "remove"] })))
                     }
                 };
                 report(&slot, State::Smartcard { inserted })?;
@@ -1080,15 +1439,21 @@ impl Hub {
             Request::Printer { device, conditions } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
-                let State::Printer(now) = current(&slot) else { return Err(wrong_kind(&slot, "printer takes a printer")) };
+                let State::Printer(now) = current(&slot) else {
+                    return Err(wrong_kind(&slot, "printer takes a printer"));
+                };
                 report(&slot, State::Printer(now.with(&conditions)?))?;
                 Ok(describe(&slot))
             }
             Request::Network { device, words } => {
                 let slot = self.slot(&device)?;
                 let _seq = slot.sequence.lock().await;
-                let State::Network(now) = current(&slot) else { return Err(wrong_kind(&slot, "network takes a network adapter")) };
-                let read = |path: &str| std::fs::read(path).map_err(|e| Error::invalid(format!("{path}: {e}")));
+                let State::Network(now) = current(&slot) else {
+                    return Err(wrong_kind(&slot, "network takes a network adapter"));
+                };
+                let read = |path: &str| {
+                    std::fs::read(path).map_err(|e| Error::invalid(format!("{path}: {e}")))
+                };
                 report(&slot, State::Network(now.with_files(&words, &read)?))?;
                 Ok(describe(&slot))
             }
@@ -1109,13 +1474,30 @@ impl Hub {
                 let _seq = slot.sequence.lock().await;
                 let next = match current(&slot) {
                     State::Scanner(now) => State::Scanner(now.with(&conditions)?),
-                    State::Printer(p @ PrinterState { scanner: Some(now), .. }) => State::Printer(PrinterState { scanner: Some(now.with(&conditions)?), ..p }),
-                    _ => return Err(wrong_kind(&slot, "scanner takes a scanner, or a printer plugged with --scanner")),
+                    State::Printer(
+                        p @ PrinterState {
+                            scanner: Some(now), ..
+                        },
+                    ) => State::Printer(PrinterState {
+                        scanner: Some(now.with(&conditions)?),
+                        ..p
+                    }),
+                    _ => {
+                        return Err(wrong_kind(
+                            &slot,
+                            "scanner takes a scanner, or a printer plugged with --scanner",
+                        ))
+                    }
                 };
                 report(&slot, next)?;
                 Ok(describe(&slot))
             }
-            Request::Tap { device, at, hold_ms, count } => {
+            Request::Tap {
+                device,
+                at,
+                hold_ms,
+                count,
+            } => {
                 let slot = self.slot(&device)?;
                 point(at)?;
                 if count == 0 || count > 1000 {
@@ -1150,10 +1532,19 @@ impl Hub {
                 }
                 Ok(describe(&slot))
             }
-            Request::Swipe { device, points, ms, fingers, spacing, pressure } => {
+            Request::Swipe {
+                device,
+                points,
+                ms,
+                fingers,
+                spacing,
+                pressure,
+            } => {
                 let slot = self.slot(&device)?;
                 if points.len() < 2 {
-                    return Err(Error::invalid("a swipe needs at least two points: from and to"));
+                    return Err(Error::invalid(
+                        "a swipe needs at least two points: from and to",
+                    ));
                 }
                 for p in &points {
                     point(*p)?;
@@ -1166,7 +1557,10 @@ impl Hub {
                         if n == 0 || n > limit {
                             return Err(Error::invalid(format!("--fingers must be 1 to {limit}")));
                         }
-                        let frames = path.iter().map(|p| gesture::side_by_side(*p, n, spacing)).collect::<Result<Vec<_>>>()?;
+                        let frames = path
+                            .iter()
+                            .map(|p| gesture::side_by_side(*p, n, spacing))
+                            .collect::<Result<Vec<_>>>()?;
                         let _seq = slot.sequence.lock().await;
                         let ids = free_fingers(&contacts(&slot)?, n, limit)?;
                         touch_path(&slot, &ids, &frames).await?;
@@ -1181,36 +1575,65 @@ impl Hub {
                         let _seq = slot.sequence.lock().await;
                         pen_path(&slot, &path, pressure, Duration::ZERO).await?;
                     }
-                    _ => return Err(wrong_kind(&slot, "swipe takes a touchscreen, a gamepad's touchpad or a pen (move a mouse)")),
+                    _ => return Err(wrong_kind(
+                        &slot,
+                        "swipe takes a touchscreen, a gamepad's touchpad or a pen (move a mouse)",
+                    )),
                 }
                 Ok(describe(&slot))
             }
-            Request::Pinch { device, center, from, to, ms, angle } => {
+            Request::Pinch {
+                device,
+                center,
+                from,
+                to,
+                ms,
+                angle,
+            } => {
                 let slot = self.slot(&device)?;
                 if !matches!(slot.kind, DeviceKind::Touchscreen | DeviceKind::Gamepad) {
-                    return Err(wrong_kind(&slot, "pinch takes a touchscreen or a gamepad's touchpad"));
+                    return Err(wrong_kind(
+                        &slot,
+                        "pinch takes a touchscreen or a gamepad's touchpad",
+                    ));
                 }
                 point(center)?;
                 if ![from, to, angle].iter().all(|v| v.is_finite()) || from <= 0.0 || to <= 0.0 {
-                    return Err(Error::invalid("--from and --to are distances between the fingers, above 0"));
+                    return Err(Error::invalid(
+                        "--from and --to are distances between the fingers, above 0",
+                    ));
                 }
                 let steps = gesture::steps(ms);
                 let frames = (0..=steps)
-                    .map(|i| gesture::pair(center, from + (to - from) * i as f32 / steps as f32, angle).map(Vec::from))
+                    .map(|i| {
+                        gesture::pair(center, from + (to - from) * i as f32 / steps as f32, angle)
+                            .map(Vec::from)
+                    })
                     .collect::<Result<Vec<_>>>()?;
                 let _seq = slot.sequence.lock().await;
                 let ids = free_fingers(&contacts(&slot)?, 2, finger_limit(&slot))?;
                 touch_path(&slot, &ids, &frames).await?;
                 Ok(describe(&slot))
             }
-            Request::Touch { device, action, at, finger } => {
+            Request::Touch {
+                device,
+                action,
+                at,
+                finger,
+            } => {
                 let slot = self.slot(&device)?;
                 if !matches!(slot.kind, DeviceKind::Touchscreen | DeviceKind::Gamepad) {
-                    return Err(wrong_kind(&slot, "touch takes a touchscreen or a gamepad's touchpad (pen takes a pen)"));
+                    return Err(wrong_kind(
+                        &slot,
+                        "touch takes a touchscreen or a gamepad's touchpad (pen takes a pen)",
+                    ));
                 }
                 let f = finger as usize;
                 if f >= finger_limit(&slot) {
-                    return Err(Error::invalid(format!("fingers are 0 to {}", finger_limit(&slot) - 1)));
+                    return Err(Error::invalid(format!(
+                        "fingers are 0 to {}",
+                        finger_limit(&slot) - 1
+                    )));
                 }
                 let _seq = slot.sequence.lock().await;
                 let mut now = contacts(&slot)?;
@@ -1226,13 +1649,17 @@ impl Hub {
                     "move" => {
                         let p = at.ok_or_else(needs_point)?;
                         if now[f].is_none() {
-                            return Err(Error::invalid(format!("finger {f} is not down; put it down first")));
+                            return Err(Error::invalid(format!(
+                                "finger {f} is not down; put it down first"
+                            )));
                         }
                         now[f] = Some(p);
                     }
                     "up" => {
                         if at.is_some() {
-                            return Err(Error::invalid("up takes no point: a finger lifts where it is"));
+                            return Err(Error::invalid(
+                                "up takes no point: a finger lifts where it is",
+                            ));
                         }
                         if now[f].is_none() {
                             return Err(Error::invalid(format!("finger {f} is not down")));
@@ -1240,16 +1667,28 @@ impl Hub {
                         now[f] = None;
                     }
                     other => {
-                        return Err(Error::invalid(format!("unknown touch action '{other}'")).with_details(json!({ "valid": ["down", "move", "up"] })))
+                        return Err(Error::invalid(format!("unknown touch action '{other}'"))
+                            .with_details(json!({ "valid": ["down", "move", "up"] })))
                     }
                 }
                 apply(&slot, InputEvent::Touch { points: now })?;
                 Ok(describe(&slot))
             }
-            Request::Pen { device, action, at, pressure, tilt, barrel, eraser } => {
+            Request::Pen {
+                device,
+                action,
+                at,
+                pressure,
+                tilt,
+                barrel,
+                eraser,
+            } => {
                 let slot = self.slot(&device)?;
                 if slot.kind != DeviceKind::Pen {
-                    return Err(wrong_kind(&slot, "pen takes a pen (touch takes a touchscreen)"));
+                    return Err(wrong_kind(
+                        &slot,
+                        "pen takes a pen (touch takes a touchscreen)",
+                    ));
                 }
                 let _seq = slot.sequence.lock().await;
                 let now = pen_state(&slot)?;
@@ -1259,25 +1698,36 @@ impl Hub {
                     eraser: eraser.unwrap_or(now.eraser),
                     ..now
                 };
-                let lifted = || Error::invalid("--pressure is for a pen on the screen: down or move it");
+                let lifted =
+                    || Error::invalid("--pressure is for a pen on the screen: down or move it");
                 match action.as_str() {
                     "hover" => {
                         if pressure.is_some() {
                             return Err(lifted());
                         }
-                        next.at = Some(at.ok_or_else(|| Error::invalid("hover needs a point: x,y"))?);
+                        next.at =
+                            Some(at.ok_or_else(|| Error::invalid("hover needs a point: x,y"))?);
                         next.touching = false;
                     }
                     "down" => {
-                        next.at = Some(at.or(now.at).ok_or_else(|| Error::invalid("the pen is away; put it down at a point: x,y"))?);
+                        next.at = Some(at.or(now.at).ok_or_else(|| {
+                            Error::invalid("the pen is away; put it down at a point: x,y")
+                        })?);
                         next.touching = true;
-                        next.pressure = pressure.unwrap_or(if now.touching { now.pressure } else { DEFAULT_PRESSURE });
+                        next.pressure = pressure.unwrap_or(if now.touching {
+                            now.pressure
+                        } else {
+                            DEFAULT_PRESSURE
+                        });
                     }
                     "move" => {
                         if now.at.is_none() {
-                            return Err(Error::invalid("the pen is away; hover or put it down first"));
+                            return Err(Error::invalid(
+                                "the pen is away; hover or put it down first",
+                            ));
                         }
-                        next.at = Some(at.ok_or_else(|| Error::invalid("move needs a point: x,y"))?);
+                        next.at =
+                            Some(at.ok_or_else(|| Error::invalid("move needs a point: x,y"))?);
                         if let Some(p) = pressure {
                             if !now.touching {
                                 return Err(lifted());
@@ -1304,7 +1754,9 @@ impl Hub {
                     }
                     other => {
                         return Err(Error::invalid(format!("unknown pen action '{other}'"))
-                            .with_details(json!({ "valid": ["hover", "down", "move", "up", "away"] })))
+                            .with_details(
+                                json!({ "valid": ["hover", "down", "move", "up", "away"] }),
+                            ))
                     }
                 }
                 if !next.touching {
@@ -1313,15 +1765,20 @@ impl Hub {
                 apply_pen(&slot, &now, next)?;
                 Ok(describe(&slot))
             }
-            Request::Stop => Ok(json!({ "stopped": true, "unplugged": self.lock().keys().cloned().collect::<Vec<_>>() })),
+            Request::Stop => Ok(
+                json!({ "stopped": true, "unplugged": self.lock().keys().cloned().collect::<Vec<_>>() }),
+            ),
         }
     }
 
     fn slot(&self, id: &str) -> Result<Arc<Slot>> {
         let devices = self.lock();
         devices.get(id).cloned().ok_or_else(|| {
-            Error::new(ErrorCode::UnknownDevice, format!("no device '{id}' in session '{}'", self.session))
-                .with_details(json!({ "devices": devices.keys().collect::<Vec<_>>() }))
+            Error::new(
+                ErrorCode::UnknownDevice,
+                format!("no device '{id}' in session '{}'", self.session),
+            )
+            .with_details(json!({ "devices": devices.keys().collect::<Vec<_>>() }))
         })
     }
 
@@ -1331,11 +1788,19 @@ impl Hub {
         if let Some(id) = named {
             let slot = self.slot(id)?;
             if slot.kind != DeviceKind::Bluetooth {
-                return Err(Error::new(ErrorCode::WrongKind, format!("{id} is a {}, not a Bluetooth adapter", slot.kind.name())));
+                return Err(Error::new(
+                    ErrorCode::WrongKind,
+                    format!("{id} is a {}, not a Bluetooth adapter", slot.kind.name()),
+                ));
             }
             return Ok(slot);
         }
-        let adapters: Vec<Arc<Slot>> = self.lock().values().filter(|s| s.kind == DeviceKind::Bluetooth).cloned().collect();
+        let adapters: Vec<Arc<Slot>> = self
+            .lock()
+            .values()
+            .filter(|s| s.kind == DeviceKind::Bluetooth)
+            .cloned()
+            .collect();
         match adapters.as_slice() {
             [one] => Ok(one.clone()),
             [] => Err(Error::new(ErrorCode::NoAdapter, format!("a BLE peripheral is in range of a Bluetooth adapter, and session '{}' has none", self.session))
@@ -1367,7 +1832,41 @@ impl Hub {
     }
 
     async fn plug(self: &Arc<Self>, request: Request) -> Result<Value> {
-        let Request::Plug { kind, via, id, name, vendor_id, product_id, size, fps, from, image, read_only, vm, pin, presence, cert, key: key_file, algorithm, refresh, xinput, model, absolute, battery, ports, scanner, network, default, role, placement, gatt, adapter, io, legacy, ear_detection } = request
+        let Request::Plug {
+            kind,
+            via,
+            id,
+            name,
+            vendor_id,
+            product_id,
+            size,
+            fps,
+            from,
+            image,
+            read_only,
+            vm,
+            pin,
+            presence,
+            cert,
+            key: key_file,
+            algorithm,
+            refresh,
+            xinput,
+            model,
+            absolute,
+            battery,
+            ports,
+            scanner,
+            network,
+            default,
+            role,
+            placement,
+            gatt,
+            adapter,
+            io,
+            legacy,
+            ear_detection,
+        } = request
         else {
             return Err(Error::internal("plug called with another request"));
         };
@@ -1430,10 +1929,15 @@ impl Hub {
             (Some(_), DeviceKind::Ble) => Some(ble::gatt(gatt).await?),
             _ => None,
         };
-        let pairing = PairingConfig { io: io.as_deref().map_or(Ok(Io::NoInputNoOutput), Io::parse)?, secure_connections: !legacy };
+        let pairing = PairingConfig {
+            io: io.as_deref().map_or(Ok(Io::NoInputNoOutput), Io::parse)?,
+            secure_connections: !legacy,
+        };
         if !placement.is_empty() {
             if kind != DeviceKind::Display {
-                return Err(Error::invalid("--mode, --position, --scale, --rotate and --primary are for a display"));
+                return Err(Error::invalid(
+                    "--mode, --position, --scale, --rotate and --primary are for a display",
+                ));
             }
             placement.parse()?;
         }
@@ -1442,7 +1946,11 @@ impl Hub {
             DeviceKind::Camera => VideoFormat::parse(size.as_deref(), fps)?,
             _ if fps.is_some() => return Err(Error::invalid("--fps is for cameras")),
             DeviceKind::Storage | DeviceKind::Display => VideoFormat::parse(None, None)?,
-            _ if size.is_some() => return Err(Error::invalid("--size is for cameras, displays and storage")),
+            _ if size.is_some() => {
+                return Err(Error::invalid(
+                    "--size is for cameras, displays and storage",
+                ))
+            }
             _ => VideoFormat::parse(None, None)?,
         };
         let display = match kind {
@@ -1457,22 +1965,38 @@ impl Hub {
             return Err(Error::invalid("--role goes with --default"));
         }
         if default && vm.is_some() {
-            return Err(Error::new(ErrorCode::Unsupported, "--default sets this computer's default; a device in a VM is the guest's"));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                "--default sets this computer's default; a device in a VM is the guest's",
+            ));
         }
         if kind != DeviceKind::Gamepad && (xinput || model.is_some()) {
             return Err(Error::invalid("--xinput and --model are for gamepads"));
         }
-        let model = match (model.as_deref().map(GamepadModel::parse).transpose()?, xinput) {
+        let model = match (
+            model.as_deref().map(GamepadModel::parse).transpose()?,
+            xinput,
+        ) {
             (None, false) => GamepadModel::Generic,
             (None, true) | (Some(GamepadModel::Xbox360), _) => GamepadModel::Xbox360,
             (Some(m), false) => m,
-            (Some(_), true) => return Err(Error::invalid("--xinput is --model xbox360: give one or the other")),
+            (Some(_), true) => {
+                return Err(Error::invalid(
+                    "--xinput is --model xbox360: give one or the other",
+                ))
+            }
         };
         if ear_detection && !(kind == DeviceKind::Headset && air.is_some()) {
-            return Err(Error::invalid("--ear-detection is for earbuds: plug headset --via bluetooth --ear-detection"));
+            return Err(Error::invalid(
+                "--ear-detection is for earbuds: plug headset --via bluetooth --ear-detection",
+            ));
         }
         if battery && !kind.carries_battery() {
-            return Err(Error::invalid(format!("--battery is for {}: a {} has no battery of its own", battery_kinds(), kind.name())));
+            return Err(Error::invalid(format!(
+                "--battery is for {}: a {} has no battery of its own",
+                battery_kinds(),
+                kind.name()
+            )));
         }
         // A model with no way to report a battery refuses --battery; one with its own has it
         // whether asked or not.
@@ -1488,10 +2012,15 @@ impl Hub {
         }
         let ports = ports.unwrap_or(1);
         if !(1..=agent_hardware_core::MAX_PORTS).contains(&ports) {
-            return Err(Error::invalid(format!("--ports is 1 to {}: a USB-MIDI cable number is four bits", agent_hardware_core::MAX_PORTS)));
+            return Err(Error::invalid(format!(
+                "--ports is 1 to {}: a USB-MIDI cable number is four bits",
+                agent_hardware_core::MAX_PORTS
+            )));
         }
         if kind != DeviceKind::Mouse && absolute {
-            return Err(Error::invalid("--absolute is for mice: touchscreens and pens are absolute already"));
+            return Err(Error::invalid(
+                "--absolute is for mice: touchscreens and pens are absolute already",
+            ));
         }
         if kind != DeviceKind::Printer && scanner {
             return Err(Error::invalid(match kind {
@@ -1504,12 +2033,19 @@ impl Hub {
         }
         // A controller model exists only as a USB device, so uinput can't be the one.
         let via = match (model.usb_only(), via) {
-            (true, Some(Via::Uinput)) => return Err(Error::invalid(format!("--model {} is a USB device: use --via usb or --vm", model.name()))),
+            (true, Some(Via::Uinput)) => {
+                return Err(Error::invalid(format!(
+                    "--model {} is a USB device: use --via usb or --vm",
+                    model.name()
+                )))
+            }
             (true, None) if vm.is_none() => Some(Via::Usb),
             (_, via) => via,
         };
         if kind != DeviceKind::Storage && (from.is_some() || image.is_some() || read_only) {
-            return Err(Error::invalid("--from, --image and --read-only are for storage"));
+            return Err(Error::invalid(
+                "--from, --image and --read-only are for storage",
+            ));
         }
         if kind != DeviceKind::SecurityKey && presence.is_some() {
             return Err(Error::invalid("--presence is for security keys"));
@@ -1524,7 +2060,9 @@ impl Hub {
             return Err(Error::invalid("--algorithm is for smart cards"));
         }
         if key_file.is_some() && algorithm.is_some() {
-            return Err(Error::invalid("--algorithm is for the key a card makes; an imported --key brings its own"));
+            return Err(Error::invalid(
+                "--algorithm is for the key a card makes; an imported --key brings its own",
+            ));
         }
         let (key, card) = if kind == DeviceKind::Smartcard {
             let pin = pin.unwrap_or_else(|| DEFAULT_CARD_PIN.to_string());
@@ -1534,15 +2072,33 @@ impl Hub {
                 (None, None) => None,
                 _ => return Err(Error::invalid("give --cert and --key together")),
             };
-            let algorithm = algorithm.as_deref().map(CardAlgorithm::parse).transpose()?.unwrap_or_default();
-            (KeySpec::default(), CardSpec { pin, identity, algorithm, ..CardSpec::default() })
+            let algorithm = algorithm
+                .as_deref()
+                .map(CardAlgorithm::parse)
+                .transpose()?
+                .unwrap_or_default();
+            (
+                KeySpec::default(),
+                CardSpec {
+                    pin,
+                    identity,
+                    algorithm,
+                    ..CardSpec::default()
+                },
+            )
         } else {
             let key = KeySpec {
-                presence: presence.as_deref().map(PresenceMode::parse).transpose()?.unwrap_or_default(),
+                presence: presence
+                    .as_deref()
+                    .map(PresenceMode::parse)
+                    .transpose()?
+                    .unwrap_or_default(),
                 // CTAP 2.0 §5.5.5: at least 4 characters, at most 63 bytes.
                 pin: match pin {
                     Some(p) if p.chars().count() < 4 || p.len() > 63 => {
-                        return Err(Error::invalid("a PIN is 4 to 63 bytes, at least 4 characters"))
+                        return Err(Error::invalid(
+                            "a PIN is 4 to 63 bytes, at least 4 characters",
+                        ))
                     }
                     p => p,
                 },
@@ -1552,8 +2108,15 @@ impl Hub {
         // A VM target replaces backend choice: the device goes into that guest over usbredir.
         let target_vm = match (&vm, via) {
             (Some(name), None | Some(Via::Vm)) => Some(self.vm(name)?),
-            (Some(_), Some(other)) => return Err(Error::invalid(format!("--vm plugs into a guest; --via {} is for the host", other.name()))),
-            (None, Some(Via::Vm)) => return Err(Error::invalid("name the guest: --vm <name> (see vm list)")),
+            (Some(_), Some(other)) => {
+                return Err(Error::invalid(format!(
+                    "--vm plugs into a guest; --via {} is for the host",
+                    other.name()
+                )))
+            }
+            (None, Some(Via::Vm)) => {
+                return Err(Error::invalid("name the guest: --vm <name> (see vm list)"))
+            }
             (None, _) => None,
         };
         let (backend, warning) = match (&target_vm, &air) {
@@ -1578,26 +2141,43 @@ impl Hub {
 
         let id = match id {
             Some(id) => {
-                if id.is_empty() || id.len() > 32 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-                    return Err(Error::invalid("device ids are 1-32 letters, digits, '-' or '_'"));
+                if id.is_empty()
+                    || id.len() > 32
+                    || !id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return Err(Error::invalid(
+                        "device ids are 1-32 letters, digits, '-' or '_'",
+                    ));
                 }
                 if self.lock().contains_key(&id) {
-                    return Err(Error::invalid(format!("a device '{id}' is already plugged")));
+                    return Err(Error::invalid(format!(
+                        "a device '{id}' is already plugged"
+                    )));
                 }
                 id
             }
             None => {
                 let devices = self.lock();
-                (1..).map(|n| format!("{}{n}", kind.id_prefix())).find(|c| !devices.contains_key(c)).expect("unbounded")
+                (1..)
+                    .map(|n| format!("{}{n}", kind.id_prefix()))
+                    .find(|c| !devices.contains_key(c))
+                    .expect("unbounded")
             }
         };
         let (disk_image, disk_source) = if kind == DeviceKind::Storage {
-            let (image, source) = storage_image(&format!("{}-{id}", self.session), size, from, image).await?;
+            let (image, source) =
+                storage_image(&format!("{}-{id}", self.session), size, from, image).await?;
             (Some(image), source)
         } else {
             (None, String::new())
         };
-        let serial = usb_serial(&std::env::var(USER_VAR).unwrap_or_default(), &self.session, &id);
+        let serial = usb_serial(
+            &std::env::var(USER_VAR).unwrap_or_default(),
+            &self.session,
+            &id,
+        );
         let network = match kind {
             DeviceKind::Network => {
                 // This daemon's other adapters have subnets too, which the route table may not
@@ -1605,10 +2185,12 @@ impl Hub {
                 let ours: Vec<Subnet> = self
                     .lock()
                     .values()
-                    .filter_map(|s| match &*s.state.lock().unwrap_or_else(|e| e.into_inner()) {
-                        State::Network(n) => Some(n.subnet),
-                        _ => None,
-                    })
+                    .filter_map(
+                        |s| match &*s.state.lock().unwrap_or_else(|e| e.into_inner()) {
+                            State::Network(n) => Some(n.subnet),
+                            _ => None,
+                        },
+                    )
                     .collect();
                 network_spec(&network, &id, &serial, vm.is_some(), &ours)?
             }
@@ -1618,12 +2200,18 @@ impl Hub {
             serial,
             id: id.clone(),
             kind,
-            name: name.or_else(|| gatt.as_ref().and_then(|g| g.name.clone())).unwrap_or_else(|| kind.default_name(model, absolute).to_string()),
+            name: name
+                .or_else(|| gatt.as_ref().and_then(|g| g.name.clone()))
+                .unwrap_or_else(|| kind.default_name(model, absolute).to_string()),
             // A model's driver binds by the real controller's ids, so the model brings them.
             vendor_id: vendor_id.unwrap_or(model.ids().unwrap_or(kind.default_usb_ids(absolute)).0),
-            product_id: product_id.unwrap_or(model.ids().unwrap_or(kind.default_usb_ids(absolute)).1),
+            product_id: product_id
+                .unwrap_or(model.ids().unwrap_or(kind.default_usb_ids(absolute)).1),
             video,
-            disk: disk_image.as_ref().map(|i| DiskSpec { path: i.path.clone(), read_only }),
+            disk: disk_image.as_ref().map(|i| DiskSpec {
+                path: i.path.clone(),
+                read_only,
+            }),
             key: key.clone(),
             card,
             display,
@@ -1637,19 +2225,51 @@ impl Hub {
 
         // Where the NAT goes out, noted while this computer's default route is still its own.
         // Its sockets are pinned there only when the adapter is to take that route here.
-        let way_out = (spec.network.internet == Internet::Nat).then(|| crate::nat::WayOut::of_host(target_vm.is_none() && spec.network.route == RouteMode::Default));
+        let way_out = (spec.network.internet == Internet::Nat).then(|| {
+            crate::nat::WayOut::of_host(
+                target_vm.is_none() && spec.network.route == RouteMode::Default,
+            )
+        });
         // Backends block while the OS enumerates the device.
         let classic = match (&air, kind) {
-            (Some(adapter), DeviceKind::Serial | DeviceKind::Headset) => Some((adapter, adapter.device.radio().ok_or_else(|| {
-                Error::new(ErrorCode::Unsupported, format!("the {} backend gives no way onto {}'s radio", adapter.via.name(), adapter.id))
-            })?)),
+            (Some(adapter), DeviceKind::Serial | DeviceKind::Headset) => Some((
+                adapter,
+                adapter.device.radio().ok_or_else(|| {
+                    Error::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "the {} backend gives no way onto {}'s radio",
+                            adapter.via.name(),
+                            adapter.id
+                        ),
+                    )
+                })?,
+            )),
             _ => None,
         };
         let plugged: Box<dyn Device> = if let Some((adapter, radio)) = classic {
             if kind == DeviceKind::Serial {
-                Box::new(ble::ClassicSerial::plug(&id, &spec.name, &spec.serial, pairing.io, &adapter.id, radio)?)
+                Box::new(ble::ClassicSerial::plug(
+                    &id,
+                    &spec.name,
+                    &spec.serial,
+                    pairing.io,
+                    &adapter.id,
+                    radio,
+                )?)
             } else {
-                Box::new(ble::Earbuds::plug(&id, &spec.name, &spec.serial, pairing.io, EarbudsSpec { battery: rest.battery(), wear: rest.wear() }, &adapter.id, radio)?)
+                Box::new(ble::Earbuds::plug(
+                    &id,
+                    &spec.name,
+                    &spec.serial,
+                    pairing.io,
+                    EarbudsSpec {
+                        battery: rest.battery(),
+                        wear: rest.wear(),
+                    },
+                    &adapter.id,
+                    radio,
+                )?)
             }
         } else if let Some(adapter) = &air {
             let gatt = match &gatt {
@@ -1658,9 +2278,22 @@ impl Hub {
             };
             let peripheral = Peripheral::new(&gatt, &spec.name, &spec.serial, pairing)?;
             let radio = adapter.device.radio().ok_or_else(|| {
-                Error::new(ErrorCode::Unsupported, format!("the {} backend gives no way onto {}'s radio", adapter.via.name(), adapter.id))
+                Error::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "the {} backend gives no way onto {}'s radio",
+                        adapter.via.name(),
+                        adapter.id
+                    ),
+                )
             })?;
-            Box::new(ble::BleDevice::plug(&id, kind, &adapter.id, radio, peripheral)?)
+            Box::new(ble::BleDevice::plug(
+                &id,
+                kind,
+                &adapter.id,
+                radio,
+                peripheral,
+            )?)
         } else {
             let spec = spec.clone();
             let backend = backend.clone();
@@ -1674,7 +2307,12 @@ impl Hub {
             .map_err(|e| Error::internal(format!("plug task failed: {e}")))??
         };
         if let (Some(way), Some(port)) = (way_out, plugged.network()) {
-            port.set_uplink(Box::new(crate::nat::Nat::new(self.device_rt.clone(), way, spec.network.subnet, spec.network.prefix6)));
+            port.set_uplink(Box::new(crate::nat::Nat::new(
+                self.device_rt.clone(),
+                way,
+                spec.network.subnet,
+                spec.network.prefix6,
+            )));
         }
         let slot = Arc::new(Slot {
             id: id.clone(),
@@ -1687,15 +2325,35 @@ impl Hub {
             name: spec.name,
             device: plugged,
             state: Mutex::new(match kind {
-                DeviceKind::Storage => State::Storage { source: disk_source, read_only },
-                DeviceKind::SecurityKey => State::SecurityKey { presence: key.presence },
-                DeviceKind::Display => State::Display { native: display, recording: false },
-                DeviceKind::Mouse if absolute => State::Mouse { held: Default::default(), absolute: true, at: None },
-                DeviceKind::Midi => State::Midi(MidiState { ports, held: Default::default() }),
-                DeviceKind::Printer if scanner => State::Printer(PrinterState { scanner: Some(ScannerState::default()), ..PrinterState::default() }),
+                DeviceKind::Storage => State::Storage {
+                    source: disk_source,
+                    read_only,
+                },
+                DeviceKind::SecurityKey => State::SecurityKey {
+                    presence: key.presence,
+                },
+                DeviceKind::Display => State::Display {
+                    native: display,
+                    recording: false,
+                },
+                DeviceKind::Mouse if absolute => State::Mouse {
+                    held: Default::default(),
+                    absolute: true,
+                    at: None,
+                },
+                DeviceKind::Midi => State::Midi(MidiState {
+                    ports,
+                    held: Default::default(),
+                }),
+                DeviceKind::Printer if scanner => State::Printer(PrinterState {
+                    scanner: Some(ScannerState::default()),
+                    ..PrinterState::default()
+                }),
                 // The far side starts from what it was plugged with: its subnet, route and domain.
                 DeviceKind::Network => State::Network(NetworkState::new(&spec.network)),
-                DeviceKind::Ble => State::Ble { gatt: gatt.as_ref().map(|g| g.source.clone()).unwrap_or_default() },
+                DeviceKind::Ble => State::Ble {
+                    gatt: gatt.as_ref().map(|g| g.source.clone()).unwrap_or_default(),
+                },
                 _ => rest,
             }),
             sequence: tokio::sync::Mutex::new(()),
@@ -1723,19 +2381,27 @@ impl Hub {
         };
         if taken {
             let _ = slot.device.unplug();
-            return Err(Error::invalid(format!("a device '{id}' was plugged concurrently")));
+            return Err(Error::invalid(format!(
+                "a device '{id}' was plugged concurrently"
+            )));
         }
         if adapter_gone {
             let _ = slot.device.unplug();
-            return Err(Error::new(ErrorCode::NoAdapter, "the adapter was unplugged while the peripheral was being plugged").with_fix("agent-hardware plug bluetooth"));
+            return Err(Error::new(
+                ErrorCode::NoAdapter,
+                "the adapter was unplugged while the peripheral was being plugged",
+            )
+            .with_fix("agent-hardware plug bluetooth"));
         }
         if default {
             let hub = Arc::clone(self);
             let s = Arc::clone(&slot);
             // A USB device's endpoint appears only once the OS's sound system has bound it.
-            let made = tokio::task::spawn_blocking(move || hub.make_default(&s, role.as_deref(), USB_ENDPOINT_WAIT))
-                .await
-                .map_err(|e| Error::internal(format!("configure task failed: {e}")))?;
+            let made = tokio::task::spawn_blocking(move || {
+                hub.make_default(&s, role.as_deref(), USB_ENDPOINT_WAIT)
+            })
+            .await
+            .map_err(|e| Error::internal(format!("configure task failed: {e}")))?;
             if let Err(e) = made {
                 // One envelope: the device with its default, or neither.
                 self.lock().remove(&id);
@@ -1764,21 +2430,33 @@ impl Hub {
     /// Point a camera at a pattern, an image or a looping video.
     async fn feed(&self, slot: Arc<Slot>, source: String) -> Result<Value> {
         let Some(sink) = slot.device.video() else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a camera or microphone", slot.id, slot.kind.name())));
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                format!(
+                    "{} is a {}, not a camera or microphone",
+                    slot.id,
+                    slot.kind.name()
+                ),
+            ));
         };
         let format = sink.format();
         let _seq = slot.sequence.lock().await;
         let shown = match Pattern::parse(&source) {
             Some(pattern) => {
                 let pattern = pattern?;
-                slot.feeding.lock().unwrap_or_else(|e| e.into_inner()).take();
+                slot.feeding
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
                 sink.show_pattern(pattern);
                 pattern.name()
             }
             None => {
                 let path = std::path::PathBuf::from(&source);
                 if !path.is_absolute() {
-                    return Err(Error::invalid(format!("'{source}' is not a pattern (bars, color:<color>) or an absolute path")));
+                    return Err(Error::invalid(format!(
+                        "'{source}' is not a pattern (bars, color:<color>) or an absolute path"
+                    )));
                 }
                 if !path.is_file() {
                     return Err(Error::invalid(format!("no file at {}", path.display())));
@@ -1788,14 +2466,18 @@ impl Hub {
                     let frame = tokio::task::spawn_blocking(move || feed::image(&decode, format))
                         .await
                         .map_err(|e| Error::internal(format!("decode task failed: {e}")))??;
-                    slot.feeding.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    slot.feeding
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take();
                     sink.show_frame(Arc::new(frame));
                 } else {
                     let frames = feed::frames_to(slot.clone());
                     let decode = path.clone();
-                    let feeding = tokio::task::spawn_blocking(move || feed::video(&decode, frames, format))
-                        .await
-                        .map_err(|e| Error::internal(format!("decode task failed: {e}")))??;
+                    let feeding =
+                        tokio::task::spawn_blocking(move || feed::video(&decode, frames, format))
+                            .await
+                            .map_err(|e| Error::internal(format!("decode task failed: {e}")))??;
                     // Replacing the old decoder stops it.
                     *slot.feeding.lock().unwrap_or_else(|e| e.into_inner()) = Some(feeding);
                 }
@@ -1825,11 +2507,18 @@ impl Hub {
                 let samples = tokio::task::spawn_blocking(move || feed::audio(&decode))
                     .await
                     .map_err(|e| Error::internal(format!("decode task failed: {e}")))??;
-                Sound::Clip { samples: Arc::new(samples), name: path.display().to_string(), looped }
+                Sound::Clip {
+                    samples: Arc::new(samples),
+                    name: path.display().to_string(),
+                    looped,
+                }
             }
         };
         let name = sound.name();
-        slot.device.audio().ok_or_else(|| Error::internal("the microphone lost its audio input"))?.play(sound);
+        slot.device
+            .audio()
+            .ok_or_else(|| Error::internal("the microphone lost its audio input"))?
+            .play(sound);
         // A headset's microphone hears it; the rest of the headset's state stays.
         let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
         if let State::Headset { source, .. } = &mut *state {
@@ -1844,7 +2533,14 @@ impl Hub {
     /// Start recording what a speaker plays, or stop and report it (saving a WAV to `out`).
     async fn record(&self, slot: Arc<Slot>, stop: bool, out: Option<String>) -> Result<Value> {
         let Some(recorder) = slot.device.recorder() else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a speaker, headset, display or network adapter", slot.id, slot.kind.name())));
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                format!(
+                    "{} is a {}, not a speaker, headset, display or network adapter",
+                    slot.id,
+                    slot.kind.name()
+                ),
+            ));
         };
         let _seq = slot.sequence.lock().await;
         let set_recording = |on: bool| {
@@ -1857,7 +2553,10 @@ impl Hub {
         };
         if !stop {
             if out.is_some() {
-                return Err(Error::invalid(format!("--out goes with --stop: agent-hardware record {} --stop --out <file>", slot.id)));
+                return Err(Error::invalid(format!(
+                    "--out goes with --stop: agent-hardware record {} --stop --out <file>",
+                    slot.id
+                )));
             }
             recorder.start();
             set_recording(true);
@@ -1866,7 +2565,10 @@ impl Hub {
         // Check where the file goes before ending the recording, so a typo doesn't lose it.
         let path = save_path(out)?;
         let Some(recording) = recorder.stop() else {
-            return Err(Error::invalid(format!("{0} is not recording; start with: agent-hardware record {0}", slot.id)));
+            return Err(Error::invalid(format!(
+                "{0} is not recording; start with: agent-hardware record {0}",
+                slot.id
+            )));
         };
         set_recording(false);
         let mut v = json!({ "recording": recording.summary() });
@@ -1886,11 +2588,23 @@ impl Hub {
     /// one with a caveat when another can do it. Returns the caveat of the one chosen, if any.
     /// The backend that plugs `kind`: `via` if given, else the first usable one, preferring
     /// one with no caveat. With `battery`, only a backend that can carry the device's battery.
-    fn choose_backend(&self, kind: DeviceKind, via: Option<Via>, battery: bool) -> Result<(Arc<dyn Backend>, Option<String>)> {
-        let mut candidates: Vec<_> =
-            self.backends.iter().filter(|b| b.kinds().contains(&kind) && via.is_none_or(|v| b.via() == v)).collect();
+    fn choose_backend(
+        &self,
+        kind: DeviceKind,
+        via: Option<Via>,
+        battery: bool,
+    ) -> Result<(Arc<dyn Backend>, Option<String>)> {
+        let mut candidates: Vec<_> = self
+            .backends
+            .iter()
+            .filter(|b| b.kinds().contains(&kind) && via.is_none_or(|v| b.via() == v))
+            .collect();
         if battery && !candidates.is_empty() {
-            let without: Vec<_> = candidates.iter().filter(|b| !b.battery(kind)).map(|b| b.via().name()).collect();
+            let without: Vec<_> = candidates
+                .iter()
+                .filter(|b| !b.battery(kind))
+                .map(|b| b.via().name())
+                .collect();
             candidates.retain(|b| b.battery(kind));
             if candidates.is_empty() {
                 return Err(Error::new(ErrorCode::Unsupported, format!("{} cannot give a {} a battery of its own: it has no HID reports to carry one", without.join(", "), kind.name()))
@@ -1898,20 +2612,35 @@ impl Hub {
             }
         }
         if candidates.is_empty() {
-            let what = via.map(|v| format!(" through {}", v.name())).unwrap_or_default();
-            return Err(Error::new(ErrorCode::Unsupported, format!("this OS has no backend for a {}{what} yet", kind.name()))
-                .with_details(json!({ "platform": platform() })));
+            let what = via
+                .map(|v| format!(" through {}", v.name()))
+                .unwrap_or_default();
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("this OS has no backend for a {}{what} yet", kind.name()),
+            )
+            .with_details(json!({ "platform": platform() })));
         }
         let statuses: Vec<_> = candidates.iter().map(|b| b.status()).collect();
         let caveats: Vec<_> = candidates.iter().map(|b| b.caveat(kind)).collect();
         let usable = |i: &usize| statuses[*i].available;
-        if let Some(i) = (0..candidates.len()).filter(usable).find(|i| caveats[*i].is_none()).or_else(|| (0..candidates.len()).find(usable)) {
+        if let Some(i) = (0..candidates.len())
+            .filter(usable)
+            .find(|i| caveats[*i].is_none())
+            .or_else(|| (0..candidates.len()).find(usable))
+        {
             return Ok((Arc::clone(candidates[i]), caveats[i].clone()));
         }
         let fix = statuses.iter().find_map(|s| s.fix.clone());
-        let reasons: Vec<_> = statuses.iter().filter_map(|s| s.reason.as_ref().map(|r| format!("{}: {r}", s.via.name()))).collect();
-        let mut err = Error::new(ErrorCode::BackendUnavailable, format!("cannot plug a {}: {}", kind.name(), reasons.join("; ")))
-            .with_details(json!({ "backends": statuses }));
+        let reasons: Vec<_> = statuses
+            .iter()
+            .filter_map(|s| s.reason.as_ref().map(|r| format!("{}: {r}", s.via.name())))
+            .collect();
+        let mut err = Error::new(
+            ErrorCode::BackendUnavailable,
+            format!("cannot plug a {}: {}", kind.name(), reasons.join("; ")),
+        )
+        .with_details(json!({ "backends": statuses }));
         if let Some(fix) = fix {
             err = err.with_fix(fix);
         }
@@ -1936,14 +2665,23 @@ impl Hub {
     }
 
     fn host(&self) -> Result<&dyn HostSettings> {
-        let host = self
-            .host
-            .as_deref()
-            .ok_or_else(|| Error::new(ErrorCode::Unsupported, "agent-hardware has no host settings for this OS yet").with_details(json!({ "platform": platform() })))?;
+        let host = self.host.as_deref().ok_or_else(|| {
+            Error::new(
+                ErrorCode::Unsupported,
+                "agent-hardware has no host settings for this OS yet",
+            )
+            .with_details(json!({ "platform": platform() }))
+        })?;
         let status = host.audio_status();
         if !status.available {
-            let mut err = Error::new(ErrorCode::BackendUnavailable, status.reason.clone().unwrap_or_else(|| "the sound system does not answer".into()))
-                .with_details(json!({ "host_settings": status }));
+            let mut err = Error::new(
+                ErrorCode::BackendUnavailable,
+                status
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "the sound system does not answer".into()),
+            )
+            .with_details(json!({ "host_settings": status }));
             if let Some(fix) = status.fix {
                 err = err.with_fix(fix);
             }
@@ -1954,12 +2692,25 @@ impl Hub {
 
     /// The OS's id for a device's sound endpoint: the one its backend made, or, for a USB
     /// device, the one the sound system made of it, waiting up to `wait` for it to appear.
-    fn endpoint(&self, host: &dyn HostSettings, slot: &Slot, direction: AudioDirection, wait: Duration) -> Result<String> {
+    fn endpoint(
+        &self,
+        host: &dyn HostSettings,
+        slot: &Slot,
+        direction: AudioDirection,
+        wait: Duration,
+    ) -> Result<String> {
         if let Some(e) = slot.device.audio_endpoint() {
             return Ok(e);
         }
         if slot.via != Via::Usb {
-            return Err(Error::new(ErrorCode::Unsupported, format!("the {} backend names no sound endpoint for {}", slot.via.name(), slot.id)));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "the {} backend names no sound endpoint for {}",
+                    slot.via.name(),
+                    slot.id
+                ),
+            ));
         }
         let until = Instant::now() + wait;
         loop {
@@ -1980,19 +2731,36 @@ impl Hub {
     /// Make a microphone or speaker the OS's default for `role` (all roles for `None`),
     /// recording what each change replaced. Blocking.
     fn make_default(&self, slot: &Slot, role: Option<&str>, wait: Duration) -> Result<()> {
-        let direction = AudioDirection::of(slot.kind).ok_or_else(|| wrong_kind(slot, "only microphones and speakers have a default sound device"))?;
+        let direction = AudioDirection::of(slot.kind).ok_or_else(|| {
+            wrong_kind(
+                slot,
+                "only microphones and speakers have a default sound device",
+            )
+        })?;
         if slot.vm.is_some() {
-            return Err(Error::new(ErrorCode::Unsupported, format!("{} is in a VM: its default sound device is the guest's to set", slot.id)));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{} is in a VM: its default sound device is the guest's to set",
+                    slot.id
+                ),
+            ));
         }
         let host = self.host()?;
-        let roles = chosen_roles(direction, AudioRole::parse_choice(role.unwrap_or("all"))?, host.roles(direction))?;
+        let roles = chosen_roles(
+            direction,
+            AudioRole::parse_choice(role.unwrap_or("all"))?,
+            host.roles(direction),
+        )?;
         let ours = self.endpoint(host, slot, direction, wait)?;
         let mut defaults = slot.defaults.lock().unwrap_or_else(|e| e.into_inner());
         // Every role's default before anything changes: on Windows, setting the console role
         // sets the multimedia one with it, so reading each just before setting it would find
         // multimedia already ours and record nothing to put back.
-        let before: Vec<(AudioRole, Option<String>)> =
-            roles.iter().map(|&r| host.default_endpoint(direction, r).map(|d| (r, d))).collect::<Result<_>>()?;
+        let before: Vec<(AudioRole, Option<String>)> = roles
+            .iter()
+            .map(|&r| host.default_endpoint(direction, r).map(|d| (r, d)))
+            .collect::<Result<_>>()?;
         let mut result = Ok(());
         for (role, previous) in before {
             if previous.as_deref() == Some(ours.as_str()) {
@@ -2013,11 +2781,19 @@ impl Hub {
                     break;
                 }
             }
-            let change = AudioDefaultChange { direction, role, ours: ours.clone(), previous };
+            let change = AudioDefaultChange {
+                direction,
+                role,
+                ours: ours.clone(),
+                previous,
+            };
             // Set again after someone else changed it: what it replaces now is theirs.
             defaults.retain(|c| !(c.role == role && c.direction == direction));
             defaults.push(change.clone());
-            self.audio_history.lock().unwrap_or_else(|e| e.into_inner()).push(change);
+            self.audio_history
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(change);
             drop(defaults);
             self.save_host();
             defaults = slot.defaults.lock().unwrap_or_else(|e| e.into_inner());
@@ -2046,29 +2822,51 @@ impl Hub {
         }
         // Put back or not, the change is done with; the record forgets it only now, so a
         // crash in the middle leaves it for the next daemon.
-        if slot.layout.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+        if slot
+            .layout
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some()
+        {
             self.save_host();
         }
-        let changes: Vec<AudioDefaultChange> = std::mem::take(&mut *slot.defaults.lock().unwrap_or_else(|e| e.into_inner()));
+        let changes: Vec<AudioDefaultChange> =
+            std::mem::take(&mut *slot.defaults.lock().unwrap_or_else(|e| e.into_inner()));
         if changes.is_empty() {
             return done;
         }
-        let history = self.audio_history.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let history = self
+            .audio_history
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         for change in changes.iter().rev() {
-            let mut entry = json!({ "device": slot.id, "direction": change.direction, "role": change.role });
-            let Some(host) = self.host.as_deref() else { break };
-            let current = host.default_endpoint(change.direction, change.role).ok().flatten();
-            match plan_restore(change, current.as_deref(), &history, |e| host.exists(change.direction, e)) {
-                Restore::Put(to) => match host.set_default_endpoint(change.direction, change.role, &to) {
-                    Ok(()) => {
-                        entry["restored"] = json!(true);
-                        entry["to"] = json!(to);
+            let mut entry =
+                json!({ "device": slot.id, "direction": change.direction, "role": change.role });
+            let Some(host) = self.host.as_deref() else {
+                break;
+            };
+            let current = host
+                .default_endpoint(change.direction, change.role)
+                .ok()
+                .flatten();
+            match plan_restore(change, current.as_deref(), &history, |e| {
+                host.exists(change.direction, e)
+            }) {
+                Restore::Put(to) => {
+                    match host.set_default_endpoint(change.direction, change.role, &to) {
+                        Ok(()) => {
+                            entry["restored"] = json!(true);
+                            entry["to"] = json!(to);
+                        }
+                        Err(e) => {
+                            entry["restored"] = json!(false);
+                            entry["reason"] =
+                                json!(format!("putting back {to} failed: {}", e.message));
+                        }
                     }
-                    Err(e) => {
-                        entry["restored"] = json!(false);
-                        entry["reason"] = json!(format!("putting back {to} failed: {}", e.message));
-                    }
-                },
+                }
                 Restore::Leave(reason) => {
                     entry["restored"] = json!(false);
                     entry["reason"] = json!(reason);
@@ -2083,7 +2881,11 @@ impl Hub {
     /// Put the user's displays back where they were before a display of ours moved them, as
     /// [`plan_layout_restore`] decides. Blocking.
     fn restore_layout(&self, slot: &Slot) -> Option<Value> {
-        let change = slot.layout.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let change = slot
+            .layout
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
         let host = self.host.as_deref()?;
         let mut entry = json!({ "device": slot.id, "setting": "displays" });
         let displays = match host.displays(&[]) {
@@ -2102,7 +2904,8 @@ impl Hub {
                 }
                 Err(e) => {
                     entry["restored"] = json!(false);
-                    entry["reason"] = json!(format!("arranging the displays failed: {}", e.message));
+                    entry["reason"] =
+                        json!(format!("arranging the displays failed: {}", e.message));
                 }
             },
             // Placing ours moved none of the user's displays: nothing to say.
@@ -2116,14 +2919,25 @@ impl Hub {
     }
 
     fn display_host(&self) -> Result<&dyn HostSettings> {
-        let host = self
-            .host
-            .as_deref()
-            .ok_or_else(|| Error::new(ErrorCode::Unsupported, "agent-hardware has no host settings for this OS yet").with_details(json!({ "platform": platform() })))?;
+        let host = self.host.as_deref().ok_or_else(|| {
+            Error::new(
+                ErrorCode::Unsupported,
+                "agent-hardware has no host settings for this OS yet",
+            )
+            .with_details(json!({ "platform": platform() }))
+        })?;
         let status = host.display_status();
         if !status.available {
-            return Err(Error::new(ErrorCode::Unsupported, status.reason.clone().unwrap_or_else(|| "displays cannot be placed here".into()))
-                .with_details(json!({ "platform": platform(), "host_settings": { "displays": status } })));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                status
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "displays cannot be placed here".into()),
+            )
+            .with_details(
+                json!({ "platform": platform(), "host_settings": { "displays": status } }),
+            ));
         }
         Ok(host)
     }
@@ -2131,13 +2945,27 @@ impl Hub {
     /// The OS's id for the display a slot is.
     fn display_of(&self, slot: &Slot) -> Result<String> {
         if slot.device.monitor().is_none() {
-            return Err(wrong_kind(slot, "only a display has a place on the desktop"));
+            return Err(wrong_kind(
+                slot,
+                "only a display has a place on the desktop",
+            ));
         }
         if slot.vm.is_some() {
-            return Err(Error::new(ErrorCode::Unsupported, format!("{} is in a VM: its place is the guest's to set", slot.id)));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("{} is in a VM: its place is the guest's to set", slot.id),
+            ));
         }
-        self.os_display(slot)
-            .ok_or_else(|| Error::new(ErrorCode::Unsupported, format!("the {} backend names no display the OS lists for {}", slot.via.name(), slot.id)))
+        self.os_display(slot).ok_or_else(|| {
+            Error::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "the {} backend names no display the OS lists for {}",
+                    slot.via.name(),
+                    slot.id
+                ),
+            )
+        })
     }
 
     /// The OS's id for a slot's display: the backend's, or for a USB display the one whose
@@ -2146,7 +2974,11 @@ impl Hub {
         if slot.vm.is_some() {
             return None;
         }
-        slot.device.display_id().or_else(|| (slot.via == Via::Usb && slot.kind == DeviceKind::Display).then(|| self.host.as_deref()?.display_of_usb(&slot.serial)).flatten())
+        slot.device.display_id().or_else(|| {
+            (slot.via == Via::Usb && slot.kind == DeviceKind::Display)
+                .then(|| self.host.as_deref()?.display_of_usb(&slot.serial))
+                .flatten()
+        })
     }
 
     /// Put a display where `args` says, recording where the user's displays were first.
@@ -2154,7 +2986,12 @@ impl Hub {
     fn place(&self, slot: &Slot, args: &PlacementArgs) -> Result<()> {
         let placement = args.parse()?;
         if let Some(name) = &args.compositor {
-            let host = self.host.as_deref().ok_or_else(|| Error::new(ErrorCode::Unsupported, "agent-hardware has no host settings for this OS yet"))?;
+            let host = self.host.as_deref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Unsupported,
+                    "agent-hardware has no host settings for this OS yet",
+                )
+            })?;
             host.choose_compositor(name)?;
         }
         let host = self.display_host()?;
@@ -2165,13 +3002,22 @@ impl Hub {
         let until = Instant::now() + Duration::from_secs(3);
         let displays = loop {
             let displays = host.displays(std::slice::from_ref(&ours))?;
-            if displays.iter().any(|d| d.id == ours && d.mirrors.is_none() && !d.modes.is_empty()) || Instant::now() >= until {
+            if displays
+                .iter()
+                .any(|d| d.id == ours && d.mirrors.is_none() && !d.modes.is_empty())
+                || Instant::now() >= until
+            {
                 break displays;
             }
             std::thread::sleep(Duration::from_millis(100));
         };
         let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
-        let named = |name: &str| slots.iter().find(|s| s.id == name).and_then(|s| self.os_display(s));
+        let named = |name: &str| {
+            slots
+                .iter()
+                .find(|s| s.id == name)
+                .and_then(|s| self.os_display(s))
+        };
         let arrangement = plan_arrangement(&displays, &ours, &placement, &status, named)?;
         let before = DisplayLayout::of(&displays, &ours);
         host.arrange(&arrangement)?;
@@ -2179,17 +3025,32 @@ impl Hub {
         {
             let mut layout = slot.layout.lock().unwrap_or_else(|e| e.into_inner());
             let before = layout.take().map_or(before, |c| c.before);
-            *layout = Some(DisplayChange { display: ours.clone(), before, left: DisplayLayout::of(&after, &ours) });
+            *layout = Some(DisplayChange {
+                display: ours.clone(),
+                before,
+                left: DisplayLayout::of(&after, &ours),
+            });
         }
         self.save_host();
         // Say so if the OS put it elsewhere than asked (it keeps the desktop in one piece).
         let me = after.iter().find(|d| d.id == ours);
-        let want = arrangement.origins.iter().find(|(id, _)| *id == ours).map(|(_, o)| *o);
+        let want = arrangement
+            .origins
+            .iter()
+            .find(|(id, _)| *id == ours)
+            .map(|(_, o)| *o);
         let got = me.map(|d| [d.bounds[0], d.bounds[1]]);
         // A platform with no primary (wlroots) reports none, so there is nothing to compare.
-        let primary_ok = !status.primary || me.is_some_and(|d| d.primary == (arrangement.primary == ours));
-        let mode_ok = arrangement.mode.as_ref().is_none_or(|(_, m)| me.and_then(|d| d.mode).is_some_and(|now| now.width == m.width && now.height == m.height));
-        let rotation_ok = arrangement.rotation.as_ref().is_none_or(|(_, r)| me.is_some_and(|d| d.rotation == *r));
+        let primary_ok =
+            !status.primary || me.is_some_and(|d| d.primary == (arrangement.primary == ours));
+        let mode_ok = arrangement.mode.as_ref().is_none_or(|(_, m)| {
+            me.and_then(|d| d.mode)
+                .is_some_and(|now| now.width == m.width && now.height == m.height)
+        });
+        let rotation_ok = arrangement
+            .rotation
+            .as_ref()
+            .is_none_or(|(_, r)| me.is_some_and(|d| d.rotation == *r));
         if want != got || !primary_ok || !mode_ok || !rotation_ok {
             return Err(Error::internal(format!("the OS did not take the arrangement for {}", slot.id)).with_details(json!({
                 "asked": {
@@ -2209,7 +3070,10 @@ impl Hub {
     fn host_displays(&self) -> Result<Value> {
         let host = self.display_host()?;
         let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
-        let ours: Vec<(String, String)> = slots.iter().filter_map(|s| Some((self.os_display(s)?, s.id.clone()))).collect();
+        let ours: Vec<(String, String)> = slots
+            .iter()
+            .filter_map(|s| Some((self.os_display(s)?, s.id.clone())))
+            .collect();
         let displays: Vec<Value> = host
             .displays(&[])?
             .into_iter()
@@ -2227,9 +3091,14 @@ impl Hub {
     /// Record every change not yet put back, for the next daemon if this one dies.
     fn save_host(&self) {
         let slots: Vec<Arc<Slot>> = self.lock().values().cloned().collect();
-        let changes: Vec<AudioDefaultChange> =
-            slots.iter().flat_map(|s| s.defaults.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect();
-        let layouts: Vec<DisplayChange> = slots.iter().filter_map(|s| s.layout.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect();
+        let changes: Vec<AudioDefaultChange> = slots
+            .iter()
+            .flat_map(|s| s.defaults.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            .collect();
+        let layouts: Vec<DisplayChange> = slots
+            .iter()
+            .filter_map(|s| s.layout.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            .collect();
         host::save(&self.session, &changes, &layouts);
     }
 
@@ -2241,7 +3110,11 @@ impl Hub {
             .iter()
             .filter_map(|s| {
                 let direction = AudioDirection::of(s.kind)?;
-                let endpoint = s.device.audio_endpoint().or_else(|| (s.via == Via::Usb && s.vm.is_none()).then(|| host.endpoint_of_usb(direction, &s.serial)).flatten())?;
+                let endpoint = s.device.audio_endpoint().or_else(|| {
+                    (s.via == Via::Usb && s.vm.is_none())
+                        .then(|| host.endpoint_of_usb(direction, &s.serial))
+                        .flatten()
+                })?;
                 Some((endpoint, s.id.clone()))
             })
             .collect();
@@ -2282,14 +3155,22 @@ fn critical(battery: &BatteryState, policy: &CriticalPolicy) -> Error {
 /// asked, so it cannot take the computer's own traffic; in a guest a default route is what a
 /// network is for. The subnet is chosen clear of this computer's routes (a guest's are not
 /// known to us, and its own NAT is behind its own adapter).
-fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool, ours: &[Subnet]) -> Result<NetworkSpec> {
+fn network_spec(
+    args: &NetworkArgs,
+    id: &str,
+    serial: &str,
+    in_vm: bool,
+    ours: &[Subnet],
+) -> Result<NetworkSpec> {
     let route = match args.route.as_deref() {
         Some(r) => RouteMode::parse(r)?,
         None if in_vm => RouteMode::Default,
         None => RouteMode::Link,
     };
     if args.allow_default_route && route != RouteMode::Default {
-        return Err(Error::invalid("--allow-default-route goes with --route default"));
+        return Err(Error::invalid(
+            "--allow-default-route goes with --route default",
+        ));
     }
     if route == RouteMode::Default && !in_vm && !args.allow_default_route {
         return Err(Error::new(
@@ -2314,18 +3195,32 @@ fn network_spec(args: &NetworkArgs, id: &str, serial: &str, in_vm: bool, ours: &
     };
     let mac = args.mac.as_deref().map(Mac::parse).transpose()?;
     if mac == Some(Mac::of_gateway(&subnet)) {
-        return Err(Error::invalid(format!("{} is the gateway's MAC address on {subnet}", Mac::of_gateway(&subnet))).with_fix("give another --mac, or leave it out"));
+        return Err(Error::invalid(format!(
+            "{} is the gateway's MAC address on {subnet}",
+            Mac::of_gateway(&subnet)
+        ))
+        .with_fix("give another --mac, or leave it out"));
     }
     Ok(NetworkSpec {
         route,
-        ip: args.ip.as_deref().map(IpMode::parse).transpose()?.unwrap_or(IpMode::Dual),
+        ip: args
+            .ip
+            .as_deref()
+            .map(IpMode::parse)
+            .transpose()?
+            .unwrap_or(IpMode::Dual),
         subnet,
         prefix6: ula_prefix(serial),
         mac,
         seed: args.seed,
         domain: format!("{}.test", id.to_ascii_lowercase()),
         portal: args.portal,
-        internet: args.internet.as_deref().map(Internet::parse).transpose()?.unwrap_or(Internet::Off),
+        internet: args
+            .internet
+            .as_deref()
+            .map(Internet::parse)
+            .transpose()?
+            .unwrap_or(Internet::Off),
         metered: args.metered,
     })
 }
@@ -2371,7 +3266,8 @@ fn critical_battery() -> Option<CriticalPolicy> {
 fn host_layout() -> Option<std::result::Result<Layout, String>> {
     #[cfg(target_os = "linux")]
     {
-        agent_hardware_linux::keyboard_layout().map(|(layout, variant)| Layout::from_xkb(&layout, &variant))
+        agent_hardware_linux::keyboard_layout()
+            .map(|(layout, variant)| Layout::from_xkb(&layout, &variant))
     }
     #[cfg(windows)]
     {
@@ -2421,7 +3317,12 @@ fn send(state: &Mutex<State>, device: &dyn Device, event: InputEvent) -> Result<
         return Ok(false);
     }
     let sent = device.send(&event, &next);
-    if sent.is_ok() || (event.releases() && sent.as_ref().is_err_and(|e| e.code == ErrorCode::NotConnected)) {
+    if sent.is_ok()
+        || (event.releases()
+            && sent
+                .as_ref()
+                .is_err_and(|e| e.code == ErrorCode::NotConnected))
+    {
         *state = next;
     }
     sent.map(|_| true)
@@ -2464,7 +3365,12 @@ fn press_all(slot: &Slot, buttons: &[Pressable]) -> Result<()> {
 
 /// The disk a new storage device serves: an existing image, or a new FAT image, blank or
 /// holding a directory's files. Returns it and what `state.source` says.
-async fn storage_image(name: &str, size: Option<String>, from: Option<String>, image: Option<String>) -> Result<(disk::Image, String)> {
+async fn storage_image(
+    name: &str,
+    size: Option<String>,
+    from: Option<String>,
+    image: Option<String>,
+) -> Result<(disk::Image, String)> {
     let absolute = |p: &str| {
         let path = std::path::PathBuf::from(p);
         if path.is_absolute() {
@@ -2477,7 +3383,9 @@ async fn storage_image(name: &str, size: Option<String>, from: Option<String>, i
         (Some(_), Some(_)) => Err(Error::invalid("give --from or --image, not both")),
         (None, Some(image)) => {
             if size.is_some() {
-                return Err(Error::invalid("--size does not apply to --image: the image's size is the disk's"));
+                return Err(Error::invalid(
+                    "--size does not apply to --image: the image's size is the disk's",
+                ));
             }
             Ok((disk::Image::existing(absolute(&image)?)?, image))
         }
@@ -2485,9 +3393,11 @@ async fn storage_image(name: &str, size: Option<String>, from: Option<String>, i
             let size = size.as_deref().map(parse_bytes).transpose()?;
             let dir = from.as_deref().map(absolute).transpose()?;
             let name = name.to_string();
-            let image = tokio::task::spawn_blocking(move || disk::Image::create(&name, size, dir.as_deref()))
-                .await
-                .map_err(|e| Error::internal(format!("image task failed: {e}")))??;
+            let image = tokio::task::spawn_blocking(move || {
+                disk::Image::create(&name, size, dir.as_deref())
+            })
+            .await
+            .map_err(|e| Error::internal(format!("image task failed: {e}")))??;
             Ok((image, from.unwrap_or_else(|| "blank".into())))
         }
     }
@@ -2496,12 +3406,22 @@ async fn storage_image(name: &str, size: Option<String>, from: Option<String>, i
 /// The files on a storage device's disk; with `out`, a copy of them there.
 async fn files(slot: &Slot, out: Option<String>) -> Result<Value> {
     let Some(image) = &slot.image else {
-        return Err(Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a storage device", slot.id, slot.kind.name())));
+        return Err(Error::new(
+            ErrorCode::WrongKind,
+            format!(
+                "{} is a {}, not a storage device",
+                slot.id,
+                slot.kind.name()
+            ),
+        ));
     };
     let out = out.map(std::path::PathBuf::from);
     if let Some(o) = &out {
         if !o.is_absolute() {
-            return Err(Error::invalid(format!("{} is not an absolute path", o.display())));
+            return Err(Error::invalid(format!(
+                "{} is not an absolute path",
+                o.display()
+            )));
         }
     }
     let path = image.path.clone();
@@ -2520,16 +3440,22 @@ async fn files(slot: &Slot, out: Option<String>) -> Result<Value> {
 /// a raster job (PWG Raster, Apple Raster) as a PNG. PDF and the other formats are saved as
 /// they came: nothing here renders them.
 async fn jobs(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result<Value> {
-    let printer = slot.device.printer().ok_or_else(|| wrong_kind(slot, "jobs takes a printer"))?;
+    let printer = slot
+        .device
+        .printer()
+        .ok_or_else(|| wrong_kind(slot, "jobs takes a printer"))?;
     let mut jobs = printer.jobs();
     if let Some(id) = job {
         let ids: Vec<u32> = jobs.iter().map(|j| j.id).collect();
         jobs.retain(|j| j.id == id);
         if jobs.is_empty() {
-            return Err(Error::invalid(format!("{} has no job {id}", slot.id)).with_details(json!({ "jobs": ids })));
+            return Err(Error::invalid(format!("{} has no job {id}", slot.id))
+                .with_details(json!({ "jobs": ids })));
         }
     }
-    let Some(out) = out else { return Ok(json!({ "jobs": jobs })) };
+    let Some(out) = out else {
+        return Ok(json!({ "jobs": jobs }));
+    };
     let dir = std::path::PathBuf::from(&out);
     if !dir.is_absolute() {
         return Err(Error::invalid(format!("{out} is not an absolute path")));
@@ -2579,21 +3505,36 @@ async fn jobs(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result
 
 /// A scanner's scans; with `out`, each delivered page saved there as the host received it.
 async fn scans(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result<Value> {
-    let scanner = slot.device.scanner().ok_or_else(|| wrong_kind(slot, "scans takes a scanner, or a printer plugged with --scanner"))?;
+    let scanner = slot.device.scanner().ok_or_else(|| {
+        wrong_kind(
+            slot,
+            "scans takes a scanner, or a printer plugged with --scanner",
+        )
+    })?;
     let mut scans = scanner.scans();
     if let Some(id) = job {
         let ids: Vec<u32> = scans.iter().map(|j| j.id).collect();
         scans.retain(|j| j.id == id);
         if scans.is_empty() {
-            return Err(Error::invalid(format!("{} has no scan {id}", slot.id)).with_details(json!({ "scans": ids })));
+            return Err(Error::invalid(format!("{} has no scan {id}", slot.id))
+                .with_details(json!({ "scans": ids })));
         }
     }
-    let Some(out) = out else { return Ok(json!({ "scans": scans })) };
+    let Some(out) = out else {
+        return Ok(json!({ "scans": scans }));
+    };
     let dir = std::path::PathBuf::from(&out);
     if !dir.is_absolute() {
         return Err(Error::invalid(format!("{out} is not an absolute path")));
     }
-    let images: Vec<Vec<_>> = scans.iter().map(|j| (0..j.pages.len()).map(|n| scanner.scanned(j.id, n)).collect()).collect();
+    let images: Vec<Vec<_>> = scans
+        .iter()
+        .map(|j| {
+            (0..j.pages.len())
+                .map(|n| scanner.scanned(j.id, n))
+                .collect()
+        })
+        .collect();
     let saved = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
         std::fs::create_dir_all(&dir).map_err(|e| Error::from_io(&format!("creating {}", dir.display()), &e))?;
         let mut listed = Vec::new();
@@ -2634,7 +3575,12 @@ fn extension(format: &str) -> &'static str {
 }
 
 fn midi_port(slot: &Slot) -> Result<&dyn MidiPort> {
-    slot.device.midi().ok_or_else(|| Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a MIDI device", slot.id, slot.kind.name())))
+    slot.device.midi().ok_or_else(|| {
+        Error::new(
+            ErrorCode::WrongKind,
+            format!("{} is a {}, not a MIDI device", slot.id, slot.kind.name()),
+        )
+    })
 }
 
 /// Send `messages` on `port`, then follow the notes they hold or let go of in the state, as
@@ -2644,7 +3590,9 @@ fn send_midi(slot: &Slot, port: u8, messages: &[MidiMessage]) -> Result<()> {
         return Ok(());
     }
     let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
-    let State::Midi(midi) = &mut *state else { return Err(Error::internal("a MIDI device without MIDI state")) };
+    let State::Midi(midi) = &mut *state else {
+        return Err(Error::internal("a MIDI device without MIDI state"));
+    };
     midi_port(slot)?.send(port, messages)?;
     for m in messages {
         agent_hardware_core::track_notes(&mut midi.held, port, m);
@@ -2655,9 +3603,20 @@ fn send_midi(slot: &Slot, port: u8, messages: &[MidiMessage]) -> Result<()> {
 /// `release` on a MIDI device: a note-off for each note held, or for the notes named
 /// (`C4+E4`, on any port and channel).
 fn release_notes(slot: &Slot, target: Option<&str>) -> Result<()> {
-    let notes = target.map(|t| t.split('+').map(agent_hardware_core::parse_note).collect::<Result<Vec<_>>>()).transpose()?;
+    let notes = target
+        .map(|t| {
+            t.split('+')
+                .map(agent_hardware_core::parse_note)
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?;
     let held: Vec<_> = match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
-        State::Midi(midi) => midi.held.iter().copied().filter(|h| notes.as_ref().is_none_or(|n| n.contains(&h.note))).collect(),
+        State::Midi(midi) => midi
+            .held
+            .iter()
+            .copied()
+            .filter(|h| notes.as_ref().is_none_or(|n| n.contains(&h.note)))
+            .collect(),
         _ => return Err(Error::internal("a MIDI device without MIDI state")),
     };
     for h in held {
@@ -2667,14 +3626,21 @@ fn release_notes(slot: &Slot, target: Option<&str>) -> Result<()> {
 }
 
 fn serial_port(slot: &Slot) -> Result<&dyn agent_hardware_core::SerialPort> {
-    slot.device
-        .serial()
-        .ok_or_else(|| Error::new(ErrorCode::WrongKind, format!("{} is a {}, not a serial port", slot.id, slot.kind.name())))
+    slot.device.serial().ok_or_else(|| {
+        Error::new(
+            ErrorCode::WrongKind,
+            format!("{} is a {}, not a serial port", slot.id, slot.kind.name()),
+        )
+    })
 }
 
 fn describe(slot: &Slot) -> Value {
     let state = slot.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let defaults = slot.defaults.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let defaults = slot
+        .defaults
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let mut v = json!({
         "id": slot.id,
         "kind": slot.kind,
@@ -2690,7 +3656,12 @@ fn describe(slot: &Slot) -> Value {
     if !defaults.is_empty() {
         v["host"] = json!({ "defaults": defaults });
     }
-    if let Some(layout) = slot.layout.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some(layout) = slot
+        .layout
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
         v["host"]["displays"] = json!(layout);
     }
     let observed = slot.device.observed();
@@ -2753,12 +3724,20 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
 /// Where `record --stop --out` saves: an absolute path in a directory that exists, checked
 /// before the recording ends so a typo doesn't lose it.
 fn save_path(out: Option<String>) -> Result<Option<std::path::PathBuf>> {
-    let Some(path) = out.map(std::path::PathBuf::from) else { return Ok(None) };
+    let Some(path) = out.map(std::path::PathBuf::from) else {
+        return Ok(None);
+    };
     if !path.is_absolute() {
-        return Err(Error::invalid(format!("{} is not an absolute path", path.display())));
+        return Err(Error::invalid(format!(
+            "{} is not an absolute path",
+            path.display()
+        )));
     }
     if !path.parent().is_some_and(|d| d.is_dir()) {
-        return Err(Error::invalid(format!("no directory to save {} in", path.display())));
+        return Err(Error::invalid(format!(
+            "no directory to save {} in",
+            path.display()
+        )));
     }
     Ok(Some(path))
 }
@@ -2767,15 +3746,22 @@ fn save_path(out: Option<String>) -> Result<Option<std::path::PathBuf>> {
 /// saving it as pcapng to `out`.
 async fn record_network(slot: Arc<Slot>, stop: bool, out: Option<String>) -> Result<Value> {
     let _seq = slot.sequence.lock().await;
-    let port = slot.device.network().ok_or_else(|| Error::internal("the network adapter went away"))?;
+    let port = slot
+        .device
+        .network()
+        .ok_or_else(|| Error::internal("the network adapter went away"))?;
     let set_recording = |on: bool| {
-        if let State::Network(network) = &mut *slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+        if let State::Network(network) = &mut *slot.state.lock().unwrap_or_else(|e| e.into_inner())
+        {
             network.recording = on;
         }
     };
     if !stop {
         if out.is_some() {
-            return Err(Error::invalid(format!("--out goes with --stop: agent-hardware record {} --stop --out <file.pcapng>", slot.id)));
+            return Err(Error::invalid(format!(
+                "--out goes with --stop: agent-hardware record {} --stop --out <file.pcapng>",
+                slot.id
+            )));
         }
         // As a speaker's does, a new recording replaces a running one.
         port.start_recording();
@@ -2784,7 +3770,10 @@ async fn record_network(slot: Arc<Slot>, stop: bool, out: Option<String>) -> Res
     }
     let path = save_path(out)?;
     let Some(capture) = port.stop_recording() else {
-        return Err(Error::invalid(format!("{0} is not recording; start with: agent-hardware record {0}", slot.id)));
+        return Err(Error::invalid(format!(
+            "{0} is not recording; start with: agent-hardware record {0}",
+            slot.id
+        )));
     };
     set_recording(false);
     let mut v = json!({ "recording": capture.summary() });
@@ -2801,25 +3790,42 @@ async fn record_network(slot: Arc<Slot>, stop: bool, out: Option<String>) -> Res
 }
 
 /// Start filming a display, or stop and report the recording, saving it as `out`.
-async fn record_display(slot: Arc<Slot>, stop: bool, out: Option<String>, fps: Option<u32>) -> Result<Value> {
+async fn record_display(
+    slot: Arc<Slot>,
+    stop: bool,
+    out: Option<String>,
+    fps: Option<u32>,
+) -> Result<Value> {
     let _seq = slot.sequence.lock().await;
     let set_recording = |on: bool| {
-        if let State::Display { recording, .. } = &mut *slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
+        if let State::Display { recording, .. } =
+            &mut *slot.state.lock().unwrap_or_else(|e| e.into_inner())
+        {
             *recording = on;
         }
     };
     if !stop {
         if out.is_some() {
-            return Err(Error::invalid(format!("--out goes with --stop: agent-hardware record {} --stop --out <file>", slot.id)));
+            return Err(Error::invalid(format!(
+                "--out goes with --stop: agent-hardware record {} --stop --out <file>",
+                slot.id
+            )));
         }
         let State::Display { native, .. } = current(&slot) else {
             return Err(Error::internal(format!("{} has no display state", slot.id)));
         };
         // As a speaker's does, a new recording replaces a running one.
-        slot.filming.lock().unwrap_or_else(|e| e.into_inner()).take();
+        slot.filming
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         let source = slot.clone();
         let filming = tokio::task::spawn_blocking(move || {
-            capture::start(native, fps.unwrap_or(capture::DEFAULT_FPS), Box::new(move || source.device.monitor().and_then(|m| m.picture())))
+            capture::start(
+                native,
+                fps.unwrap_or(capture::DEFAULT_FPS),
+                Box::new(move || source.device.monitor().and_then(|m| m.picture())),
+            )
         })
         .await
         .map_err(|e| Error::internal(format!("recording task failed: {e}")))??;
@@ -2832,8 +3838,16 @@ async fn record_display(slot: Arc<Slot>, stop: bool, out: Option<String>, fps: O
     if let Some(path) = &path {
         capture::check_out(path)?;
     }
-    let Some(filming) = slot.filming.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-        return Err(Error::invalid(format!("{0} is not recording; start with: agent-hardware record {0}", slot.id)));
+    let Some(filming) = slot
+        .filming
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    else {
+        return Err(Error::invalid(format!(
+            "{0} is not recording; start with: agent-hardware record {0}",
+            slot.id
+        )));
     };
     set_recording(false);
     let take = tokio::task::spawn_blocking(move || {
@@ -2857,46 +3871,68 @@ async fn record_display(slot: Arc<Slot>, stop: bool, out: Option<String>, fps: O
 /// Wait for a display to show something settled, then save it as a PNG.
 async fn screenshot(slot: &Slot, out: String, settle_ms: u64, timeout_ms: u64) -> Result<Value> {
     if slot.device.monitor().is_none() {
-        return Err(wrong_kind(slot, "screenshot takes a display (vm screenshot saves a guest's screen)"));
+        return Err(wrong_kind(
+            slot,
+            "screenshot takes a display (vm screenshot saves a guest's screen)",
+        ));
     }
     if timeout_ms > serial::MAX_WAIT_MS || settle_ms > serial::MAX_WAIT_MS {
-        return Err(Error::invalid(format!("--timeout-ms and --settle-ms are at most {}", serial::MAX_WAIT_MS)));
+        return Err(Error::invalid(format!(
+            "--timeout-ms and --settle-ms are at most {}",
+            serial::MAX_WAIT_MS
+        )));
     }
     let settle = Duration::from_millis(settle_ms);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
     let picture = loop {
         let picture = slot.device.monitor().and_then(|m| m.picture());
         let waiting = match &picture {
-            None => Some("the OS has not taken the display into use (set a mode on it)".to_string()),
+            None => {
+                Some("the OS has not taken the display into use (set a mode on it)".to_string())
+            }
             // Nothing sent yet counts as unsettled: the OS is still to draw the first frame.
             // A blinking cursor or a clock keeps a screen changing for good; saying where the
             // last change was lets the agent tell that from a window still drawing.
-            Some(p) if settle_ms > 0 && p.since_update.is_none_or(|d| d < settle) => Some(match p.last_rect {
-                Some([x, y, w, h]) => format!("the screen kept changing (last a {w}x{h} area at {x},{y})"),
-                None => "the OS drew nothing on the screen".to_string(),
-            }),
+            Some(p) if settle_ms > 0 && p.since_update.is_none_or(|d| d < settle) => {
+                Some(match p.last_rect {
+                    Some([x, y, w, h]) => {
+                        format!("the screen kept changing (last a {w}x{h} area at {x},{y})")
+                    }
+                    None => "the OS drew nothing on the screen".to_string(),
+                })
+            }
             Some(_) => None,
         };
         match (waiting, picture) {
             (None, Some(p)) => break p,
             (Some(why), _) if tokio::time::Instant::now() >= deadline => {
-                return Err(Error::new(ErrorCode::Timeout, format!("{why} within {timeout_ms} ms; a shorter --settle-ms takes it as it is"))
-                    .with_details(json!({ "device": describe(slot) })));
+                return Err(Error::new(
+                    ErrorCode::Timeout,
+                    format!(
+                        "{why} within {timeout_ms} ms; a shorter --settle-ms takes it as it is"
+                    ),
+                )
+                .with_details(json!({ "device": describe(slot) })));
             }
             _ => tokio::time::sleep(Duration::from_millis(20)).await,
         }
     };
     let (width, height, updates, on) = (picture.width, picture.height, picture.updates, picture.on);
     let path = out.clone();
-    tokio::task::spawn_blocking(move || write_png(&path, picture.width, picture.height, &picture.rgb))
-        .await
-        .map_err(|e| Error::internal(format!("screenshot task failed: {e}")))??;
-    Ok(json!({ "path": out, "width": width, "height": height, "updates": updates, "on": on, "device": describe(slot) }))
+    tokio::task::spawn_blocking(move || {
+        write_png(&path, picture.width, picture.height, &picture.rgb)
+    })
+    .await
+    .map_err(|e| Error::internal(format!("screenshot task failed: {e}")))??;
+    Ok(
+        json!({ "path": out, "width": width, "height": height, "updates": updates, "on": on, "device": describe(slot) }),
+    )
 }
 
 /// Save 8-bit RGB pixels as a PNG.
 fn write_png(path: &str, width: u32, height: u32, rgb: &[u8]) -> Result<()> {
-    let file = std::fs::File::create(path).map_err(|e| Error::from_io(&format!("creating {path}"), &e))?;
+    let file =
+        std::fs::File::create(path).map_err(|e| Error::from_io(&format!("creating {path}"), &e))?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
@@ -2931,12 +3967,17 @@ async fn card_identity(cert: &str, key: &str) -> Result<(Vec<u8>, Vec<u8>)> {
         }
         std::fs::read(&path).map_err(|e| match e.kind() {
             // A file that is not there is a wrong argument, not a fault of the daemon.
-            std::io::ErrorKind::NotFound => Error::invalid(format!("{} does not exist", path.display())),
+            std::io::ErrorKind::NotFound => {
+                Error::invalid(format!("{} does not exist", path.display()))
+            }
             _ => Error::from_io(&format!("reading {}", path.display()), &e),
         })
     };
     let cert = pem_or_der(&read(cert)?, &["CERTIFICATE"])?;
-    let key = pem_or_der(&read(key)?, &["PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY"])?;
+    let key = pem_or_der(
+        &read(key)?,
+        &["PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY"],
+    )?;
     Ok((cert, key))
 }
 
@@ -2957,24 +3998,42 @@ const USER_VAR: &str = "USER";
 /// two users or two sessions apart on a machine-wide USB/IP controller, in eight characters
 /// however long the session name. FNV-1a, because its value must not change between builds.
 fn usb_serial(user: &str, session: &str, id: &str) -> String {
-    let hash = user.bytes().chain([0]).chain(session.bytes()).fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    let hash = user
+        .bytes()
+        .chain([0])
+        .chain(session.bytes())
+        .fold(0x811c_9dc5u32, |h, b| {
+            (h ^ b as u32).wrapping_mul(0x0100_0193)
+        });
     format!("AH{hash:08X}-{id}")
 }
 
 fn wrong_kind(slot: &Slot, what: &str) -> Error {
-    Error::new(ErrorCode::WrongKind, format!("{} is a {}; {what}", slot.id, slot.kind.name()))
+    Error::new(
+        ErrorCode::WrongKind,
+        format!("{} is a {}; {what}", slot.id, slot.kind.name()),
+    )
 }
 
 /// The fingers down on a touchscreen, or on a gamepad's touchpad or trackpads (whose fingers are 0 and 1).
 fn contacts(slot: &Slot) -> Result<[Option<Point>; MAX_TOUCHES]> {
     match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
         State::Touchscreen { contacts } => Ok(*contacts),
-        State::Gamepad { touchpad: Some(pad), .. } => {
+        State::Gamepad {
+            touchpad: Some(pad),
+            ..
+        } => {
             let mut all = [None; MAX_TOUCHES];
             all[..PAD_TOUCHES].copy_from_slice(pad);
             Ok(all)
         }
-        _ => Err(wrong_kind(slot, &format!("touch takes a touchscreen, or a gamepad with a touchpad (--model {})", GamepadModel::names_of(GamepadModel::has_touchpad)))),
+        _ => Err(wrong_kind(
+            slot,
+            &format!(
+                "touch takes a touchscreen, or a gamepad with a touchpad (--model {})",
+                GamepadModel::names_of(GamepadModel::has_touchpad)
+            ),
+        )),
     }
 }
 
@@ -2998,7 +4057,9 @@ fn pen_state(slot: &Slot) -> Result<PenState> {
 fn free_fingers(now: &[Option<Point>; MAX_TOUCHES], n: usize, limit: usize) -> Result<Vec<usize>> {
     let free: Vec<usize> = (0..limit).filter(|f| now[*f].is_none()).take(n).collect();
     if free.len() < n {
-        return Err(Error::invalid(format!("{n} more fingers would make more than {limit} down; lift some first")));
+        return Err(Error::invalid(format!(
+            "{n} more fingers would make more than {limit} down; lift some first"
+        )));
     }
     Ok(free)
 }
@@ -3038,11 +4099,28 @@ const PEN_UNIT: f32 = 1.0 / 32767.0;
 fn apply_pen(slot: &Slot, now: &PenState, next: PenState) -> Result<()> {
     if let (Some(from), Some(to)) = (now.at, next.at) {
         if now.touching == next.touching && now.eraser == next.eraser && from != to {
-            let back = |a: f32, b: f32| if a > b { 1.0 } else if a < b { -1.0 } else { 0.0 };
+            let back = |a: f32, b: f32| {
+                if a > b {
+                    1.0
+                } else if a < b {
+                    -1.0
+                } else {
+                    0.0
+                }
+            };
             for k in [3.0, 2.0, 1.0] {
                 let step = 2.0 * k * PEN_UNIT;
-                let at = [(to[0] + back(from[0], to[0]) * step).clamp(0.0, 1.0), (to[1] + back(from[1], to[1]) * step).clamp(0.0, 1.0)];
-                apply(slot, InputEvent::Pen(PenState { at: Some(at), ..next }))?;
+                let at = [
+                    (to[0] + back(from[0], to[0]) * step).clamp(0.0, 1.0),
+                    (to[1] + back(from[1], to[1]) * step).clamp(0.0, 1.0),
+                ];
+                apply(
+                    slot,
+                    InputEvent::Pen(PenState {
+                        at: Some(at),
+                        ..next
+                    }),
+                )?;
             }
         }
     }
@@ -3054,17 +4132,36 @@ fn apply_pen(slot: &Slot, now: &PenState, next: PenState) -> Result<()> {
 /// and take it away again if it was away before.
 async fn pen_path(slot: &Slot, path: &[Point], pressure: f32, hold: Duration) -> Result<()> {
     let before = pen_state(slot)?;
-    let near = PenState { at: Some(path[0]), touching: false, pressure: 0.0, ..before };
+    let near = PenState {
+        at: Some(path[0]),
+        touching: false,
+        pressure: 0.0,
+        ..before
+    };
     apply(slot, InputEvent::Pen(near))?;
     tokio::time::sleep(FRAME).await;
     for (i, at) in path.iter().enumerate() {
         if i > 0 {
             tokio::time::sleep(FRAME).await;
         }
-        apply_pen(slot, &pen_state(slot)?, PenState { at: Some(*at), touching: true, pressure, ..near })?;
+        apply_pen(
+            slot,
+            &pen_state(slot)?,
+            PenState {
+                at: Some(*at),
+                touching: true,
+                pressure,
+                ..near
+            },
+        )?;
     }
     tokio::time::sleep(hold).await;
-    let last = PenState { at: path.last().copied(), touching: false, pressure: 0.0, ..near };
+    let last = PenState {
+        at: path.last().copied(),
+        touching: false,
+        pressure: 0.0,
+        ..near
+    };
     apply(slot, InputEvent::Pen(last))?;
     if before.at.is_none() {
         tokio::time::sleep(FRAME).await;
@@ -3076,7 +4173,9 @@ async fn pen_path(slot: &Slot, path: &[Point], pressure: f32, hold: Duration) ->
 #[cfg(test)]
 mod tests {
     use super::{send, usb_serial};
-    use agent_hardware_core::{Device, DeviceKind, Error, ErrorCode, InputEvent, Key, Result, State};
+    use agent_hardware_core::{
+        Device, DeviceKind, Error, ErrorCode, InputEvent, Key, Result, State,
+    };
     use serde_json::Value;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
@@ -3086,7 +4185,11 @@ mod tests {
 
     impl Device for Wireless {
         fn send(&self, _: &InputEvent, _: &State) -> Result<()> {
-            if self.0.load(Ordering::Relaxed) { Ok(()) } else { Err(Error::new(ErrorCode::NotConnected, "no host")) }
+            if self.0.load(Ordering::Relaxed) {
+                Ok(())
+            } else {
+                Err(Error::new(ErrorCode::NotConnected, "no host"))
+            }
         }
 
         fn details(&self) -> Value {
@@ -3102,7 +4205,16 @@ mod tests {
     fn a_key_let_go_while_no_host_is_connected_is_up() {
         let state = Mutex::new(State::plugged(DeviceKind::Keyboard, false).unwrap());
         let keyboard = Wireless(AtomicBool::new(true));
-        let shift = |down| send(&state, &keyboard, InputEvent::Key { key: Key::LeftShift, down });
+        let shift = |down| {
+            send(
+                &state,
+                &keyboard,
+                InputEvent::Key {
+                    key: Key::LeftShift,
+                    down,
+                },
+            )
+        };
         let idle = state.lock().unwrap().clone();
         assert!(shift(true).unwrap());
         keyboard.0.store(false, Ordering::Relaxed);
@@ -3116,8 +4228,17 @@ mod tests {
     #[test]
     fn usb_serials_are_stable_per_user_and_session() {
         let serial = usb_serial("ada", "default", "mic1");
-        assert_eq!(serial, usb_serial("ada", "default", "mic1"), "the same on every start");
-        assert!(serial.starts_with("AH") && serial.ends_with("-mic1") && serial.len() == "AH".len() + 8 + "-mic1".len(), "{serial}");
+        assert_eq!(
+            serial,
+            usb_serial("ada", "default", "mic1"),
+            "the same on every start"
+        );
+        assert!(
+            serial.starts_with("AH")
+                && serial.ends_with("-mic1")
+                && serial.len() == "AH".len() + 8 + "-mic1".len(),
+            "{serial}"
+        );
         assert_ne!(serial, usb_serial("bob", "default", "mic1"), "another user");
         assert_ne!(serial, usb_serial("ada", "ci", "mic1"), "another session");
         // The separator keeps user and session from running together.

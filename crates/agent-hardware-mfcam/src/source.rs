@@ -30,7 +30,9 @@ use std::time::{Duration, Instant};
 
 use windows::core::{implement, Error, IUnknown, Interface, Result, GUID, HRESULT, PROPVARIANT};
 use windows::Win32::Foundation::{BOOL, ERROR_SET_NOT_FOUND, E_INVALIDARG, E_POINTER, S_OK};
-use windows::Win32::Media::KernelStreaming::{IKsControl, IKsControl_Impl, KSIDENTIFIER, PINNAME_VIDEO_CAPTURE};
+use windows::Win32::Media::KernelStreaming::{
+    IKsControl, IKsControl_Impl, KSIDENTIFIER, PINNAME_VIDEO_CAPTURE,
+};
 use windows::Win32::Media::MediaFoundation::*;
 
 use crate::convert::{self, Subtype};
@@ -76,11 +78,16 @@ pub fn create(path: Option<PathBuf>) -> Result<IMFMediaSource> {
             }
         }
         let descriptor = MFCreateStreamDescriptor(0, &types)?;
-        descriptor.GetMediaTypeHandler()?.SetCurrentMediaType(types[0].as_ref().ok_or(Error::from(E_POINTER))?)?;
+        descriptor
+            .GetMediaTypeHandler()?
+            .SetCurrentMediaType(types[0].as_ref().ok_or(Error::from(E_POINTER))?)?;
         descriptor.SetGUID(&MF_DEVICESTREAM_STREAM_CATEGORY, &PINNAME_VIDEO_CAPTURE)?;
         descriptor.SetUINT32(&MF_DEVICESTREAM_STREAM_ID, 0)?;
         descriptor.SetUINT32(&MF_DEVICESTREAM_FRAMESERVER_SHARED, 1)?;
-        descriptor.SetUINT32(&MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES, MFFrameSourceTypes_Color.0 as u32)?;
+        descriptor.SetUINT32(
+            &MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES,
+            MFFrameSourceTypes_Color.0 as u32,
+        )?;
         let presentation = MFCreatePresentationDescriptor(Some(&[Some(descriptor.clone())]))?;
         presentation.SelectStream(0)?;
 
@@ -89,10 +96,21 @@ pub fn create(path: Option<PathBuf>) -> Result<IMFMediaSource> {
             descriptor: Agile(descriptor),
             source: Mutex::new(None),
             feed,
-            state: Mutex::new(StreamState { running: false, subtype: None, tokens: VecDeque::new(), shutdown: false, worker: None, counted: false }),
+            state: Mutex::new(StreamState {
+                running: false,
+                subtype: None,
+                tokens: VecDeque::new(),
+                shutdown: false,
+                worker: None,
+                counted: false,
+            }),
             wake: Condvar::new(),
         });
-        let stream: IMFMediaStream2 = Stream { core: core.clone(), _alive: Alive::new() }.into();
+        let stream: IMFMediaStream2 = Stream {
+            core: core.clone(),
+            _alive: Alive::new(),
+        }
+        .into();
         let stream: IMFMediaStream = stream.cast()?;
         let mut attributes = None;
         MFCreateAttributes(&mut attributes, 4)?;
@@ -129,7 +147,10 @@ unsafe fn media_type(subtype: Subtype, g: Geometry) -> Result<IMFMediaType> {
     t.SetUINT32(&MF_MT_FIXED_SIZE_SAMPLES, 1)?;
     t.SetUINT32(&MF_MT_SAMPLE_SIZE, bytes)?;
     t.SetUINT32(&MF_MT_DEFAULT_STRIDE, subtype.stride(g.width))?;
-    t.SetUINT32(&MF_MT_AVG_BITRATE, bytes.saturating_mul(8).saturating_mul(g.fps))?;
+    t.SetUINT32(
+        &MF_MT_AVG_BITRATE,
+        bytes.saturating_mul(8).saturating_mul(g.fps),
+    )?;
     t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
     t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT601.0 as u32)?;
     Ok(t)
@@ -158,12 +179,20 @@ struct FeedInner {
 impl Feed {
     fn open(path: Option<PathBuf>) -> Feed {
         let reader = path.as_deref().and_then(|p| Reader::open(p).ok());
-        let geometry = reader.as_ref().map_or_else(Geometry::default, |r| r.geometry());
+        let geometry = reader
+            .as_ref()
+            .map_or_else(Geometry::default, |r| r.geometry());
         let now = Instant::now();
         Feed {
             path,
             geometry,
-            inner: Mutex::new(FeedInner { reader, looked: now, frame: convert::black_yuy2(geometry.width, geometry.height), published: 0, moved: now }),
+            inner: Mutex::new(FeedInner {
+                reader,
+                looked: now,
+                frame: convert::black_yuy2(geometry.width, geometry.height),
+                published: 0,
+                moved: now,
+            }),
         }
     }
 
@@ -172,7 +201,11 @@ impl Feed {
     fn with_reader<R>(&self, inner: &mut FeedInner, f: impl FnOnce(&Reader) -> R) -> Option<R> {
         if inner.reader.is_none() && inner.looked.elapsed() >= Duration::from_secs(1) {
             inner.looked = Instant::now();
-            inner.reader = self.path.as_deref().and_then(|p| Reader::open(p).ok()).filter(|r| r.geometry() == self.geometry);
+            inner.reader = self
+                .path
+                .as_deref()
+                .and_then(|p| Reader::open(p).ok())
+                .filter(|r| r.geometry() == self.geometry);
         }
         inner.reader.as_ref().map(f)
     }
@@ -198,7 +231,9 @@ impl Feed {
         let mut guard = lock(&self.inner);
         let inner = &mut *guard;
         let mut frame = std::mem::take(&mut inner.frame);
-        let got = self.with_reader(inner, |r| r.read_into(&mut frame)).flatten();
+        let got = self
+            .with_reader(inner, |r| r.read_into(&mut frame))
+            .flatten();
         if let Some(published) = got {
             if published != inner.published {
                 inner.published = published;
@@ -267,12 +302,21 @@ impl StreamCore {
                     std::thread::Builder::new()
                         .name("agent-hardware-mfcam".into())
                         .spawn(move || core.work())
-                        .map_err(|e| Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?,
+                        .map_err(|e| {
+                            Error::new(windows::Win32::Foundation::E_FAIL, e.to_string())
+                        })?,
                 );
             }
         }
         self.wake.notify_all();
-        unsafe { self.queue.0.QueueEventParamVar(MEStreamStarted.0 as u32, &GUID::zeroed(), S_OK, &PROPVARIANT::from(at)) }
+        unsafe {
+            self.queue.0.QueueEventParamVar(
+                MEStreamStarted.0 as u32,
+                &GUID::zeroed(),
+                S_OK,
+                &PROPVARIANT::from(at),
+            )
+        }
     }
 
     /// Stop, dropping waiting requests, and say so if it was running.
@@ -289,7 +333,14 @@ impl StreamCore {
             was
         };
         if was {
-            unsafe { self.queue.0.QueueEventParamVar(MEStreamStopped.0 as u32, &GUID::zeroed(), S_OK, std::ptr::null()) }?;
+            unsafe {
+                self.queue.0.QueueEventParamVar(
+                    MEStreamStopped.0 as u32,
+                    &GUID::zeroed(),
+                    S_OK,
+                    std::ptr::null(),
+                )
+            }?;
         }
         Ok(())
     }
@@ -356,7 +407,12 @@ impl StreamCore {
                 // MEError on the stream ends the client's session with the reason, rather
                 // than leaving it waiting for a sample that never comes.
                 unsafe {
-                    let _ = self.queue.0.QueueEventParamVar(MEError.0 as u32, &GUID::zeroed(), e.code(), std::ptr::null());
+                    let _ = self.queue.0.QueueEventParamVar(
+                        MEError.0 as u32,
+                        &GUID::zeroed(),
+                        e.code(),
+                        std::ptr::null(),
+                    );
                 }
             }
         }
@@ -368,7 +424,8 @@ impl StreamCore {
         let buffer = MFCreateMemoryBuffer(bytes as u32)?;
         let mut data = std::ptr::null_mut();
         buffer.Lock(&mut data, None, None)?;
-        self.feed.render(subtype, std::slice::from_raw_parts_mut(data, bytes));
+        self.feed
+            .render(subtype, std::slice::from_raw_parts_mut(data, bytes));
         buffer.Unlock()?;
         buffer.SetCurrentLength(bytes as u32)?;
         let sample = MFCreateSample()?;
@@ -383,7 +440,9 @@ impl StreamCore {
             // RequestSample: "the stream must attach the token to the sample").
             sample.SetUnknown(&MFSampleExtension_Token, &token.0)?;
         }
-        self.queue.0.QueueEventParamUnk(MEMediaSample.0 as u32, &GUID::zeroed(), S_OK, &sample)?;
+        self.queue
+            .0
+            .QueueEventParamUnk(MEMediaSample.0 as u32, &GUID::zeroed(), S_OK, &sample)?;
         self.feed.delivered();
         Ok(())
     }
@@ -417,7 +476,11 @@ impl IMFMediaEventGenerator_Impl for Stream_Impl {
         unsafe { self.core.queue.0.GetEvent(flags.0) }
     }
 
-    fn BeginGetEvent(&self, callback: Option<&IMFAsyncCallback>, state: Option<&IUnknown>) -> Result<()> {
+    fn BeginGetEvent(
+        &self,
+        callback: Option<&IMFAsyncCallback>,
+        state: Option<&IUnknown>,
+    ) -> Result<()> {
         self.live()?;
         unsafe { self.core.queue.0.BeginGetEvent(callback, state) }
     }
@@ -427,16 +490,30 @@ impl IMFMediaEventGenerator_Impl for Stream_Impl {
         unsafe { self.core.queue.0.EndGetEvent(result) }
     }
 
-    fn QueueEvent(&self, met: u32, extended: *const GUID, status: HRESULT, value: *const PROPVARIANT) -> Result<()> {
+    fn QueueEvent(
+        &self,
+        met: u32,
+        extended: *const GUID,
+        status: HRESULT,
+        value: *const PROPVARIANT,
+    ) -> Result<()> {
         self.live()?;
-        unsafe { self.core.queue.0.QueueEventParamVar(met, extended, status, value) }
+        unsafe {
+            self.core
+                .queue
+                .0
+                .QueueEventParamVar(met, extended, status, value)
+        }
     }
 }
 
 impl IMFMediaStream_Impl for Stream_Impl {
     fn GetMediaSource(&self) -> Result<IMFMediaSource> {
         self.live()?;
-        lock(&self.core.source).as_ref().map(|s| s.0.clone()).ok_or_else(|| MF_E_SHUTDOWN.into())
+        lock(&self.core.source)
+            .as_ref()
+            .map(|s| s.0.clone())
+            .ok_or_else(|| MF_E_SHUTDOWN.into())
     }
 
     fn GetStreamDescriptor(&self) -> Result<IMFStreamDescriptor> {
@@ -466,7 +543,11 @@ impl IMFMediaStream2_Impl for Stream_Impl {
     fn SetStreamState(&self, value: MF_STREAM_STATE) -> Result<()> {
         self.live()?;
         if value == MF_STREAM_STATE_RUNNING {
-            let subtype = self.core.state().subtype.ok_or(Error::from(MF_E_INVALIDREQUEST))?;
+            let subtype = self
+                .core
+                .state()
+                .subtype
+                .ok_or(Error::from(MF_E_INVALIDREQUEST))?;
             self.core.start(subtype, unsafe { MFGetSystemTime() })
         } else if value == MF_STREAM_STATE_STOPPED || value == MF_STREAM_STATE_PAUSED {
             // Paused is stopped for a live source: there is nothing to hold.
@@ -478,20 +559,45 @@ impl IMFMediaStream2_Impl for Stream_Impl {
 
     fn GetStreamState(&self) -> Result<MF_STREAM_STATE> {
         self.live()?;
-        Ok(if self.core.running() { MF_STREAM_STATE_RUNNING } else { MF_STREAM_STATE_STOPPED })
+        Ok(if self.core.running() {
+            MF_STREAM_STATE_RUNNING
+        } else {
+            MF_STREAM_STATE_STOPPED
+        })
     }
 }
 
 impl IKsControl_Impl for Stream_Impl {
-    fn KsProperty(&self, _: *const KSIDENTIFIER, _: u32, _: *mut core::ffi::c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsProperty(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut core::ffi::c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         no_controls()
     }
 
-    fn KsMethod(&self, _: *const KSIDENTIFIER, _: u32, _: *mut core::ffi::c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsMethod(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut core::ffi::c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         no_controls()
     }
 
-    fn KsEvent(&self, _: *const KSIDENTIFIER, _: u32, _: *mut core::ffi::c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsEvent(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut core::ffi::c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         no_controls()
     }
 }
@@ -523,7 +629,11 @@ impl IMFMediaEventGenerator_Impl for Source_Impl {
         unsafe { self.queue.GetEvent(flags.0) }
     }
 
-    fn BeginGetEvent(&self, callback: Option<&IMFAsyncCallback>, state: Option<&IUnknown>) -> Result<()> {
+    fn BeginGetEvent(
+        &self,
+        callback: Option<&IMFAsyncCallback>,
+        state: Option<&IUnknown>,
+    ) -> Result<()> {
         self.live()?;
         unsafe { self.queue.BeginGetEvent(callback, state) }
     }
@@ -533,7 +643,13 @@ impl IMFMediaEventGenerator_Impl for Source_Impl {
         unsafe { self.queue.EndGetEvent(result) }
     }
 
-    fn QueueEvent(&self, met: u32, extended: *const GUID, status: HRESULT, value: *const PROPVARIANT) -> Result<()> {
+    fn QueueEvent(
+        &self,
+        met: u32,
+        extended: *const GUID,
+        status: HRESULT,
+        value: *const PROPVARIANT,
+    ) -> Result<()> {
         self.live()?;
         unsafe { self.queue.QueueEventParamVar(met, extended, status, value) }
     }
@@ -553,7 +669,12 @@ impl IMFMediaSource_Impl for Source_Impl {
     /// Select or deselect the one stream as the descriptor says, then report: MENewStream
     /// (or MEUpdatedStream for a stream already running) before MESourceStarted, as
     /// "Writing a Custom Media Source" orders them. Live, so the position is ignored.
-    fn Start(&self, descriptor: Option<&IMFPresentationDescriptor>, format: *const GUID, _position: *const PROPVARIANT) -> Result<()> {
+    fn Start(
+        &self,
+        descriptor: Option<&IMFPresentationDescriptor>,
+        format: *const GUID,
+        _position: *const PROPVARIANT,
+    ) -> Result<()> {
         self.live()?;
         let descriptor = descriptor.ok_or(Error::from(E_INVALIDARG))?;
         if !format.is_null() && unsafe { *format } != GUID::zeroed() {
@@ -573,23 +694,45 @@ impl IMFMediaSource_Impl for Source_Impl {
             let now = MFGetSystemTime();
             if selected.as_bool() {
                 let current = stream.GetMediaTypeHandler()?.GetCurrentMediaType()?;
-                let subtype = Subtype::from_guid(&current.GetGUID(&MF_MT_SUBTYPE)?).ok_or(Error::from(MF_E_INVALIDMEDIATYPE))?;
+                let subtype = Subtype::from_guid(&current.GetGUID(&MF_MT_SUBTYPE)?)
+                    .ok_or(Error::from(MF_E_INVALIDMEDIATYPE))?;
                 self.presentation.SelectStream(0)?;
-                let event = if self.core.running() { MEUpdatedStream } else { MENewStream };
-                self.queue.QueueEventParamUnk(event.0 as u32, &GUID::zeroed(), S_OK, &self.stream)?;
+                let event = if self.core.running() {
+                    MEUpdatedStream
+                } else {
+                    MENewStream
+                };
+                self.queue.QueueEventParamUnk(
+                    event.0 as u32,
+                    &GUID::zeroed(),
+                    S_OK,
+                    &self.stream,
+                )?;
                 self.core.start(subtype, now)?;
             } else {
                 self.presentation.DeselectStream(0)?;
                 self.core.stop()?;
             }
-            self.queue.QueueEventParamVar(MESourceStarted.0 as u32, &GUID::zeroed(), S_OK, &PROPVARIANT::from(now))
+            self.queue.QueueEventParamVar(
+                MESourceStarted.0 as u32,
+                &GUID::zeroed(),
+                S_OK,
+                &PROPVARIANT::from(now),
+            )
         }
     }
 
     fn Stop(&self) -> Result<()> {
         self.live()?;
         self.core.stop()?;
-        unsafe { self.queue.QueueEventParamVar(MESourceStopped.0 as u32, &GUID::zeroed(), S_OK, std::ptr::null()) }
+        unsafe {
+            self.queue.QueueEventParamVar(
+                MESourceStopped.0 as u32,
+                &GUID::zeroed(),
+                S_OK,
+                std::ptr::null(),
+            )
+        }
     }
 
     /// A live camera cannot pause (the docs' sample refuses it too).
@@ -637,7 +780,12 @@ impl IMFMediaSourceEx_Impl for Source_Impl {
 }
 
 impl IMFGetService_Impl for Source_Impl {
-    fn GetService(&self, _service: *const GUID, _riid: *const GUID, object: *mut *mut core::ffi::c_void) -> Result<()> {
+    fn GetService(
+        &self,
+        _service: *const GUID,
+        _riid: *const GUID,
+        object: *mut *mut core::ffi::c_void,
+    ) -> Result<()> {
         if !object.is_null() {
             unsafe { *object = std::ptr::null_mut() };
         }
@@ -646,15 +794,36 @@ impl IMFGetService_Impl for Source_Impl {
 }
 
 impl IKsControl_Impl for Source_Impl {
-    fn KsProperty(&self, _: *const KSIDENTIFIER, _: u32, _: *mut core::ffi::c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsProperty(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut core::ffi::c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         no_controls()
     }
 
-    fn KsMethod(&self, _: *const KSIDENTIFIER, _: u32, _: *mut core::ffi::c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsMethod(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut core::ffi::c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         no_controls()
     }
 
-    fn KsEvent(&self, _: *const KSIDENTIFIER, _: u32, _: *mut core::ffi::c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsEvent(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut core::ffi::c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         no_controls()
     }
 }

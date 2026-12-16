@@ -18,8 +18,9 @@
 //! which stays the same from one daemon to the next, so they cannot say whose a module is.
 
 use agent_hardware_core::{
-    dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Player, PlugSpec, Recorder, Recording,
-    Result, Sound, State, Tape, Via, SAMPLE_RATE, SPEAKER_CHANNELS,
+    dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent,
+    Player, PlugSpec, Recorder, Recording, Result, Sound, State, Tape, Via, SAMPLE_RATE,
+    SPEAKER_CHANNELS,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -44,10 +45,18 @@ pub struct PulseBackend;
 
 /// Run `pactl` and return its stdout, or why it failed.
 fn pactl(args: &[&str]) -> std::result::Result<String, String> {
-    let out = Command::new("pactl").args(args).stdin(Stdio::null()).output().map_err(|e| format!("running pactl: {e}"))?;
+    let out = Command::new("pactl")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("running pactl: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("pactl {}: {}", args.first().unwrap_or(&""), err.trim()));
+        return Err(format!(
+            "pactl {}: {}",
+            args.first().unwrap_or(&""),
+            err.trim()
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -68,8 +77,12 @@ impl Backend for PulseBackend {
     fn status(&self) -> BackendStatus {
         let reason = match pactl(&["info"]) {
             Ok(_) => None,
-            Err(e) if e.starts_with("running pactl") => Some("pactl is not installed (pulseaudio-utils)".to_string()),
-            Err(_) => Some("no sound server answers (PipeWire's pipewire-pulse or PulseAudio)".to_string()),
+            Err(e) if e.starts_with("running pactl") => {
+                Some("pactl is not installed (pulseaudio-utils)".to_string())
+            }
+            Err(_) => Some(
+                "no sound server answers (PipeWire's pipewire-pulse or PulseAudio)".to_string(),
+            ),
         };
         BackendStatus {
             via: Via::Pulse,
@@ -83,13 +96,21 @@ impl Backend for PulseBackend {
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let status = self.status();
         if !status.available {
-            return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(FIX));
+            return Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                status.reason.unwrap_or_default(),
+            )
+            .with_fix(FIX));
         }
         unload_orphans();
         let name = format!("{PREFIX}{}", spec.serial);
         // The description goes inside quotes inside a module argument; quotes and
         // backslashes in it would end them.
-        let description: String = spec.name.chars().filter(|c| !matches!(c, '\'' | '"' | '\\')).collect();
+        let description: String = spec
+            .name
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+            .collect();
         let device = PulseDevice {
             kind: spec.kind,
             name,
@@ -135,21 +156,30 @@ impl Backend for PulseBackend {
 /// The pid in a module's arguments, if an agent-hardware daemon loaded it.
 fn owner(args: &str) -> Option<&str> {
     let at = args.find(&format!("{OWNER}="))? + OWNER.len() + 1;
-    let digits = args[at..].find(|c: char| !c.is_ascii_digit()).map_or(&args[at..], |end| &args[at..at + end]);
+    let digits = args[at..]
+        .find(|c: char| !c.is_ascii_digit())
+        .map_or(&args[at..], |end| &args[at..at + end]);
     (!digits.is_empty()).then_some(digits)
 }
 
 /// The properties of a node this daemon makes, for a module's `*_properties` argument.
 fn properties(description: &str) -> String {
-    format!("'device.description=\"{description}\" {OWNER}={}'", std::process::id())
+    format!(
+        "'device.description=\"{description}\" {OWNER}={}'",
+        std::process::id()
+    )
 }
 
 /// Unload modules a daemon that is gone left behind.
 fn unload_orphans() {
-    let Ok(modules) = pactl(&["list", "short", "modules"]) else { return };
+    let Ok(modules) = pactl(&["list", "short", "modules"]) else {
+        return;
+    };
     for line in modules.lines() {
         let mut cols = line.split('\t');
-        let (Some(index), Some(_), Some(args)) = (cols.next(), cols.next(), cols.next()) else { continue };
+        let (Some(index), Some(_), Some(args)) = (cols.next(), cols.next(), cols.next()) else {
+            continue;
+        };
         if let Some(pid) = owner(args) {
             if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
                 let _ = pactl(&["unload-module", index]);
@@ -218,17 +248,26 @@ const VOLUME_FRESH: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl PulseDevice {
     fn load(&self, args: &[&str]) -> Result<()> {
-        let index = pactl(&[&["load-module"], args].concat()).map_err(|e| failed(&format!("loading {}", args[0]), e))?;
-        self.modules.lock().unwrap_or_else(|e| e.into_inner()).push(index.trim().to_string());
+        let index = pactl(&[&["load-module"], args].concat())
+            .map_err(|e| failed(&format!("loading {}", args[0]), e))?;
+        self.modules
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(index.trim().to_string());
         Ok(())
     }
 
     fn spawn(&self, command: &mut Command) -> Result<Child> {
-        command.spawn().map_err(|e| failed("starting a pulseaudio-utils client", e.to_string()))
+        command
+            .spawn()
+            .map_err(|e| failed("starting a pulseaudio-utils client", e.to_string()))
     }
 
     fn keep(&self, child: Child) {
-        self.children.lock().unwrap_or_else(|e| e.into_inner()).push(child);
+        self.children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(child);
     }
 
     fn start_microphone(&self, description: &str) -> Result<()> {
@@ -239,7 +278,10 @@ impl PulseDevice {
             "format=s16le",
             "rate=48000",
             "channels=1",
-            &format!("sink_properties={}", properties(&format!("{description} (feed)"))),
+            &format!(
+                "sink_properties={}",
+                properties(&format!("{description} (feed)"))
+            ),
         ])?;
         self.load(&[
             "module-remap-source",
@@ -247,15 +289,27 @@ impl PulseDevice {
             &format!("source_name={}", self.name),
             &format!("source_properties={}", properties(description)),
         ])?;
-        let source = index_of("sources", &self.name).ok_or_else(|| Error::internal(format!("the server made no source {}", self.name)))?;
+        let source = index_of("sources", &self.name)
+            .ok_or_else(|| Error::internal(format!("the server made no source {}", self.name)))?;
 
         // pacat plays what the agent feeds into the null sink, which consumes it in real time:
         // its blocking stdin paces the writer. A one-page pipe keeps a new sound's delay to
         // about 40 ms.
         let mut pacat = self.spawn(
             Command::new("pacat")
-                .args(["--playback", &format!("--device={feed}"), "--raw", "--format=s16le", "--rate=48000", "--channels=1"])
-                .args(["--latency-msec=20", "--client-name=agent-hardware", "--stream-name=microphone"])
+                .args([
+                    "--playback",
+                    &format!("--device={feed}"),
+                    "--raw",
+                    "--format=s16le",
+                    "--rate=48000",
+                    "--channels=1",
+                ])
+                .args([
+                    "--latency-msec=20",
+                    "--client-name=agent-hardware",
+                    "--stream-name=microphone",
+                ])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
@@ -300,11 +354,22 @@ impl PulseDevice {
             &format!("channels={SPEAKER_CHANNELS}"),
             &format!("sink_properties={}", properties(description)),
         ])?;
-        let sink = index_of("sinks", &self.name).ok_or_else(|| Error::internal(format!("the server made no sink {}", self.name)))?;
+        let sink = index_of("sinks", &self.name)
+            .ok_or_else(|| Error::internal(format!("the server made no sink {}", self.name)))?;
         let mut parec = self.spawn(
             Command::new("parec")
-                .args([&format!("--device={}.monitor", self.name), "--raw", "--format=s16le", "--rate=48000"])
-                .args([&format!("--channels={SPEAKER_CHANNELS}"), "--latency-msec=10", "--client-name=agent-hardware", "--stream-name=speaker"])
+                .args([
+                    &format!("--device={}.monitor", self.name),
+                    "--raw",
+                    "--format=s16le",
+                    "--rate=48000",
+                ])
+                .args([
+                    &format!("--channels={SPEAKER_CHANNELS}"),
+                    "--latency-msec=10",
+                    "--client-name=agent-hardware",
+                    "--stream-name=speaker",
+                ])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null()),
@@ -319,7 +384,10 @@ impl PulseDevice {
                 if stdout.read_exact(&mut buf).is_err() {
                     break;
                 }
-                let samples: Vec<i16> = buf.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                let samples: Vec<i16> = buf
+                    .chunks_exact(2)
+                    .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                    .collect();
                 let mut s = shared.lock();
                 // The monitor carries silence while nothing plays; only what apps play counts.
                 if !s.streaming {
@@ -340,7 +408,13 @@ impl PulseDevice {
     /// Follow the server's events, keeping `streaming` true while any `streams` (sink-input,
     /// source-output) is on node `index`.
     fn watch(&self, stream: &'static str, index: String) -> Result<()> {
-        let mut subscribe = self.spawn(Command::new("pactl").arg("subscribe").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
+        let mut subscribe = self.spawn(
+            Command::new("pactl")
+                .arg("subscribe")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )?;
         let stdout = subscribe.stdout.take().expect("piped");
         self.keep(subscribe);
         let streams = format!("{stream}s");
@@ -388,17 +462,31 @@ impl PulseDevice {
     }
 
     fn read_volume(&self) -> Volume {
-        let what = if self.kind == DeviceKind::Speaker { "sink" } else { "source" };
+        let what = if self.kind == DeviceKind::Speaker {
+            "sink"
+        } else {
+            "source"
+        };
         // `Volume: front-left: 65536 / 100% / 0.00 dB, ...`; `Mute: no`.
-        let db = pactl(&[&format!("get-{what}-volume"), &self.name]).ok().and_then(|v| {
-            let field = v.split(" dB").next()?.rsplit("/ ").next()?.trim().to_string();
-            if field == "-inf" {
-                Some(f64::NEG_INFINITY)
-            } else {
-                field.parse().ok()
-            }
-        });
-        let muted = pactl(&[&format!("get-{what}-mute"), &self.name]).ok().map(|m| m.contains("yes"));
+        let db = pactl(&[&format!("get-{what}-volume"), &self.name])
+            .ok()
+            .and_then(|v| {
+                let field = v
+                    .split(" dB")
+                    .next()?
+                    .rsplit("/ ")
+                    .next()?
+                    .trim()
+                    .to_string();
+                if field == "-inf" {
+                    Some(f64::NEG_INFINITY)
+                } else {
+                    field.parse().ok()
+                }
+            });
+        let muted = pactl(&[&format!("get-{what}-mute"), &self.name])
+            .ok()
+            .map(|m| m.contains("yes"));
         (db.filter(|d| d.is_finite()), muted)
     }
 }
@@ -421,14 +509,23 @@ impl Recorder for PulseDevice {
 
 impl Device for PulseDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, format!("a {} takes no input events", self.kind.name())))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            format!("a {} takes no input events", self.kind.name()),
+        ))
     }
 
     fn details(&self) -> Value {
         let server = pactl(&["info"]).ok().and_then(|i| {
-            i.lines().find_map(|l| l.strip_prefix("Server Name: ")).map(|s| s.trim().to_string())
+            i.lines()
+                .find_map(|l| l.strip_prefix("Server Name: "))
+                .map(|s| s.trim().to_string())
         });
-        let node = if self.kind == DeviceKind::Speaker { "pulse_sink" } else { "pulse_source" };
+        let node = if self.kind == DeviceKind::Speaker {
+            "pulse_sink"
+        } else {
+            "pulse_source"
+        };
         json!({ node: self.name, "sound_server": server })
     }
 
@@ -476,14 +573,26 @@ impl Device for PulseDevice {
 
     fn unplug(&self) -> Result<()> {
         self.shared.stop.store(true, Ordering::Relaxed);
-        for mut child in self.children.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        for mut child in self
+            .children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
             let _ = child.kill();
             let _ = child.wait();
         }
         // Last loaded first: the remap source before the null sink it reads.
-        let modules: Vec<String> = self.modules.lock().unwrap_or_else(|e| e.into_inner()).drain(..).rev().collect();
+        let modules: Vec<String> = self
+            .modules
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .rev()
+            .collect();
         for index in modules {
-            pactl(&["unload-module", &index]).map_err(|e| Error::internal(format!("unloading module {index}: {e}")))?;
+            pactl(&["unload-module", &index])
+                .map_err(|e| Error::internal(format!("unloading module {index}: {e}")))?;
         }
         Ok(())
     }

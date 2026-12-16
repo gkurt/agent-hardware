@@ -9,7 +9,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "webp", "tif", "tiff", "ppm", "pgm"];
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "bmp", "webp", "tif", "tiff", "ppm", "pgm",
+];
 const STDERR_KEEP: usize = 4096;
 
 /// A running video decoder. Dropping it stops the decoder.
@@ -25,7 +27,9 @@ impl Drop for Feeding {
 }
 
 pub fn is_image(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 fn filter(f: VideoFormat) -> String {
@@ -70,18 +74,38 @@ fn drain_stderr(child: &mut Child) -> Arc<Mutex<Vec<u8>>> {
 }
 
 fn decode_failed(path: &Path, stderr: &Mutex<Vec<u8>>) -> Error {
-    let text = String::from_utf8_lossy(&stderr.lock().unwrap_or_else(|e| e.into_inner())).trim().to_string();
-    Error::invalid(format!("ffmpeg could not decode {}", path.display())).with_details(serde_json::json!({ "ffmpeg": text }))
+    let text = String::from_utf8_lossy(&stderr.lock().unwrap_or_else(|e| e.into_inner()))
+        .trim()
+        .to_string();
+    Error::invalid(format!("ffmpeg could not decode {}", path.display()))
+        .with_details(serde_json::json!({ "ffmpeg": text }))
 }
 
 /// Decode one still image to a frame.
 pub fn image(path: &Path, format: VideoFormat) -> Result<Vec<u8>> {
     let vf = filter(format);
     let input = path.to_string_lossy();
-    let mut child = ffmpeg(&["-i", &input, "-frames:v", "1", "-vf", &vf, "-pix_fmt", "yuyv422", "-f", "rawvideo", "-"])?;
+    let mut child = ffmpeg(&[
+        "-i",
+        &input,
+        "-frames:v",
+        "1",
+        "-vf",
+        &vf,
+        "-pix_fmt",
+        "yuyv422",
+        "-f",
+        "rawvideo",
+        "-",
+    ])?;
     let stderr = drain_stderr(&mut child);
     let mut frame = Vec::new();
-    child.stdout.take().expect("piped").read_to_end(&mut frame).map_err(|e| Error::from_io("reading ffmpeg", &e))?;
+    child
+        .stdout
+        .take()
+        .expect("piped")
+        .read_to_end(&mut frame)
+        .map_err(|e| Error::from_io("reading ffmpeg", &e))?;
     let _ = child.wait();
     if frame.len() != format.frame_len() {
         return Err(decode_failed(path, &stderr));
@@ -91,10 +115,27 @@ pub fn image(path: &Path, format: VideoFormat) -> Result<Vec<u8>> {
 
 /// Decode a video in real time, looping, handing each frame to `show`. Returns once the first
 /// frame is out, so a file that can't be decoded fails the command rather than the stream.
-pub fn video(path: &Path, sink: Arc<dyn Fn(Vec<u8>) + Send + Sync>, format: VideoFormat) -> Result<Feeding> {
+pub fn video(
+    path: &Path,
+    sink: Arc<dyn Fn(Vec<u8>) + Send + Sync>,
+    format: VideoFormat,
+) -> Result<Feeding> {
     let vf = format!("{},fps={}", filter(format), format.fps);
     let input = path.to_string_lossy();
-    let mut child = ffmpeg(&["-re", "-stream_loop", "-1", "-i", &input, "-vf", &vf, "-pix_fmt", "yuyv422", "-f", "rawvideo", "-"])?;
+    let mut child = ffmpeg(&[
+        "-re",
+        "-stream_loop",
+        "-1",
+        "-i",
+        &input,
+        "-vf",
+        &vf,
+        "-pix_fmt",
+        "yuyv422",
+        "-f",
+        "rawvideo",
+        "-",
+    ])?;
     let stderr = drain_stderr(&mut child);
     let mut out = child.stdout.take().expect("piped");
     let (first_tx, first_rx) = mpsc::channel::<bool>();
@@ -120,7 +161,10 @@ pub fn video(path: &Path, sink: Arc<dyn Fn(Vec<u8>) + Send + Sync>, format: Vide
     match first_rx.recv_timeout(Duration::from_secs(10)) {
         Ok(true) => Ok(feeding),
         Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => Err(decode_failed(path, &stderr)),
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(Error::internal(format!("ffmpeg produced no frame of {} within 10 s", path.display()))),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(Error::internal(format!(
+            "ffmpeg produced no frame of {} within 10 s",
+            path.display()
+        ))),
     }
 }
 
@@ -148,13 +192,27 @@ pub fn audio(path: &Path) -> Result<Vec<i16>> {
     let input = path.to_string_lossy();
     let rate = agent_hardware_core::SAMPLE_RATE.to_string();
     let limit = MAX_AUDIO_SECONDS.to_string();
-    let mut child = ffmpeg(&["-i", &input, "-t", &limit, "-vn", "-ac", "1", "-ar", &rate, "-f", "s16le", "-"])?;
+    let mut child = ffmpeg(&[
+        "-i", &input, "-t", &limit, "-vn", "-ac", "1", "-ar", &rate, "-f", "s16le", "-",
+    ])?;
     let stderr = drain_stderr(&mut child);
     let mut raw = Vec::new();
-    child.stdout.take().expect("piped").read_to_end(&mut raw).map_err(|e| Error::from_io("reading ffmpeg", &e))?;
-    let status = child.wait().map_err(|e| Error::from_io("waiting for ffmpeg", &e))?;
+    child
+        .stdout
+        .take()
+        .expect("piped")
+        .read_to_end(&mut raw)
+        .map_err(|e| Error::from_io("reading ffmpeg", &e))?;
+    let status = child
+        .wait()
+        .map_err(|e| Error::from_io("waiting for ffmpeg", &e))?;
     if !status.success() || raw.len() < 2 {
         return Err(decode_failed(path, &stderr));
     }
-    Ok(raw.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect())
+    Ok(raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
+        .collect())
 }

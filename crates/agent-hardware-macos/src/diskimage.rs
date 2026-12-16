@@ -18,7 +18,10 @@
 //! is a daemon's temporary image (named after that daemon's pid) when that daemon is gone.
 
 use crate::cf::disk_property;
-use agent_hardware_core::{Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, State, Via};
+use agent_hardware_core::{
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result,
+    State, Via,
+};
 use serde_json::{json, Value};
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
@@ -57,12 +60,23 @@ impl Backend for DiskImageBackend {
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         if spec.kind != DeviceKind::Storage {
-            return Err(Error::new(ErrorCode::Unsupported, format!("a disk image cannot be a {}", spec.kind.name())));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("a disk image cannot be a {}", spec.kind.name()),
+            ));
         }
-        let disk = spec.disk.as_ref().ok_or_else(|| Error::internal("storage plugged without a disk"))?;
-        let image = std::fs::canonicalize(&disk.path).map_err(|e| Error::from_io(&format!("reading {}", disk.path.display()), &e))?;
+        let disk = spec
+            .disk
+            .as_ref()
+            .ok_or_else(|| Error::internal("storage plugged without a disk"))?;
+        let image = std::fs::canonicalize(&disk.path)
+            .map_err(|e| Error::from_io(&format!("reading {}", disk.path.display()), &e))?;
         let bsd = attach(&image, disk.read_only)?;
-        let device = DiskImageDevice { image, bsd, read_only: disk.read_only };
+        let device = DiskImageDevice {
+            image,
+            bsd,
+            read_only: disk.read_only,
+        };
         // Disk Arbitration mounts it on its own; `plug` waits for that, briefly, so an agent's
         // next step finds the files. A disk it cannot mount is still plugged, as a stick is.
         let start = Instant::now();
@@ -75,7 +89,10 @@ impl Backend for DiskImageBackend {
 
 /// Whether this macOS has `diskutil image`, which replaces `hdiutil attach` from macOS 26.
 fn has_diskutil_image() -> bool {
-    Command::new(DISKUTIL).args(["image", "attach", "--help"]).output().is_ok_and(|o| o.status.success())
+    Command::new(DISKUTIL)
+        .args(["image", "attach", "--help"])
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 /// Attach `image` as a disk and return its BSD name (`disk6`). The image is a raw disk of
@@ -91,20 +108,37 @@ fn attach(image: &Path, read_only: bool) -> Result<String> {
         }
     } else {
         cmd = Command::new(HDIUTIL);
-        cmd.args(["attach", "-plist", "-imagekey", "diskimage-class=CRawDiskImage"]);
+        cmd.args([
+            "attach",
+            "-plist",
+            "-imagekey",
+            "diskimage-class=CRawDiskImage",
+        ]);
         if read_only {
             cmd.arg("-readonly");
         }
     }
-    let out = cmd.arg(image).output().map_err(|e| Error::from_io("running diskutil", &e))?;
+    let out = cmd
+        .arg(image)
+        .output()
+        .map_err(|e| Error::from_io("running diskutil", &e))?;
     let text = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
-        return Err(Error::new(ErrorCode::BackendUnavailable, format!("attaching {} failed", image.display())).with_details(json!({
+        return Err(Error::new(
+            ErrorCode::BackendUnavailable,
+            format!("attaching {} failed", image.display()),
+        )
+        .with_details(json!({
             "stdout": text.trim(),
             "stderr": String::from_utf8_lossy(&out.stderr).trim(),
         })));
     }
-    dev_entry(&text).ok_or_else(|| Error::internal(format!("attaching {} named no disk: {text}", image.display())))
+    dev_entry(&text).ok_or_else(|| {
+        Error::internal(format!(
+            "attaching {} named no disk: {text}",
+            image.display()
+        ))
+    })
 }
 
 /// The whole disk an attach made, from its plist: the shortest `dev-entry` (`disk6`, not a
@@ -114,7 +148,9 @@ fn dev_entry(plist: &str) -> Option<String> {
         .lines()
         .filter_map(|l| l.trim().strip_prefix("<string>")?.strip_suffix("</string>"))
         .map(|s| s.trim_start_matches("/dev/"))
-        .filter(|s| s.starts_with("disk") && s[4..].chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .filter(|s| {
+            s.starts_with("disk") && s[4..].chars().next().is_some_and(|c| c.is_ascii_digit())
+        })
         .min_by_key(|s| s.len())
         .map(str::to_string)
 }
@@ -123,15 +159,23 @@ fn dev_entry(plist: &str) -> Option<String> {
 /// pulled out does not wait for one.
 fn detach(bsd: &str) -> Result<()> {
     let dev = format!("/dev/{bsd}");
-    let out = Command::new(HDIUTIL).args(["detach", "-force", &dev]).output();
+    let out = Command::new(HDIUTIL)
+        .args(["detach", "-force", &dev])
+        .output();
     if out.as_ref().is_ok_and(|o| o.status.success()) {
         return Ok(());
     }
-    let out = Command::new(DISKUTIL).args(["eject", &dev]).output().map_err(|e| Error::from_io("running diskutil", &e))?;
+    let out = Command::new(DISKUTIL)
+        .args(["eject", &dev])
+        .output()
+        .map_err(|e| Error::from_io("running diskutil", &e))?;
     if out.status.success() {
         Ok(())
     } else {
-        Err(Error::internal(format!("detaching {dev}: {}", String::from_utf8_lossy(&out.stderr).trim())))
+        Err(Error::internal(format!(
+            "detaching {dev}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
     }
 }
 
@@ -171,7 +215,11 @@ fn mount_point_of(bsd: &str) -> Option<String> {
         (0..n.max(0) as usize).find_map(|i| {
             let m = &*list.add(i);
             let from = CStr::from_ptr(m.f_mntfromname.as_ptr()).to_string_lossy();
-            (from == dev).then(|| CStr::from_ptr(m.f_mntonname.as_ptr()).to_string_lossy().into_owned())
+            (from == dev).then(|| {
+                CStr::from_ptr(m.f_mntonname.as_ptr())
+                    .to_string_lossy()
+                    .into_owned()
+            })
         })
     }
 }
@@ -196,7 +244,10 @@ impl DiskImageDevice {
 
 impl Device for DiskImageDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a storage device has nothing to press; use files"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a storage device has nothing to press; use files",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -282,10 +333,19 @@ mod tests {
     fn names() {
         let plist = "<key>dev-entry</key>\n\t\t\t<string>/dev/disk6s1</string>\n<key>dev-entry</key>\n<string>/dev/disk6</string>\n<string>/Volumes/AGENT HW</string>";
         assert_eq!(dev_entry(plist).as_deref(), Some("disk6"));
-        assert_eq!(dev_entry("<string>disk12</string>").as_deref(), Some("disk12"));
+        assert_eq!(
+            dev_entry("<string>disk12</string>").as_deref(),
+            Some("disk12")
+        );
         assert_eq!(dev_entry("<string>diskette</string>"), None);
-        assert_eq!(daemon_pid(Path::new("/tmp/agent-hardware-default-disk1-4242.img")), Some(4242));
+        assert_eq!(
+            daemon_pid(Path::new("/tmp/agent-hardware-default-disk1-4242.img")),
+            Some(4242)
+        );
         assert_eq!(daemon_pid(Path::new("/tmp/other-4242.img")), None);
-        assert_eq!(percent_decode("/private/tmp/a%20b.img"), "/private/tmp/a b.img");
+        assert_eq!(
+            percent_decode("/private/tmp/a%20b.img"),
+            "/private/tmp/a b.img"
+        );
     }
 }

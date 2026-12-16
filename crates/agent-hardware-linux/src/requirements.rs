@@ -9,11 +9,14 @@ use std::process::{Command, Stdio};
 ///
 /// [`Manager`]: agent_hardware_core::Manager
 fn manager() -> Option<&'static str> {
-    ["apt-get", "dnf", "pacman"].into_iter().find(|name| on_path(name))
+    ["apt-get", "dnf", "pacman"]
+        .into_iter()
+        .find(|name| on_path(name))
 }
 
 fn on_path(exe: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
 }
 
 /// The packages for `manager`: `[apt, dnf, pacman]`.
@@ -40,23 +43,41 @@ fn package(per: [&[&str]; 3]) -> Install {
 /// Whether SANE's airscan backend is installed: its library, where distributions put SANE
 /// backends.
 fn airscan() -> bool {
-    ["/usr/lib/sane", "/usr/lib64/sane", "/usr/lib/x86_64-linux-gnu/sane", "/usr/lib/aarch64-linux-gnu/sane"]
-        .iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().starts_with("libsane-airscan.so"))
+    [
+        "/usr/lib/sane",
+        "/usr/lib64/sane",
+        "/usr/lib/x86_64-linux-gnu/sane",
+        "/usr/lib/aarch64-linux-gnu/sane",
+    ]
+    .iter()
+    .filter_map(|d| std::fs::read_dir(d).ok())
+    .flatten()
+    .flatten()
+    .any(|e| {
+        e.file_name()
+            .to_string_lossy()
+            .starts_with("libsane-airscan.so")
+    })
 }
 
 /// Whether the kernel has `module`, loaded or loadable.
 fn module(module: &str) -> bool {
-    Path::new("/sys/module").join(module.replace('-', "_")).exists()
-        || Command::new("modinfo").arg(module).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    Path::new("/sys/module")
+        .join(module.replace('-', "_"))
+        .exists()
+        || Command::new("modinfo")
+            .arg(module)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
 }
 
 /// The running kernel's release, for its modules package.
 fn kernel_release() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/osrelease").map(|s| s.trim().to_string()).unwrap_or_default()
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 /// What the Linux backends and commands need, and whether this machine has it.
@@ -71,7 +92,11 @@ pub fn requirements() -> Vec<Requirement> {
         installed: Some(module(name)),
         // WSL's kernel is Microsoft's, and its modules come with it, not from the distribution.
         install: if wsl {
-            Install::Manual { url: "https://learn.microsoft.com/windows/wsl/wsl-config", steps: "WSL's kernel has no such module; use a full Linux VM or a custom WSL kernel" }
+            Install::Manual {
+                url: "https://learn.microsoft.com/windows/wsl/wsl-config",
+                steps:
+                    "WSL's kernel has no such module; use a full Linux VM or a custom WSL kernel",
+            }
         } else if !crate::sys::loads_modules() {
             // A kernel without module support (a Firecracker microVM's, say) loads no package's
             // modules, and its release has no modules package to install anyway.
@@ -83,7 +108,9 @@ pub fn requirements() -> Vec<Requirement> {
             package([&[extra.as_str()], &["kernel-modules-extra"], &[]])
         },
         // On WSL no distribution package carries the module, so naming one would mislead.
-        note: (!wsl).then(|| "Debian and Ubuntu ship it in linux-modules-extra; Arch's kernel has it built in".into()),
+        note: (!wsl).then(|| {
+            "Debian and Ubuntu ship it in linux-modules-extra; Arch's kernel has it built in".into()
+        }),
     };
     vec![
         modules("vhci-hcd", "--via usb: every device kind as a standard USB device", "the kernel's USB/IP host controller module"),

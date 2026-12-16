@@ -19,7 +19,9 @@
 //!   and the rest zero: sharing a report, the write would also zero the other limit.
 
 use crate::descriptors::Identity;
-use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, CONST_VAR, DATA_VAR, LOGICAL, PHYSICAL};
+use crate::hid_reports::{
+    HidShell, Items, ReportKind, ReportRequest, APPLICATION, CONST_VAR, DATA_VAR, LOGICAL, PHYSICAL,
+};
 use crate::server::{ControlReply, Function, Setup};
 use agent_hardware_core::BatteryState;
 use serde_json::{json, Value};
@@ -105,20 +107,39 @@ pub fn report_descriptor() -> Vec<u8> {
     let mut d = Items::default();
     d.usage_page(PAGE_POWER).usage(UPS).collection(APPLICATION);
     d.usage(POWER_SUMMARY).collection(PHYSICAL);
-    d.report_id(STATIC_REPORT).unit_exponent(0).logical(0, 255).fields(8, 1);
+    d.report_id(STATIC_REPORT)
+        .unit_exponent(0)
+        .logical(0, 255)
+        .fields(8, 1);
     for (page, usage) in STATIC_FIELDS {
         d.usage_page(page).usage(usage).feature(CONST_VAR);
     }
     // The warning and low limits are the host's to set (Power Device 1.0 §4.2).
-    d.report_id(WARNING_REPORT).usage_page(PAGE_BATTERY).usage(WARNING_CAPACITY_LIMIT).logical(0, 100).feature(DATA_VAR);
-    d.report_id(LOW_REPORT).usage(REMAINING_CAPACITY_LIMIT).feature(DATA_VAR);
+    d.report_id(WARNING_REPORT)
+        .usage_page(PAGE_BATTERY)
+        .usage(WARNING_CAPACITY_LIMIT)
+        .logical(0, 100)
+        .feature(DATA_VAR);
+    d.report_id(LOW_REPORT)
+        .usage(REMAINING_CAPACITY_LIMIT)
+        .feature(DATA_VAR);
     d.report_id(STATUS_REPORT);
-    d.usage_page(PAGE_BATTERY).usage(REMAINING_CAPACITY).logical(0, 100).fields(8, 1).input(DATA_VAR);
+    d.usage_page(PAGE_BATTERY)
+        .usage(REMAINING_CAPACITY)
+        .logical(0, 100)
+        .fields(8, 1)
+        .input(DATA_VAR);
     d.usage(REMAINING_CAPACITY).feature(DATA_VAR | VOLATILE);
-    d.usage(RUN_TIME_TO_EMPTY).logical(0, i32::MAX).fields(32, 1).unit(UNIT_SECONDS).input(DATA_VAR);
+    d.usage(RUN_TIME_TO_EMPTY)
+        .logical(0, i32::MAX)
+        .fields(32, 1)
+        .unit(UNIT_SECONDS)
+        .input(DATA_VAR);
     d.usage(RUN_TIME_TO_EMPTY).feature(DATA_VAR | VOLATILE);
     d.unit(0);
-    d.usage_page(PAGE_POWER).usage(PRESENT_STATUS).collection(LOGICAL);
+    d.usage_page(PAGE_POWER)
+        .usage(PRESENT_STATUS)
+        .collection(LOGICAL);
     d.logical(0, 1).fields(1, 1);
     for (page, usage) in STATUS_BITS {
         d.usage_page(page).usage(usage).input(DATA_VAR);
@@ -149,8 +170,18 @@ pub struct BatteryDevice {
 impl BatteryDevice {
     pub fn new(identity: Identity) -> Arc<Self> {
         let battery = Arc::new(BatteryDevice {
-            shell: HidShell::new(identity, report_descriptor(), 10, vec![CHEMISTRY.to_string()]),
-            pack: Mutex::new(Pack { state: BatteryState::default(), warning: 10, low: 5, sets: 0 }),
+            shell: HidShell::new(
+                identity,
+                report_descriptor(),
+                10,
+                vec![CHEMISTRY.to_string()],
+            ),
+            pack: Mutex::new(Pack {
+                state: BatteryState::default(),
+                warning: 10,
+                low: 5,
+                sets: 0,
+            }),
         });
         battery.push();
         battery
@@ -199,29 +230,41 @@ impl BatteryDevice {
 
     fn report(&self, request: ReportRequest) -> ControlReply {
         match request {
-            ReportRequest::Get { kind: ReportKind::Feature, id: STATIC_REPORT } => {
-                ControlReply::Data(vec![
-                    STATIC_REPORT,
-                    crate::descriptors::STRING_MANUFACTURER,
-                    crate::descriptors::STRING_PRODUCT,
-                    crate::descriptors::STRING_SERIAL,
-                    STRING_CHEMISTRY,
-                    1,
-                    MODE_PERCENT,
-                    100,
-                    100,
-                    1,
-                    1,
-                ])
-            }
-            ReportRequest::Get { kind: ReportKind::Feature, id: WARNING_REPORT } => ControlReply::Data(vec![WARNING_REPORT, self.lock().warning]),
-            ReportRequest::Get { kind: ReportKind::Feature, id: LOW_REPORT } => ControlReply::Data(vec![LOW_REPORT, self.lock().low]),
-            ReportRequest::Get { kind: ReportKind::Feature | ReportKind::Input, id: STATUS_REPORT } => {
-                ControlReply::Data(status_report(&self.lock()))
-            }
+            ReportRequest::Get {
+                kind: ReportKind::Feature,
+                id: STATIC_REPORT,
+            } => ControlReply::Data(vec![
+                STATIC_REPORT,
+                crate::descriptors::STRING_MANUFACTURER,
+                crate::descriptors::STRING_PRODUCT,
+                crate::descriptors::STRING_SERIAL,
+                STRING_CHEMISTRY,
+                1,
+                MODE_PERCENT,
+                100,
+                100,
+                1,
+                1,
+            ]),
+            ReportRequest::Get {
+                kind: ReportKind::Feature,
+                id: WARNING_REPORT,
+            } => ControlReply::Data(vec![WARNING_REPORT, self.lock().warning]),
+            ReportRequest::Get {
+                kind: ReportKind::Feature,
+                id: LOW_REPORT,
+            } => ControlReply::Data(vec![LOW_REPORT, self.lock().low]),
+            ReportRequest::Get {
+                kind: ReportKind::Feature | ReportKind::Input,
+                id: STATUS_REPORT,
+            } => ControlReply::Data(status_report(&self.lock())),
             // Each limit on its own: the host need not keep warning above low, and Windows moves
             // the low limit to whatever level it next wants to hear about.
-            ReportRequest::Set { kind: ReportKind::Feature, id: id @ (WARNING_REPORT | LOW_REPORT), data } => match data.get(1) {
+            ReportRequest::Set {
+                kind: ReportKind::Feature,
+                id: id @ (WARNING_REPORT | LOW_REPORT),
+                data,
+            } => match data.get(1) {
                 Some(&level) if level <= 100 => {
                     let mut p = self.lock();
                     if id == WARNING_REPORT {
@@ -237,9 +280,17 @@ impl BatteryDevice {
                 _ => ControlReply::Stall,
             },
             // Report 1 describes the battery: a host writing it changes nothing.
-            ReportRequest::Set { kind: ReportKind::Feature, id: STATIC_REPORT, .. } => ControlReply::Ack,
+            ReportRequest::Set {
+                kind: ReportKind::Feature,
+                id: STATIC_REPORT,
+                ..
+            } => ControlReply::Ack,
             // The status describes the battery: a host writing it changes nothing.
-            ReportRequest::Set { kind: ReportKind::Feature, id: STATUS_REPORT, .. } => ControlReply::Ack,
+            ReportRequest::Set {
+                kind: ReportKind::Feature,
+                id: STATUS_REPORT,
+                ..
+            } => ControlReply::Ack,
             ReportRequest::Get { .. } | ReportRequest::Set { .. } => ControlReply::Stall,
         }
     }
@@ -262,20 +313,40 @@ fn status_bits(p: &Pack) -> [bool; 8] {
 }
 
 fn status_names(p: &Pack) -> Vec<&'static str> {
-    let names = ["charging", "discharging", "ac-present", "battery-present", "below-limit", "time-expired", "need-replacement", "shutdown-imminent"];
-    status_bits(p).iter().zip(names).filter(|(on, _)| **on).map(|(_, n)| n).collect()
+    let names = [
+        "charging",
+        "discharging",
+        "ac-present",
+        "battery-present",
+        "below-limit",
+        "time-expired",
+        "need-replacement",
+        "shutdown-imminent",
+    ];
+    status_bits(p)
+        .iter()
+        .zip(names)
+        .filter(|(on, _)| **on)
+        .map(|(_, n)| n)
+        .collect()
 }
 
 fn status_report(p: &Pack) -> Vec<u8> {
     let mut r = vec![STATUS_REPORT, p.state.level];
     r.extend_from_slice(&(p.state.minutes.saturating_mul(60)).to_le_bytes());
-    r.push(status_bits(p).iter().enumerate().fold(0u8, |acc, (i, on)| acc | ((*on as u8) << i)));
+    r.push(
+        status_bits(p)
+            .iter()
+            .enumerate()
+            .fold(0u8, |acc, (i, on)| acc | ((*on as u8) << i)),
+    );
     r
 }
 
 impl Function for BatteryDevice {
     fn control(&self, setup: Setup, data: &[u8]) -> ControlReply {
-        self.shell.control(setup, data, |request| self.report(request))
+        self.shell
+            .control(setup, data, |request| self.report(request))
     }
 
     fn poll_in(&self, ep: u32, max_len: usize) -> Option<Vec<u8>> {
@@ -315,37 +386,103 @@ mod tests {
     fn reports_match_the_descriptor() {
         let bits = report_bits(&report_descriptor());
         let b = BatteryDevice::new(identity());
-        let ControlReply::Data(fixed) = b.report(ReportRequest::Get { kind: ReportKind::Feature, id: 1 }) else { panic!() };
+        let ControlReply::Data(fixed) = b.report(ReportRequest::Get {
+            kind: ReportKind::Feature,
+            id: 1,
+        }) else {
+            panic!()
+        };
         assert_eq!(bits[&(3, 1)], (fixed.len() as u32 - 1) * 8);
         for id in [3, 4] {
-            let ControlReply::Data(limit) = b.report(ReportRequest::Get { kind: ReportKind::Feature, id }) else { panic!() };
+            let ControlReply::Data(limit) = b.report(ReportRequest::Get {
+                kind: ReportKind::Feature,
+                id,
+            }) else {
+                panic!()
+            };
             assert_eq!(bits[&(3, id)], (limit.len() as u32 - 1) * 8);
         }
-        let ControlReply::Data(status) = b.report(ReportRequest::Get { kind: ReportKind::Input, id: 2 }) else { panic!() };
+        let ControlReply::Data(status) = b.report(ReportRequest::Get {
+            kind: ReportKind::Input,
+            id: 2,
+        }) else {
+            panic!()
+        };
         assert_eq!(bits[&(1, 2)], (status.len() as u32 - 1) * 8);
-        assert_eq!(bits[&(3, 2)], bits[&(1, 2)], "status reads the same as a feature");
+        assert_eq!(
+            bits[&(3, 2)],
+            bits[&(1, 2)],
+            "status reads the same as a feature"
+        );
     }
 
     #[test]
     fn status_follows_the_state() {
         let b = BatteryDevice::new(identity());
         // Plugged in and full: AC present, battery present, not charging.
-        assert_eq!(b.shell.poll_in(1, 64).unwrap(), vec![2, 100, 0xA0, 0x8C, 0, 0, 0b0000_1100]);
-        let low = BatteryState::default().with(Some(4.0), Some(false), None, None).unwrap();
+        assert_eq!(
+            b.shell.poll_in(1, 64).unwrap(),
+            vec![2, 100, 0xA0, 0x8C, 0, 0, 0b0000_1100]
+        );
+        let low = BatteryState::default()
+            .with(Some(4.0), Some(false), None, None)
+            .unwrap();
         b.set(&low);
         let r = b.shell.poll_in(1, 64).unwrap();
-        assert_eq!((r[1], u32::from_le_bytes(r[2..6].try_into().unwrap())), (4, 24 * 60));
-        assert_eq!(r[6], 0b0001_1010, "discharging, battery present, below the low limit");
-        assert_eq!(b.view()["status"], json!(["discharging", "battery-present", "below-limit"]));
+        assert_eq!(
+            (r[1], u32::from_le_bytes(r[2..6].try_into().unwrap())),
+            (4, 24 * 60)
+        );
+        assert_eq!(
+            r[6], 0b0001_1010,
+            "discharging, battery present, below the low limit"
+        );
+        assert_eq!(
+            b.view()["status"],
+            json!(["discharging", "battery-present", "below-limit"])
+        );
         // The host moves the low limit down: no longer below it.
-        assert_eq!(b.report(ReportRequest::Set { kind: ReportKind::Feature, id: 4, data: &[4, 3] }), ControlReply::Ack);
+        assert_eq!(
+            b.report(ReportRequest::Set {
+                kind: ReportKind::Feature,
+                id: 4,
+                data: &[4, 3]
+            }),
+            ControlReply::Ack
+        );
         assert_eq!(b.shell.poll_in(1, 64).unwrap()[6], 0b0000_1010);
-        assert_eq!(b.view()["warning_level"], 10, "a low limit leaves the warning alone");
+        assert_eq!(
+            b.view()["warning_level"],
+            10,
+            "a low limit leaves the warning alone"
+        );
         // Windows' status alarm: the low limit at the current level, which is not below it.
-        assert_eq!(b.report(ReportRequest::Set { kind: ReportKind::Feature, id: 4, data: &[4, 4] }), ControlReply::Ack);
+        assert_eq!(
+            b.report(ReportRequest::Set {
+                kind: ReportKind::Feature,
+                id: 4,
+                data: &[4, 4]
+            }),
+            ControlReply::Ack
+        );
         assert_eq!(b.shell.poll_in(1, 64).unwrap()[6], 0b0000_1010);
-        assert_eq!(b.report(ReportRequest::Set { kind: ReportKind::Feature, id: 3, data: &[3, 101] }), ControlReply::Stall);
-        b.set(&BatteryState::default().with(Some(0.0), Some(false), None, None).unwrap());
-        assert_eq!(b.shell.poll_in(1, 64).unwrap()[6] & 0x80, 0x80, "empty on battery: shutdown imminent");
+        assert_eq!(
+            b.report(ReportRequest::Set {
+                kind: ReportKind::Feature,
+                id: 3,
+                data: &[3, 101]
+            }),
+            ControlReply::Stall
+        );
+        b.set(
+            &BatteryState::default()
+                .with(Some(0.0), Some(false), None, None)
+                .unwrap(),
+        );
+        assert_eq!(
+            b.shell.poll_in(1, 64).unwrap()[6] & 0x80,
+            0x80,
+            "empty on battery: shutdown imminent"
+        );
     }
 }

@@ -35,13 +35,23 @@ impl GpsDevice {
     pub fn new(identity: Identity) -> Arc<Self> {
         let gps = Arc::new(GpsDevice {
             port: CdcAcm::new(identity),
-            track: Mutex::new(Track { state: GpsState { fix: None, route: Vec::new() }, since: Instant::now(), epochs: 0 }),
+            track: Mutex::new(Track {
+                state: GpsState {
+                    fix: None,
+                    route: Vec::new(),
+                },
+                since: Instant::now(),
+                epochs: 0,
+            }),
         });
         // A web page has no threads: there agent-hardware-wasm calls `epoch` each second.
         #[cfg(not(target_arch = "wasm32"))]
         {
             let weak = Arc::downgrade(&gps);
-            std::thread::Builder::new().name("gps".into()).spawn(move || run(weak)).expect("spawning the GPS thread");
+            std::thread::Builder::new()
+                .name("gps".into())
+                .spawn(move || run(weak))
+                .expect("spawning the GPS thread");
         }
         gps
     }
@@ -119,7 +129,10 @@ impl GpsDevice {
 fn run(gps: std::sync::Weak<GpsDevice>) {
     loop {
         let now = SystemTime::now();
-        let into = now.duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos();
+        let into = now
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos();
         std::thread::sleep(EPOCH.saturating_sub(Duration::from_nanos(into as u64)));
         let Some(gps) = gps.upgrade() else { return };
         gps.epoch(SystemTime::now());
@@ -143,7 +156,12 @@ fn angle(value: f64, degree_digits: usize, positive: char, negative: char) -> St
         degrees += 1.0;
         minutes -= 60.0;
     }
-    format!("{:0width$}{:08.5},{hemisphere}", degrees as u32, minutes, width = degree_digits)
+    format!(
+        "{:0width$}{:08.5},{hemisphere}",
+        degrees as u32,
+        minutes,
+        width = degree_digits
+    )
 }
 
 /// The UTC time and date fields: `hhmmss.ss` and `ddmmyy`.
@@ -152,7 +170,13 @@ fn utc(now: SystemTime) -> (String, String) {
     let secs = since.as_secs();
     let (days, rest) = ((secs / 86_400) as i64, secs % 86_400);
     let (y, m, d) = civil(days);
-    let time = format!("{:02}{:02}{:02}.{:02}", rest / 3600, rest / 60 % 60, rest % 60, since.subsec_millis() / 10);
+    let time = format!(
+        "{:02}{:02}{:02}.{:02}",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60,
+        since.subsec_millis() / 10
+    );
     (time, format!("{d:02}{m:02}{:02}", y % 100))
 }
 
@@ -172,7 +196,16 @@ pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
 
 /// The satellites in view: GPS PRNs 1..=n spread around the sky, all used in the fix.
 fn satellites(n: u8) -> Vec<(u8, u8, u16, u8)> {
-    (0..n).map(|i| (i + 1, (15 + (i as u16 * 53) % 70) as u8, (i as u16 * 137 + 20) % 360, 32 + (i * 7) % 15)).collect()
+    (0..n)
+        .map(|i| {
+            (
+                i + 1,
+                (15 + (i as u16 * 53) % 70) as u8,
+                (i as u16 * 137 + 20) % 360,
+                32 + (i * 7) % 15,
+            )
+        })
+        .collect()
 }
 
 /// One epoch: RMC, GGA, GSA, GSV and VTG.
@@ -181,22 +214,41 @@ pub fn sentences(fix: Option<&Fix>, now: SystemTime) -> String {
     let mut out = String::new();
     match fix {
         Some(f) => {
-            let at = format!("{},{}", angle(f.lat, 2, 'N', 'S'), angle(f.lon, 3, 'E', 'W'));
+            let at = format!(
+                "{},{}",
+                angle(f.lat, 2, 'N', 'S'),
+                angle(f.lon, 3, 'E', 'W')
+            );
             let knots = f.speed / KNOT;
             let course = f.heading.map(|h| format!("{h:.1}")).unwrap_or_default();
             // Mode A, autonomous: a fix from the satellites alone.
-            out += &sentence(&format!("GPRMC,{time},A,{at},{knots:.2},{course},{date},,,A"));
+            out += &sentence(&format!(
+                "GPRMC,{time},A,{at},{knots:.2},{course},{date},,,A"
+            ));
             // Quality 1 (GPS fix); geoid separation left empty, so altitude is above the
             // ellipsoid's stand-in, mean sea level, as the agent gave it.
-            out += &sentence(&format!("GPGGA,{time},{at},1,{:02},{:.1},{:.1},M,,M,,", f.satellites, f.hdop, f.alt));
+            out += &sentence(&format!(
+                "GPGGA,{time},{at},1,{:02},{:.1},{:.1},M,,M,,",
+                f.satellites, f.hdop, f.alt
+            ));
             let sats = satellites(f.satellites);
             let mut used: Vec<String> = sats.iter().map(|s| format!("{:02}", s.0)).collect();
             used.resize(12, String::new());
             // Mode 3 (3D fix); VDOP and PDOP from HDOP by the usual ratio for a sky this open.
-            let (vdop, pdop) = (f.hdop * 1.5, (f.hdop.powi(2) + (f.hdop * 1.5).powi(2)).sqrt());
-            out += &sentence(&format!("GPGSA,A,3,{},{pdop:.1},{:.1},{vdop:.1}", used.join(","), f.hdop));
+            let (vdop, pdop) = (
+                f.hdop * 1.5,
+                (f.hdop.powi(2) + (f.hdop * 1.5).powi(2)).sqrt(),
+            );
+            out += &sentence(&format!(
+                "GPGSA,A,3,{},{pdop:.1},{:.1},{vdop:.1}",
+                used.join(","),
+                f.hdop
+            ));
             gsv(&mut out, &sats);
-            out += &sentence(&format!("GPVTG,{course},T,,M,{knots:.2},N,{:.2},K,A", f.speed * 3.6));
+            out += &sentence(&format!(
+                "GPVTG,{course},T,,M,{knots:.2},N,{:.2},K,A",
+                f.speed * 3.6
+            ));
         }
         None => {
             // Status V and mode N: no valid fix.
@@ -213,7 +265,12 @@ pub fn sentences(fix: Option<&Fix>, now: SystemTime) -> String {
 /// GSV: four satellites a sentence; with none in view, one sentence saying so.
 fn gsv(out: &mut String, sats: &[(u8, u8, u16, u8)]) {
     let total = sats.len().div_ceil(4).max(1);
-    for (n, chunk) in sats.chunks(4).map(Some).chain((sats.is_empty()).then_some(None)).enumerate() {
+    for (n, chunk) in sats
+        .chunks(4)
+        .map(Some)
+        .chain((sats.is_empty()).then_some(None))
+        .enumerate()
+    {
         let mut body = format!("GPGSV,{total},{},{:02}", n + 1, sats.len());
         for (prn, elevation, azimuth, snr) in chunk.unwrap_or_default() {
             let _ = write!(body, ",{prn:02},{elevation:02},{azimuth:03},{snr:02}");
@@ -235,7 +292,11 @@ mod tests {
         );
         assert_eq!(angle(48.1173, 2, 'N', 'S'), "4807.03800,N");
         assert_eq!(angle(-0.5, 3, 'E', 'W'), "00030.00000,W");
-        assert_eq!(angle(11.99999999999, 3, 'E', 'W'), "01200.00000,E", "minutes that round to 60 carry");
+        assert_eq!(
+            angle(11.99999999999, 3, 'E', 'W'),
+            "01200.00000,E",
+            "minutes that round to 60 carry"
+        );
         assert_eq!(civil(0), (1970, 1, 1));
         assert_eq!(civil(19_723), (2024, 1, 1));
         assert_eq!(civil(19_782), (2024, 2, 29));
@@ -244,18 +305,46 @@ mod tests {
     #[test]
     fn an_epoch_with_and_without_a_fix() {
         let at = UNIX_EPOCH + Duration::from_millis(1_704_067_200_250); // 2024-01-01 00:00:00.25
-        let fix = Fix { speed: 10.0, heading: Some(90.0), ..Fix::at([51.5, -0.125]) };
+        let fix = Fix {
+            speed: 10.0,
+            heading: Some(90.0),
+            ..Fix::at([51.5, -0.125])
+        };
         let text = sentences(Some(&fix), at);
         let lines: Vec<&str> = text.lines().collect();
-        assert!(lines[0].starts_with("$GPRMC,000000.25,A,5130.00000,N,00007.50000,W,19.44,90.0,010124,,,A*"), "{}", lines[0]);
-        assert!(lines[1].starts_with("$GPGGA,000000.25,5130.00000,N,00007.50000,W,1,09,0.9,0.0,M"), "{}", lines[1]);
-        assert!(lines[2].starts_with("$GPGSA,A,3,01,02,03,04,05,06,07,08,09,,,,"), "{}", lines[2]);
-        assert_eq!(lines.iter().filter(|l| l.starts_with("$GPGSV,3,")).count(), 3, "nine satellites, four a sentence");
-        assert!(lines.last().unwrap().starts_with("$GPVTG,90.0,T,,M,19.44,N,36.00,K,A*"));
+        assert!(
+            lines[0].starts_with(
+                "$GPRMC,000000.25,A,5130.00000,N,00007.50000,W,19.44,90.0,010124,,,A*"
+            ),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].starts_with("$GPGGA,000000.25,5130.00000,N,00007.50000,W,1,09,0.9,0.0,M"),
+            "{}",
+            lines[1]
+        );
+        assert!(
+            lines[2].starts_with("$GPGSA,A,3,01,02,03,04,05,06,07,08,09,,,,"),
+            "{}",
+            lines[2]
+        );
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("$GPGSV,3,")).count(),
+            3,
+            "nine satellites, four a sentence"
+        );
+        assert!(lines
+            .last()
+            .unwrap()
+            .starts_with("$GPVTG,90.0,T,,M,19.44,N,36.00,K,A*"));
         // Every sentence checks out.
         for l in &lines {
             let (body, sum) = l[1..].split_once('*').unwrap();
-            assert_eq!(u8::from_str_radix(sum, 16).unwrap(), body.bytes().fold(0, |a, b| a ^ b));
+            assert_eq!(
+                u8::from_str_radix(sum, 16).unwrap(),
+                body.bytes().fold(0, |a, b| a ^ b)
+            );
         }
         let lost = sentences(None, at);
         assert!(lost.starts_with("$GPRMC,000000.25,V,,,,,,,010124,,,N*"));

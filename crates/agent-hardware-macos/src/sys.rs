@@ -10,23 +10,45 @@ fn sysctl(name: &str) -> Option<String> {
     let mut len: libc::size_t = 0;
     // SAFETY: the first call asks for the length, the second fills a buffer of that length.
     unsafe {
-        if libc::sysctlbyname(c.as_ptr(), std::ptr::null_mut(), &mut len, std::ptr::null_mut(), 0) != 0 || len == 0 {
+        if libc::sysctlbyname(
+            c.as_ptr(),
+            std::ptr::null_mut(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        ) != 0
+            || len == 0
+        {
             return None;
         }
         let mut buf = vec![0u8; len];
-        if libc::sysctlbyname(c.as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) != 0 {
+        if libc::sysctlbyname(
+            c.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        ) != 0
+        {
             return None;
         }
         buf.truncate(len);
-        Some(String::from_utf8_lossy(&buf).trim_end_matches('\0').to_string())
+        Some(
+            String::from_utf8_lossy(&buf)
+                .trim_end_matches('\0')
+                .to_string(),
+        )
     }
 }
 
 /// The IPv4 subnets this Mac routes, as `netstat -rn -f inet` lists them: what a network
 /// adapter's subnet must stay clear of.
 pub fn ipv4_routes() -> Vec<agent_hardware_core::Subnet> {
-    let out = Command::new("/usr/sbin/netstat").args(["-rn", "-f", "inet"]).output();
-    out.map(|o| parse_routes(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+    let out = Command::new("/usr/sbin/netstat")
+        .args(["-rn", "-f", "inet"])
+        .output();
+    out.map(|o| parse_routes(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
 }
 
 /// netstat's Destination column: `default`, an address, or a network with its trailing zero
@@ -38,20 +60,29 @@ fn parse_routes(table: &str) -> Vec<agent_hardware_core::Subnet> {
         .filter_map(|line| {
             let destination = line.split_whitespace().next()?;
             if destination == "default" {
-                return Some(agent_hardware_core::Subnet::new(std::net::Ipv4Addr::UNSPECIFIED, 0));
+                return Some(agent_hardware_core::Subnet::new(
+                    std::net::Ipv4Addr::UNSPECIFIED,
+                    0,
+                ));
             }
             let (address, prefix) = match destination.split_once('/') {
                 Some((a, p)) => (a, Some(p.parse::<u8>().ok().filter(|p| *p <= 32)?)),
                 None => (destination, None),
             };
-            let octets: Vec<u8> = address.split('.').map(|o| o.parse().ok()).collect::<Option<_>>()?;
+            let octets: Vec<u8> = address
+                .split('.')
+                .map(|o| o.parse().ok())
+                .collect::<Option<_>>()?;
             if octets.is_empty() || octets.len() > 4 {
                 return None;
             }
             let mut full = [0u8; 4];
             full[..octets.len()].copy_from_slice(&octets);
             let prefix = prefix.unwrap_or(8 * octets.len() as u8);
-            Some(agent_hardware_core::Subnet::new(std::net::Ipv4Addr::from(full), prefix))
+            Some(agent_hardware_core::Subnet::new(
+                std::net::Ipv4Addr::from(full),
+                prefix,
+            ))
         })
         .collect()
 }
@@ -61,14 +92,25 @@ fn parse_routes(table: &str) -> Vec<agent_hardware_core::Subnet> {
 /// reports it: where `--internet nat` pins its sockets.
 pub fn default_interface() -> Option<String> {
     ["-inet", "-inet6"].iter().find_map(|family| {
-        let out = Command::new("/sbin/route").args(["-n", "get", family, "default"]).output().ok()?;
+        let out = Command::new("/sbin/route")
+            .args(["-n", "get", family, "default"])
+            .output()
+            .ok()?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        text.lines().find_map(|l| l.trim().strip_prefix("interface:").map(|n| n.trim().to_string()))
+        text.lines().find_map(|l| {
+            l.trim()
+                .strip_prefix("interface:")
+                .map(|n| n.trim().to_string())
+        })
     })
 }
 
 pub fn platform() -> Value {
-    let sip = Command::new("/usr/bin/csrutil").arg("status").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).contains("enabled"));
+    let sip = Command::new("/usr/bin/csrutil")
+        .arg("status")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("enabled"));
     json!({
         "os": "macos",
         "version": sysctl("kern.osproductversion"),
@@ -85,16 +127,31 @@ pub fn process_started(pid: u32) -> Option<String> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
-    let got =
-        unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
-    (got == size).then(|| format!("{}", info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec))
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    (got == size).then(|| {
+        format!(
+            "{}",
+            info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+        )
+    })
 }
 
 #[link(name = "Carbon", kind = "framework")]
 extern "C" {
     static kTISPropertyInputSourceID: *const std::ffi::c_void;
     fn TISCopyCurrentKeyboardLayoutInputSource() -> *const std::ffi::c_void;
-    fn TISGetInputSourceProperty(source: *const std::ffi::c_void, key: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    fn TISGetInputSourceProperty(
+        source: *const std::ffi::c_void,
+        key: *const std::ffi::c_void,
+    ) -> *const std::ffi::c_void;
 }
 
 /// The id of the keyboard layout macOS reads keys through now
@@ -104,7 +161,10 @@ pub fn keyboard_layout() -> Option<String> {
     // goes; both are CoreFoundation objects.
     unsafe {
         let source = crate::cf::Owned::from_create(TISCopyCurrentKeyboardLayoutInputSource())?;
-        let id = crate::cf::Owned::from_get(TISGetInputSourceProperty(source.as_ptr(), kTISPropertyInputSourceID))?;
+        let id = crate::cf::Owned::from_get(TISGetInputSourceProperty(
+            source.as_ptr(),
+            kTISPropertyInputSourceID,
+        ))?;
         id.to_string()
     }
 }
@@ -115,9 +175,17 @@ type CFRunLoopTimerRef = *mut std::ffi::c_void;
 extern "C" {
     static kCFRunLoopDefaultMode: *const std::ffi::c_void;
     static kCFRunLoopCommonModes: *const std::ffi::c_void;
-    fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, return_after_source_handled: u8) -> i32;
+    fn CFRunLoopRunInMode(
+        mode: *const std::ffi::c_void,
+        seconds: f64,
+        return_after_source_handled: u8,
+    ) -> i32;
     fn CFRunLoopGetCurrent() -> *mut std::ffi::c_void;
-    fn CFRunLoopAddTimer(rl: *mut std::ffi::c_void, timer: CFRunLoopTimerRef, mode: *const std::ffi::c_void);
+    fn CFRunLoopAddTimer(
+        rl: *mut std::ffi::c_void,
+        timer: CFRunLoopTimerRef,
+        mode: *const std::ffi::c_void,
+    );
     fn CFRunLoopTimerCreate(
         alloc: *const std::ffi::c_void,
         fire: f64,
@@ -133,7 +201,11 @@ extern "C" {
 #[link(name = "System", kind = "dylib")]
 extern "C" {
     static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_sync_f(queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+    fn dispatch_sync_f(
+        queue: *const std::ffi::c_void,
+        context: *mut std::ffi::c_void,
+        work: extern "C" fn(*mut std::ffi::c_void),
+    );
 }
 
 /// Whether the main thread runs its run loop for [`on_main`]: only in the daemon.
@@ -151,7 +223,15 @@ pub fn with_main_run_loop<T: Send + 'static>(work: impl FnOnce() -> T + Send + '
     // SAFETY: a timer that never fires, so the run loop has a source and waits rather than
     // returning at once; it lives as long as the process.
     unsafe {
-        let timer = CFRunLoopTimerCreate(std::ptr::null(), CFAbsoluteTimeGetCurrent() + 1e10, 0.0, 0, 0, never, std::ptr::null_mut());
+        let timer = CFRunLoopTimerCreate(
+            std::ptr::null(),
+            CFAbsoluteTimeGetCurrent() + 1e10,
+            0.0,
+            0,
+            0,
+            never,
+            std::ptr::null_mut(),
+        );
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopCommonModes);
     }
     MAIN_LOOP.store(true, std::sync::atomic::Ordering::Release);
@@ -192,10 +272,19 @@ pub fn on_main<T, F: FnOnce() -> T>(work: F) -> T {
             job.out = Some(f());
         }
     }
-    let mut job = Job { work: Some(work), out: None };
+    let mut job = Job {
+        work: Some(work),
+        out: None,
+    };
     // SAFETY: dispatch_sync_f returns only once `run` has, so `job` is alive throughout; the
     // daemon never calls this from the main thread itself, which would deadlock.
-    unsafe { dispatch_sync_f(&_dispatch_main_q, (&mut job as *mut Job<F, T>).cast(), run::<F, T>) };
+    unsafe {
+        dispatch_sync_f(
+            &_dispatch_main_q,
+            (&mut job as *mut Job<F, T>).cast(),
+            run::<F, T>,
+        )
+    };
     job.out.expect("the main queue ran the job")
 }
 
@@ -213,8 +302,21 @@ mod tests {
             192.168.1.20/32    link#14            UCS                   en0      !\n\
             224.0.0/4          link#14            UmCS                  en0      !\n";
         let routes: Vec<String> = parse_routes(table).iter().map(|s| s.to_string()).collect();
-        assert_eq!(routes, ["0.0.0.0/0", "127.0.0.0/8", "169.254.0.0/16", "192.168.1.0/24", "192.168.1.20/32", "224.0.0.0/4"]);
-        assert!(!ipv4_routes().is_empty(), "this Mac routes something: loopback at least");
+        assert_eq!(
+            routes,
+            [
+                "0.0.0.0/0",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "192.168.1.0/24",
+                "192.168.1.20/32",
+                "224.0.0.0/4"
+            ]
+        );
+        assert!(
+            !ipv4_routes().is_empty(),
+            "this Mac routes something: loopback at least"
+        );
     }
 
     #[test]
@@ -223,7 +325,10 @@ mod tests {
         assert_eq!(p["os"], "macos");
         assert!(p["version"].as_str().is_some_and(|v| !v.is_empty()), "{p}");
         let me = process_started(std::process::id()).unwrap();
-        assert_eq!(process_started(std::process::id()).as_deref(), Some(me.as_str()));
+        assert_eq!(
+            process_started(std::process::id()).as_deref(),
+            Some(me.as_str())
+        );
         assert_eq!(process_started(0x7fff_fff0), None, "no such process");
     }
 }

@@ -4,7 +4,9 @@
 //! each byte the host wrote is reported once. Waits poll the inbox rather than hold it, so a
 //! `send` (or a `get`) on the same port goes through while an `expect` waits.
 
-use agent_hardware_core::{find, parse_hex, to_hex, unescape, Error, ErrorCode, Result, SerialPort, MAX_SEND, MAX_UNREAD};
+use agent_hardware_core::{
+    find, parse_hex, to_hex, unescape, Error, ErrorCode, Result, SerialPort, MAX_SEND, MAX_UNREAD,
+};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -27,7 +29,11 @@ pub fn bytes_json(bytes: &[u8]) -> Value {
 }
 
 pub fn send(port: &dyn SerialPort, data: &str, hex: bool) -> Result<usize> {
-    let bytes = if hex { parse_hex(data)? } else { unescape(data)? };
+    let bytes = if hex {
+        parse_hex(data)?
+    } else {
+        unescape(data)?
+    };
     if bytes.is_empty() {
         return Err(Error::invalid("nothing to send"));
     }
@@ -41,7 +47,9 @@ pub fn send(port: &dyn SerialPort, data: &str, hex: bool) -> Result<usize> {
 /// Take what the host wrote, waiting up to `wait_ms` for the first byte.
 pub async fn read(port: &dyn SerialPort, wait_ms: u64, max: Option<usize>) -> Result<Value> {
     if wait_ms > MAX_WAIT_MS {
-        return Err(Error::invalid(format!("--wait is at most {MAX_WAIT_MS} ms")));
+        return Err(Error::invalid(format!(
+            "--wait is at most {MAX_WAIT_MS} ms"
+        )));
     }
     let max = match max {
         Some(0) => return Err(Error::invalid("--max must be at least 1")),
@@ -90,11 +98,20 @@ impl Matcher {
     /// Start and end of the first match, and a regex's groups.
     pub(crate) fn find(&self, hay: &[u8]) -> Option<(usize, usize, Vec<Value>)> {
         match self {
-            Matcher::Literal(needle) => find(hay, needle).map(|at| (at, at + needle.len(), Vec::new())),
+            Matcher::Literal(needle) => {
+                find(hay, needle).map(|at| (at, at + needle.len(), Vec::new()))
+            }
             Matcher::Regex(re) => re.captures(hay).map(|c| {
                 let whole = c.get(0).expect("group 0 always matches");
-                let groups =
-                    c.iter().skip(1).map(|g| g.map_or(Value::Null, |m| json!(String::from_utf8_lossy(m.as_bytes())))).collect();
+                let groups = c
+                    .iter()
+                    .skip(1)
+                    .map(|g| {
+                        g.map_or(Value::Null, |m| {
+                            json!(String::from_utf8_lossy(m.as_bytes()))
+                        })
+                    })
+                    .collect();
                 (whole.start(), whole.end(), groups)
             }),
         }
@@ -102,9 +119,16 @@ impl Matcher {
 }
 
 /// Wait until the host's writes contain `pattern`; consume through the match.
-pub async fn expect(port: &dyn SerialPort, pattern: &str, regex: bool, timeout_ms: u64) -> Result<Value> {
+pub async fn expect(
+    port: &dyn SerialPort,
+    pattern: &str,
+    regex: bool,
+    timeout_ms: u64,
+) -> Result<Value> {
     if timeout_ms > MAX_WAIT_MS {
-        return Err(Error::invalid(format!("--timeout-ms is at most {MAX_WAIT_MS}")));
+        return Err(Error::invalid(format!(
+            "--timeout-ms is at most {MAX_WAIT_MS}"
+        )));
     }
     let matcher = Matcher::new(pattern, regex)?;
     let started = Instant::now();
@@ -135,8 +159,13 @@ pub async fn expect(port: &dyn SerialPort, pattern: &str, regex: bool, timeout_m
             if Instant::now() >= deadline {
                 let unread = inbox.unread();
                 let tail = &unread[unread.len().saturating_sub(TAIL)..];
-                return Err(Error::new(ErrorCode::Timeout, format!("no match for '{pattern}' within {timeout_ms} ms"))
-                    .with_details(json!({ "unread": bytes_json(tail), "unread_bytes": unread.len() })));
+                return Err(Error::new(
+                    ErrorCode::Timeout,
+                    format!("no match for '{pattern}' within {timeout_ms} ms"),
+                )
+                .with_details(
+                    json!({ "unread": bytes_json(tail), "unread_bytes": unread.len() }),
+                ));
             }
         }
         tokio::time::sleep(POLL).await;
@@ -161,7 +190,11 @@ mod tests {
         fn inbox(&self) -> MutexGuard<'_, Inbox> {
             self.inbox.lock().unwrap()
         }
-        fn signal(&self, _: agent_hardware_core::ModemLines, _: &[agent_hardware_core::LineEvent]) -> agent_hardware_core::Result<()> {
+        fn signal(
+            &self,
+            _: agent_hardware_core::ModemLines,
+            _: &[agent_hardware_core::LineEvent],
+        ) -> agent_hardware_core::Result<()> {
             Ok(())
         }
     }
@@ -187,7 +220,10 @@ mod tests {
 
         send(&port, "ff 00", true).unwrap();
         let v = read(&port, 0, Some(1)).await.unwrap();
-        assert_eq!((v["hex"].as_str(), v["remaining"].as_u64()), (Some("ff"), Some(1)));
+        assert_eq!(
+            (v["hex"].as_str(), v["remaining"].as_u64()),
+            (Some("ff"), Some(1))
+        );
         assert!(expect(&port, "(", true, 0).await.is_err());
     }
 

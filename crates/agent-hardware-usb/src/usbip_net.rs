@@ -53,7 +53,12 @@ pub struct Export {
 impl Export {
     /// Bus id `<busnum>-<devnum>`, as Linux names a device on a root port.
     pub fn new(busnum: u32, devnum: u32, speed: Speed) -> Export {
-        Export { busid: format!("{busnum}-{devnum}"), busnum, devnum, speed }
+        Export {
+            busid: format!("{busnum}-{devnum}"),
+            busnum,
+            devnum,
+            speed,
+        }
     }
 }
 
@@ -74,7 +79,9 @@ where
     // Clients send the version they speak and servers answer with theirs; Linux's usbipd
     // refuses a different one, and so does this.
     if version != VERSION {
-        return Err(bad(format!("USB/IP version {version:#06x}; this server speaks {VERSION:#06x}")));
+        return Err(bad(format!(
+            "USB/IP version {version:#06x}; this server speaks {VERSION:#06x}"
+        )));
     }
     let described = describe(export, device);
     match code {
@@ -122,12 +129,23 @@ fn op_header(code: u16, status: u32) -> Vec<u8> {
 type Interfaces = Vec<(u8, u8, u8)>;
 
 /// `struct usbip_usb_device` for the device, and its interfaces' class triples.
-fn describe<F: Function + ?Sized>(export: &Export, device: &F) -> std::io::Result<(Vec<u8>, Interfaces)> {
+fn describe<F: Function + ?Sized>(
+    export: &Export,
+    device: &F,
+) -> std::io::Result<(Vec<u8>, Interfaces)> {
     let get = |kind: u8, len: u16| -> std::io::Result<Vec<u8>> {
-        let setup = Setup { request_type: 0x80, request: 0x06, value: (kind as u16) << 8, index: 0, length: len };
+        let setup = Setup {
+            request_type: 0x80,
+            request: 0x06,
+            value: (kind as u16) << 8,
+            index: 0,
+            length: len,
+        };
         match device.control(setup, &[]) {
             ControlReply::Data(d) => Ok(d),
-            ControlReply::Ack | ControlReply::Stall => Err(bad(format!("the device has no descriptor of type {kind}"))),
+            ControlReply::Ack | ControlReply::Stall => {
+                Err(bad(format!("the device has no descriptor of type {kind}")))
+            }
         }
     };
     let dd = get(DT_DEVICE, 18)?;
@@ -146,7 +164,9 @@ fn describe<F: Function + ?Sized>(export: &Export, device: &F) -> std::io::Resul
         }
         match kind {
             DT_CONFIGURATION if len >= 6 => configuration_value = config[at + 5],
-            0x04 if len >= 9 && config[at + 3] == 0 => interfaces.push((config[at + 5], config[at + 6], config[at + 7])),
+            0x04 if len >= 9 && config[at + 3] == 0 => {
+                interfaces.push((config[at + 5], config[at + 6], config[at + 7]))
+            }
             _ => {}
         }
         at += len;
@@ -158,7 +178,8 @@ fn describe<F: Function + ?Sized>(export: &Export, device: &F) -> std::io::Resul
     path[..p.len().min(255)].copy_from_slice(&p.as_bytes()[..p.len().min(255)]);
     d.extend_from_slice(&path);
     let mut busid = [0u8; 32];
-    busid[..export.busid.len().min(31)].copy_from_slice(&export.busid.as_bytes()[..export.busid.len().min(31)]);
+    busid[..export.busid.len().min(31)]
+        .copy_from_slice(&export.busid.as_bytes()[..export.busid.len().min(31)]);
     d.extend_from_slice(&busid);
     d.extend_from_slice(&export.busnum.to_be_bytes());
     d.extend_from_slice(&export.devnum.to_be_bytes());
@@ -169,7 +190,14 @@ fn describe<F: Function + ?Sized>(export: &Export, device: &F) -> std::io::Resul
     }
     // bDeviceClass, bDeviceSubClass, bDeviceProtocol, bConfigurationValue,
     // bNumConfigurations, bNumInterfaces.
-    d.extend_from_slice(&[dd[4], dd[5], dd[6], configuration_value, dd[17], interfaces.len() as u8]);
+    d.extend_from_slice(&[
+        dd[4],
+        dd[5],
+        dd[6],
+        configuration_value,
+        dd[17],
+        interfaces.len() as u8,
+    ]);
     debug_assert_eq!(d.len(), DEVICE_LEN);
     Ok((d, interfaces))
 }
@@ -187,7 +215,14 @@ mod tests {
     }
 
     fn identity() -> Identity {
-        Identity { vendor_id: 0x1209, product_id: 0x0001, bcd_device: 0x0100, manufacturer: "m".into(), product: "p".into(), serial: "AH1".into() }
+        Identity {
+            vendor_id: 0x1209,
+            product_id: 0x0001,
+            bcd_device: 0x0100,
+            manufacturer: "m".into(),
+            product: "p".into(),
+            serial: "AH1".into(),
+        }
     }
 
     impl Function for Dev {
@@ -197,7 +232,8 @@ mod tests {
             config.extend_from_slice(&[9, 4, 0, 0, 1, 3, 1, 1, 0]);
             let total = config.len() as u16;
             config[2..4].copy_from_slice(&total.to_le_bytes());
-            crate::server::standard(setup, &identity(), &device, &config).unwrap_or(ControlReply::Stall)
+            crate::server::standard(setup, &identity(), &device, &config)
+                .unwrap_or(ControlReply::Stall)
         }
         fn poll_in(&self, _ep: u32, _max_len: usize) -> Option<Vec<u8>> {
             None
@@ -213,7 +249,9 @@ mod tests {
     #[tokio::test]
     async fn import_and_list() {
         let export = Export::new(1, 2, Speed::Full);
-        let dev = Dev { ready: Notify::new() };
+        let dev = Dev {
+            ready: Notify::new(),
+        };
 
         let (mut client, mut server) = duplex(4096);
         let mut req = op_header(OP_REQ_IMPORT, 0);
@@ -221,31 +259,66 @@ mod tests {
         busid[..3].copy_from_slice(b"1-2");
         req.extend_from_slice(&busid);
         client.write_all(&req).await.unwrap();
-        assert_eq!(accept(&mut server, &export, &dev).await.unwrap(), Handshake::Imported);
+        assert_eq!(
+            accept(&mut server, &export, &dev).await.unwrap(),
+            Handshake::Imported
+        );
         let mut reply = vec![0u8; 8 + DEVICE_LEN];
         client.read_exact(&mut reply).await.unwrap();
         assert_eq!(&reply[..8], &[0x01, 0x11, 0x00, 0x03, 0, 0, 0, 0]);
         let d = &reply[8..];
         assert_eq!(&d[256..259], b"1-2");
-        assert_eq!(u32::from_be_bytes(d[288..292].try_into().unwrap()), 1, "busnum");
-        assert_eq!(u32::from_be_bytes(d[292..296].try_into().unwrap()), 2, "devnum");
-        assert_eq!(u32::from_be_bytes(d[296..300].try_into().unwrap()), Speed::Full as u32);
-        assert_eq!(&d[300..304], &[0x12, 0x09, 0x00, 0x01], "vendor and product, big-endian");
+        assert_eq!(
+            u32::from_be_bytes(d[288..292].try_into().unwrap()),
+            1,
+            "busnum"
+        );
+        assert_eq!(
+            u32::from_be_bytes(d[292..296].try_into().unwrap()),
+            2,
+            "devnum"
+        );
+        assert_eq!(
+            u32::from_be_bytes(d[296..300].try_into().unwrap()),
+            Speed::Full as u32
+        );
+        assert_eq!(
+            &d[300..304],
+            &[0x12, 0x09, 0x00, 0x01],
+            "vendor and product, big-endian"
+        );
         assert_eq!(d[311], 1, "one interface");
 
         let (mut client, mut server) = duplex(4096);
-        client.write_all(&op_header(OP_REQ_DEVLIST, 0)).await.unwrap();
-        assert_eq!(accept(&mut server, &export, &dev).await.unwrap(), Handshake::Listed);
+        client
+            .write_all(&op_header(OP_REQ_DEVLIST, 0))
+            .await
+            .unwrap();
+        assert_eq!(
+            accept(&mut server, &export, &dev).await.unwrap(),
+            Handshake::Listed
+        );
         let mut reply = vec![0u8; 12 + DEVICE_LEN + 4];
         client.read_exact(&mut reply).await.unwrap();
-        assert_eq!(u32::from_be_bytes(reply[8..12].try_into().unwrap()), 1, "one device");
-        assert_eq!(&reply[12 + DEVICE_LEN..], &[3, 1, 1, 0], "the HID boot interface");
+        assert_eq!(
+            u32::from_be_bytes(reply[8..12].try_into().unwrap()),
+            1,
+            "one device"
+        );
+        assert_eq!(
+            &reply[12 + DEVICE_LEN..],
+            &[3, 1, 1, 0],
+            "the HID boot interface"
+        );
 
         let (mut client, mut server) = duplex(4096);
         let mut req = op_header(OP_REQ_IMPORT, 0);
         req.extend_from_slice(&[b'9'; 32]);
         client.write_all(&req).await.unwrap();
-        assert!(matches!(accept(&mut server, &export, &dev).await.unwrap(), Handshake::Refused { .. }));
+        assert!(matches!(
+            accept(&mut server, &export, &dev).await.unwrap(),
+            Handshake::Refused { .. }
+        ));
         let mut reply = [0u8; 8];
         client.read_exact(&mut reply).await.unwrap();
         assert_eq!(&reply[4..], &[0, 0, 0, 1], "ST_NA");

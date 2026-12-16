@@ -6,18 +6,26 @@ use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::core::GUID;
-use windows::Win32::Networking::NetworkListManager::{
-    INetworkListManager, NetworkListManager, NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED, NLM_NETWORK_CATEGORY_PRIVATE, NLM_NETWORK_CATEGORY_PUBLIC,
-};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
-use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, FILETIME, NO_ERROR};
 use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
+use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, FILETIME, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GetAdaptersAddresses, GetBestInterfaceEx, GetIpForwardTable2, GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
+    FreeMibTable, GetAdaptersAddresses, GetBestInterfaceEx, GetIpForwardTable2,
+    GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6};
+use windows::Win32::Networking::NetworkListManager::{
+    INetworkListManager, NetworkListManager, NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED,
+    NLM_NETWORK_CATEGORY_PRIVATE, NLM_NETWORK_CATEGORY_PUBLIC,
+};
+use windows::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+};
+use windows::Win32::System::Time::{
+    FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime,
+};
 
 /// An address from a `SOCKADDR` IP Helper hands out.
 ///
@@ -27,7 +35,9 @@ unsafe fn ip(sa: *const SOCKADDR) -> Option<IpAddr> {
     let family = sa.as_ref()?.sa_family;
     if family == AF_INET {
         let v4 = &*(sa as *const SOCKADDR_IN);
-        Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(v4.sin_addr.S_un.S_addr))))
+        Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(
+            v4.sin_addr.S_un.S_addr,
+        ))))
     } else if family == AF_INET6 {
         let v6 = &*(sa as *const SOCKADDR_IN6);
         Some(IpAddr::V6(Ipv6Addr::from(v6.sin6_addr.u.Byte)))
@@ -39,7 +49,10 @@ unsafe fn ip(sa: *const SOCKADDR) -> Option<IpAddr> {
 /// The adapter with this MAC address, as `Get-NetAdapter` and `Get-NetIPAddress` show it.
 pub fn adapter(mac: Mac) -> Option<Value> {
     // SAFETY: `describe` gets an entry of the list while its buffer is alive.
-    find_adapter(|a| a.PhysicalAddressLength == 6 && a.PhysicalAddress[..6] == mac.0, |a| unsafe { describe(a) })
+    find_adapter(
+        |a| a.PhysicalAddressLength == 6 && a.PhysicalAddress[..6] == mac.0,
+        |a| unsafe { describe(a) },
+    )
 }
 
 /// The network Windows took the adapter with this MAC address to be, as the Network List
@@ -54,13 +67,28 @@ pub fn adapter(mac: Mac) -> Option<Value> {
 pub fn network(mac: Mac, plugged: SystemTime) -> Option<Value> {
     // The adapter's own GUID is its AdapterName, "{...}"; NetworkGuid is something else.
     // SAFETY: AdapterName is a C string in the list's buffer, alive while `read` runs.
-    let name = find_adapter(|a| a.PhysicalAddressLength == 6 && a.PhysicalAddress[..6] == mac.0, |a| unsafe { a.AdapterName.to_string() }.ok())??;
+    let name = find_adapter(
+        |a| a.PhysicalAddressLength == 6 && a.PhysicalAddress[..6] == mac.0,
+        |a| unsafe { a.AdapterName.to_string() }.ok(),
+    )??;
     let text = name.trim_start_matches('{').trim_end_matches('}');
     // GUID's From<&str> panics on anything but 8-4-4-4-12 hex digits.
-    let form = text.len() == 36 && text.char_indices().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() });
+    let form = text.len() == 36
+        && text.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        });
     let guid = form.then(|| GUID::from(text))?;
     // In a thread of its own, so its apartment is its own whatever thread asks.
-    std::thread::scope(|s| s.spawn(|| on_its_own_apartment(guid, plugged)).join().ok().flatten())
+    std::thread::scope(|s| {
+        s.spawn(|| on_its_own_apartment(guid, plugged))
+            .join()
+            .ok()
+            .flatten()
+    })
 }
 
 fn on_its_own_apartment(adapter: GUID, plugged: SystemTime) -> Option<Value> {
@@ -83,13 +111,21 @@ fn network_of(adapter: GUID, plugged: SystemTime) -> windows::core::Result<Optio
             let mut one = [None];
             let mut fetched = 0;
             connections.Next(&mut one, Some(&mut fetched))?;
-            let Some(connection) = one[0].take().filter(|_| fetched == 1) else { return Ok(None) };
+            let Some(connection) = one[0].take().filter(|_| fetched == 1) else {
+                return Ok(None);
+            };
             if connection.GetAdapterId()? != adapter {
                 continue;
             }
             let network = connection.GetNetwork()?;
-            let (mut created_low, mut created_high, mut connected_low, mut connected_high) = (0, 0, 0, 0);
-            network.GetTimeCreatedAndConnected(&mut created_low, &mut created_high, &mut connected_low, &mut connected_high)?;
+            let (mut created_low, mut created_high, mut connected_low, mut connected_high) =
+                (0, 0, 0, 0);
+            network.GetTimeCreatedAndConnected(
+                &mut created_low,
+                &mut created_high,
+                &mut connected_low,
+                &mut connected_high,
+            )?;
             let category = network.GetCategory()?;
             let category = if category == NLM_NETWORK_CATEGORY_PUBLIC {
                 "public"
@@ -120,8 +156,15 @@ fn network_of(adapter: GUID, plugged: SystemTime) -> windows::core::Result<Optio
 /// not an hour off.
 fn filetime(low: u32, high: u32) -> Option<SystemTime> {
     const UNIX_FROM_1601: u64 = 11_644_473_600;
-    let local = FILETIME { dwLowDateTime: low, dwHighDateTime: high };
-    let (mut local_st, mut utc_st, mut utc) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
+    let local = FILETIME {
+        dwLowDateTime: low,
+        dwHighDateTime: high,
+    };
+    let (mut local_st, mut utc_st, mut utc) = (
+        SYSTEMTIME::default(),
+        SYSTEMTIME::default(),
+        FILETIME::default(),
+    );
     // SAFETY: all on this stack; no time zone given means the computer's current one.
     unsafe {
         FileTimeToSystemTime(&local, &mut local_st).ok()?;
@@ -155,13 +198,19 @@ pub fn way_out() -> Option<WayOut> {
         let mut index = 0u32;
         let status = match to {
             IpAddr::V4(a) => {
-                let mut sa = SOCKADDR_IN { sin_family: AF_INET, ..Default::default() };
+                let mut sa = SOCKADDR_IN {
+                    sin_family: AF_INET,
+                    ..Default::default()
+                };
                 sa.sin_addr.S_un.S_addr = u32::from(a).to_be();
                 // SAFETY: a SOCKADDR_IN that outlives the call.
                 unsafe { GetBestInterfaceEx(&sa as *const _ as *const SOCKADDR, &mut index) }
             }
             IpAddr::V6(a) => {
-                let mut sa = SOCKADDR_IN6 { sin6_family: AF_INET6, ..Default::default() };
+                let mut sa = SOCKADDR_IN6 {
+                    sin6_family: AF_INET6,
+                    ..Default::default()
+                };
                 sa.sin6_addr.u.Byte = a.octets();
                 // SAFETY: a SOCKADDR_IN6 that outlives the call.
                 unsafe { GetBestInterfaceEx(&sa as *const _ as *const SOCKADDR, &mut index) }
@@ -185,18 +234,34 @@ pub fn way_out() -> Option<WayOut> {
             (a.FriendlyName.to_string().unwrap_or_default(), dns)
         },
     )?;
-    Some(WayOut { alias, index4: v4, index6: v6, dns_servers })
+    Some(WayOut {
+        alias,
+        index4: v4,
+        index6: v6,
+        dns_servers,
+    })
 }
 
 /// What `read` makes of the first adapter `pick` chooses, from GetAdaptersAddresses' list.
-fn find_adapter<T>(pick: impl Fn(&IP_ADAPTER_ADDRESSES_LH) -> bool, read: impl Fn(&IP_ADAPTER_ADDRESSES_LH) -> T) -> Option<T> {
+fn find_adapter<T>(
+    pick: impl Fn(&IP_ADAPTER_ADDRESSES_LH) -> bool,
+    read: impl Fn(&IP_ADAPTER_ADDRESSES_LH) -> T,
+) -> Option<T> {
     let mut size: u32 = 16 * 1024;
     // The list can grow between the call that sizes it and the one that fills it.
     for _ in 0..4 {
         let mut buf = vec![0u64; (size as usize).div_ceil(8)];
         let head = buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
         // SAFETY: the buffer is `size` bytes, 8-aligned, as GetAdaptersAddresses needs.
-        let status = unsafe { GetAdaptersAddresses(AF_UNSPEC.0 as u32, GAA_FLAG_INCLUDE_GATEWAYS, None, Some(head), &mut size) };
+        let status = unsafe {
+            GetAdaptersAddresses(
+                AF_UNSPEC.0 as u32,
+                GAA_FLAG_INCLUDE_GATEWAYS,
+                None,
+                Some(head),
+                &mut size,
+            )
+        };
         if status == ERROR_BUFFER_OVERFLOW.0 {
             continue;
         }
@@ -266,13 +331,21 @@ pub fn ipv4_routes() -> Vec<Subnet> {
     // SAFETY: the table holds NumEntries rows, as it says. The pointer is taken from the table
     // itself (addr_of!), not through a reference to its one-element `Table` array, whose bounds
     // would not cover the rows past the first.
-    let rows = unsafe { std::slice::from_raw_parts(std::ptr::addr_of!((*table).Table).cast::<windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2>(), (*table).NumEntries as usize) };
+    let rows = unsafe {
+        std::slice::from_raw_parts(
+            std::ptr::addr_of!((*table).Table)
+                .cast::<windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2>(),
+            (*table).NumEntries as usize,
+        )
+    };
     let routes = rows
         .iter()
         .map(|row| {
             let prefix = &row.DestinationPrefix;
             // SAFETY: an AF_INET table's prefixes are IPv4.
-            let address = Ipv4Addr::from(u32::from_be(unsafe { prefix.Prefix.Ipv4.sin_addr.S_un.S_addr }));
+            let address = Ipv4Addr::from(u32::from_be(unsafe {
+                prefix.Prefix.Ipv4.sin_addr.S_un.S_addr
+            }));
             Subnet::new(address, prefix.PrefixLength)
         })
         .collect();

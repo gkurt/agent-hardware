@@ -106,10 +106,14 @@ impl Tcp {
         iface.set_any_ip(true);
         iface.update_ip_addrs(|addrs| {
             if let Some((ip, prefix)) = v4 {
-                addrs.push(IpCidr::new(IpAddress::Ipv4(ip), prefix)).expect("room for the gateway");
+                addrs
+                    .push(IpCidr::new(IpAddress::Ipv4(ip), prefix))
+                    .expect("room for the gateway");
             }
             for ip in v6 {
-                addrs.push(IpCidr::new(IpAddress::Ipv6(*ip), 64)).expect("room for the gateway");
+                addrs
+                    .push(IpCidr::new(IpAddress::Ipv6(*ip), 64))
+                    .expect("room for the gateway");
             }
         });
         // A host address outside the subnet or prefix (a link-local IPv4 one the host picked
@@ -121,7 +125,12 @@ impl Tcp {
         if let Some(ip) = v6.first() {
             let _ = iface.routes_mut().add_default_ipv6_route(*ip);
         }
-        Tcp { iface, sockets: SocketSet::new(Vec::new()), packets, handles: BTreeMap::new() }
+        Tcp {
+            iface,
+            sockets: SocketSet::new(Vec::new()),
+            packets,
+            handles: BTreeMap::new(),
+        }
     }
 
     pub fn knows(&self, key: &Key) -> bool {
@@ -134,14 +143,20 @@ impl Tcp {
 
     /// Take a new connection: a socket listens on its far end, and its SYN goes in.
     pub fn accept(&mut self, key: Key, syn: &[u8]) {
-        let mut socket = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; BUFFER]), tcp::SocketBuffer::new(vec![0; BUFFER]));
+        let mut socket = tcp::Socket::new(
+            tcp::SocketBuffer::new(vec![0; BUFFER]),
+            tcp::SocketBuffer::new(vec![0; BUFFER]),
+        );
         // Answers go out as soon as they are written: a responder's few segments are the
         // whole of what the host waits for.
         socket.set_ack_delay(None);
         socket.set_nagle_enabled(false);
         socket.set_keep_alive(Some(KEEP_ALIVE));
         socket.set_timeout(Some(GIVE_UP));
-        let endpoint = IpListenEndpoint { addr: Some(key.far.0.into()), port: key.far.1 };
+        let endpoint = IpListenEndpoint {
+            addr: Some(key.far.0.into()),
+            port: key.far.1,
+        };
         socket.listen(endpoint).expect("a port that is not zero");
         let handle = self.sockets.add(socket);
         self.handles.insert(key, handle);
@@ -156,7 +171,8 @@ impl Tcp {
     /// Run the interface at `now`: take what came in, send what the sockets have, and return
     /// the IP packets for the host.
     pub fn poll(&mut self, now: u64) -> Vec<Vec<u8>> {
-        self.iface.poll(instant(now), &mut self.packets, &mut self.sockets);
+        self.iface
+            .poll(instant(now), &mut self.packets, &mut self.sockets);
         std::mem::take(&mut self.packets.tx)
     }
 
@@ -179,7 +195,9 @@ impl Tcp {
             let state = self.sockets.get::<tcp::Socket>(*handle).state();
             let socket = self.sockets.get::<tcp::Socket>(*handle);
             let drained = socket.recv_queue() == 0;
-            if matches!(state, tcp::State::Closed | tcp::State::Listen) || (state == tcp::State::TimeWait && drained) {
+            if matches!(state, tcp::State::Closed | tcp::State::Listen)
+                || (state == tcp::State::TimeWait && drained)
+            {
                 gone.push(*key);
             }
         }

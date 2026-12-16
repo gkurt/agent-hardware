@@ -27,11 +27,17 @@ const SILENCE_DBFS: f32 = -60.0;
 #[derive(Debug, Clone)]
 pub enum Sound {
     Silence,
-    Tone { hz: f32 },
+    Tone {
+        hz: f32,
+    },
     /// White noise.
     Noise,
     /// Decoded samples, played once (then silence) or looped.
-    Clip { samples: Arc<Vec<i16>>, name: String, looped: bool },
+    Clip {
+        samples: Arc<Vec<i16>>,
+        name: String,
+        looped: bool,
+    },
 }
 
 impl Sound {
@@ -42,13 +48,19 @@ impl Sound {
         match lower.as_str() {
             "silence" => return Some(Ok(Sound::Silence)),
             "noise" => return Some(Ok(Sound::Noise)),
-            "tone" => return Some(Ok(Sound::Tone { hz: DEFAULT_TONE_HZ })),
+            "tone" => {
+                return Some(Ok(Sound::Tone {
+                    hz: DEFAULT_TONE_HZ,
+                }))
+            }
             _ => {}
         }
         let hz = lower.strip_prefix("tone:")?;
         Some(match hz.trim_end_matches("hz").parse::<f32>() {
             Ok(hz) if (20.0..=20_000.0).contains(&hz) => Ok(Sound::Tone { hz }),
-            _ => Err(Error::invalid(format!("tone frequency '{hz}' must be 20 to 20000 Hz"))),
+            _ => Err(Error::invalid(format!(
+                "tone frequency '{hz}' must be 20 to 20000 Hz"
+            ))),
         })
     }
 
@@ -89,7 +101,11 @@ impl Default for Player {
 
 impl Player {
     pub fn new(sound: Sound) -> Self {
-        Player { sound, position: 0, rng: 0x9E37_79B9 }
+        Player {
+            sound,
+            position: 0,
+            rng: 0x9E37_79B9,
+        }
     }
 
     /// Switch to `sound`, from its start.
@@ -125,7 +141,9 @@ impl Player {
                     *s = (amplitude * unit).round() as i16;
                 }
             }
-            Sound::Clip { samples, looped, .. } => {
+            Sound::Clip {
+                samples, looped, ..
+            } => {
                 let len = samples.len() as u64;
                 for (i, s) in out.iter_mut().enumerate() {
                     let at = self.position + i as u64;
@@ -142,11 +160,25 @@ impl Player {
 
     /// Progress through a clip; `None` for generated sounds, which never end.
     pub fn progress(&self) -> Option<ClipProgress> {
-        let Sound::Clip { samples, looped, .. } = &self.sound else { return None };
+        let Sound::Clip {
+            samples, looped, ..
+        } = &self.sound
+        else {
+            return None;
+        };
         let len = samples.len() as u64;
-        let played = if *looped { self.position } else { self.position.min(len) };
+        let played = if *looped {
+            self.position
+        } else {
+            self.position.min(len)
+        };
         let ms = |n: u64| n * 1000 / SAMPLE_RATE as u64;
-        Some(ClipProgress { played_ms: ms(played), duration_ms: ms(len), looped: *looped, done: !*looped && self.position >= len })
+        Some(ClipProgress {
+            played_ms: ms(played),
+            duration_ms: ms(len),
+            looped: *looped,
+            done: !*looped && self.position >= len,
+        })
     }
 }
 
@@ -184,11 +216,22 @@ impl Recording {
     }
 
     pub fn summary(&self) -> RecordingSummary {
-        let peak = self.samples.iter().map(|&s| (s as i32).unsigned_abs()).max().unwrap_or(0);
+        let peak = self
+            .samples
+            .iter()
+            .map(|&s| (s as i32).unsigned_abs())
+            .max()
+            .unwrap_or(0);
         let rms = if self.samples.is_empty() {
             0.0
         } else {
-            (self.samples.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / self.samples.len() as f64).sqrt()
+            (self
+                .samples
+                .iter()
+                .map(|&s| (s as f64).powi(2))
+                .sum::<f64>()
+                / self.samples.len() as f64)
+                .sqrt()
         };
         let peak_dbfs = dbfs(peak as f64);
         RecordingSummary {
@@ -236,7 +279,11 @@ pub struct Tape {
 impl Tape {
     /// Start a new recording, discarding any running one.
     pub fn start(&mut self, channels: u16) {
-        self.recording = Some(Recording { samples: Vec::new(), channels, truncated: false });
+        self.recording = Some(Recording {
+            samples: Vec::new(),
+            channels,
+            truncated: false,
+        });
     }
 
     /// End the recording, if one is running.
@@ -250,13 +297,16 @@ impl Tape {
 
     /// Append interleaved samples, if recording.
     pub fn push(&mut self, samples: &[i16]) {
-        let Some(r) = self.recording.as_mut() else { return };
+        let Some(r) = self.recording.as_mut() else {
+            return;
+        };
         let limit = (MAX_RECORDING_SECS * SAMPLE_RATE as u64 * r.channels as u64) as usize;
         let room = limit.saturating_sub(r.samples.len());
         if samples.len() > room {
             r.truncated = true;
         }
-        r.samples.extend_from_slice(&samples[..samples.len().min(room)]);
+        r.samples
+            .extend_from_slice(&samples[..samples.len().min(room)]);
     }
 }
 
@@ -275,16 +325,31 @@ mod tests {
         assert_eq!((r.frames(), r.truncated), (2, false));
         let s = r.summary();
         assert_eq!(s.peak_dbfs, Some(0.0));
-        assert!((s.rms_dbfs.unwrap() + 3.01).abs() < 0.01, "half full-scale power is -3 dB");
+        assert!(
+            (s.rms_dbfs.unwrap() + 3.01).abs() < 0.01,
+            "half full-scale power is -3 dB"
+        );
         assert!(!s.silent);
-        assert!(Recording { samples: vec![0; 96], channels: 2, truncated: false }.summary().silent);
+        assert!(
+            Recording {
+                samples: vec![0; 96],
+                channels: 2,
+                truncated: false
+            }
+            .summary()
+            .silent
+        );
 
         let wav = r.wav();
         assert_eq!(wav.len(), 44 + 8);
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(u32::from_le_bytes([wav[4], wav[5], wav[6], wav[7]]), 36 + 8);
         assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 2, "channels");
-        assert_eq!(u32::from_le_bytes([wav[28], wav[29], wav[30], wav[31]]), 192_000, "byte rate");
+        assert_eq!(
+            u32::from_le_bytes([wav[28], wav[29], wav[30], wav[31]]),
+            192_000,
+            "byte rate"
+        );
         assert_eq!(&wav[44..46], &i16::MAX.to_le_bytes());
     }
 
@@ -292,7 +357,9 @@ mod tests {
     fn parse_sounds() {
         assert!(matches!(Sound::parse("silence"), Some(Ok(Sound::Silence))));
         assert!(matches!(Sound::parse("Tone"), Some(Ok(Sound::Tone { hz })) if hz == 440.0));
-        assert!(matches!(Sound::parse("tone:1000hz"), Some(Ok(Sound::Tone { hz })) if hz == 1000.0));
+        assert!(
+            matches!(Sound::parse("tone:1000hz"), Some(Ok(Sound::Tone { hz })) if hz == 1000.0)
+        );
         assert!(Sound::parse("tone:5").unwrap().is_err());
         assert!(Sound::parse("/tmp/a.wav").is_none());
         assert_eq!(Sound::Tone { hz: 1000.0 }.name(), "tone:1000");
@@ -305,9 +372,16 @@ mod tests {
         let mut out = [0i16; 96];
         p.fill(&mut out);
         let rising = out.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
-        assert_eq!(rising, 1, "one crossing inside the window, one at its edges");
+        assert_eq!(
+            rising, 1,
+            "one crossing inside the window, one at its edges"
+        );
         assert_eq!(out[0], 0);
-        assert_eq!(out[12], (LEVEL * i16::MAX as f64).round() as i16, "peak a quarter cycle in");
+        assert_eq!(
+            out[12],
+            (LEVEL * i16::MAX as f64).round() as i16,
+            "peak a quarter cycle in"
+        );
         // Continuing picks up the phase where it stopped.
         let mut next = [0i16; 12];
         p.fill(&mut next);
@@ -317,16 +391,32 @@ mod tests {
     #[test]
     fn clip_plays_once_then_silence() {
         let samples = Arc::new(vec![7i16; 48_000]);
-        let mut p = Player::new(Sound::Clip { samples: samples.clone(), name: "a".into(), looped: false });
+        let mut p = Player::new(Sound::Clip {
+            samples: samples.clone(),
+            name: "a".into(),
+            looped: false,
+        });
         let mut out = vec![0i16; 36_000];
         p.fill(&mut out);
-        assert_eq!(p.progress().unwrap(), ClipProgress { played_ms: 750, duration_ms: 1000, looped: false, done: false });
+        assert_eq!(
+            p.progress().unwrap(),
+            ClipProgress {
+                played_ms: 750,
+                duration_ms: 1000,
+                looped: false,
+                done: false
+            }
+        );
         p.fill(&mut out);
         assert_eq!(out[11_999], 7);
         assert_eq!(out[12_000], 0);
         assert!(p.progress().unwrap().done);
 
-        p.play(Sound::Clip { samples, name: "a".into(), looped: true });
+        p.play(Sound::Clip {
+            samples,
+            name: "a".into(),
+            looped: true,
+        });
         p.fill(&mut out);
         p.fill(&mut out);
         assert!(out.iter().all(|&s| s == 7));

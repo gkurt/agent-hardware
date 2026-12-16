@@ -11,7 +11,12 @@ use clap::{Parser, Subcommand};
 )]
 pub struct Cli {
     /// Devices belong to a session; each session has its own daemon.
-    #[arg(long, global = true, env = "AGENT_HARDWARE_SESSION", default_value = "default")]
+    #[arg(
+        long,
+        global = true,
+        env = "AGENT_HARDWARE_SESSION",
+        default_value = "default"
+    )]
     pub session: String,
 
     /// Pretty-print the envelope (the default when stdout is a terminal).
@@ -219,7 +224,10 @@ pub enum Command {
     Hold { device: String, target: String },
 
     /// Release held keys or buttons; with no target, release everything and center the sticks.
-    Release { device: String, target: Option<String> },
+    Release {
+        device: String,
+        target: Option<String>,
+    },
 
     /// Type text on a keyboard, through the keyboard layout the OS uses.
     Type {
@@ -263,10 +271,19 @@ pub enum Command {
 
     /// Set a gamepad stick: x and y from -1 to 1, +y up. It stays there until moved again.
     #[command(allow_negative_numbers = true)]
-    Stick { device: String, stick: String, x: f32, y: f32 },
+    Stick {
+        device: String,
+        stick: String,
+        x: f32,
+        y: f32,
+    },
 
     /// Set a gamepad trigger from 0 (released) to 1 (fully pressed).
-    Trigger { device: String, trigger: String, value: f32 },
+    Trigger {
+        device: String,
+        trigger: String,
+        value: f32,
+    },
 
     /// Choose what a camera shows or a microphone (or a headset's) hears.
     ///
@@ -1015,8 +1032,14 @@ fn parse_point(s: &str) -> Result<Point, String> {
 fn parse_tilt(s: &str) -> Result<[f32; 2], String> {
     let bad = || format!("'{s}' is not a tilt: x,y in degrees, each -90 to 90");
     let (x, y) = s.split_once(',').ok_or_else(bad)?;
-    let t = [x.trim().parse::<f32>().map_err(|_| bad())?, y.trim().parse::<f32>().map_err(|_| bad())?];
-    t.iter().all(|v| v.is_finite() && v.abs() <= 90.0).then_some(t).ok_or_else(bad)
+    let t = [
+        x.trim().parse::<f32>().map_err(|_| bad())?,
+        y.trim().parse::<f32>().map_err(|_| bad())?,
+    ];
+    t.iter()
+        .all(|v| v.is_finite() && v.abs() <= 90.0)
+        .then_some(t)
+        .ok_or_else(bad)
 }
 
 fn parse_hex16(s: &str) -> Result<u16, String> {
@@ -1099,7 +1122,13 @@ impl Command {
                 legacy: *legacy,
                 ear_detection: *ear_detection,
             },
-            Command::Configure { device, default, role, reset, placement } => Request::Configure {
+            Command::Configure {
+                device,
+                default,
+                role,
+                reset,
+                placement,
+            } => Request::Configure {
                 device: device.clone(),
                 default: *default,
                 role: role.clone(),
@@ -1110,7 +1139,16 @@ impl Command {
                 HostWhat::Audio => Request::HostAudio,
                 HostWhat::Displays => Request::HostDisplays,
             },
-            Command::Position { device, points, alt, speed, heading, satellites, hdop, lost } => Request::Position {
+            Command::Position {
+                device,
+                points,
+                alt,
+                speed,
+                heading,
+                satellites,
+                hdop,
+                lost,
+            } => Request::Position {
                 device: device.clone(),
                 points: points.clone(),
                 alt: *alt,
@@ -1120,10 +1158,24 @@ impl Command {
                 hdop: *hdop,
                 lost: *lost,
             },
-            Command::Sensor { device, sensor, values } => {
-                Request::Sensor { device: device.clone(), sensor: sensor.clone(), values: values.clone() }
-            }
-            Command::Battery { device, level, plugged, unplugged, charging, minutes, allow_critical } => Request::Battery {
+            Command::Sensor {
+                device,
+                sensor,
+                values,
+            } => Request::Sensor {
+                device: device.clone(),
+                sensor: sensor.clone(),
+                values: values.clone(),
+            },
+            Command::Battery {
+                device,
+                level,
+                plugged,
+                unplugged,
+                charging,
+                minutes,
+                allow_critical,
+            } => Request::Battery {
                 device: device.clone(),
                 level: *level,
                 plugged: match (plugged, unplugged) {
@@ -1135,23 +1187,92 @@ impl Command {
                 minutes: *minutes,
                 allow_critical: *allow_critical,
             },
-            Command::Wear { device, to, side } => Request::Wear { device: device.clone(), to: to.clone(), side: side.clone() },
-            Command::Card { device, action } => Request::Card { device: device.clone(), action: action.clone() },
-            Command::Midi { device, message, channel, velocity, port } => {
-                Request::Midi { device: device.clone(), message: message.clone(), channel: *channel, velocity: *velocity, port: *port }
-            }
-            Command::Play { device, score, ms, channel, velocity, port } => {
-                Request::Play { device: device.clone(), score: score.clone(), ms: *ms, channel: *channel, velocity: *velocity, port: *port }
-            }
-            Command::Printer { device, conditions } => Request::Printer { device: device.clone(), conditions: conditions.clone() },
-            Command::Jobs { device, out, job } => Request::Jobs { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
-            Command::Scanner { device, conditions } => Request::Scanner { device: device.clone(), conditions: conditions.clone() },
-            Command::Network { device, words } => Request::Network { device: device.clone(), words: absolute_body_files(words) },
-            Command::Ble { device, words } => Request::Ble { device: device.clone(), words: words.clone() },
-            Command::Load { device, sources, adf } => Request::Load { device: device.clone(), sources: sources.iter().map(|s| absolute_paper(s)).collect(), adf: *adf },
-            Command::Scans { device, out, job } => Request::Scans { device: device.clone(), out: out.as_deref().map(absolute), job: *job },
+            Command::Wear { device, to, side } => Request::Wear {
+                device: device.clone(),
+                to: to.clone(),
+                side: side.clone(),
+            },
+            Command::Card { device, action } => Request::Card {
+                device: device.clone(),
+                action: action.clone(),
+            },
+            Command::Midi {
+                device,
+                message,
+                channel,
+                velocity,
+                port,
+            } => Request::Midi {
+                device: device.clone(),
+                message: message.clone(),
+                channel: *channel,
+                velocity: *velocity,
+                port: *port,
+            },
+            Command::Play {
+                device,
+                score,
+                ms,
+                channel,
+                velocity,
+                port,
+            } => Request::Play {
+                device: device.clone(),
+                score: score.clone(),
+                ms: *ms,
+                channel: *channel,
+                velocity: *velocity,
+                port: *port,
+            },
+            Command::Printer { device, conditions } => Request::Printer {
+                device: device.clone(),
+                conditions: conditions.clone(),
+            },
+            Command::Jobs { device, out, job } => Request::Jobs {
+                device: device.clone(),
+                out: out.as_deref().map(absolute),
+                job: *job,
+            },
+            Command::Scanner { device, conditions } => Request::Scanner {
+                device: device.clone(),
+                conditions: conditions.clone(),
+            },
+            Command::Network { device, words } => Request::Network {
+                device: device.clone(),
+                words: absolute_body_files(words),
+            },
+            Command::Ble { device, words } => Request::Ble {
+                device: device.clone(),
+                words: words.clone(),
+            },
+            Command::Load {
+                device,
+                sources,
+                adf,
+            } => Request::Load {
+                device: device.clone(),
+                sources: sources.iter().map(|s| absolute_paper(s)).collect(),
+                adf: *adf,
+            },
+            Command::Scans { device, out, job } => Request::Scans {
+                device: device.clone(),
+                out: out.as_deref().map(absolute),
+                job: *job,
+            },
             Command::Vm { action } => match action {
-                VmAction::Start { image, name, memory, cpus, persist, os, guest_agent, user_data, no_seed, cdrom, accel } => Request::VmStart {
+                VmAction::Start {
+                    image,
+                    name,
+                    memory,
+                    cpus,
+                    persist,
+                    os,
+                    guest_agent,
+                    user_data,
+                    no_seed,
+                    cdrom,
+                    accel,
+                } => Request::VmStart {
                     name: name.clone(),
                     image: absolute(image),
                     memory: memory.clone(),
@@ -1164,39 +1285,106 @@ impl Command {
                     cdrom: cdrom.as_deref().map(absolute),
                     accel: accel.clone(),
                 },
-                VmAction::Stop { name, all } => Request::VmStop { name: name.clone(), all: *all },
+                VmAction::Stop { name, all } => Request::VmStop {
+                    name: name.clone(),
+                    all: *all,
+                },
                 VmAction::List => Request::VmList,
                 VmAction::Get { name } => Request::VmGet { name: name.clone() },
-                VmAction::Wait { name, timeout_ms } => Request::VmWait { name: name.clone(), timeout_ms: *timeout_ms },
-                VmAction::Exec { name, timeout_ms, command } => {
-                    Request::VmExec { name: name.clone(), argv: command.clone(), timeout_ms: *timeout_ms }
-                }
-                VmAction::Screenshot { name, out } => Request::VmScreenshot { name: name.clone(), out: absolute(out) },
+                VmAction::Wait { name, timeout_ms } => Request::VmWait {
+                    name: name.clone(),
+                    timeout_ms: *timeout_ms,
+                },
+                VmAction::Exec {
+                    name,
+                    timeout_ms,
+                    command,
+                } => Request::VmExec {
+                    name: name.clone(),
+                    argv: command.clone(),
+                    timeout_ms: *timeout_ms,
+                },
+                VmAction::Screenshot { name, out } => Request::VmScreenshot {
+                    name: name.clone(),
+                    out: absolute(out),
+                },
             },
-            Command::Send { device, data, hex } => Request::Send { device: device.clone(), data: data.clone(), hex: *hex },
-            Command::Read { device, wait_ms, max } => Request::Read { device: device.clone(), wait_ms: *wait_ms, max: *max },
-            Command::Expect { device, pattern, regex, timeout_ms } => Request::Expect {
+            Command::Send { device, data, hex } => Request::Send {
+                device: device.clone(),
+                data: data.clone(),
+                hex: *hex,
+            },
+            Command::Read {
+                device,
+                wait_ms,
+                max,
+            } => Request::Read {
+                device: device.clone(),
+                wait_ms: *wait_ms,
+                max: *max,
+            },
+            Command::Expect {
+                device,
+                pattern,
+                regex,
+                timeout_ms,
+            } => Request::Expect {
                 device: device.clone(),
                 pattern: pattern.clone(),
                 regex: *regex,
                 timeout_ms: *timeout_ms,
             },
-            Command::Files { device, out } => Request::Files { device: device.clone(), out: out.as_deref().map(absolute) },
-            Command::Signal { device, signals } => Request::Signal { device: device.clone(), signals: signals.clone() },
-            Command::Timeline { device, since } => Request::Timeline { device: device.clone(), since: *since },
-            Command::Screenshot { device, out, settle_ms, timeout_ms } => Request::Screenshot {
+            Command::Files { device, out } => Request::Files {
+                device: device.clone(),
+                out: out.as_deref().map(absolute),
+            },
+            Command::Signal { device, signals } => Request::Signal {
+                device: device.clone(),
+                signals: signals.clone(),
+            },
+            Command::Timeline { device, since } => Request::Timeline {
+                device: device.clone(),
+                since: *since,
+            },
+            Command::Screenshot {
+                device,
+                out,
+                settle_ms,
+                timeout_ms,
+            } => Request::Screenshot {
                 device: device.clone(),
                 out: absolute(out),
                 settle_ms: *settle_ms,
                 timeout_ms: *timeout_ms,
             },
-            Command::Approve { device, deny, timeout_ms } => {
-                Request::Approve { device: device.clone(), deny: *deny, timeout_ms: *timeout_ms }
-            }
-            Command::Tap { device, at, hold_ms, count } => {
-                Request::Tap { device: device.clone(), at: *at, hold_ms: *hold_ms, count: *count }
-            }
-            Command::Swipe { device, points, ms, fingers, spacing, pressure } => Request::Swipe {
+            Command::Approve {
+                device,
+                deny,
+                timeout_ms,
+            } => Request::Approve {
+                device: device.clone(),
+                deny: *deny,
+                timeout_ms: *timeout_ms,
+            },
+            Command::Tap {
+                device,
+                at,
+                hold_ms,
+                count,
+            } => Request::Tap {
+                device: device.clone(),
+                at: *at,
+                hold_ms: *hold_ms,
+                count: *count,
+            },
+            Command::Swipe {
+                device,
+                points,
+                ms,
+                fingers,
+                spacing,
+                pressure,
+            } => Request::Swipe {
                 device: device.clone(),
                 points: points.clone(),
                 ms: *ms,
@@ -1204,13 +1392,41 @@ impl Command {
                 spacing: *spacing,
                 pressure: *pressure,
             },
-            Command::Pinch { device, center, from, to, ms, angle } => {
-                Request::Pinch { device: device.clone(), center: *center, from: *from, to: *to, ms: *ms, angle: *angle }
-            }
-            Command::Touch { device, action, at, finger } => {
-                Request::Touch { device: device.clone(), action: action.clone(), at: *at, finger: *finger }
-            }
-            Command::Pen { device, action, at, pressure, tilt, barrel, eraser } => Request::Pen {
+            Command::Pinch {
+                device,
+                center,
+                from,
+                to,
+                ms,
+                angle,
+            } => Request::Pinch {
+                device: device.clone(),
+                center: *center,
+                from: *from,
+                to: *to,
+                ms: *ms,
+                angle: *angle,
+            },
+            Command::Touch {
+                device,
+                action,
+                at,
+                finger,
+            } => Request::Touch {
+                device: device.clone(),
+                action: action.clone(),
+                at: *at,
+                finger: *finger,
+            },
+            Command::Pen {
+                device,
+                action,
+                at,
+                pressure,
+                tilt,
+                barrel,
+                eraser,
+            } => Request::Pen {
                 device: device.clone(),
                 action: action.clone(),
                 at: *at,
@@ -1219,42 +1435,106 @@ impl Command {
                 barrel: *barrel,
                 eraser: *eraser,
             },
-            Command::Feed { device, source, looped } => {
-                Request::Feed { device: device.clone(), source: absolute_source(source), looped: *looped }
-            }
-            Command::Record { device, stop, out, fps } => Request::Record {
+            Command::Feed {
+                device,
+                source,
+                looped,
+            } => Request::Feed {
+                device: device.clone(),
+                source: absolute_source(source),
+                looped: *looped,
+            },
+            Command::Record {
+                device,
+                stop,
+                out,
+                fps,
+            } => Request::Record {
                 device: device.clone(),
                 stop: *stop,
                 out: out.as_deref().map(absolute),
                 fps: *fps,
             },
-            Command::Unplug { device, all } => Request::Unplug { device: device.clone(), all: *all },
+            Command::Unplug { device, all } => Request::Unplug {
+                device: device.clone(),
+                all: *all,
+            },
             Command::List => Request::List,
-            Command::Get { device } => Request::Get { device: device.clone() },
-            Command::Press { device, target, hold_ms, count } => {
-                Request::Press { device: device.clone(), target: target.clone(), hold_ms: *hold_ms, count: *count }
-            }
-            Command::Click { device, button, count } => {
-                Request::Press { device: device.clone(), target: button.clone(), hold_ms: 30, count: *count }
-            }
-            Command::Hold { device, target } => Request::Hold { device: device.clone(), target: target.clone() },
-            Command::Release { device, target } => Request::Release { device: device.clone(), target: target.clone() },
-            Command::Type { device, text, delay_ms, layout, .. } => Request::Type {
+            Command::Get { device } => Request::Get {
+                device: device.clone(),
+            },
+            Command::Press {
+                device,
+                target,
+                hold_ms,
+                count,
+            } => Request::Press {
+                device: device.clone(),
+                target: target.clone(),
+                hold_ms: *hold_ms,
+                count: *count,
+            },
+            Command::Click {
+                device,
+                button,
+                count,
+            } => Request::Press {
+                device: device.clone(),
+                target: button.clone(),
+                hold_ms: 30,
+                count: *count,
+            },
+            Command::Hold { device, target } => Request::Hold {
+                device: device.clone(),
+                target: target.clone(),
+            },
+            Command::Release { device, target } => Request::Release {
+                device: device.clone(),
+                target: target.clone(),
+            },
+            Command::Type {
+                device,
+                text,
+                delay_ms,
+                layout,
+                ..
+            } => Request::Type {
                 device: device.clone(),
                 text: stdin_text.or_else(|| text.clone()).unwrap_or_default(),
                 delay_ms: *delay_ms,
                 layout: layout.clone(),
             },
-            Command::Move { device, dx, dy, to } => {
-                Request::Move { device: device.clone(), dx: dx.unwrap_or(0), dy: dy.unwrap_or(0), to: *to }
-            }
-            Command::Scroll { device, dy, dx } => Request::Scroll { device: device.clone(), dx: *dx, dy: *dy },
-            Command::Stick { device, stick, x, y } => {
-                Request::Stick { device: device.clone(), stick: stick.clone(), x: *x, y: *y }
-            }
-            Command::Trigger { device, trigger, value } => {
-                Request::Trigger { device: device.clone(), trigger: trigger.clone(), value: *value }
-            }
+            Command::Move { device, dx, dy, to } => Request::Move {
+                device: device.clone(),
+                dx: dx.unwrap_or(0),
+                dy: dy.unwrap_or(0),
+                to: *to,
+            },
+            Command::Scroll { device, dy, dx } => Request::Scroll {
+                device: device.clone(),
+                dx: *dx,
+                dy: *dy,
+            },
+            Command::Stick {
+                device,
+                stick,
+                x,
+                y,
+            } => Request::Stick {
+                device: device.clone(),
+                stick: stick.clone(),
+                x: *x,
+                y: *y,
+            },
+            Command::Trigger {
+                device,
+                trigger,
+                value,
+            } => Request::Trigger {
+                device: device.clone(),
+                trigger: trigger.clone(),
+                value: *value,
+            },
             Command::Stop => Request::Stop,
             Command::Setup { .. }
             | Command::Teardown { .. }
@@ -1265,9 +1545,7 @@ impl Command {
             | Command::Broker
             | Command::Wait { .. }
             | Command::Batch { .. }
-            | Command::Mcp => {
-                return None
-            }
+            | Command::Mcp => return None,
         })
     }
 
@@ -1284,23 +1562,32 @@ impl Command {
             Command::Daemon => "daemon",
             Command::Broker => "broker",
             Command::Click { .. } => "click",
-            other => other.request(None).map(|r| r.command()).unwrap_or("unknown"),
+            other => other
+                .request(None)
+                .map(|r| r.command())
+                .unwrap_or("unknown"),
         }
     }
 }
 
 /// A path made absolute, since the daemon's working directory is not the caller's.
 fn absolute(path: &str) -> String {
-    std::path::absolute(path).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string())
+    std::path::absolute(path)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| path.to_string())
 }
 
 /// A built-in pattern or sound passes through; a path is made absolute, since the daemon's working directory is
 /// not the caller's.
 fn absolute_source(source: &str) -> String {
-    if agent_hardware_core::Pattern::parse(source).is_some() || agent_hardware_core::Sound::parse(source).is_some() {
+    if agent_hardware_core::Pattern::parse(source).is_some()
+        || agent_hardware_core::Sound::parse(source).is_some()
+    {
         return source.to_string();
     }
-    std::path::absolute(source).map(|p| p.display().to_string()).unwrap_or_else(|_| source.to_string())
+    std::path::absolute(source)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| source.to_string())
 }
 
 /// A network rule's words, with the file after each `--body-file` made absolute.
@@ -1317,7 +1604,9 @@ fn absolute_body_files(words: &[String]) -> Vec<String> {
 /// refuse with the presets' names; a file's path is made absolute.
 fn absolute_gatt(choice: &str) -> String {
     let path = std::path::Path::new(choice);
-    if agent_hardware_core::GattSpec::preset(choice).is_some() || (!path.exists() && path.components().count() == 1 && path.extension().is_none()) {
+    if agent_hardware_core::GattSpec::preset(choice).is_some()
+        || (!path.exists() && path.components().count() == 1 && path.extension().is_none())
+    {
         return choice.to_string();
     }
     absolute(choice)
@@ -1348,16 +1637,28 @@ pub fn points_last(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
         }
     }
     let point = |a: &Option<&str>| {
-        a.and_then(|a| a.split_once(',')).is_some_and(|(lat, lon)| lat.parse::<f64>().is_ok() && lon.parse::<f64>().is_ok())
+        a.and_then(|a| a.split_once(','))
+            .is_some_and(|(lat, lon)| lat.parse::<f64>().is_ok() && lon.parse::<f64>().is_ok())
     };
     let hyphen_point = |a: &Option<&str>| point(a) && a.is_some_and(|a| a.starts_with('-'));
-    if text.get(at) != Some(&Some("position")) || text.contains(&Some("--")) || !text[at..].iter().any(hyphen_point) {
+    if text.get(at) != Some(&Some("position"))
+        || text.contains(&Some("--"))
+        || !text[at..].iter().any(hyphen_point)
+    {
         return args;
     }
-    let moved: Vec<bool> = text.iter().enumerate().map(|(i, t)| i > at && point(t)).collect();
+    let moved: Vec<bool> = text
+        .iter()
+        .enumerate()
+        .map(|(i, t)| i > at && point(t))
+        .collect();
     let (mut kept, mut points) = (Vec::new(), Vec::new());
     for (arg, moved) in args.into_iter().zip(moved) {
-        if moved { points.push(arg) } else { kept.push(arg) }
+        if moved {
+            points.push(arg)
+        } else {
+            kept.push(arg)
+        }
     }
     kept.push("--".into());
     kept.extend(points);
@@ -1374,20 +1675,37 @@ mod tests {
 
     #[test]
     fn points_south_and_west_parse_beside_options() {
-        let parsed = |line: &str| match Cli::try_parse_from(points_last(args(line))).unwrap().command {
-            Command::Position { points, alt, speed, .. } => (points, alt, speed),
+        let parsed = |line: &str| match Cli::try_parse_from(points_last(args(line)))
+            .unwrap()
+            .command
+        {
+            Command::Position {
+                points, alt, speed, ..
+            } => (points, alt, speed),
             other => panic!("{other:?}"),
         };
         assert_eq!(
             parsed("ah position gps1 51.5,0.1 -33.86,151.21 --alt 4 --speed 3"),
-            (vec!["51.5,0.1".to_string(), "-33.86,151.21".to_string()], Some(4.0), Some(3.0))
+            (
+                vec!["51.5,0.1".to_string(), "-33.86,151.21".to_string()],
+                Some(4.0),
+                Some(3.0)
+            )
         );
         assert_eq!(
             parsed("ah --session x position gps1 --alt 7 -33.86,-151.21 40.7,-74.0"),
-            (vec!["-33.86,-151.21".to_string(), "40.7,-74.0".to_string()], Some(7.0), None)
+            (
+                vec!["-33.86,-151.21".to_string(), "40.7,-74.0".to_string()],
+                Some(7.0),
+                None
+            )
         );
         // Untouched where nothing needs it: no hyphen point, another command, an explicit --.
-        for line in ["ah position gps1 51.5,-0.1 --alt 4", "ah sensor s1 accel -1 0 9", "ah position gps1 --alt 4 -- -1,2"] {
+        for line in [
+            "ah position gps1 51.5,-0.1 --alt 4",
+            "ah sensor s1 accel -1 0 9",
+            "ah position gps1 --alt 4 -- -1,2",
+        ] {
             assert_eq!(points_last(args(line)), args(line));
         }
     }

@@ -55,21 +55,43 @@ impl HidBridge {
         }
         let total = u16::from_le_bytes([head[2], head[3]]);
         let configuration = descriptor(&*function, DT_CONFIGURATION, 0, 0, total)?;
-        let (interface, inputs, output) = hid_interface(&configuration).ok_or("the device has no HID interface")?;
+        let (interface, inputs, output) =
+            hid_interface(&configuration).ok_or("the device has no HID interface")?;
         let value = head[5] as u16;
-        match function.control(Setup { request_type: 0x00, request: SET_CONFIGURATION, value, index: 0, length: 0 }, &[]) {
+        match function.control(
+            Setup {
+                request_type: 0x00,
+                request: SET_CONFIGURATION,
+                value,
+                index: 0,
+                length: 0,
+            },
+            &[],
+        ) {
             ControlReply::Ack => {}
             other => return Err(format!("SET_CONFIGURATION({value}) was answered {other:?}")),
         }
         // A standard request to the interface (bmRequestType 0x81), HID 1.11 §7.1.1.
         let report_descriptor = match function.control(
-            Setup { request_type: 0x81, request: GET_DESCRIPTOR, value: (DT_HID_REPORT as u16) << 8, index: interface, length: u16::MAX },
+            Setup {
+                request_type: 0x81,
+                request: GET_DESCRIPTOR,
+                value: (DT_HID_REPORT as u16) << 8,
+                index: interface,
+                length: u16::MAX,
+            },
             &[],
         ) {
             ControlReply::Data(d) if !d.is_empty() => d,
             other => return Err(format!("GET_DESCRIPTOR(report) was answered {other:?}")),
         };
-        Ok(HidBridge { function, interface, report_descriptor, inputs, output })
+        Ok(HidBridge {
+            function,
+            interface,
+            report_descriptor,
+            inputs,
+            output,
+        })
     }
 
     pub fn report_descriptor(&self) -> &[u8] {
@@ -117,7 +139,10 @@ impl HidBridge {
             index: self.interface,
             length: report.len() as u16,
         };
-        matches!(self.function.control(setup, report), ControlReply::Ack | ControlReply::Data(_))
+        matches!(
+            self.function.control(setup, report),
+            ControlReply::Ack | ControlReply::Data(_)
+        )
     }
 
     /// Ask the device for a report, of up to `max` bytes; `None` when it has no such report.
@@ -140,10 +165,27 @@ impl HidBridge {
 }
 
 /// A standard GET_DESCRIPTOR to the device (bmRequestType 0x80).
-fn descriptor(function: &dyn Function, kind: u8, index: u8, language: u16, length: u16) -> Result<Vec<u8>, String> {
-    match function.control(Setup { request_type: 0x80, request: GET_DESCRIPTOR, value: (kind as u16) << 8 | index as u16, index: language, length }, &[]) {
+fn descriptor(
+    function: &dyn Function,
+    kind: u8,
+    index: u8,
+    language: u16,
+    length: u16,
+) -> Result<Vec<u8>, String> {
+    match function.control(
+        Setup {
+            request_type: 0x80,
+            request: GET_DESCRIPTOR,
+            value: (kind as u16) << 8 | index as u16,
+            index: language,
+            length,
+        },
+        &[],
+    ) {
         ControlReply::Data(d) => Ok(d),
-        other => Err(format!("GET_DESCRIPTOR({kind:#04x}) was answered {other:?}")),
+        other => Err(format!(
+            "GET_DESCRIPTOR({kind:#04x}) was answered {other:?}"
+        )),
     }
 }
 
@@ -212,10 +254,19 @@ mod tests {
         bridge.take_input();
 
         let mut state = State::new(DeviceKind::Keyboard);
-        state.apply(&InputEvent::Key { key: Key::A, down: true }).unwrap();
+        state
+            .apply(&InputEvent::Key {
+                key: Key::A,
+                down: true,
+            })
+            .unwrap();
         kbd.push_report(hid::report(&state));
         let reports = bridge.take_input();
-        assert_eq!(reports.last().unwrap()[2], hid::key_usage(Key::A), "{reports:?}");
+        assert_eq!(
+            reports.last().unwrap()[2],
+            hid::key_usage(Key::A),
+            "{reports:?}"
+        );
 
         // Caps Lock on: the output report goes in SET_REPORT, as the keyboard has no OUT
         // endpoint.
@@ -235,29 +286,61 @@ mod tests {
         let answer = bridge.take_input();
         assert_eq!(answer.len(), 1);
         assert_eq!(&answer[0][..5], &[0xFF, 0xFF, 0xFF, 0xFF, 0x86]);
-        assert_eq!(&answer[0][7..15], &[1, 2, 3, 4, 5, 6, 7, 8], "the nonce comes back");
+        assert_eq!(
+            &answer[0][7..15],
+            &[1, 2, 3, 4, 5, 6, 7, 8],
+            "the nonce comes back"
+        );
     }
 
     #[test]
     fn every_hid_kind_enumerates() {
-        for kind in [DeviceKind::Mouse, DeviceKind::Gamepad, DeviceKind::Touchscreen, DeviceKind::Pen] {
+        for kind in [
+            DeviceKind::Mouse,
+            DeviceKind::Gamepad,
+            DeviceKind::Touchscreen,
+            DeviceKind::Pen,
+        ] {
             let f = HidDevice::new(kind, identity(), None).unwrap();
-            assert_eq!(HidBridge::new(f).unwrap().report_descriptor(), hid::report_descriptor(kind).unwrap(), "{kind:?}");
+            assert_eq!(
+                HidBridge::new(f).unwrap().report_descriptor(),
+                hid::report_descriptor(kind).unwrap(),
+                "{kind:?}"
+            );
         }
         let tablet = HidBridge::new(HidDevice::absolute_mouse(identity())).unwrap();
-        assert_eq!(tablet.report_descriptor(), hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR);
-        for f in [crate::SensorHub::new(identity()) as Arc<dyn Function>, crate::BatteryDevice::new(identity())] {
+        assert_eq!(
+            tablet.report_descriptor(),
+            hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR
+        );
+        for f in [
+            crate::SensorHub::new(identity()) as Arc<dyn Function>,
+            crate::BatteryDevice::new(identity()),
+        ] {
             assert!(!HidBridge::new(f).unwrap().report_descriptor().is_empty());
         }
         // A touchscreen's maximum contact count is a feature report the host reads.
-        let touch = HidBridge::new(HidDevice::new(DeviceKind::Touchscreen, identity(), None).unwrap()).unwrap();
-        let max = touch.get_report(ReportType::Feature, hid::CONTACT_MAX_REPORT_ID, 64).unwrap();
-        assert_eq!(max, [hid::CONTACT_MAX_REPORT_ID, agent_hardware_core::MAX_TOUCHES as u8]);
+        let touch =
+            HidBridge::new(HidDevice::new(DeviceKind::Touchscreen, identity(), None).unwrap())
+                .unwrap();
+        let max = touch
+            .get_report(ReportType::Feature, hid::CONTACT_MAX_REPORT_ID, 64)
+            .unwrap();
+        assert_eq!(
+            max,
+            [
+                hid::CONTACT_MAX_REPORT_ID,
+                agent_hardware_core::MAX_TOUCHES as u8
+            ]
+        );
     }
 
     #[test]
     fn a_function_without_a_hid_interface_is_refused() {
         let serial = crate::CdcAcm::new(identity());
-        assert!(HidBridge::new(serial).err().unwrap().contains("no HID interface"));
+        assert!(HidBridge::new(serial)
+            .err()
+            .unwrap()
+            .contains("no HID interface"));
     }
 }

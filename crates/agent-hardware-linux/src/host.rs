@@ -10,8 +10,8 @@
 
 use crate::displays;
 use agent_hardware_core::{
-    Arrangement, AudioDirection, AudioEndpoint, AudioRole, DisplaySettingStatus, Error, ErrorCode, HostDisplay, HostSettingStatus,
-    HostSettings, Result,
+    Arrangement, AudioDirection, AudioEndpoint, AudioRole, DisplaySettingStatus, Error, ErrorCode,
+    HostDisplay, HostSettingStatus, HostSettings, Result,
 };
 use std::process::{Command, Stdio};
 
@@ -32,11 +32,20 @@ impl HostSettings for LinuxHost {
         PulseSettings.endpoints()
     }
 
-    fn default_endpoint(&self, direction: AudioDirection, role: AudioRole) -> Result<Option<String>> {
+    fn default_endpoint(
+        &self,
+        direction: AudioDirection,
+        role: AudioRole,
+    ) -> Result<Option<String>> {
         PulseSettings.default_endpoint(direction, role)
     }
 
-    fn set_default_endpoint(&self, direction: AudioDirection, role: AudioRole, endpoint: &str) -> Result<()> {
+    fn set_default_endpoint(
+        &self,
+        direction: AudioDirection,
+        role: AudioRole,
+        endpoint: &str,
+    ) -> Result<()> {
         PulseSettings.set_default_endpoint(direction, role, endpoint)
     }
 
@@ -85,7 +94,11 @@ fn pactl(args: &[&str]) -> std::result::Result<String, String> {
         .output()
         .map_err(|e| format!("running pactl: {e}"))?;
     if !out.status.success() {
-        return Err(format!("pactl {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "pactl {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -128,7 +141,10 @@ fn parse_nodes(listing: &str) -> Vec<Node> {
         if let Some(rest) = line.strip_prefix("\t\t") {
             if in_properties {
                 if let Some((key, value)) = rest.split_once(" = ") {
-                    n.properties.push((key.trim().to_string(), value.trim().trim_matches('"').to_string()));
+                    n.properties.push((
+                        key.trim().to_string(),
+                        value.trim().trim_matches('"').to_string(),
+                    ));
                 }
             }
         } else if let Some(rest) = line.strip_prefix('\t') {
@@ -147,7 +163,9 @@ fn parse_nodes(listing: &str) -> Vec<Node> {
 }
 
 fn nodes(direction: AudioDirection) -> Result<Vec<Node>> {
-    pactl(&["list", &format!("{}s", noun(direction))]).map(|l| parse_nodes(&l)).map_err(failed)
+    pactl(&["list", &format!("{}s", noun(direction))])
+        .map(|l| parse_nodes(&l))
+        .map_err(failed)
 }
 
 /// `Default Sink: name` and `Default Source: name` in `pactl info` (C locale).
@@ -156,21 +174,32 @@ fn parse_default(info: &str, direction: AudioDirection) -> Option<String> {
         AudioDirection::Input => "Default Source: ",
         AudioDirection::Output => "Default Sink: ",
     };
-    info.lines().find_map(|l| l.strip_prefix(label)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s != "(null)")
+    info.lines()
+        .find_map(|l| l.strip_prefix(label))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "(null)")
 }
 
 /// The node of a USB device: the server names its card's nodes after udev's `ID_SERIAL`
 /// (`device.serial`), which ends in the device's serial.
 fn usb_node<'a>(nodes: &'a [Node], serial: &str) -> Option<&'a Node> {
-    nodes.iter().find(|n| n.properties.iter().any(|(k, v)| k == "device.serial" && v.ends_with(serial)))
+    nodes.iter().find(|n| {
+        n.properties
+            .iter()
+            .any(|(k, v)| k == "device.serial" && v.ends_with(serial))
+    })
 }
 
 impl HostSettings for PulseSettings {
     fn audio_status(&self) -> HostSettingStatus {
         let reason = match pactl(&["info"]) {
             Ok(_) => None,
-            Err(e) if e.starts_with("running pactl") => Some("pactl is not installed (pulseaudio-utils)".to_string()),
-            Err(_) => Some("no sound server answers (PipeWire's pipewire-pulse or PulseAudio)".to_string()),
+            Err(e) if e.starts_with("running pactl") => {
+                Some("pactl is not installed (pulseaudio-utils)".to_string())
+            }
+            Err(_) => Some(
+                "no sound server answers (PipeWire's pipewire-pulse or PulseAudio)".to_string(),
+            ),
         };
         HostSettingStatus {
             via: "pulse",
@@ -192,25 +221,52 @@ impl HostSettings for PulseSettings {
         for direction in [AudioDirection::Input, AudioDirection::Output] {
             let default = parse_default(&info, direction);
             for n in nodes(direction)? {
-                let default_for = if default.as_deref() == Some(n.name.as_str()) { vec![AudioRole::Console] } else { Vec::new() };
-                all.push(AudioEndpoint { name: if n.description.is_empty() { n.name.clone() } else { n.description }, id: n.name, direction, default_for });
+                let default_for = if default.as_deref() == Some(n.name.as_str()) {
+                    vec![AudioRole::Console]
+                } else {
+                    Vec::new()
+                };
+                all.push(AudioEndpoint {
+                    name: if n.description.is_empty() {
+                        n.name.clone()
+                    } else {
+                        n.description
+                    },
+                    id: n.name,
+                    direction,
+                    default_for,
+                });
             }
         }
         Ok(all)
     }
 
-    fn default_endpoint(&self, direction: AudioDirection, role: AudioRole) -> Result<Option<String>> {
+    fn default_endpoint(
+        &self,
+        direction: AudioDirection,
+        role: AudioRole,
+    ) -> Result<Option<String>> {
         match role {
             AudioRole::Console => Ok(parse_default(&pactl(&["info"]).map_err(failed)?, direction)),
             AudioRole::Multimedia | AudioRole::Communications | AudioRole::Alerts => Ok(None),
         }
     }
 
-    fn set_default_endpoint(&self, direction: AudioDirection, role: AudioRole, endpoint: &str) -> Result<()> {
+    fn set_default_endpoint(
+        &self,
+        direction: AudioDirection,
+        role: AudioRole,
+        endpoint: &str,
+    ) -> Result<()> {
         match role {
-            AudioRole::Console => pactl(&[&format!("set-default-{}", noun(direction)), endpoint]).map(|_| ()).map_err(failed),
+            AudioRole::Console => pactl(&[&format!("set-default-{}", noun(direction)), endpoint])
+                .map(|_| ())
+                .map_err(failed),
             AudioRole::Multimedia | AudioRole::Communications | AudioRole::Alerts => {
-                Err(Error::new(ErrorCode::Unsupported, format!("the sound server has no {} role", role.name())))
+                Err(Error::new(
+                    ErrorCode::Unsupported,
+                    format!("the sound server has no {} role", role.name()),
+                ))
             }
         }
     }
@@ -220,8 +276,10 @@ impl HostSettings for PulseSettings {
     }
 
     fn exists(&self, direction: AudioDirection, endpoint: &str) -> bool {
-        pactl(&["list", "short", &format!("{}s", noun(direction))])
-            .is_ok_and(|l| l.lines().any(|line| line.split('\t').nth(1) == Some(endpoint)))
+        pactl(&["list", "short", &format!("{}s", noun(direction))]).is_ok_and(|l| {
+            l.lines()
+                .any(|line| line.split('\t').nth(1) == Some(endpoint))
+        })
     }
 }
 
@@ -262,15 +320,27 @@ mod tests {
     #[test]
     fn finds_a_usb_device_by_its_serial() {
         let nodes = parse_nodes(SOURCES);
-        assert_eq!(usb_node(&nodes, "AH1a2b-mic1").map(|n| n.name.as_str()), Some(nodes[0].name.as_str()));
-        assert!(usb_node(&nodes, "AH1a2b-mic").is_none(), "a prefix of the serial is another device");
-        assert!(usb_node(&nodes, "AH1a2b-mic2").is_none(), "a node with no device.serial is no USB device");
+        assert_eq!(
+            usb_node(&nodes, "AH1a2b-mic1").map(|n| n.name.as_str()),
+            Some(nodes[0].name.as_str())
+        );
+        assert!(
+            usb_node(&nodes, "AH1a2b-mic").is_none(),
+            "a prefix of the serial is another device"
+        );
+        assert!(
+            usb_node(&nodes, "AH1a2b-mic2").is_none(),
+            "a node with no device.serial is no USB device"
+        );
     }
 
     #[test]
     fn reads_the_defaults() {
         let info = "Server Name: PulseAudio (on PipeWire 1.0.5)\nDefault Sink: alsa_output.pci.analog-stereo\nDefault Source: (null)\n";
-        assert_eq!(parse_default(info, AudioDirection::Output).as_deref(), Some("alsa_output.pci.analog-stereo"));
+        assert_eq!(
+            parse_default(info, AudioDirection::Output).as_deref(),
+            Some("alsa_output.pci.analog-stereo")
+        );
         assert_eq!(parse_default(info, AudioDirection::Input), None);
     }
 }

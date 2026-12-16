@@ -24,7 +24,8 @@
 
 use crate::paths;
 use agent_hardware_core::{
-    AudioSink, Device, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SerialPort, State, VideoSink,
+    AudioSink, Device, Error, ErrorCode, InputEvent, PlugSpec, Recorder, Result, SerialPort, State,
+    VideoSink,
 };
 use agent_hardware_usb::{serve_redir, UsbFunction};
 use serde_json::{json, Value};
@@ -38,17 +39,28 @@ const QEMU: &str = "qemu-system-x86_64";
 #[cfg(unix)]
 const INSTALL_FIX: &str = "`sudo agent-hardware install qemu` (Debian/Ubuntu: qemu-system-x86 qemu-utils; Fedora: qemu-kvm qemu-img)";
 #[cfg(windows)]
-const INSTALL_FIX: &str = "`agent-hardware install qemu` (winget's SoftwareFreedomConservancy.QEMU)";
+const INSTALL_FIX: &str =
+    "`agent-hardware install qemu` (winget's SoftwareFreedomConservancy.QEMU)";
 
 /// QEMU's executable: on PATH, or on Windows where its installer puts it, since that
 /// installer does not add itself to PATH.
 fn qemu() -> PathBuf {
     #[cfg(windows)]
     {
-        let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("qemu-system-x86_64.exe").is_file()));
+        let on_path = std::env::var_os("PATH").is_some_and(|p| {
+            std::env::split_paths(&p).any(|d| d.join("qemu-system-x86_64.exe").is_file())
+        });
         if !on_path {
-            for base in [std::env::var_os("ProgramFiles"), std::env::var_os("ProgramW6432")].into_iter().flatten() {
-                let exe = PathBuf::from(base).join("qemu").join("qemu-system-x86_64.exe");
+            for base in [
+                std::env::var_os("ProgramFiles"),
+                std::env::var_os("ProgramW6432"),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let exe = PathBuf::from(base)
+                    .join("qemu")
+                    .join("qemu-system-x86_64.exe");
                 if exe.is_file() {
                     return exe;
                 }
@@ -85,8 +97,11 @@ impl Endpoint {
         #[cfg(windows)]
         {
             let _ = (dir, name);
-            let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| Error::from_io("finding a free port", &e))?;
-            let addr = probe.local_addr().map_err(|e| Error::from_io("finding a free port", &e))?;
+            let probe = std::net::TcpListener::bind(("127.0.0.1", 0))
+                .map_err(|e| Error::from_io("finding a free port", &e))?;
+            let addr = probe
+                .local_addr()
+                .map_err(|e| Error::from_io("finding a free port", &e))?;
             Ok(Endpoint::Tcp(addr))
         }
     }
@@ -140,7 +155,9 @@ impl GuestOs {
         match input.trim().to_ascii_lowercase().as_str() {
             "linux" => Ok(GuestOs::Linux),
             "windows" => Ok(GuestOs::Windows),
-            other => Err(Error::invalid(format!("unknown guest OS '{other}' (expected linux or windows)"))),
+            other => Err(Error::invalid(format!(
+                "unknown guest OS '{other}' (expected linux or windows)"
+            ))),
         }
     }
 
@@ -182,7 +199,10 @@ impl GuestOs {
                 "-device".into(),
                 "isa-serial,chardev=ga,index=0".into(),
                 "-chardev".into(),
-                format!("file,id=console,path={}", escape_opt(&log.display().to_string())),
+                format!(
+                    "file,id=console,path={}",
+                    escape_opt(&log.display().to_string())
+                ),
                 "-device".into(),
                 "isa-serial,chardev=console,index=1".into(),
                 // Windows keeps the hardware clock in local time.
@@ -195,10 +215,18 @@ impl GuestOs {
     /// How the seed disk at `seed` is attached. Windows Setup looks for an answer file on
     /// removable drives.
     fn seed_drive(self, seed: &Path) -> Vec<String> {
-        let file = format!("file={},format=raw,readonly=on", escape_opt(&seed.display().to_string()));
+        let file = format!(
+            "file={},format=raw,readonly=on",
+            escape_opt(&seed.display().to_string())
+        );
         match self {
             GuestOs::Linux => vec!["-drive".into(), format!("{file},if=virtio")],
-            GuestOs::Windows => vec!["-drive".into(), format!("{file},if=none,id=seed"), "-device".into(), "usb-storage,bus=xhci.0,drive=seed,removable=on".into()],
+            GuestOs::Windows => vec![
+                "-drive".into(),
+                format!("{file},if=none,id=seed"),
+                "-device".into(),
+                "usb-storage,bus=xhci.0,drive=seed,removable=on".into(),
+            ],
         }
     }
 }
@@ -266,7 +294,10 @@ fn hw_accel() -> std::result::Result<(), String> {
 fn kvm() -> std::result::Result<(), String> {
     let path = Path::new("/dev/kvm");
     if !path.exists() {
-        return Err("/dev/kvm does not exist (no hardware virtualization, or nested virtualization is off)".into());
+        return Err(
+            "/dev/kvm does not exist (no hardware virtualization, or nested virtualization is off)"
+                .into(),
+        );
     }
     let c = std::ffi::CString::new("/dev/kvm").expect("no NUL");
     // SAFETY: a valid NUL-terminated path.
@@ -280,8 +311,11 @@ fn kvm() -> std::result::Result<(), String> {
 /// safely: a guest could write a header that changes the guess).
 fn image_format(path: &Path) -> Result<&'static str> {
     let mut head = [0u8; 64];
-    let mut f = std::fs::File::open(path).map_err(|e| Error::from_io(&format!("opening {}", path.display()), &e))?;
-    let n = f.read(&mut head).map_err(|e| Error::from_io(&format!("reading {}", path.display()), &e))?;
+    let mut f = std::fs::File::open(path)
+        .map_err(|e| Error::from_io(&format!("opening {}", path.display()), &e))?;
+    let n = f
+        .read(&mut head)
+        .map_err(|e| Error::from_io(&format!("reading {}", path.display()), &e))?;
     let head = &head[..n];
     Ok(if head.starts_with(b"QFI\xfb") {
         "qcow2"
@@ -315,7 +349,8 @@ fn default_user_data(name: &str) -> String {
 fn default_answers(name: &str) -> String {
     // A computer name is at most 15 characters, and takes no underscore.
     let computer: String = name.replace('_', "-").chars().take(15).collect();
-    include_str!("windows-answers.xml").replace("<ComputerName>NAME<", &format!("<ComputerName>{computer}<"))
+    include_str!("windows-answers.xml")
+        .replace("<ComputerName>NAME<", &format!("<ComputerName>{computer}<"))
 }
 
 /// What the seed disk holds. For Linux it is cloud-init's `meta-data` and `user-data` (its docs,
@@ -324,13 +359,32 @@ fn seed_files(spec: &StartSpec) -> Result<Vec<(&'static str, Vec<u8>)>> {
     let name = &spec.name;
     Ok(match spec.os {
         GuestOs::Linux => vec![
-            ("meta-data", format!("instance-id: {name}\nlocal-hostname: {name}\n").into_bytes()),
-            ("user-data", spec.user_data.clone().unwrap_or_else(|| default_user_data(name)).into_bytes()),
+            (
+                "meta-data",
+                format!("instance-id: {name}\nlocal-hostname: {name}\n").into_bytes(),
+            ),
+            (
+                "user-data",
+                spec.user_data
+                    .clone()
+                    .unwrap_or_else(|| default_user_data(name))
+                    .into_bytes(),
+            ),
         ],
         GuestOs::Windows => {
-            let mut files = vec![("Autounattend.xml", spec.user_data.clone().unwrap_or_else(|| default_answers(name)).into_bytes())];
+            let mut files = vec![(
+                "Autounattend.xml",
+                spec.user_data
+                    .clone()
+                    .unwrap_or_else(|| default_answers(name))
+                    .into_bytes(),
+            )];
             if let Some(p) = &spec.guest_agent {
-                files.push(("qemu-ga.msi", std::fs::read(p).map_err(|e| Error::from_io(&format!("reading {}", p.display()), &e))?));
+                files.push((
+                    "qemu-ga.msi",
+                    std::fs::read(p)
+                        .map_err(|e| Error::from_io(&format!("reading {}", p.display()), &e))?,
+                ));
             }
             files
         }
@@ -342,10 +396,21 @@ fn seed_files(spec: &StartSpec) -> Result<Vec<(&'static str, Vec<u8>)>> {
 fn write_seed(path: &Path, files: &[(&str, Vec<u8>)]) -> Result<()> {
     let io = |e: std::io::Error| Error::internal(format!("writing the seed disk: {e}"));
     let size: u64 = files.iter().map(|(_, body)| body.len() as u64).sum();
-    let mut file = paths::private_file().read(true).write(true).create(true).truncate(true).open(path).map_err(io)?;
+    let mut file = paths::private_file()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(io)?;
     // Room for the files and the file system's own tables, in whole megabytes.
-    file.set_len((size + size / 8 + (2 << 20)) >> 20 << 20).map_err(io)?;
-    fatfs::format_volume(&mut file, fatfs::FormatVolumeOptions::new().volume_label(*b"CIDATA     ")).map_err(io)?;
+    file.set_len((size + size / 8 + (2 << 20)) >> 20 << 20)
+        .map_err(io)?;
+    fatfs::format_volume(
+        &mut file,
+        fatfs::FormatVolumeOptions::new().volume_label(*b"CIDATA     "),
+    )
+    .map_err(io)?;
     use std::io::Seek;
     file.rewind().map_err(io)?;
     let fs = fatfs::FileSystem::new(&mut file, fatfs::FsOptions::new()).map_err(io)?;
@@ -358,10 +423,16 @@ fn write_seed(path: &Path, files: &[(&str, Vec<u8>)]) -> Result<()> {
 
 /// Keep at most the last `n` lines of a log file.
 fn tail(path: &Path, n: usize) -> Vec<String> {
-    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
     let start = bytes.len().saturating_sub(64 * 1024);
     let text = String::from_utf8_lossy(&bytes[start..]);
-    let lines: Vec<String> = text.lines().map(|l| l.trim_end_matches('\r').to_string()).filter(|l| !l.trim().is_empty()).collect();
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .filter(|l| !l.trim().is_empty())
+        .collect();
     lines[lines.len().saturating_sub(n)..].to_vec()
 }
 
@@ -369,11 +440,24 @@ impl Vm {
     /// Boot a guest. Returns once QEMU answers on QMP, not when the guest has booted.
     pub fn start(session: &str, spec: StartSpec, rt: tokio::runtime::Handle) -> Result<Vm> {
         let qemu = qemu();
-        if Command::new(&qemu).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
-            return Err(Error::new(ErrorCode::BackendUnavailable, format!("{QEMU} is not installed")).with_fix(INSTALL_FIX));
+        if Command::new(&qemu)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                format!("{QEMU} is not installed"),
+            )
+            .with_fix(INSTALL_FIX));
         }
         if !spec.image.is_file() {
-            return Err(Error::invalid(format!("no disk image at {}", spec.image.display())));
+            return Err(Error::invalid(format!(
+                "no disk image at {}",
+                spec.image.display()
+            )));
         }
         if let Some(c) = &spec.cdrom {
             if !c.is_file() {
@@ -388,17 +472,31 @@ impl Vm {
             ("auto", Ok(())) => (HW_ACCEL, None),
             (a, Ok(())) if a == HW_ACCEL => (HW_ACCEL, None),
             (a, Err(why)) if a == HW_ACCEL => {
-                return Err(Error::new(ErrorCode::BackendUnavailable, format!("{HW_ACCEL} is unavailable: {why}")).with_fix(accel_fix))
+                return Err(Error::new(
+                    ErrorCode::BackendUnavailable,
+                    format!("{HW_ACCEL} is unavailable: {why}"),
+                )
+                .with_fix(accel_fix))
             }
-            ("auto", Err(why)) => ("tcg", Some(format!("{why}; the guest is emulated, many times slower (fix: {accel_fix})"))),
+            ("auto", Err(why)) => (
+                "tcg",
+                Some(format!(
+                    "{why}; the guest is emulated, many times slower (fix: {accel_fix})"
+                )),
+            ),
             ("tcg", _) => ("tcg", None),
-            (other, _) => return Err(Error::invalid(format!("unknown --accel '{other}' (auto, {HW_ACCEL} or tcg)"))),
+            (other, _) => {
+                return Err(Error::invalid(format!(
+                    "unknown --accel '{other}' (auto, {HW_ACCEL} or tcg)"
+                )))
+            }
         };
         let format = image_format(&spec.image)?;
 
         let dir = paths::runtime_dir().join(format!("vm-{session}-{}", spec.name));
         let _ = std::fs::remove_dir_all(&dir);
-        paths::private_dir(&dir, false).map_err(|e| Error::from_io(&format!("creating {}", dir.display()), &e))?;
+        paths::private_dir(&dir, false)
+            .map_err(|e| Error::from_io(&format!("creating {}", dir.display()), &e))?;
         let qmp_at = Endpoint::new(&dir, "qmp")?;
         let ga_at = Endpoint::new(&dir, "ga")?;
         let serial_log = dir.join("console.log");
@@ -448,7 +546,11 @@ impl Vm {
             "-qmp".into(),
             format!("{},server=on,wait=off", qmp_at.qmp()),
         ];
-        let disk = format!("file={},format={format},snapshot={}", escape_opt(&spec.image.display().to_string()), if spec.persist { "off" } else { "on" });
+        let disk = format!(
+            "file={},format={format},snapshot={}",
+            escape_opt(&spec.image.display().to_string()),
+            if spec.persist { "off" } else { "on" }
+        );
         args.extend(spec.os.hardware(&disk, &ga_at.chardev(), &serial_log));
         if spec.seed {
             let seed = dir.join("seed.img");
@@ -459,10 +561,16 @@ impl Vm {
             args.extend(["-cdrom".into(), escape_opt(&c.display().to_string())]);
         }
 
-        let log = std::fs::File::create(&qemu_log).map_err(|e| Error::from_io("creating the QEMU log", &e))?;
-        let log_err = log.try_clone().map_err(|e| Error::from_io("creating the QEMU log", &e))?;
+        let log = std::fs::File::create(&qemu_log)
+            .map_err(|e| Error::from_io("creating the QEMU log", &e))?;
+        let log_err = log
+            .try_clone()
+            .map_err(|e| Error::from_io("creating the QEMU log", &e))?;
         let mut cmd = Command::new(&qemu);
-        cmd.args(&args).stdin(Stdio::null()).stdout(log).stderr(log_err);
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(log)
+            .stderr(log_err);
         let mut child = spawn(cmd).map_err(|e| Error::from_io(&format!("starting {QEMU}"), &e))?;
 
         // Wait for QMP, or for QEMU to give up and say why.
@@ -478,7 +586,9 @@ impl Vm {
             }
             if started.elapsed() > QMP_TIMEOUT {
                 let _ = child.kill();
-                return Err(Error::internal("QEMU did not open its QMP socket within 10 seconds"));
+                return Err(Error::internal(
+                    "QEMU did not open its QMP socket within 10 seconds",
+                ));
             }
             std::thread::sleep(Duration::from_millis(25));
         };
@@ -503,18 +613,41 @@ impl Vm {
         if let Some(w) = warning {
             info["warning"] = json!(w);
         }
-        Ok(Vm { name: spec.name, os: spec.os, dir, child: Mutex::new(child), qmp: Mutex::new(qmp), ga: Mutex::new(()), rt, info, serial_log, ga_at })
+        Ok(Vm {
+            name: spec.name,
+            os: spec.os,
+            dir,
+            child: Mutex::new(child),
+            qmp: Mutex::new(qmp),
+            ga: Mutex::new(()),
+            rt,
+            info,
+            serial_log,
+            ga_at,
+        })
     }
 
     pub fn running(&self) -> bool {
-        matches!(self.child.lock().unwrap_or_else(|e| e.into_inner()).try_wait(), Ok(None))
+        matches!(
+            self.child
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .try_wait(),
+            Ok(None)
+        )
     }
 
     fn qmp(&self, command: &str, arguments: Value) -> Result<Value> {
         if !self.running() {
-            return Err(Error::new(ErrorCode::DeviceGone, format!("VM '{}' is not running", self.name)));
+            return Err(Error::new(
+                ErrorCode::DeviceGone,
+                format!("VM '{}' is not running", self.name),
+            ));
         }
-        self.qmp.lock().unwrap_or_else(|e| e.into_inner()).execute(command, arguments)
+        self.qmp
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .execute(command, arguments)
     }
 
     /// `vm list` and `vm get`: what was started, and whether it still runs.
@@ -541,12 +674,25 @@ impl Vm {
         let start = Instant::now();
         loop {
             match self.ga_ping(Duration::from_secs(2)) {
-                Ok(()) => return Ok(json!({ "name": self.name, "guest_agent": true, "waited_ms": start.elapsed().as_millis() as u64 })),
+                Ok(()) => {
+                    return Ok(
+                        json!({ "name": self.name, "guest_agent": true, "waited_ms": start.elapsed().as_millis() as u64 }),
+                    )
+                }
                 Err(e) if e.code == ErrorCode::DeviceGone => return Err(e),
-                Err(_) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(500)),
+                Err(_) if start.elapsed() < timeout => {
+                    std::thread::sleep(Duration::from_millis(500))
+                }
                 Err(_) => {
-                    return Err(Error::new(ErrorCode::Timeout, format!("the guest agent in '{}' did not answer within {} ms", self.name, timeout.as_millis()))
-                        .with_details(json!({ "console_tail": tail(&self.serial_log, 20) })))
+                    return Err(Error::new(
+                        ErrorCode::Timeout,
+                        format!(
+                            "the guest agent in '{}' did not answer within {} ms",
+                            self.name,
+                            timeout.as_millis()
+                        ),
+                    )
+                    .with_details(json!({ "console_tail": tail(&self.serial_log, 20) })))
                 }
             }
         }
@@ -554,7 +700,10 @@ impl Vm {
 
     fn ga_ping(&self, timeout: Duration) -> Result<()> {
         if !self.running() {
-            return Err(Error::new(ErrorCode::DeviceGone, format!("VM '{}' is not running", self.name)));
+            return Err(Error::new(
+                ErrorCode::DeviceGone,
+                format!("VM '{}' is not running", self.name),
+            ));
         }
         let _one = self.ga.lock().unwrap_or_else(|e| e.into_inner());
         GuestAgent::connect(&self.ga_at, timeout)?;
@@ -564,18 +713,37 @@ impl Vm {
     /// Run a program in the guest and wait for it.
     pub fn exec(&self, command: &[String], timeout: Duration) -> Result<Value> {
         let Some((program, args)) = command.split_first() else {
-            return Err(Error::invalid("name a program to run: agent-hardware vm exec <vm> -- <program> [args...]"));
+            return Err(Error::invalid(
+                "name a program to run: agent-hardware vm exec <vm> -- <program> [args...]",
+            ));
         };
         if !self.running() {
-            return Err(Error::new(ErrorCode::DeviceGone, format!("VM '{}' is not running", self.name)));
+            return Err(Error::new(
+                ErrorCode::DeviceGone,
+                format!("VM '{}' is not running", self.name),
+            ));
         }
         let _one = self.ga.lock().unwrap_or_else(|e| e.into_inner());
         let mut ga = GuestAgent::connect(&self.ga_at, Duration::from_secs(3)).map_err(|e| {
-            Error::new(ErrorCode::BackendUnavailable, format!("the guest agent in '{}' is not answering ({})", self.name, e.message))
-                .with_fix(format!("agent-hardware vm wait {} (a fresh cloud image installs it on first boot)", self.name))
+            Error::new(
+                ErrorCode::BackendUnavailable,
+                format!(
+                    "the guest agent in '{}' is not answering ({})",
+                    self.name, e.message
+                ),
+            )
+            .with_fix(format!(
+                "agent-hardware vm wait {} (a fresh cloud image installs it on first boot)",
+                self.name
+            ))
         })?;
-        let started = ga.call("guest-exec", json!({ "path": program, "arg": args, "capture-output": true }))?;
-        let pid = started["pid"].as_i64().ok_or_else(|| Error::internal(format!("guest-exec returned {started}")))?;
+        let started = ga.call(
+            "guest-exec",
+            json!({ "path": program, "arg": args, "capture-output": true }),
+        )?;
+        let pid = started["pid"]
+            .as_i64()
+            .ok_or_else(|| Error::internal(format!("guest-exec returned {started}")))?;
         let start = Instant::now();
         loop {
             let status = ga.call("guest-exec-status", json!({ "pid": pid }))?;
@@ -597,14 +765,24 @@ impl Vm {
                 if !status["signal"].is_null() {
                     v["signal"] = status["signal"].clone();
                 }
-                if out_cut || err_cut || status["out-truncated"] == true || status["err-truncated"] == true {
+                if out_cut
+                    || err_cut
+                    || status["out-truncated"] == true
+                    || status["err-truncated"] == true
+                {
                     v["truncated"] = json!(true);
                 }
                 return Ok(v);
             }
             if start.elapsed() > timeout {
-                return Err(Error::new(ErrorCode::Timeout, format!("'{program}' was still running after {} ms", timeout.as_millis()))
-                    .with_details(json!({ "pid": pid })));
+                return Err(Error::new(
+                    ErrorCode::Timeout,
+                    format!(
+                        "'{program}' was still running after {} ms",
+                        timeout.as_millis()
+                    ),
+                )
+                .with_details(json!({ "pid": pid })));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -629,7 +807,9 @@ impl Vm {
             let _ = self.qmp("chardev-remove", json!({ "id": qemu_id }));
             return Err(Error::internal("QEMU did not connect to the device socket"));
         };
-        stream.set_nonblocking(true).map_err(|e| Error::from_io("device socket", &e))?;
+        stream
+            .set_nonblocking(true)
+            .map_err(|e| Error::from_io("device socket", &e))?;
         let stream = {
             let _guard = self.rt.enter();
             #[cfg(unix)]
@@ -642,12 +822,20 @@ impl Vm {
         let task = self.rt.spawn(async move {
             let _ = serve_redir(stream, served, speed).await;
         });
-        if let Err(e) = self.qmp("device_add", json!({ "driver": "usb-redir", "chardev": qemu_id, "id": qemu_id, "bus": "xhci.0" })) {
+        if let Err(e) = self.qmp(
+            "device_add",
+            json!({ "driver": "usb-redir", "chardev": qemu_id, "id": qemu_id, "bus": "xhci.0" }),
+        ) {
             task.abort();
             let _ = self.qmp("chardev-remove", json!({ "id": qemu_id }));
             return Err(e);
         }
-        let device = VmDevice { vm: self.clone(), qemu_id, func, task: Mutex::new(Some(task)) };
+        let device = VmDevice {
+            vm: self.clone(),
+            qemu_id,
+            func,
+            task: Mutex::new(Some(task)),
+        };
         // A booted guest configures a new device within a second; a booting one, later.
         sys_wait(CONFIGURE_WAIT, || device.func.configured().then_some(()));
         Ok(Box::new(device))
@@ -655,7 +843,11 @@ impl Vm {
 
     /// Power off at once, as pulling the plug: QMP `quit`, then kill if it lingers.
     pub fn stop(&self) {
-        let _ = self.qmp.lock().unwrap_or_else(|e| e.into_inner()).execute("quit", json!({}));
+        let _ = self
+            .qmp
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .execute("quit", json!({}));
         let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
         let start = Instant::now();
         while matches!(child.try_wait(), Ok(None)) {
@@ -695,12 +887,17 @@ impl DeviceSocket {
         let socket = {
             let path = dir.join(format!("{id}.sock"));
             let _ = std::fs::remove_file(&path);
-            DeviceSocket { listener: std::os::unix::net::UnixListener::bind(&path).map_err(fail)?, path }
+            DeviceSocket {
+                listener: std::os::unix::net::UnixListener::bind(&path).map_err(fail)?,
+                path,
+            }
         };
         #[cfg(windows)]
         let socket = {
             let _ = (dir, id);
-            DeviceSocket { listener: std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(fail)? }
+            DeviceSocket {
+                listener: std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(fail)?,
+            }
         };
         socket.listener.set_nonblocking(true).map_err(fail)?;
         Ok(socket)
@@ -742,7 +939,8 @@ impl Drop for DeviceSocket {
 #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
 fn spawn(mut cmd: Command) -> std::io::Result<Child> {
     type Job = (Command, std::sync::mpsc::Sender<std::io::Result<Child>>);
-    static SPAWNER: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
+    static SPAWNER: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<Job>>> =
+        std::sync::OnceLock::new();
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -776,7 +974,9 @@ fn spawn(mut cmd: Command) -> std::io::Result<Child> {
         .unwrap_or_else(|e| e.into_inner())
         .send((cmd, reply))
         .map_err(|_| std::io::Error::other("the VM spawner thread is gone"))?;
-    let child = result.recv().map_err(|_| std::io::Error::other("the VM spawner thread is gone"))??;
+    let child = result
+        .recv()
+        .map_err(|_| std::io::Error::other("the VM spawner thread is gone"))??;
     #[cfg(windows)]
     if let Err(e) = kill_with_daemon(&child) {
         let mut child = child;
@@ -792,12 +992,14 @@ fn kill_with_daemon(child: &Child) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     /// The job's handle, as an integer so the static is `Sync`; never closed, so the job lives
     /// exactly as long as the daemon's process.
-    static JOB: std::sync::OnceLock<std::result::Result<isize, String>> = std::sync::OnceLock::new();
+    static JOB: std::sync::OnceLock<std::result::Result<isize, String>> =
+        std::sync::OnceLock::new();
     let job = JOB.get_or_init(|| {
         // SAFETY: creating an unnamed job and setting its limits; the struct is fully
         // initialized and its size given.
@@ -815,10 +1017,17 @@ fn kill_with_daemon(child: &Child) -> std::io::Result<()> {
             Ok(job.0 as isize)
         }
     });
-    let job = job.as_ref().map_err(|e| std::io::Error::other(format!("creating the VM job object: {e}")))?;
+    let job = job
+        .as_ref()
+        .map_err(|e| std::io::Error::other(format!("creating the VM job object: {e}")))?;
     // SAFETY: both handles are live: the job's is never closed, the child's is owned by `child`.
-    unsafe { AssignProcessToJobObject(HANDLE(*job as *mut std::ffi::c_void), HANDLE(child.as_raw_handle())) }
-        .map_err(|e| std::io::Error::other(format!("adding QEMU to the VM job object: {e}")))
+    unsafe {
+        AssignProcessToJobObject(
+            HANDLE(*job as *mut std::ffi::c_void),
+            HANDLE(child.as_raw_handle()),
+        )
+    }
+    .map_err(|e| std::io::Error::other(format!("adding QEMU to the VM job object: {e}")))
 }
 
 /// QEMU's `-drive file=` and `-cdrom` values separate options with commas; a literal comma
@@ -850,9 +1059,18 @@ struct VmDevice {
 
 impl VmDevice {
     fn alive(&self) -> Result<()> {
-        let finished = self.task.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|t| t.is_finished());
+        let finished = self
+            .task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_none_or(|t| t.is_finished());
         if finished || !self.vm.running() {
-            return Err(Error::new(ErrorCode::DeviceGone, format!("the device left VM '{}'", self.vm.name)).unsafe_retry());
+            return Err(Error::new(
+                ErrorCode::DeviceGone,
+                format!("the device left VM '{}'", self.vm.name),
+            )
+            .unsafe_retry());
         }
         Ok(())
     }
@@ -930,7 +1148,11 @@ impl Device for VmDevice {
             // USB device removal is immediate in QEMU (no guest handshake, unlike PCI); the
             // chardev is free once the device is gone.
             let _ = self.vm.qmp("device_del", json!({ "id": self.qemu_id }));
-            let removed = sys_wait(Duration::from_secs(2), || self.vm.qmp("chardev-remove", json!({ "id": self.qemu_id })).ok());
+            let removed = sys_wait(Duration::from_secs(2), || {
+                self.vm
+                    .qmp("chardev-remove", json!({ "id": self.qemu_id }))
+                    .ok()
+            });
             if removed.is_none() {
                 eprintln!("{}: chardev {} not removed", self.vm.name, self.qemu_id);
             }
@@ -954,25 +1176,37 @@ impl Qmp {
         let stream = at.connect()?;
         stream.set_read_timeout(Some(QMP_TIMEOUT))?;
         let writer = stream.try_clone()?;
-        let mut q = Qmp { reader: BufReader::new(stream), writer };
+        let mut q = Qmp {
+            reader: BufReader::new(stream),
+            writer,
+        };
         let mut greeting = String::new();
         q.reader.read_line(&mut greeting)?;
-        q.execute("qmp_capabilities", json!({})).map_err(|e| std::io::Error::other(e.message))?;
+        q.execute("qmp_capabilities", json!({}))
+            .map_err(|e| std::io::Error::other(e.message))?;
         Ok(q)
     }
 
     fn execute(&mut self, command: &str, arguments: Value) -> Result<Value> {
         let io = |e: std::io::Error| Error::internal(format!("QMP {command}: {e}"));
-        let mut line = serde_json::to_vec(&json!({ "execute": command, "arguments": arguments })).expect("serializable");
+        let mut line = serde_json::to_vec(&json!({ "execute": command, "arguments": arguments }))
+            .expect("serializable");
         line.push(b'\n');
         self.writer.write_all(&line).map_err(io)?;
         loop {
             let mut reply = String::new();
             if self.reader.read_line(&mut reply).map_err(io)? == 0 {
                 // `quit` closes the socket as its answer.
-                return if command == "quit" { Ok(Value::Null) } else { Err(Error::internal(format!("QMP {command}: QEMU closed the connection"))) };
+                return if command == "quit" {
+                    Ok(Value::Null)
+                } else {
+                    Err(Error::internal(format!(
+                        "QMP {command}: QEMU closed the connection"
+                    )))
+                };
             }
-            let v: Value = serde_json::from_str(&reply).map_err(|e| Error::internal(format!("QMP {command}: {e}")))?;
+            let v: Value = serde_json::from_str(&reply)
+                .map_err(|e| Error::internal(format!("QMP {command}: {e}")))?;
             if v.get("event").is_some() {
                 continue;
             }
@@ -980,7 +1214,11 @@ impl Qmp {
                 return Ok(r.clone());
             }
             if let Some(e) = v.get("error") {
-                return Err(Error::internal(format!("QMP {command}: {}", e["desc"].as_str().unwrap_or("failed"))).with_details(e.clone()));
+                return Err(Error::internal(format!(
+                    "QMP {command}: {}",
+                    e["desc"].as_str().unwrap_or("failed")
+                ))
+                .with_details(e.clone()));
             }
         }
     }
@@ -1012,12 +1250,21 @@ struct GuestAgent {
 
 impl GuestAgent {
     fn connect(at: &Endpoint, timeout: Duration) -> Result<GuestAgent> {
-        let stream = at.connect().map_err(|e| Error::from_io("connecting to the guest agent channel", &e))?;
-        stream.set_read_timeout(Some(Duration::from_millis(200))).map_err(|e| Error::from_io("guest agent", &e))?;
-        let mut ga = GuestAgent { stream, buf: Vec::new() };
+        let stream = at
+            .connect()
+            .map_err(|e| Error::from_io("connecting to the guest agent channel", &e))?;
+        stream
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .map_err(|e| Error::from_io("guest agent", &e))?;
+        let mut ga = GuestAgent {
+            stream,
+            buf: Vec::new(),
+        };
         // A fresh id per connection, so a reply meant for an earlier client is never taken
         // for ours.
-        let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64 & 0x7FFF_FFFF_FFFF);
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64 & 0x7FFF_FFFF_FFFF);
         let request = json!({ "execute": "guest-sync-delimited", "arguments": { "id": id } });
         ga.send(&request)?;
         let start = Instant::now();
@@ -1032,7 +1279,10 @@ impl GuestAgent {
                 }
             }
             if start.elapsed() > timeout {
-                return Err(Error::new(ErrorCode::Timeout, "the guest agent did not answer"));
+                return Err(Error::new(
+                    ErrorCode::Timeout,
+                    "the guest agent did not answer",
+                ));
             }
             ga.fill()?;
         }
@@ -1040,7 +1290,9 @@ impl GuestAgent {
 
     fn send(&mut self, v: &Value) -> Result<()> {
         let line = ascii_json(v) + "\n";
-        self.stream.write_all(line.as_bytes()).map_err(|e| Error::from_io("writing to the guest agent", &e))
+        self.stream
+            .write_all(line.as_bytes())
+            .map_err(|e| Error::from_io("writing to the guest agent", &e))
     }
 
     fn fill(&mut self) -> Result<()> {
@@ -1051,7 +1303,14 @@ impl GuestAgent {
                 self.buf.extend_from_slice(&chunk[..n]);
                 Ok(())
             }
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(())
+            }
             Err(e) => Err(Error::from_io("reading from the guest agent", &e)),
         }
     }
@@ -1065,7 +1324,9 @@ impl GuestAgent {
                 if text.trim().is_empty() {
                     continue;
                 }
-                return serde_json::from_str(text.trim()).map(Some).map_err(|e| Error::internal(format!("guest agent reply: {e}")));
+                return serde_json::from_str(text.trim())
+                    .map(Some)
+                    .map_err(|e| Error::internal(format!("guest agent reply: {e}")));
             }
             if start.elapsed() > timeout {
                 return Ok(None);
@@ -1079,9 +1340,15 @@ impl GuestAgent {
         let start = Instant::now();
         match self.next_reply(start, Duration::from_secs(10))? {
             Some(v) if v.get("return").is_some() => Ok(v["return"].clone()),
-            Some(v) => Err(Error::internal(format!("guest agent {command}: {}", v["error"]["desc"].as_str().unwrap_or("failed")))
-                .with_details(v["error"].clone())),
-            None => Err(Error::new(ErrorCode::Timeout, format!("the guest agent did not answer {command}"))),
+            Some(v) => Err(Error::internal(format!(
+                "guest agent {command}: {}",
+                v["error"]["desc"].as_str().unwrap_or("failed")
+            ))
+            .with_details(v["error"].clone())),
+            None => Err(Error::new(
+                ErrorCode::Timeout,
+                format!("the guest agent did not answer {command}"),
+            )),
         }
     }
 }
@@ -1131,23 +1398,50 @@ mod tests {
     }
 
     fn spec(os: GuestOs) -> StartSpec {
-        StartSpec { name: "win_guest-of-tests".into(), os, image: "disk".into(), memory_mb: 4096, cpus: 2, persist: false, user_data: None, guest_agent: None, seed: true, cdrom: None, accel: "auto".into() }
+        StartSpec {
+            name: "win_guest-of-tests".into(),
+            os,
+            image: "disk".into(),
+            memory_mb: 4096,
+            cpus: 2,
+            persist: false,
+            user_data: None,
+            guest_agent: None,
+            seed: true,
+            cdrom: None,
+            accel: "auto".into(),
+        }
     }
 
     #[test]
     fn a_windows_seed_has_the_answer_file_and_the_guest_agent() {
         let dir = std::env::temp_dir();
-        let (path, msi) = (dir.join(format!("ah-winseed-{}.img", std::process::id())), dir.join(format!("ah-winseed-{}.msi", std::process::id())));
+        let (path, msi) = (
+            dir.join(format!("ah-winseed-{}.img", std::process::id())),
+            dir.join(format!("ah-winseed-{}.msi", std::process::id())),
+        );
         std::fs::write(&msi, vec![7u8; 12 << 20]).unwrap();
-        let files = seed_files(&StartSpec { guest_agent: Some(msi.clone()), ..spec(GuestOs::Windows) }).unwrap();
+        let files = seed_files(&StartSpec {
+            guest_agent: Some(msi.clone()),
+            ..spec(GuestOs::Windows)
+        })
+        .unwrap();
         write_seed(&path, &files).unwrap();
         let mut f = std::fs::File::open(&path).unwrap();
         let fs = fatfs::FileSystem::new(&mut f, fatfs::FsOptions::new()).unwrap();
         let mut answers = String::new();
-        fs.root_dir().open_file("Autounattend.xml").unwrap().read_to_string(&mut answers).unwrap();
+        fs.root_dir()
+            .open_file("Autounattend.xml")
+            .unwrap()
+            .read_to_string(&mut answers)
+            .unwrap();
         assert!(answers.contains("<ComputerName>win-guest-of-te</ComputerName>"));
         let mut agent = Vec::new();
-        fs.root_dir().open_file("qemu-ga.msi").unwrap().read_to_end(&mut agent).unwrap();
+        fs.root_dir()
+            .open_file("qemu-ga.msi")
+            .unwrap()
+            .read_to_end(&mut agent)
+            .unwrap();
         assert_eq!(agent.len(), 12 << 20);
         drop(fs);
         std::fs::remove_file(path).unwrap();
@@ -1157,7 +1451,14 @@ mod tests {
     #[test]
     fn a_windows_guest_gets_no_virtio() {
         let log = Path::new("console.log");
-        let args = |os: GuestOs| [os.hardware("file=disk", "path=ga", log), os.seed_drive(Path::new("seed.img"))].concat().join(" ");
+        let args = |os: GuestOs| {
+            [
+                os.hardware("file=disk", "path=ga", log),
+                os.seed_drive(Path::new("seed.img")),
+            ]
+            .concat()
+            .join(" ")
+        };
         assert!(args(GuestOs::Linux).contains("virtio"));
         assert!(!args(GuestOs::Windows).contains("virt"));
     }
@@ -1170,7 +1471,11 @@ mod tests {
         let fs = fatfs::FileSystem::new(&mut f, fatfs::FsOptions::new()).unwrap();
         assert_eq!(fs.volume_label().trim_end(), "CIDATA");
         let mut user_data = String::new();
-        fs.root_dir().open_file("user-data").unwrap().read_to_string(&mut user_data).unwrap();
+        fs.root_dir()
+            .open_file("user-data")
+            .unwrap()
+            .read_to_string(&mut user_data)
+            .unwrap();
         assert!(user_data.starts_with("#cloud-config\n"));
         assert!(user_data.contains("qemu-guest-agent"));
         drop(fs);

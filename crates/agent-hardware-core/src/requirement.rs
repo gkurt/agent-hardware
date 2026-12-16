@@ -60,7 +60,10 @@ pub enum Install {
     /// Nothing to download: `agent-hardware setup` does it.
     Setup,
     /// No package for it: the user installs it from `url` by hand.
-    Manual { url: &'static str, steps: &'static str },
+    Manual {
+        url: &'static str,
+        steps: &'static str,
+    },
 }
 
 impl Install {
@@ -68,7 +71,12 @@ impl Install {
     /// know or a list it cannot take (winget and dism take one id per command).
     pub fn package(manager: &str, packages: Vec<String>) -> Option<Install> {
         let m = Manager::named(manager)?;
-        Some(Install::Package { manager: m.name(), command: m.install(&packages)?, uninstall: m.uninstall(&packages)?, packages })
+        Some(Install::Package {
+            manager: m.name(),
+            command: m.install(&packages)?,
+            uninstall: m.uninstall(&packages)?,
+            packages,
+        })
     }
 
     /// The file name a download is recorded under in the ledger: the last part of its url.
@@ -94,7 +102,14 @@ pub enum Manager {
 }
 
 impl Manager {
-    pub const ALL: &'static [Manager] = &[Manager::AptGet, Manager::Dnf, Manager::Pacman, Manager::Winget, Manager::Dism, Manager::Brew];
+    pub const ALL: &'static [Manager] = &[
+        Manager::AptGet,
+        Manager::Dnf,
+        Manager::Pacman,
+        Manager::Winget,
+        Manager::Dism,
+        Manager::Brew,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -120,7 +135,10 @@ impl Manager {
     }
 
     fn with(base: &[&str], packages: &[String]) -> Vec<String> {
-        base.iter().map(|s| s.to_string()).chain(packages.iter().cloned()).collect()
+        base.iter()
+            .map(|s| s.to_string())
+            .chain(packages.iter().cloned())
+            .collect()
     }
 
     /// The command that installs `packages`.
@@ -134,10 +152,25 @@ impl Manager {
             Manager::Pacman => Self::with(&["pacman", "-S", "--needed", "--noconfirm"], packages),
             // Machine-wide installers still raise their own UAC prompt.
             Manager::Winget => Self::with(
-                &["winget", "install", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity", "--exact", "--id"],
+                &[
+                    "winget",
+                    "install",
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                    "--disable-interactivity",
+                    "--exact",
+                    "--id",
+                ],
                 packages,
             ),
-            Manager::Dism => vec!["dism.exe".into(), "/online".into(), "/enable-feature".into(), format!("/featurename:{}", packages[0]), "/all".into(), "/norestart".into()],
+            Manager::Dism => vec![
+                "dism.exe".into(),
+                "/online".into(),
+                "/enable-feature".into(),
+                format!("/featurename:{}", packages[0]),
+                "/all".into(),
+                "/norestart".into(),
+            ],
             Manager::Brew => Self::with(&["brew", "install"], packages),
         })
     }
@@ -154,8 +187,24 @@ impl Manager {
             Manager::AptGet => Self::with(&["dpkg", "--remove"], packages),
             Manager::Dnf => Self::with(&["rpm", "--erase"], packages),
             Manager::Pacman => Self::with(&["pacman", "-R", "--noconfirm"], packages),
-            Manager::Winget => Self::with(&["winget", "uninstall", "--accept-source-agreements", "--disable-interactivity", "--exact", "--id"], packages),
-            Manager::Dism => vec!["dism.exe".into(), "/online".into(), "/disable-feature".into(), format!("/featurename:{}", packages[0]), "/norestart".into()],
+            Manager::Winget => Self::with(
+                &[
+                    "winget",
+                    "uninstall",
+                    "--accept-source-agreements",
+                    "--disable-interactivity",
+                    "--exact",
+                    "--id",
+                ],
+                packages,
+            ),
+            Manager::Dism => vec![
+                "dism.exe".into(),
+                "/online".into(),
+                "/disable-feature".into(),
+                format!("/featurename:{}", packages[0]),
+                "/norestart".into(),
+            ],
             // Refuses, as dpkg does, to remove a formula another installed one depends on.
             Manager::Brew => Self::with(&["brew", "uninstall"], packages),
         })
@@ -168,7 +217,12 @@ impl Manager {
         Some(match self {
             // dpkg-query succeeds for a removed package whose config files remain, so the
             // status is printed and checked; see [`Manager::installed`].
-            Manager::AptGet => vec!["dpkg-query".into(), "--show".into(), "--showformat=${Status}".into(), p],
+            Manager::AptGet => vec![
+                "dpkg-query".into(),
+                "--show".into(),
+                "--showformat=${Status}".into(),
+                p,
+            ],
             Manager::Dnf => vec!["rpm".into(), "--query".into(), p],
             Manager::Pacman => vec!["pacman".into(), "-Q".into(), p],
             Manager::Winget => vec![
@@ -188,7 +242,11 @@ impl Manager {
     /// Whether [`Manager::query`]'s run says the package is installed.
     pub fn installed(self, success: bool, stdout: &str) -> bool {
         match self {
-            Manager::AptGet => success && stdout.trim_end().ends_with(" installed") && stdout.contains("install ok"),
+            Manager::AptGet => {
+                success
+                    && stdout.trim_end().ends_with(" installed")
+                    && stdout.contains("install ok")
+            }
             // `brew list --versions` of a formula that is not installed prints nothing, and
             // some versions of it still succeed.
             Manager::Brew => success && !stdout.trim().is_empty(),
@@ -208,19 +266,46 @@ mod tests {
     #[test]
     fn linux_removes_with_the_tool_that_refuses_to_take_dependents() {
         let p = s(&["pcscd", "libccid"]);
-        assert_eq!(Manager::AptGet.uninstall(&p).unwrap(), s(&["dpkg", "--remove", "pcscd", "libccid"]));
-        assert_eq!(Manager::Dnf.uninstall(&p).unwrap(), s(&["rpm", "--erase", "pcscd", "libccid"]));
-        assert_eq!(Manager::Pacman.uninstall(&p).unwrap(), s(&["pacman", "-R", "--noconfirm", "pcscd", "libccid"]));
+        assert_eq!(
+            Manager::AptGet.uninstall(&p).unwrap(),
+            s(&["dpkg", "--remove", "pcscd", "libccid"])
+        );
+        assert_eq!(
+            Manager::Dnf.uninstall(&p).unwrap(),
+            s(&["rpm", "--erase", "pcscd", "libccid"])
+        );
+        assert_eq!(
+            Manager::Pacman.uninstall(&p).unwrap(),
+            s(&["pacman", "-R", "--noconfirm", "pcscd", "libccid"])
+        );
     }
 
     #[test]
     fn winget_and_dism_take_one_package() {
         assert!(Install::package("winget", s(&["a", "b"])).is_none());
         assert!(Install::package("dism", s(&[])).is_none());
-        let Some(Install::Package { command, uninstall, .. }) = Install::package("dism", s(&["HypervisorPlatform"])) else { panic!() };
-        assert!(command.contains(&"/enable-feature".to_string()) && command.contains(&"/featurename:HypervisorPlatform".to_string()));
-        assert!(uninstall.contains(&"/disable-feature".to_string()) && uninstall.contains(&"/featurename:HypervisorPlatform".to_string()));
-        assert_eq!(Manager::Winget.uninstall(&s(&["Gyan.FFmpeg"])).unwrap().last().unwrap(), "Gyan.FFmpeg");
+        let Some(Install::Package {
+            command, uninstall, ..
+        }) = Install::package("dism", s(&["HypervisorPlatform"]))
+        else {
+            panic!()
+        };
+        assert!(
+            command.contains(&"/enable-feature".to_string())
+                && command.contains(&"/featurename:HypervisorPlatform".to_string())
+        );
+        assert!(
+            uninstall.contains(&"/disable-feature".to_string())
+                && uninstall.contains(&"/featurename:HypervisorPlatform".to_string())
+        );
+        assert_eq!(
+            Manager::Winget
+                .uninstall(&s(&["Gyan.FFmpeg"]))
+                .unwrap()
+                .last()
+                .unwrap(),
+            "Gyan.FFmpeg"
+        );
     }
 
     #[test]
@@ -230,7 +315,12 @@ mod tests {
 
     #[test]
     fn homebrew_installs_unattended_and_must_list_a_version() {
-        let Some(Install::Package { command, uninstall, .. }) = Install::package("brew", s(&["ffmpeg"])) else { panic!() };
+        let Some(Install::Package {
+            command, uninstall, ..
+        }) = Install::package("brew", s(&["ffmpeg"]))
+        else {
+            panic!()
+        };
         assert_eq!(command, s(&["brew", "install", "ffmpeg"]));
         assert_eq!(uninstall, s(&["brew", "uninstall", "ffmpeg"]));
         assert!(Manager::Brew.installed(true, "ffmpeg 8.0_1\n"));

@@ -17,7 +17,8 @@ fn main() {
     match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
         Ok("msvc") if windows => {
             println!("cargo:rustc-link-arg-bins=/STACK:8388608");
-            let ico = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/icons/agent-hardware.ico");
+            let ico = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packaging/icons/agent-hardware.ico");
             println!("cargo:rerun-if-changed={}", ico.display());
             let ico = std::fs::read(&ico).expect("packaging/icons/agent-hardware.ico");
             let res = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("icon.res");
@@ -40,7 +41,11 @@ const RT_GROUP_ICON: u16 = 14;
 fn icon_res(ico: &[u8]) -> Vec<u8> {
     let u16_at = |at: usize| u16::from_le_bytes([ico[at], ico[at + 1]]);
     let u32_at = |at: usize| u32::from_le_bytes(ico[at..at + 4].try_into().unwrap()) as usize;
-    assert_eq!((u16_at(0), u16_at(2)), (0, 1), "agent-hardware.ico is not an icon");
+    assert_eq!(
+        (u16_at(0), u16_at(2)),
+        (0, 1),
+        "agent-hardware.ico is not an icon"
+    );
     let count = u16_at(4);
     // A .res starts with an empty entry, which marks it as 32-bit.
     let mut res = resource_entry(0, 0, &[]);
@@ -66,7 +71,11 @@ fn resource_entry(kind: u16, name: u16, data: &[u8]) -> Vec<u8> {
     let mut entry = Vec::with_capacity(32 + data.len() + 3);
     entry.extend((data.len() as u32).to_le_bytes()); // DataSize
     entry.extend(32u32.to_le_bytes()); // HeaderSize
-    entry.extend([0xFFFF, kind, 0xFFFF, name].iter().flat_map(|n: &u16| n.to_le_bytes())); // TYPE, NAME as ordinals
+    entry.extend(
+        [0xFFFF, kind, 0xFFFF, name]
+            .iter()
+            .flat_map(|n: &u16| n.to_le_bytes()),
+    ); // TYPE, NAME as ordinals
     entry.extend(0u32.to_le_bytes()); // DataVersion
     entry.extend(flags.to_le_bytes()); // MemoryFlags
     entry.extend(language.to_le_bytes()); // LanguageId

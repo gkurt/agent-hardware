@@ -21,7 +21,11 @@ use serde_json::json;
 /// The last lines of a command's output, for an envelope: enough to see why it failed.
 pub fn tail(stdout: &[u8], stderr: &[u8]) -> Vec<String> {
     const LINES: usize = 30;
-    let text = format!("{}{}", String::from_utf8_lossy(stdout), String::from_utf8_lossy(stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(stdout),
+        String::from_utf8_lossy(stderr)
+    );
     let lines: Vec<String> = text
         .lines()
         // winget and dism draw progress with carriage returns; keep each line's last state.
@@ -60,7 +64,11 @@ pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
     if unsafe { libc::geteuid() } == 0 {
         return Ok(());
     }
-    Err(Error::new(ErrorCode::PermissionDenied, format!("{doing} packages needs root")).with_fix("rerun it with sudo"))
+    Err(Error::new(
+        ErrorCode::PermissionDenied,
+        format!("{doing} packages needs root"),
+    )
+    .with_fix("rerun it with sudo"))
 }
 
 #[cfg(windows)]
@@ -74,7 +82,11 @@ pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
             (false, true) => "running a downloaded installer",
             (false, false) => "running a vendor's uninstaller",
         };
-        return Err(Error::new(ErrorCode::PermissionDenied, format!("{what} needs an administrator")).with_fix("rerun it from an elevated PowerShell"));
+        return Err(Error::new(
+            ErrorCode::PermissionDenied,
+            format!("{what} needs an administrator"),
+        )
+        .with_fix("rerun it from an elevated PowerShell"));
     }
     Ok(())
 }
@@ -87,7 +99,11 @@ pub fn may_run(manager: &str, doing: &str) -> Result<(), Error> {
     if unsafe { libc::geteuid() } != 0 {
         return Ok(());
     }
-    Err(Error::new(ErrorCode::PermissionDenied, format!("Homebrew refuses {doing} packages as root")).with_fix("rerun it without sudo"))
+    Err(Error::new(
+        ErrorCode::PermissionDenied,
+        format!("Homebrew refuses {doing} packages as root"),
+    )
+    .with_fix("rerun it without sudo"))
 }
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
@@ -109,19 +125,35 @@ pub fn present(manager: Manager, package: &str) -> Option<bool> {
 
 /// Run a command line, captured (stdout carries exactly one envelope), into a result entry.
 pub fn run_command(name: &str, command: &[String]) -> (bool, serde_json::Value) {
-    match std::process::Command::new(&command[0]).args(&command[1..]).stdin(std::process::Stdio::null()).output() {
+    match std::process::Command::new(&command[0])
+        .args(&command[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+    {
         Ok(out) => {
             let ok = out.status.success();
-            (ok, json!({ "name": name, "command": command, "ok": ok, "exit": out.status.code(), "output": tail(&out.stdout, &out.stderr) }))
+            (
+                ok,
+                json!({ "name": name, "command": command, "ok": ok, "exit": out.status.code(), "output": tail(&out.stdout, &out.stderr) }),
+            )
         }
-        Err(e) => (false, json!({ "name": name, "command": command, "ok": false, "error": e.to_string() })),
+        Err(e) => (
+            false,
+            json!({ "name": name, "command": command, "ok": false, "error": e.to_string() }),
+        ),
     }
 }
 
 pub fn run(names: &[String], print_only: bool) -> Envelope {
     let all = requirements();
     if all.is_empty() {
-        return Envelope::err("install", Error::new(ErrorCode::Unsupported, "install knows no requirements on this OS yet"));
+        return Envelope::err(
+            "install",
+            Error::new(
+                ErrorCode::Unsupported,
+                "install knows no requirements on this OS yet",
+            ),
+        );
     }
     let ledger_path = ledger::path();
     if names.is_empty() {
@@ -140,14 +172,24 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
     let mut chosen: Vec<&Requirement> = Vec::new();
     for name in names {
         if name == "all" {
-            chosen.extend(all.iter().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Package { .. } | Install::Download { .. })));
+            chosen.extend(all.iter().filter(|r| {
+                r.installed != Some(true)
+                    && matches!(
+                        r.install,
+                        Install::Package { .. } | Install::Download { .. }
+                    )
+            }));
             continue;
         }
         match all.iter().find(|r| r.name.eq_ignore_ascii_case(name)) {
             Some(r) => chosen.push(r),
             None => {
                 let valid: Vec<&str> = all.iter().map(|r| r.name).chain(["all"]).collect();
-                return Envelope::err("install", Error::invalid(format!("no requirement named {name:?}")).with_details(json!({ "valid": valid })));
+                return Envelope::err(
+                    "install",
+                    Error::invalid(format!("no requirement named {name:?}"))
+                        .with_details(json!({ "valid": valid })),
+                );
             }
         }
     }
@@ -160,29 +202,53 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         let (action, command) = match (&r.install, r.installed) {
             (_, Some(true)) => ("installed already", None),
             (Install::Package { command, .. }, _) => ("run", Some(command.clone())),
-            (Install::Download { installer, args, .. }, _) => {
-                ("download, check both pinned hashes, run", Some(std::iter::once(installer.to_string()).chain(args.iter().map(|a| a.to_string())).collect()))
-            }
+            (
+                Install::Download {
+                    installer, args, ..
+                },
+                _,
+            ) => (
+                "download, check both pinned hashes, run",
+                Some(
+                    std::iter::once(installer.to_string())
+                        .chain(args.iter().map(|a| a.to_string()))
+                        .collect(),
+                ),
+            ),
             (Install::Setup, _) => ("run `agent-hardware setup`", None),
             (Install::Manual { .. }, _) => ("install it by hand", None),
         };
         plan.push(json!({ "name": r.name, "action": action, "command": command, "install": r.install, "note": r.note }));
     }
     if print_only {
-        return Envelope::ok("install", json!({ "ran": false, "plan": plan, "ledger": ledger_path }));
+        return Envelope::ok(
+            "install",
+            json!({ "ran": false, "plan": plan, "ledger": ledger_path }),
+        );
     }
 
     let runnable: Vec<(&Requirement, Manager, &Vec<String>, &Vec<String>)> = chosen
         .iter()
         .filter(|r| r.installed != Some(true))
         .filter_map(|r| match &r.install {
-            Install::Package { manager, packages, command, .. } => Manager::named(manager).map(|m| (*r, m, packages, command)),
+            Install::Package {
+                manager,
+                packages,
+                command,
+                ..
+            } => Manager::named(manager).map(|m| (*r, m, packages, command)),
             Install::Download { .. } | Install::Setup | Install::Manual { .. } => None,
         })
         .collect();
-    let downloads: Vec<&Requirement> =
-        chosen.iter().copied().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Download { .. })).collect();
-    let managers = runnable.iter().map(|(_, m, _, _)| m.name()).chain(downloads.iter().map(|_| DOWNLOAD));
+    let downloads: Vec<&Requirement> = chosen
+        .iter()
+        .copied()
+        .filter(|r| r.installed != Some(true) && matches!(r.install, Install::Download { .. }))
+        .collect();
+    let managers = runnable
+        .iter()
+        .map(|(_, m, _, _)| m.name())
+        .chain(downloads.iter().map(|_| DOWNLOAD));
     for manager in managers {
         if let Err(e) = may_run(manager, "installing") {
             return Envelope::err("install", e.with_details(json!({ "plan": plan })));
@@ -199,8 +265,17 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         // stands, which said missing or this would not be runnable, and the command's success
         // says present. A query that could not run says nothing, and nothing is recorded.
         let has_query = manager.query("").is_some();
-        let state = |p: &str, otherwise: bool| if has_query { present(*manager, p) } else { Some(otherwise) };
-        let missing: Vec<&String> = packages.iter().filter(|p| state(p, false) == Some(false)).collect();
+        let state = |p: &str, otherwise: bool| {
+            if has_query {
+                present(*manager, p)
+            } else {
+                Some(otherwise)
+            }
+        };
+        let missing: Vec<&String> = packages
+            .iter()
+            .filter(|p| state(p, false) == Some(false))
+            .collect();
         let (ok, result) = run_command(r.name, command);
         if !ok {
             failed.push(r.name);
@@ -210,18 +285,39 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
             for p in missing {
                 if state(p, ok) == Some(true) {
                     ledger.record_package(r.name, manager.name(), p);
-                    recorded.push(json!({ "requirement": r.name, "manager": manager.name(), "package": p }));
+                    recorded.push(
+                        json!({ "requirement": r.name, "manager": manager.name(), "package": p }),
+                    );
                 }
             }
         }
     }
     for r in &downloads {
-        let Install::Download { url, sha256, installer, installer_sha256, args, .. } = &r.install else { continue };
-        let pinned = crate::download::Pinned { name: r.name, url, sha256, installer, installer_sha256, args };
+        let Install::Download {
+            url,
+            sha256,
+            installer,
+            installer_sha256,
+            args,
+            ..
+        } = &r.install
+        else {
+            continue;
+        };
+        let pinned = crate::download::Pinned {
+            name: r.name,
+            url,
+            sha256,
+            installer,
+            installer_sha256,
+            args,
+        };
         let (ok, result) = crate::download::install(&pinned);
         results.push(result);
         // The requirement's own check says whether it is there now; it said missing before.
-        let present = requirements().iter().any(|n| n.name == r.name && n.installed == Some(true));
+        let present = requirements()
+            .iter()
+            .any(|n| n.name == r.name && n.installed == Some(true));
         if !ok || !present {
             failed.push(r.name);
         }
@@ -236,9 +332,20 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
         Err(e) => Some(e.message.clone()),
     };
 
-    let by_hand: Vec<&Requirement> = chosen.iter().copied().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Manual { .. })).collect();
-    let by_setup: Vec<&str> = chosen.iter().filter(|r| r.installed != Some(true) && matches!(r.install, Install::Setup)).map(|r| r.name).collect();
-    let after: Vec<Requirement> = requirements().into_iter().filter(|r| chosen.iter().any(|c| c.name == r.name)).collect();
+    let by_hand: Vec<&Requirement> = chosen
+        .iter()
+        .copied()
+        .filter(|r| r.installed != Some(true) && matches!(r.install, Install::Manual { .. }))
+        .collect();
+    let by_setup: Vec<&str> = chosen
+        .iter()
+        .filter(|r| r.installed != Some(true) && matches!(r.install, Install::Setup))
+        .map(|r| r.name)
+        .collect();
+    let after: Vec<Requirement> = requirements()
+        .into_iter()
+        .filter(|r| chosen.iter().any(|c| c.name == r.name))
+        .collect();
     let data = json!({
         "ran": !runnable.is_empty() || !downloads.is_empty(),
         "results": results,
@@ -253,16 +360,31 @@ pub fn run(names: &[String], print_only: bool) -> Envelope {
     if !failed.is_empty() {
         return Envelope::err(
             "install",
-            Error::new(ErrorCode::InstallFailed, format!("installing {} failed; details.results has the output", failed.join(", "))).with_details(data),
+            Error::new(
+                ErrorCode::InstallFailed,
+                format!(
+                    "installing {} failed; details.results has the output",
+                    failed.join(", ")
+                ),
+            )
+            .with_details(data),
         );
     }
     if !by_hand.is_empty() {
         let names: Vec<&str> = by_hand.iter().map(|r| r.name).collect();
         return Envelope::err(
             "install",
-            Error::new(ErrorCode::Unsupported, format!("{} has no package to install; details.by_hand says where it comes from", names.join(", ")))
-                .with_fix("install it from the url in details.by_hand, then rerun `agent-hardware setup`")
-                .with_details(data),
+            Error::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{} has no package to install; details.by_hand says where it comes from",
+                    names.join(", ")
+                ),
+            )
+            .with_fix(
+                "install it from the url in details.by_hand, then rerun `agent-hardware setup`",
+            )
+            .with_details(data),
         );
     }
     Envelope::ok("install", data)
@@ -275,7 +397,10 @@ mod tests {
     #[test]
     fn tail_keeps_the_last_state_of_progress_lines() {
         let out = b"Downloading\r  10%\r 100%\nInstalled\n\n";
-        assert_eq!(tail(out, b"warning\n"), vec!["100%", "Installed", "warning"]);
+        assert_eq!(
+            tail(out, b"warning\n"),
+            vec!["100%", "Installed", "warning"]
+        );
     }
 
     #[test]

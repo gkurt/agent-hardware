@@ -1,6 +1,7 @@
-//! macOS backends. macOS has no USB/IP client and gives virtual HID devices only to apps Apple
-//! has entitled (`com.apple.developer.hid.virtual.device`), so its devices are the OS's own
-//! virtual ones, and its keyboards and mice posted input:
+//! macOS backends. macOS has no USB/IP client. It gives a process a USB host controller of its
+//! own, and virtual HID devices, only where Apple has entitled the app
+//! (`com.apple.developer.usb.host-controller-interface`, `com.apple.developer.hid.virtual.device`),
+//! so most of its devices are the OS's own virtual ones, and its keyboards and mice posted input:
 //!
 //! - [`pty`]: serial ports and GPS receivers as pseudo-terminals.
 //! - [`diskimage`]: USB sticks as disk images attached as removable disks.
@@ -27,6 +28,9 @@
 //! - [`tunnel`]: network adapters as packet tunnels of agent-hardware's network extension, a
 //!   NetworkExtension system extension, which macOS runs only for an app signed with
 //!   provisioning profiles that grant it; unavailable, saying so, until it is active.
+//! - [`usbhost`]: standard USB devices (gamepads, USB sticks) on a USB host controller of
+//!   agent-hardware's own, for a build signed with the entitlement Apple grants for it;
+//!   unavailable, saying so, without it.
 #![cfg(target_os = "macos")]
 
 mod cf;
@@ -49,10 +53,13 @@ pub mod setup;
 mod sys;
 pub mod sysext;
 mod tunnel;
+mod usbhost;
 
 use agent_hardware_core::{Backend, HostSettings};
 
-pub use sys::{default_interface, ipv4_routes, keyboard_layout, platform, process_started, with_main_run_loop};
+pub use sys::{
+    default_interface, ipv4_routes, keyboard_layout, platform, process_started, with_main_run_loop,
+};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends() -> Vec<Box<dyn Backend>> {
@@ -71,6 +78,9 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         // Before tunnel: an Ethernet adapter is what the other OSes get, where a tunnel is a VPN.
         Box::new(dext::DextBackend),
         Box::new(tunnel::TunnelBackend),
+        // Last: a gamepad and a USB stick have backends that need no entitlement Apple grants
+        // on request, and `auto` keeps them; `--via usb` chooses this one.
+        Box::new(usbhost::UsbHostBackend),
     ]
 }
 

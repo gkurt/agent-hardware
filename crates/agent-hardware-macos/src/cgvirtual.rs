@@ -20,7 +20,8 @@
 
 use crate::cg::{self, DisplayId};
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, DisplayMode, Error, ErrorCode, InputEvent, Monitor, Picture, PlugSpec, Result, State, Via,
+    Backend, BackendStatus, Device, DeviceKind, DisplayMode, Error, ErrorCode, InputEvent, Monitor,
+    Picture, PlugSpec, Result, State, Via,
 };
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::{autoreleasepool, Allocated, Retained};
@@ -71,7 +72,9 @@ fn classes() -> Option<Classes> {
 }
 
 fn responds(class: &AnyClass, selectors: &[&CStr]) -> bool {
-    selectors.iter().all(|s| class.instance_method(Sel::register(s)).is_some())
+    selectors
+        .iter()
+        .all(|s| class.instance_method(Sel::register(s)).is_some())
 }
 
 /// Whether this macOS has the classes and every selector `plug` sends; why not, if not.
@@ -91,8 +94,10 @@ fn missing() -> Option<String> {
             c"setProductID:",
             c"setVendorID:",
         ],
-    ) && responds(c.display, &[c"initWithDescriptor:", c"applySettings:", c"displayID"])
-        && responds(c.settings, &[c"setModes:", c"setHiDPI:"])
+    ) && responds(
+        c.display,
+        &[c"initWithDescriptor:", c"applySettings:", c"displayID"],
+    ) && responds(c.settings, &[c"setModes:", c"setHiDPI:"])
         && responds(c.mode, &[c"initWithWidth:height:refreshRate:"]);
     (!ok).then(|| "this macOS's CGVirtualDisplay classes lack a method agent-hardware sends".into())
 }
@@ -110,7 +115,13 @@ impl Backend for CgVirtualBackend {
 
     fn status(&self) -> BackendStatus {
         let missing = missing();
-        BackendStatus { via: Via::CgVirtual, available: missing.is_none(), kinds: self.kinds().to_vec(), reason: missing, fix: None }
+        BackendStatus {
+            via: Via::CgVirtual,
+            available: missing.is_none(),
+            kinds: self.kinds().to_vec(),
+            reason: missing,
+            fix: None,
+        }
     }
 
     fn caveat(&self, _kind: DeviceKind) -> Option<String> {
@@ -123,20 +134,39 @@ impl Backend for CgVirtualBackend {
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         if spec.kind != DeviceKind::Display {
-            return Err(Error::new(ErrorCode::Unsupported, format!("a virtual display cannot be a {}", spec.kind.name())));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("a virtual display cannot be a {}", spec.kind.name()),
+            ));
         }
         if let Some(why) = missing() {
             return Err(Error::new(ErrorCode::BackendUnavailable, why));
         }
-        let before: Vec<_> = cg::online().into_iter().filter(|o| cg::mirrors(*o).is_none()).map(|o| (o, cg::bounds(o))).collect();
-        let modes_before: Vec<_> = before.iter().filter_map(|(o, _)| cg::mode(*o).map(|m| (*o, m))).collect();
+        let before: Vec<_> = cg::online()
+            .into_iter()
+            .filter(|o| cg::mirrors(*o).is_none())
+            .map(|o| (o, cg::bounds(o)))
+            .collect();
+        let modes_before: Vec<_> = before
+            .iter()
+            .filter_map(|(o, _)| cg::mode(*o).map(|m| (*o, m)))
+            .collect();
         // On the main thread, as every WindowServer call that changes the displays is made.
-        let display = crate::sys::on_main(|| autoreleasepool(|_| create(spec))).ok_or_else(|| {
-            Error::new(ErrorCode::BackendUnavailable, "the WindowServer refused the virtual display")
+        let display =
+            crate::sys::on_main(|| autoreleasepool(|_| create(spec))).ok_or_else(|| {
+                Error::new(
+                    ErrorCode::BackendUnavailable,
+                    "the WindowServer refused the virtual display",
+                )
                 .with_details(json!({ "mode": spec.display.name() }))
-        })?;
+            })?;
         let id = display.id;
-        let device = VirtualDisplay { display: Mutex::new(Some(display)), id, native: spec.display, seen: Mutex::new(Seen::default()) };
+        let device = VirtualDisplay {
+            display: Mutex::new(Some(display)),
+            id,
+            native: spec.display,
+            seen: Mutex::new(Seen::default()),
+        };
         let placed = settle(id, spec.display, &before, &modes_before);
         Ok(Box::new(VirtualDisplayDevice { device, placed }))
     }
@@ -166,7 +196,9 @@ impl Drop for Held {
 /// FNV-1a over the serial: a stable 32-bit serial number for the display's EDID, which macOS
 /// keys the arrangement it remembers on.
 fn serial_number(serial: &str) -> u32 {
-    serial.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+    serial.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ b as u32).wrapping_mul(0x0100_0193)
+    })
 }
 
 /// The modes offered: the GUD display's list (the native mode first, then standard smaller
@@ -176,7 +208,11 @@ fn modes(native: DisplayMode) -> Vec<(u32, u32, f64)> {
         .iter()
         .map(|t| {
             let (w, h) = (t.hdisplay as u32, t.vdisplay as u32);
-            let refresh = if (w, h) == (native.width, native.height) { native.refresh } else { native.refresh.min(60) };
+            let refresh = if (w, h) == (native.width, native.height) {
+                native.refresh
+            } else {
+                native.refresh.min(60)
+            };
             (w, h, refresh as f64)
         })
         .collect()
@@ -200,7 +236,8 @@ fn create(spec: &PlugSpec) -> Option<Held> {
             return None;
         }
         // From here the queue is released with `Held`, or below if no display comes of it.
-        let ns_name: Retained<AnyObject> = msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()];
+        let ns_name: Retained<AnyObject> =
+            msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()];
         let descriptor: Retained<AnyObject> = msg_send![c.descriptor, new];
         let _: () = msg_send![&*descriptor, setQueue: queue.cast::<AnyObject>()];
         let _: () = msg_send![&*descriptor, setName: &*ns_name];
@@ -215,12 +252,14 @@ fn create(spec: &PlugSpec) -> Option<Held> {
             .into_iter()
             .map(|(w, h, hz)| {
                 let alloc: Allocated<AnyObject> = msg_send![c.mode, alloc];
-                let mode: Retained<AnyObject> = msg_send![alloc, initWithWidth: w, height: h, refreshRate: hz];
+                let mode: Retained<AnyObject> =
+                    msg_send![alloc, initWithWidth: w, height: h, refreshRate: hz];
                 mode
             })
             .collect();
         let raw: Vec<*const AnyObject> = modes.iter().map(Retained::as_ptr).collect();
-        let array: Retained<AnyObject> = msg_send![class!(NSArray), arrayWithObjects: raw.as_ptr(), count: raw.len()];
+        let array: Retained<AnyObject> =
+            msg_send![class!(NSArray), arrayWithObjects: raw.as_ptr(), count: raw.len()];
         let settings: Retained<AnyObject> = msg_send![c.settings, new];
         let _: () = msg_send![&*settings, setModes: &*array];
         // HiDPI on: macOS adds 2x modes ("looks like" half the size: 960x540 points at
@@ -229,14 +268,19 @@ fn create(spec: &PlugSpec) -> Option<Held> {
         let _: () = msg_send![&*settings, setHiDPI: 1u32];
 
         let alloc: Allocated<AnyObject> = msg_send![c.display, alloc];
-        let display: Option<Retained<AnyObject>> = msg_send![alloc, initWithDescriptor: &*descriptor];
+        let display: Option<Retained<AnyObject>> =
+            msg_send![alloc, initWithDescriptor: &*descriptor];
         let Some(display) = display else {
             dispatch_release(queue);
             return None;
         };
         let applied: bool = msg_send![&*display, applySettings: &*settings];
         let id: u32 = msg_send![&*display, displayID];
-        let held = Held { object: Some(display), queue, id };
+        let held = Held {
+            object: Some(display),
+            queue,
+            id,
+        };
         (applied && id != 0).then_some(held)
     }
 }
@@ -244,21 +288,41 @@ fn create(spec: &PlugSpec) -> Option<Held> {
 /// Where a display goes: right of the others' far edge, top-aligned with the highest.
 /// `None` with no other display.
 fn beside(others: &[(DisplayId, [f64; 4])]) -> Option<(i32, i32)> {
-    let right = others.iter().map(|(_, r)| (r[0] + r[2]).round() as i32).max()?;
-    let top = others.iter().map(|(_, r)| r[1].round() as i32).min().unwrap_or(0);
+    let right = others
+        .iter()
+        .map(|(_, r)| (r[0] + r[2]).round() as i32)
+        .max()?;
+    let top = others
+        .iter()
+        .map(|(_, r)| r[1].round() as i32)
+        .min()
+        .unwrap_or(0);
     Some((right, top))
 }
 
 /// Every move that puts the displays back where `before` had them (those still there) and
 /// ours right of them. Empty when nothing needs to move.
-fn moves_back(ours: DisplayId, now: &[(DisplayId, [f64; 4])], before: &[(DisplayId, [f64; 4])]) -> Vec<(DisplayId, (i32, i32))> {
+fn moves_back(
+    ours: DisplayId,
+    now: &[(DisplayId, [f64; 4])],
+    before: &[(DisplayId, [f64; 4])],
+) -> Vec<(DisplayId, (i32, i32))> {
     let at = |r: &[f64; 4]| (r[0].round() as i32, r[1].round() as i32);
-    let kept: Vec<(DisplayId, [f64; 4])> = before.iter().filter(|(id, _)| now.iter().any(|(n, _)| n == id)).copied().collect();
-    let mut wanted: Vec<(DisplayId, (i32, i32))> = kept.iter().map(|(id, r)| (*id, at(r))).collect();
+    let kept: Vec<(DisplayId, [f64; 4])> = before
+        .iter()
+        .filter(|(id, _)| now.iter().any(|(n, _)| n == id))
+        .copied()
+        .collect();
+    let mut wanted: Vec<(DisplayId, (i32, i32))> =
+        kept.iter().map(|(id, r)| (*id, at(r))).collect();
     if let Some(spot) = beside(&kept) {
         wanted.push((ours, spot));
     }
-    let moved = wanted.iter().any(|(id, o)| now.iter().find(|(n, _)| n == id).is_none_or(|(_, r)| at(r) != *o));
+    let moved = wanted.iter().any(|(id, o)| {
+        now.iter()
+            .find(|(n, _)| n == id)
+            .is_none_or(|(_, r)| at(r) != *o)
+    });
     if moved {
         wanted
     } else {
@@ -273,7 +337,12 @@ fn moves_back(ours: DisplayId, now: &[(DisplayId, [f64; 4])], before: &[(Display
 /// back where an earlier session had them, and drive it and the others in modes set then (a
 /// display of ours at `--scale 2` went back to 1x when a second one came). macOS settles all
 /// that after the display appears, so this looks again until it holds.
-fn settle(id: DisplayId, native: DisplayMode, before: &[(DisplayId, [f64; 4])], modes_before: &[(DisplayId, cg::Mode)]) -> bool {
+fn settle(
+    id: DisplayId,
+    native: DisplayMode,
+    before: &[(DisplayId, [f64; 4])],
+    modes_before: &[(DisplayId, cg::Mode)],
+) -> bool {
     for attempt in 0..SETTLE_ATTEMPTS {
         if attempt > 0 {
             std::thread::sleep(SETTLE_INTERVAL);
@@ -283,10 +352,17 @@ fn settle(id: DisplayId, native: DisplayMode, before: &[(DisplayId, [f64; 4])], 
         }
         // Both ways: macOS may mirror the new display onto one of the user's, or one of
         // theirs (the built-in one, at the new display's mode) onto the new one.
-        if cg::unmirror(id).is_err() || cg::mirrors(id).is_some() || cg::online().into_iter().any(|o| cg::mirrors(o) == Some(id)) {
+        if cg::unmirror(id).is_err()
+            || cg::mirrors(id).is_some()
+            || cg::online().into_iter().any(|o| cg::mirrors(o) == Some(id))
+        {
             continue;
         }
-        let now: Vec<_> = cg::online().into_iter().filter(|o| cg::mirrors(*o).is_none()).map(|o| (o, cg::bounds(o))).collect();
+        let now: Vec<_> = cg::online()
+            .into_iter()
+            .filter(|o| cg::mirrors(*o).is_none())
+            .map(|o| (o, cg::bounds(o)))
+            .collect();
         let is_native = |m: &cg::Mode| {
             m.pixel_width == native.width as usize
                 && m.pixel_height == native.height as usize
@@ -295,10 +371,20 @@ fn settle(id: DisplayId, native: DisplayMode, before: &[(DisplayId, [f64; 4])], 
         };
         let mut modes: Vec<(DisplayId, cg::Mode)> = match cg::mode(id) {
             Some(m) if is_native(&m) => Vec::new(),
-            _ => cg::modes(id).into_iter().find(is_native).map(|m| (id, m)).into_iter().collect(),
+            _ => cg::modes(id)
+                .into_iter()
+                .find(is_native)
+                .map(|m| (id, m))
+                .into_iter()
+                .collect(),
         };
         // The others back in their modes, and so in the sizes `before` measured.
-        modes.extend(modes_before.iter().filter(|(o, m)| cg::is_online(*o) && !cg::mode(*o).is_some_and(|now| now.same(m))).copied());
+        modes.extend(
+            modes_before
+                .iter()
+                .filter(|(o, m)| cg::is_online(*o) && !cg::mode(*o).is_some_and(|now| now.same(m)))
+                .copied(),
+        );
         let moves = moves_back(id, &now, before);
         if moves.is_empty() && modes.is_empty() && !cg::is_main(id) {
             return true;
@@ -320,18 +406,29 @@ struct Seen {
 /// The part of two same-sized pictures that differs: x, y, width, height.
 fn changed_rect(a: &[u8], b: &[u8], width: u32, height: u32) -> Option<[u32; 4]> {
     let row = width as usize * 3;
-    let rows: Vec<usize> = (0..height as usize).filter(|y| a[y * row..(y + 1) * row] != b[y * row..(y + 1) * row]).collect();
+    let rows: Vec<usize> = (0..height as usize)
+        .filter(|y| a[y * row..(y + 1) * row] != b[y * row..(y + 1) * row])
+        .collect();
     let (top, bottom) = (*rows.first()?, *rows.last()?);
     let (mut left, mut right) = (width as usize, 0usize);
     for y in top..=bottom {
         let (ra, rb) = (&a[y * row..(y + 1) * row], &b[y * row..(y + 1) * row]);
-        if let Some(l) = (0..width as usize).find(|x| ra[x * 3..x * 3 + 3] != rb[x * 3..x * 3 + 3]) {
+        if let Some(l) = (0..width as usize).find(|x| ra[x * 3..x * 3 + 3] != rb[x * 3..x * 3 + 3])
+        {
             left = left.min(l);
-            let r = (0..width as usize).rev().find(|x| ra[x * 3..x * 3 + 3] != rb[x * 3..x * 3 + 3]).unwrap_or(l);
+            let r = (0..width as usize)
+                .rev()
+                .find(|x| ra[x * 3..x * 3 + 3] != rb[x * 3..x * 3 + 3])
+                .unwrap_or(l);
             right = right.max(r);
         }
     }
-    Some([left as u32, top as u32, (right - left + 1) as u32, (bottom - top + 1) as u32])
+    Some([
+        left as u32,
+        top as u32,
+        (right - left + 1) as u32,
+        (bottom - top + 1) as u32,
+    ])
 }
 
 struct VirtualDisplay {
@@ -347,7 +444,9 @@ impl Monitor for VirtualDisplay {
         let (width, height, rgb) = cg::picture(self.id)?;
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let changed = match &seen.last {
-            Some((w, h, before)) if (*w, *h) == (width, height) => changed_rect(before, &rgb, width, height),
+            Some((w, h, before)) if (*w, *h) == (width, height) => {
+                changed_rect(before, &rgb, width, height)
+            }
             _ => Some([0, 0, width, height]),
         };
         if let Some(rect) = changed {
@@ -376,7 +475,10 @@ struct VirtualDisplayDevice {
 
 impl Device for VirtualDisplayDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a display takes no input events; use screenshot or record"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a display takes no input events; use screenshot or record",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -427,7 +529,13 @@ impl Device for VirtualDisplayDevice {
 
     fn unplug(&self) -> Result<()> {
         // Dropping it releases the display, which disconnects it.
-        drop(self.device.display.lock().unwrap_or_else(|e| e.into_inner()).take());
+        drop(
+            self.device
+                .display
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+        );
         Ok(())
     }
 }
@@ -437,13 +545,22 @@ mod tests {
     use super::*;
 
     fn desk() -> Vec<(DisplayId, [f64; 4])> {
-        vec![(1, [0.0, 0.0, 1512.0, 982.0]), (2, [1512.0, 0.0, 1920.0, 1080.0])]
+        vec![
+            (1, [0.0, 0.0, 1512.0, 982.0]),
+            (2, [1512.0, 0.0, 1920.0, 1080.0]),
+        ]
     }
 
     #[test]
     fn a_new_display_goes_right_of_the_others() {
         assert_eq!(beside(&desk()), Some((3432, 0)));
-        assert_eq!(beside(&[(1, [0.0, 200.0, 1512.0, 982.0]), (2, [1512.0, -100.0, 1920.0, 1080.0])]), Some((3432, -100)));
+        assert_eq!(
+            beside(&[
+                (1, [0.0, 200.0, 1512.0, 982.0]),
+                (2, [1512.0, -100.0, 1920.0, 1080.0])
+            ]),
+            Some((3432, -100))
+        );
         assert_eq!(beside(&[]), None);
     }
 
@@ -451,18 +568,38 @@ mod tests {
     fn the_others_go_back_and_ours_beside_them() {
         let before = desk();
         // macOS moved display 2 and gave ours (9) the origin.
-        let now = vec![(9, [0.0, 0.0, 1920.0, 1080.0]), (1, [1920.0, 0.0, 1512.0, 982.0]), (2, [3432.0, 0.0, 1920.0, 1080.0])];
-        assert_eq!(moves_back(9, &now, &before), vec![(1, (0, 0)), (2, (1512, 0)), (9, (3432, 0))]);
+        let now = vec![
+            (9, [0.0, 0.0, 1920.0, 1080.0]),
+            (1, [1920.0, 0.0, 1512.0, 982.0]),
+            (2, [3432.0, 0.0, 1920.0, 1080.0]),
+        ];
+        assert_eq!(
+            moves_back(9, &now, &before),
+            vec![(1, (0, 0)), (2, (1512, 0)), (9, (3432, 0))]
+        );
         // All where they belong: nothing to do.
-        let settled = vec![(1, [0.0, 0.0, 1512.0, 982.0]), (2, [1512.0, 0.0, 1920.0, 1080.0]), (9, [3432.0, 0.0, 1920.0, 1080.0])];
+        let settled = vec![
+            (1, [0.0, 0.0, 1512.0, 982.0]),
+            (2, [1512.0, 0.0, 1920.0, 1080.0]),
+            (9, [3432.0, 0.0, 1920.0, 1080.0]),
+        ];
         assert!(moves_back(9, &settled, &before).is_empty());
     }
 
     #[test]
     fn modes_and_serials() {
-        let m = modes(DisplayMode { width: 1920, height: 1080, refresh: 75 });
+        let m = modes(DisplayMode {
+            width: 1920,
+            height: 1080,
+            refresh: 75,
+        });
         assert_eq!(m[0], (1920, 1080, 75.0));
-        assert!(m[1..].iter().all(|(w, h, hz)| *w <= 1920 && *h <= 1080 && *hz == 60.0), "{m:?}");
+        assert!(
+            m[1..]
+                .iter()
+                .all(|(w, h, hz)| *w <= 1920 && *h <= 1080 && *hz == 60.0),
+            "{m:?}"
+        );
         assert_ne!(serial_number("AH-a-disp1"), serial_number("AH-a-disp2"));
     }
 

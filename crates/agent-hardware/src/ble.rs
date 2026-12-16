@@ -4,7 +4,9 @@
 //! bluetooth` is one with the HID service, whose input reports are the USB device's.
 
 use agent_hardware_core::{
-    AudioSink, BleCommand, ClassicPeripheral, Device, DeviceKind, EarbudsSpec, Error, ErrorCode, GattSpec, HidProfile, HidRole, Inbox, InputEvent, LineEvent, ModemLines, Peripheral, Player, PlugSpec, Radio, Recording, Result, SerialPort, Sound, State, Tape, PRESETS, SPEAKER_CHANNELS,
+    AudioSink, BleCommand, ClassicPeripheral, Device, DeviceKind, EarbudsSpec, Error, ErrorCode,
+    GattSpec, HidProfile, HidRole, Inbox, InputEvent, LineEvent, ModemLines, Peripheral, Player,
+    PlugSpec, Radio, Recording, Result, SerialPort, Sound, State, Tape, PRESETS, SPEAKER_CHANNELS,
 };
 use agent_hardware_usb::hid;
 use serde_json::{json, Value};
@@ -23,11 +25,22 @@ pub struct BleDevice {
 
 impl BleDevice {
     /// Put `peripheral` in range of `radio`, the radio of adapter `adapter`.
-    pub fn plug(id: &str, kind: DeviceKind, adapter: &str, radio: Arc<dyn Radio>, peripheral: Peripheral) -> Result<Self> {
+    pub fn plug(
+        id: &str,
+        kind: DeviceKind,
+        adapter: &str,
+        radio: Arc<dyn Radio>,
+        peripheral: Peripheral,
+    ) -> Result<Self> {
         let mut details = peripheral.details();
         details["adapter"] = json!(adapter);
         radio.add(id, peripheral)?;
-        Ok(BleDevice { id: id.to_string(), kind, radio, details })
+        Ok(BleDevice {
+            id: id.to_string(),
+            kind,
+            radio,
+            details,
+        })
     }
 }
 
@@ -35,12 +48,23 @@ impl BleDevice {
 /// map, idle report and ids, in the HID service.
 pub fn hid(spec: &PlugSpec) -> GattSpec {
     let (role, report_map) = match spec.kind {
-        DeviceKind::Mouse if spec.absolute => (HidRole::Mouse, hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR),
+        DeviceKind::Mouse if spec.absolute => {
+            (HidRole::Mouse, hid::ABSOLUTE_MOUSE_REPORT_DESCRIPTOR)
+        }
         DeviceKind::Mouse => (HidRole::Mouse, hid::MOUSE_REPORT_DESCRIPTOR),
         _ => (HidRole::Keyboard, hid::KEYBOARD_REPORT_DESCRIPTOR),
     };
-    let idle = State::plugged(spec.kind, false).map(|s| hid::report(&s)).unwrap_or_default();
-    let profile = HidProfile { role, report_map: report_map.to_vec(), idle_report: idle, vendor_id: spec.vendor_id, product_id: spec.product_id, version: 0x0100 };
+    let idle = State::plugged(spec.kind, false)
+        .map(|s| hid::report(&s))
+        .unwrap_or_default();
+    let profile = HidProfile {
+        role,
+        report_map: report_map.to_vec(),
+        idle_report: idle,
+        vendor_id: spec.vendor_id,
+        product_id: spec.product_id,
+        version: 0x0100,
+    };
     GattSpec::hid(&profile, &spec.name)
 }
 
@@ -69,7 +93,9 @@ impl Device for BleDevice {
         // A keyboard's LEDs, as a USB keyboard's observed has them. The report is one byte, but
         // BlueZ writes what the kernel gives it, and a write to the hidraw node of a keyboard
         // without report IDs keeps its leading ID byte 0: the LEDs are the last byte either way.
-        let leds = o["output_report"].as_str().and_then(|h| u8::from_str_radix(h.get(h.len().checked_sub(2)?..)?, 16).ok());
+        let leds = o["output_report"]
+            .as_str()
+            .and_then(|h| u8::from_str_radix(h.get(h.len().checked_sub(2)?..)?, 16).ok());
         if let (DeviceKind::Keyboard, Some(leds)) = (self.kind, leds) {
             o["leds"] = hid::keyboard_leds(leds);
         }
@@ -97,13 +123,25 @@ pub struct ClassicSerial {
 
 impl ClassicSerial {
     /// Put a serial port named `name` in range of `radio`, the radio of adapter `adapter`.
-    pub fn plug(id: &str, name: &str, serial: &str, io: agent_hardware_core::Io, adapter: &str, radio: Arc<dyn Radio>) -> Result<Self> {
+    pub fn plug(
+        id: &str,
+        name: &str,
+        serial: &str,
+        io: agent_hardware_core::Io,
+        adapter: &str,
+        radio: Arc<dyn Radio>,
+    ) -> Result<Self> {
         let inbox = Arc::new(Mutex::new(Inbox::default()));
         let peripheral = ClassicPeripheral::serial_port(name, serial, io, inbox.clone());
         let mut details = peripheral.details();
         details["adapter"] = json!(adapter);
         radio.add_classic(id, peripheral)?;
-        Ok(ClassicSerial { id: id.to_string(), radio, inbox, details })
+        Ok(ClassicSerial {
+            id: id.to_string(),
+            radio,
+            inbox,
+            details,
+        })
     }
 }
 
@@ -169,14 +207,30 @@ pub struct Earbuds {
 impl Earbuds {
     /// Put earbuds named `name` in range of `radio`, the radio of adapter `adapter`, with
     /// what `spec` gives them.
-    pub fn plug(id: &str, name: &str, serial: &str, io: agent_hardware_core::Io, spec: EarbudsSpec, adapter: &str, radio: Arc<dyn Radio>) -> Result<Self> {
+    pub fn plug(
+        id: &str,
+        name: &str,
+        serial: &str,
+        io: agent_hardware_core::Io,
+        spec: EarbudsSpec,
+        adapter: &str,
+        radio: Arc<dyn Radio>,
+    ) -> Result<Self> {
         let tape = Arc::new(Mutex::new(Tape::default()));
         let microphone = Arc::new(Mutex::new(Player::default()));
-        let peripheral = ClassicPeripheral::earbuds(name, serial, io, tape.clone(), microphone.clone(), spec);
+        let peripheral =
+            ClassicPeripheral::earbuds(name, serial, io, tape.clone(), microphone.clone(), spec);
         let mut details = peripheral.details();
         details["adapter"] = json!(adapter);
         radio.add_classic(id, peripheral)?;
-        Ok(Earbuds { id: id.to_string(), radio, tape, microphone, told: Mutex::new(spec), details })
+        Ok(Earbuds {
+            id: id.to_string(),
+            radio,
+            tape,
+            microphone,
+            told: Mutex::new(spec),
+            details,
+        })
     }
 
     fn tape(&self) -> MutexGuard<'_, Tape> {
@@ -187,9 +241,14 @@ impl Earbuds {
 impl Device for Earbuds {
     fn send(&self, event: &InputEvent, _state: &State) -> Result<()> {
         let InputEvent::HeadsetButton { button, down } = event else {
-            return Err(Error::new(ErrorCode::WrongKind, "earbuds take headset buttons"));
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                "earbuds take headset buttons",
+            ));
         };
-        self.radio.headset_button(&self.id, *button, *down).map(|_| ())
+        self.radio
+            .headset_button(&self.id, *button, *down)
+            .map(|_| ())
     }
 
     fn details(&self) -> Value {
@@ -237,7 +296,10 @@ impl Device for Earbuds {
 /// The microphone a call hears.
 impl AudioSink for Earbuds {
     fn play(&self, sound: Sound) {
-        self.microphone.lock().unwrap_or_else(|e| e.into_inner()).play(sound);
+        self.microphone
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .play(sound);
     }
 }
 
@@ -259,7 +321,10 @@ pub async fn gatt(choice: Option<String>) -> Result<GattSpec> {
     }
     let path = std::path::PathBuf::from(&choice);
     if !path.is_absolute() {
-        return Err(Error::invalid(format!("'{choice}' is not a preset ({}) or a path to a JSON file", PRESETS.join(", "))));
+        return Err(Error::invalid(format!(
+            "'{choice}' is not a preset ({}) or a path to a JSON file",
+            PRESETS.join(", ")
+        )));
     }
     if !path.is_file() {
         return Err(Error::invalid(format!("no file at {}", path.display())));

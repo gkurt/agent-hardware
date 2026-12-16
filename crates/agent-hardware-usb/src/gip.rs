@@ -93,8 +93,16 @@ const I_DYNAMIC_LATENCY: [u8; 16] = guid(0x87F2E56B, 0xC3BB, 0x49B1, 0x8265_FFFF
 const I_ELITE_BUTTONS: [u8; 16] = guid(0x37D19FF7, 0xB5C6, 0x49D1, 0xA75E_03B2_4BEF_8C89);
 
 const fn guid(a: u32, b: u16, c: u16, d: u64) -> [u8; 16] {
-    let (a, b, c, d) = (a.to_le_bytes(), b.to_le_bytes(), c.to_le_bytes(), d.to_be_bytes());
-    [a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]
+    let (a, b, c, d) = (
+        a.to_le_bytes(),
+        b.to_le_bytes(),
+        c.to_le_bytes(),
+        d.to_be_bytes(),
+    );
+    [
+        a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6],
+        d[7],
+    ]
 }
 
 /// An input packet's payload: buttons, triggers and sticks (14 bytes), then four bytes of the
@@ -190,7 +198,11 @@ impl GipPad {
 
     /// Send a message of its own, with the next number of its sequence.
     fn queue(&self, inner: &mut Inner, mut packet: Vec<u8>) {
-        let sequence = if packet[0] == CMD_INPUT { &mut inner.input_sequence } else { &mut inner.sequence };
+        let sequence = if packet[0] == CMD_INPUT {
+            &mut inner.input_sequence
+        } else {
+            &mut inner.sequence
+        };
         packet[2] = next(sequence);
         self.send(inner, packet);
     }
@@ -231,7 +243,10 @@ impl GipPad {
     /// after a reset it says hello as if just plugged in.
     fn power_off(&self, inner: &mut Inner, again: bool) {
         inner.queue.clear();
-        inner.outputs = Outputs { configured: inner.outputs.configured, ..Outputs::default() };
+        inner.outputs = Outputs {
+            configured: inner.outputs.configured,
+            ..Outputs::default()
+        };
         inner.metadata = None;
         inner.greeting = again;
         self.queue(inner, status(STATUS_OFF));
@@ -249,7 +264,14 @@ fn next(sequence: &mut u8) -> u8 {
 fn hello(identity: &Identity) -> Vec<u8> {
     let mut p = vec![CMD_HELLO, FLAG_SYSTEM, 0, 28];
     p.extend_from_slice(&device_id(&identity.serial));
-    for v in [identity.vendor_id, identity.product_id, FIRMWARE[0], FIRMWARE[1], 0, 0] {
+    for v in [
+        identity.vendor_id,
+        identity.product_id,
+        FIRMWARE[0],
+        FIRMWARE[1],
+        0,
+        0,
+    ] {
         p.extend_from_slice(&v.to_le_bytes());
     }
     p.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 0]);
@@ -260,7 +282,9 @@ fn hello(identity: &Identity) -> Vec<u8> {
 /// random on a real controller, so that no two have the same; here it is the serial's hash
 /// (FNV-1a), which is as different and stays the same for a pad.
 fn device_id(serial: &str) -> [u8; 8] {
-    let hash = serial.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    let hash = serial.bytes().fold(0x811C_9DC5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
     (0x0000_FFFB_0000_0000 | u64::from(hash)).to_le_bytes()
 }
 
@@ -300,8 +324,23 @@ fn metadata(model: GamepadModel) -> Vec<u8> {
         &[0],
         // The system messages it sends, and those it takes. 2.2.2.4.1 and 2.2.2.4.2 want the
         // security exchange (6) in both, even of a controller that opts out of it.
-        &[6, CMD_PROTOCOL_CONTROL, CMD_HELLO, CMD_STATUS, CMD_METADATA, CMD_SECURITY, CMD_VIRTUAL_KEY],
-        &[5, CMD_PROTOCOL_CONTROL, CMD_METADATA, CMD_SET_STATE, CMD_SECURITY, CMD_LED],
+        &[
+            6,
+            CMD_PROTOCOL_CONTROL,
+            CMD_HELLO,
+            CMD_STATUS,
+            CMD_METADATA,
+            CMD_SECURITY,
+            CMD_VIRTUAL_KEY,
+        ],
+        &[
+            5,
+            CMD_PROTOCOL_CONTROL,
+            CMD_METADATA,
+            CMD_SET_STATE,
+            CMD_SECURITY,
+            CMD_LED,
+        ],
         &class,
         &guids,
     ];
@@ -321,7 +360,10 @@ fn metadata(model: GamepadModel) -> Vec<u8> {
     d.extend(lists.concat());
     d.push(2);
     // A message's own length, type, longest payload, data type (1, "custom") and direction.
-    for (command, longest, direction) in [(CMD_INPUT, INPUT_PAYLOAD, UPSTREAM), (CMD_RUMBLE, 9, DOWNSTREAM)] {
+    for (command, longest, direction) in [
+        (CMD_INPUT, INPUT_PAYLOAD, UPSTREAM),
+        (CMD_RUMBLE, 9, DOWNSTREAM),
+    ] {
         let mut m = [0u8; 23];
         (m[0], m[2], m[3], m[5], m[7]) = (23, command, longest, 1, direction);
         d.extend_from_slice(&m);
@@ -344,7 +386,14 @@ fn fragment(message: &[u8], sequence: u8, offset: usize) -> Vec<u8> {
     if !data.is_empty() && (offset == 0 || offset + data.len() == message.len()) {
         flags |= FLAG_ACK_ME;
     }
-    let mut p = vec![CMD_METADATA, flags, sequence, data.len() as u8, field as u8 | 0x80, (field >> 7) as u8];
+    let mut p = vec![
+        CMD_METADATA,
+        flags,
+        sequence,
+        data.len() as u8,
+        field as u8 | 0x80,
+        (field >> 7) as u8,
+    ];
     p.extend_from_slice(data);
     p
 }
@@ -370,7 +419,15 @@ fn input(state: &State) -> Vec<u8> {
     let mut p = vec![0u8; 4 + INPUT_PAYLOAD as usize];
     p[0] = CMD_INPUT;
     p[3] = INPUT_PAYLOAD;
-    let State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } = state else {
+    let State::Gamepad {
+        held,
+        left_stick,
+        right_stick,
+        left_trigger,
+        right_trigger,
+        ..
+    } = state
+    else {
         return p;
     };
     for &b in held {
@@ -401,7 +458,12 @@ fn input(state: &State) -> Vec<u8> {
             // The guide button goes in its own packet; the rest are not on these pads (core
             // refuses them for these models).
             GamepadButton::Guide | GamepadButton::MicMute | GamepadButton::Touchpad => continue,
-            GamepadButton::Fn1 | GamepadButton::Fn2 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => continue,
+            GamepadButton::Fn1
+            | GamepadButton::Fn2
+            | GamepadButton::C
+            | GamepadButton::QuickAccess
+            | GamepadButton::LeftPad
+            | GamepadButton::RightPad => continue,
         };
         p[byte] |= 1 << bit;
     }
@@ -409,7 +471,10 @@ fn input(state: &State) -> Vec<u8> {
     for (at, v) in [(6, left_trigger), (8, right_trigger)] {
         p[at..at + 2].copy_from_slice(&((v.clamp(0.0, 1.0) * 1023.0).round() as u16).to_le_bytes());
     }
-    for (i, v) in [left_stick[0], left_stick[1], right_stick[0], right_stick[1]].iter().enumerate() {
+    for (i, v) in [left_stick[0], left_stick[1], right_stick[0], right_stick[1]]
+        .iter()
+        .enumerate()
+    {
         let raw = (v.clamp(-1.0, 1.0) * 32767.0).round() as i16;
         p[10 + i * 2..12 + i * 2].copy_from_slice(&raw.to_le_bytes());
     }
@@ -426,7 +491,8 @@ impl Controller for GipPad {
     }
 
     fn push(&self, state: &State) {
-        let guide = matches!(state, State::Gamepad { held, .. } if held.contains(&GamepadButton::Guide));
+        let guide =
+            matches!(state, State::Gamepad { held, .. } if held.contains(&GamepadButton::Guide));
         let mut inner = self.lock();
         inner.last = input(state);
         // A pad reports only once powered on; the power-on sends where it is then.
@@ -437,7 +503,10 @@ impl Controller for GipPad {
         if guide != inner.guide {
             inner.guide = guide;
             // Virtual key: pressed or not, then the key's code (0x5B, the left Windows key).
-            self.queue(&mut inner, vec![CMD_VIRTUAL_KEY, FLAG_SYSTEM, 0, 2, u8::from(guide), 0x5B]);
+            self.queue(
+                &mut inner,
+                vec![CMD_VIRTUAL_KEY, FLAG_SYSTEM, 0, 2, u8::from(guide), 0x5B],
+            );
         }
         let packet = inner.last.clone();
         self.queue(&mut inner, packet);
@@ -484,7 +553,13 @@ impl Function for GipPad {
             }
             return ControlReply::Ack;
         }
-        standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall)
+        standard(
+            setup,
+            &self.identity,
+            &self.device_descriptor,
+            &self.configuration,
+        )
+        .unwrap_or(ControlReply::Stall)
     }
 
     fn poll_in(&self, ep: u32, max_len: usize) -> Option<Vec<u8>> {
@@ -542,7 +617,11 @@ impl Function for GipPad {
             return;
         }
         inner.ticks = inner.ticks.wrapping_add(1);
-        let every = if inner.ticks <= STATUS_EARLY_UNTIL { STATUS_EARLY } else { STATUS_LATE };
+        let every = if inner.ticks <= STATUS_EARLY_UNTIL {
+            STATUS_EARLY
+        } else {
+            STATUS_LATE
+        };
         if inner.ticks % every == 0 {
             self.repeat(&mut inner, status(STATUS_ON));
         }
@@ -556,8 +635,28 @@ impl Function for GipPad {
         // What the host wants acknowledged (3.1.5.1): the message's type and flags, and the
         // length that came. Windows' own acknowledgements have this layout.
         if let [command, flags, sequence, length, ..] = *data {
-            if flags & FLAG_ACK_ME != 0 && flags & FLAG_FRAGMENT == 0 && command != CMD_PROTOCOL_CONTROL {
-                self.send(&mut inner, vec![CMD_PROTOCOL_CONTROL, FLAG_SYSTEM, sequence, 9, 0, command, flags & FLAG_SYSTEM, length, 0, 0, 0, 0, 0]);
+            if flags & FLAG_ACK_ME != 0
+                && flags & FLAG_FRAGMENT == 0
+                && command != CMD_PROTOCOL_CONTROL
+            {
+                self.send(
+                    &mut inner,
+                    vec![
+                        CMD_PROTOCOL_CONTROL,
+                        FLAG_SYSTEM,
+                        sequence,
+                        9,
+                        0,
+                        command,
+                        flags & FLAG_SYSTEM,
+                        length,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                );
             }
         }
         match data {
@@ -566,19 +665,27 @@ impl Function for GipPad {
                 // A request during a transfer starts it over (2.2.2).
                 inner.queue.clear();
                 let sequence = next(&mut inner.sequence);
-                inner.metadata = Some(Transfer { sequence, waited: 0 });
+                inner.metadata = Some(Transfer {
+                    sequence,
+                    waited: 0,
+                });
                 let first = fragment(&self.metadata, sequence, 0);
                 self.send(&mut inner, first);
             }
             // The host has this much of the metadata: send the rest, or close the transfer.
             [CMD_PROTOCOL_CONTROL, _, _, _, 0, CMD_METADATA, _, low, high, ..] => {
-                let Some(transfer) = &mut inner.metadata else { return true };
+                let Some(transfer) = &mut inner.metadata else {
+                    return true;
+                };
                 transfer.waited = 0;
                 let sequence = transfer.sequence;
                 let have = usize::from(u16::from_le_bytes([*low, *high]));
                 if have >= self.metadata.len() {
                     inner.metadata = None;
-                    self.send(&mut inner, fragment(&self.metadata, sequence, self.metadata.len()));
+                    self.send(
+                        &mut inner,
+                        fragment(&self.metadata, sequence, self.metadata.len()),
+                    );
                 }
                 for offset in (have..self.metadata.len()).step_by(FRAGMENT) {
                     self.send(&mut inner, fragment(&self.metadata, sequence, offset));
@@ -604,7 +711,9 @@ impl Function for GipPad {
                 }
                 inner.outputs.rumble = Some(if *duration == 0 { [0; 4] } else { m });
             }
-            [CMD_LED, _, _, _, _, mode, brightness, ..] => inner.outputs.led = Some([*mode, *brightness]),
+            [CMD_LED, _, _, _, _, mode, brightness, ..] => {
+                inner.outputs.led = Some([*mode, *brightness])
+            }
             _ => {}
         }
         true
@@ -624,22 +733,66 @@ mod tests {
 
     fn pad(model: GamepadModel) -> Arc<GipPad> {
         let rest = State::gamepad(model, false).unwrap();
-        let identity = Identity { vendor_id: 0x045e, product_id: 0x0b12, bcd_device: 0x0100, manufacturer: "agent-hardware".into(), product: "Xbox".into(), serial: "AH-x1".into() };
+        let identity = Identity {
+            vendor_id: 0x045e,
+            product_id: 0x0b12,
+            bcd_device: 0x0100,
+            manufacturer: "agent-hardware".into(),
+            product: "Xbox".into(),
+            serial: "AH-x1".into(),
+        };
         GipPad::new(model, identity, &rest)
     }
 
     #[test]
     fn interface_zero_is_gip_with_two_interrupt_endpoints() {
         let p = pad(GamepadModel::XboxSeries);
-        let ControlReply::Data(c) = p.control(Setup { request_type: 0x80, request: 6, value: 0x0200, index: 0, length: 255 }, &[]) else { panic!() };
+        let ControlReply::Data(c) = p.control(
+            Setup {
+                request_type: 0x80,
+                request: 6,
+                value: 0x0200,
+                index: 0,
+                length: 255,
+            },
+            &[],
+        ) else {
+            panic!()
+        };
         assert_eq!(&c[9..18], &[9, 4, 0, 0, 2, 0xFF, 0x47, 0xD0, 0]);
         assert_eq!((c[20], c[27]), (0x82, 0x02));
-        let ControlReply::Data(d) = p.control(Setup { request_type: 0x80, request: 6, value: 0x0100, index: 0, length: 18 }, &[]) else { panic!() };
-        assert!(u16::from_le_bytes([d[12], d[13]]) < 0x0500, "xpad reads the old Elite 2 paddle layout");
+        let ControlReply::Data(d) = p.control(
+            Setup {
+                request_type: 0x80,
+                request: 6,
+                value: 0x0100,
+                index: 0,
+                length: 18,
+            },
+            &[],
+        ) else {
+            panic!()
+        };
+        assert!(
+            u16::from_le_bytes([d[12], d[13]]) < 0x0500,
+            "xpad reads the old Elite 2 paddle layout"
+        );
     }
 
     fn configure(p: &GipPad) {
-        assert!(matches!(p.control(Setup { request_type: 0, request: 9, value: 1, index: 0, length: 0 }, &[]), ControlReply::Ack));
+        assert!(matches!(
+            p.control(
+                Setup {
+                    request_type: 0,
+                    request: 9,
+                    value: 1,
+                    index: 0,
+                    length: 0
+                },
+                &[]
+            ),
+            ControlReply::Ack
+        ));
     }
 
     /// The next packet that is not a status report.
@@ -651,25 +804,60 @@ mod tests {
     fn read_metadata(p: &GipPad) -> Vec<u8> {
         p.bulk_out(2, &[CMD_METADATA, FLAG_SYSTEM, 1, 0]);
         let first = p.poll_in(2, 64).unwrap();
-        assert_eq!((first[0], first[1], first[3]), (CMD_METADATA, 0xF0, FRAGMENT as u8));
+        assert_eq!(
+            (first[0], first[1], first[3]),
+            (CMD_METADATA, 0xF0, FRAGMENT as u8)
+        );
         let total = usize::from(first[4] & 0x7F) | usize::from(first[5]) << 7;
-        assert!(p.poll_in(2, 64).is_none(), "the rest waits for the acknowledgement");
+        assert!(
+            p.poll_in(2, 64).is_none(),
+            "the rest waits for the acknowledgement"
+        );
         let mut message = first[6..].to_vec();
         let ack = |have: usize| {
             let [low, high] = (have as u16).to_le_bytes();
-            p.bulk_out(2, &[CMD_PROTOCOL_CONTROL, FLAG_SYSTEM, first[2], 9, 0, CMD_METADATA, FLAG_SYSTEM, low, high, 0, 0, 0, 0]);
+            p.bulk_out(
+                2,
+                &[
+                    CMD_PROTOCOL_CONTROL,
+                    FLAG_SYSTEM,
+                    first[2],
+                    9,
+                    0,
+                    CMD_METADATA,
+                    FLAG_SYSTEM,
+                    low,
+                    high,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            );
         };
         ack(message.len());
         while message.len() < total {
             let f = p.poll_in(2, 64).unwrap();
             assert!(f.len() <= 64);
-            assert_eq!((f[2], usize::from(f[4] & 0x7F) | usize::from(f[5]) << 7), (first[2], message.len()), "one sequence number, and its offset");
+            assert_eq!(
+                (f[2], usize::from(f[4] & 0x7F) | usize::from(f[5]) << 7),
+                (first[2], message.len()),
+                "one sequence number, and its offset"
+            );
             message.extend_from_slice(&f[6..6 + usize::from(f[3])]);
-            assert_eq!(f[1], if message.len() == total { 0xB0 } else { 0xA0 }, "the last asks to be acknowledged");
+            assert_eq!(
+                f[1],
+                if message.len() == total { 0xB0 } else { 0xA0 },
+                "the last asks to be acknowledged"
+            );
         }
         ack(total);
         let [low, high] = [total as u8 | 0x80, (total >> 7) as u8];
-        assert_eq!(p.poll_in(2, 64).unwrap(), [CMD_METADATA, 0xA0, first[2], 0, low, high], "an empty fragment closes the transfer");
+        assert_eq!(
+            p.poll_in(2, 64).unwrap(),
+            [CMD_METADATA, 0xA0, first[2], 0, low, high],
+            "an empty fragment closes the transfer"
+        );
         message
     }
 
@@ -680,15 +868,26 @@ mod tests {
         assert!(p.poll_in(2, 64).is_none(), "not before it is configured");
         configure(&p);
         let h = p.poll_in(2, 64).unwrap();
-        assert_eq!((h.len(), &h[..4]), (32, &[CMD_HELLO, FLAG_SYSTEM, 1, 28][..]));
+        assert_eq!(
+            (h.len(), &h[..4]),
+            (32, &[CMD_HELLO, FLAG_SYSTEM, 1, 28][..])
+        );
         assert_eq!(h[8..12], [0xFB, 0xFF, 0, 0], "the form a device id has");
-        assert_eq!(h[12..20], [0x5E, 0x04, 0x12, 0x0B, 4, 0, 8, 0], "ids and firmware");
+        assert_eq!(
+            h[12..20],
+            [0x5E, 0x04, 0x12, 0x0B, 4, 0, 8, 0],
+            "ids and firmware"
+        );
         assert_eq!(h[24..], [1, 0, 1, 0, 1, 0, 1, 0]);
         p.tick();
         p.tick();
         assert_eq!(p.poll_in(2, 64).unwrap()[0], CMD_HELLO);
         assert!(p.poll_in(2, 64).is_none(), "one hello waits at a time");
-        assert_eq!(p.observed()["reports_delivered"], 0, "hellos are not reports");
+        assert_eq!(
+            p.observed()["reports_delivered"],
+            0,
+            "hellos are not reports"
+        );
         read_metadata(&p);
         p.tick();
         assert!(p.poll_in(2, 64).is_none(), "the host has answered");
@@ -701,7 +900,13 @@ mod tests {
 
     #[test]
     fn metadata_lists_the_firmware_the_messages_and_the_interfaces() {
-        for (model, own) in [(GamepadModel::XboxSeries, &[I_CONSOLE_FUNCTION_MAP, I_DYNAMIC_LATENCY][..]), (GamepadModel::XboxElite2, &[I_ELITE_BUTTONS][..])] {
+        for (model, own) in [
+            (
+                GamepadModel::XboxSeries,
+                &[I_CONSOLE_FUNCTION_MAP, I_DYNAMIC_LATENCY][..],
+            ),
+            (GamepadModel::XboxElite2, &[I_ELITE_BUTTONS][..]),
+        ] {
             let p = pad(model);
             configure(&p);
             p.poll_in(2, 64).unwrap();
@@ -709,20 +914,33 @@ mod tests {
             let u16_at = |at: usize| usize::from(u16::from_le_bytes([m[at], m[at + 1]]));
             assert_eq!((u16_at(0), u16_at(14)), (16, m.len()));
             let list = |n: usize| &m[16 + u16_at(18 + n * 2)..];
-            assert_eq!(list(0)[..5], [1, 4, 0, 8, 0], "the hello's firmware version");
+            assert_eq!(
+                list(0)[..5],
+                [1, 4, 0, 8, 0],
+                "the hello's firmware version"
+            );
             assert_eq!(list(2)[..7], [6, 1, 2, 3, 4, 6, 7]);
             assert_eq!(list(3)[..6], [5, 1, 4, 5, 6, 10]);
             assert_eq!(&list(4)[..29], b"\x01\x1a\0Windows.Xbox.Input.Gamepad");
             let guids = list(5);
             let guids: Vec<&[u8]> = guids[1..].chunks(16).take(usize::from(guids[0])).collect();
-            for i in own.iter().chain(&[I_CONTROLLER, I_GAMEPAD, I_NAVIGATION, I_SECURITY_OPT_OUT]) {
+            for i in own
+                .iter()
+                .chain(&[I_CONTROLLER, I_GAMEPAD, I_NAVIGATION, I_SECURITY_OPT_OUT])
+            {
                 assert!(guids.contains(&&i[..]));
             }
             assert_eq!(guids.len(), own.len() + 4);
             let messages = &m[16 + u16_at(16)..];
             assert_eq!((messages[0], messages.len()), (2, 1 + 2 * 23));
-            assert_eq!((messages[3], messages[4], messages[8]), (CMD_INPUT, INPUT_PAYLOAD, 0x10));
-            assert_eq!((messages[26], messages[27], messages[31]), (CMD_RUMBLE, 9, 0x08));
+            assert_eq!(
+                (messages[3], messages[4], messages[8]),
+                (CMD_INPUT, INPUT_PAYLOAD, 0x10)
+            );
+            assert_eq!(
+                (messages[26], messages[27], messages[31]),
+                (CMD_RUMBLE, 9, 0x08)
+            );
         }
     }
 
@@ -746,12 +964,33 @@ mod tests {
         configure(&p);
         p.poll_in(2, 64).unwrap();
         p.bulk_out(2, &[CMD_SET_STATE, FLAG_SYSTEM, 1, 1, STATE_START]);
-        assert_eq!(p.poll_in(2, 64).unwrap(), [CMD_STATUS, FLAG_SYSTEM, 2, 4, 0x80, 0, 0, 0]);
-        assert_eq!(p.poll_in(2, 64).unwrap()[..3], [CMD_INPUT, 0, 1], "input counts on its own");
-        let statuses = |ticks: u32| (0..ticks).filter(|_| { p.tick(); p.poll_in(2, 64).is_some() }).count();
-        assert_eq!((statuses(20), statuses(20), statuses(40)), (10, 1, 1), "each second for ten, then each 20 seconds");
+        assert_eq!(
+            p.poll_in(2, 64).unwrap(),
+            [CMD_STATUS, FLAG_SYSTEM, 2, 4, 0x80, 0, 0, 0]
+        );
+        assert_eq!(
+            p.poll_in(2, 64).unwrap()[..3],
+            [CMD_INPUT, 0, 1],
+            "input counts on its own"
+        );
+        let statuses = |ticks: u32| {
+            (0..ticks)
+                .filter(|_| {
+                    p.tick();
+                    p.poll_in(2, 64).is_some()
+                })
+                .count()
+        };
+        assert_eq!(
+            (statuses(20), statuses(20), statuses(40)),
+            (10, 1, 1),
+            "each second for ten, then each 20 seconds"
+        );
 
-        p.bulk_out(2, &[CMD_RUMBLE, 0, 1, 9, 0, 0x0F, 10, 20, 100, 50, 0xFF, 0, 0xFF]);
+        p.bulk_out(
+            2,
+            &[CMD_RUMBLE, 0, 1, 9, 0, 0x0F, 10, 20, 100, 50, 0xFF, 0, 0xFF],
+        );
         p.bulk_out(2, &[CMD_SET_STATE, FLAG_SYSTEM, 2, 1, STATE_QUIESCE]);
         assert_eq!(p.observed()["rumble"]["left"], 0.0);
         assert_eq!(p.observed()["powered_on"], true);
@@ -773,7 +1012,24 @@ mod tests {
     fn acknowledges_what_asks_for_it() {
         let p = pad(GamepadModel::XboxSeries);
         p.bulk_out(2, &[CMD_LED, FLAG_SYSTEM | FLAG_ACK_ME, 7, 3, 0, 1, 20]);
-        assert_eq!(p.poll_in(2, 64).unwrap(), [CMD_PROTOCOL_CONTROL, FLAG_SYSTEM, 7, 9, 0, CMD_LED, FLAG_SYSTEM, 3, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            p.poll_in(2, 64).unwrap(),
+            [
+                CMD_PROTOCOL_CONTROL,
+                FLAG_SYSTEM,
+                7,
+                9,
+                0,
+                CMD_LED,
+                FLAG_SYSTEM,
+                3,
+                0,
+                0,
+                0,
+                0,
+                0
+            ]
+        );
         assert_eq!(p.observed()["led"]["brightness"], 20);
     }
 
@@ -783,14 +1039,33 @@ mod tests {
         assert!(poll(&p).is_none());
         p.bulk_out(2, &[CMD_SET_STATE, FLAG_SYSTEM, 1, 1, 0x00]);
         let rest = poll(&p).unwrap();
-        assert_eq!((rest[0], rest[3], rest.len()), (CMD_INPUT, INPUT_PAYLOAD, 48));
+        assert_eq!(
+            (rest[0], rest[3], rest.len()),
+            (CMD_INPUT, INPUT_PAYLOAD, 48)
+        );
         let mut s = State::gamepad(GamepadModel::XboxSeries, false).unwrap();
         for e in [
-            InputEvent::PadButton { button: GamepadButton::A, down: true },
-            InputEvent::PadButton { button: GamepadButton::Share, down: true },
-            InputEvent::PadButton { button: GamepadButton::Guide, down: true },
-            InputEvent::Stick { stick: Stick::Left, x: 0.0, y: 1.0 },
-            InputEvent::Trigger { trigger: Trigger::Right, value: 1.0 },
+            InputEvent::PadButton {
+                button: GamepadButton::A,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::Share,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::Guide,
+                down: true,
+            },
+            InputEvent::Stick {
+                stick: Stick::Left,
+                x: 0.0,
+                y: 1.0,
+            },
+            InputEvent::Trigger {
+                trigger: Trigger::Right,
+                value: 1.0,
+            },
         ] {
             s.apply(&e).unwrap();
         }
@@ -799,7 +1074,13 @@ mod tests {
         assert_eq!((key[0], key[4]), (CMD_VIRTUAL_KEY, 1));
         let r = poll(&p).unwrap();
         assert_eq!((r[4], r[22]), (0x10, 0x01), "A; share");
-        assert_eq!((u16::from_le_bytes([r[8], r[9]]), i16::from_le_bytes([r[12], r[13]])), (1023, 32767));
+        assert_eq!(
+            (
+                u16::from_le_bytes([r[8], r[9]]),
+                i16::from_le_bytes([r[12], r[13]])
+            ),
+            (1023, 32767)
+        );
     }
 
     #[test]
@@ -808,7 +1089,11 @@ mod tests {
         p.bulk_out(2, &[CMD_SET_STATE, FLAG_SYSTEM, 1, 1, 0x00]);
         let mut s = State::gamepad(GamepadModel::XboxSeries, false).unwrap();
         for down in [true, false, true] {
-            s.apply(&InputEvent::PadButton { button: GamepadButton::A, down }).unwrap();
+            s.apply(&InputEvent::PadButton {
+                button: GamepadButton::A,
+                down,
+            })
+            .unwrap();
             p.push(&s);
         }
         // The program closed the pad and opened it again: xpad powers it on anew.
@@ -824,14 +1109,31 @@ mod tests {
         p.bulk_out(2, &[CMD_SET_STATE, FLAG_SYSTEM, 1, 1, 0x00]);
         poll(&p).unwrap();
         let mut s = State::gamepad(GamepadModel::XboxElite2, false).unwrap();
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Paddle3, down: true }).unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::Paddle3,
+            down: true,
+        })
+        .unwrap();
         p.push(&s);
         let r = poll(&p).unwrap();
-        assert_eq!((r[18], r[19]), (0x04, 0), "P3 (upper left) is bit 2, in the default profile");
-        p.bulk_out(2, &[CMD_RUMBLE, 0, 1, 9, 0, 0x0F, 10, 20, 100, 50, 0xFF, 0, 0xFF]);
-        assert_eq!(p.observed()["rumble"], json!({ "left": 1.0, "right": 0.5, "left_trigger": 0.1, "right_trigger": 0.2 }));
+        assert_eq!(
+            (r[18], r[19]),
+            (0x04, 0),
+            "P3 (upper left) is bit 2, in the default profile"
+        );
+        p.bulk_out(
+            2,
+            &[CMD_RUMBLE, 0, 1, 9, 0, 0x0F, 10, 20, 100, 50, 0xFF, 0, 0xFF],
+        );
+        assert_eq!(
+            p.observed()["rumble"],
+            json!({ "left": 1.0, "right": 0.5, "left_trigger": 0.1, "right_trigger": 0.2 })
+        );
         // A duration of 0 stops the motors, whatever their levels.
         p.bulk_out(2, &[CMD_RUMBLE, 0, 2, 9, 0, 0x0F, 10, 20, 100, 50, 0, 0, 0]);
-        assert_eq!(p.observed()["rumble"], json!({ "left": 0.0, "right": 0.0, "left_trigger": 0.0, "right_trigger": 0.0 }));
+        assert_eq!(
+            p.observed()["rumble"],
+            json!({ "left": 0.0, "right": 0.0, "left_trigger": 0.0, "right_trigger": 0.0 })
+        );
     }
 }

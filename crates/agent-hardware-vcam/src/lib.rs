@@ -108,7 +108,11 @@ pub(crate) fn lock_server(lock: bool) {
 /// # Safety
 /// COM contract: the pointers are the ones the loader passes.
 #[no_mangle]
-pub unsafe extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+pub unsafe extern "system" fn DllGetClassObject(
+    rclsid: *const GUID,
+    riid: *const GUID,
+    ppv: *mut *mut c_void,
+) -> HRESULT {
     if rclsid.is_null() || riid.is_null() || ppv.is_null() {
         return E_POINTER;
     }
@@ -117,7 +121,11 @@ pub unsafe extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *cons
     if !is_ours(&clsid) || registry::config(&clsid).is_none() {
         return CLASS_E_CLASSNOTAVAILABLE;
     }
-    let factory: IClassFactory = filter::Factory { clsid, _alive: Alive::new() }.into();
+    let factory: IClassFactory = filter::Factory {
+        clsid,
+        _alive: Alive::new(),
+    }
+    .into();
     factory.query(riid, ppv)
 }
 
@@ -142,6 +150,8 @@ mod tests {
         assert_eq!(a, clsid_for("AH100-cam1"));
         assert_ne!(a, clsid_for("AH100-cam2"));
         assert!(is_ours(&a));
-        assert!(!is_ours(&windows::Win32::Media::MediaFoundation::CLSID_VideoInputDeviceCategory));
+        assert!(!is_ours(
+            &windows::Win32::Media::MediaFoundation::CLSID_VideoInputDeviceCategory
+        ));
     }
 }

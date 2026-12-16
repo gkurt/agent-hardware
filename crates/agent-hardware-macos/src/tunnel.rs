@@ -28,7 +28,8 @@
 
 use crate::sysext::{self, Extension};
 use agent_hardware_core::{
-    Backend, BackendStatus, Capture, Device, DeviceKind, Error, ErrorCode, InputEvent, Lan, NetEvent, NetworkPort, PlugSpec, Result, State, Uplink, Via,
+    Backend, BackendStatus, Capture, Device, DeviceKind, Error, ErrorCode, InputEvent, Lan,
+    NetEvent, NetworkPort, PlugSpec, Result, State, Uplink, Via,
 };
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -131,7 +132,12 @@ fn take(p: *mut AnyObject) -> Option<Obj> {
 
 /// Wait for a completion handler's answer.
 fn wait<T>(rx: &mpsc::Receiver<T>, timeout: Duration, what: &str) -> Result<T> {
-    rx.recv_timeout(timeout).map_err(|_| Error::new(ErrorCode::BackendUnavailable, format!("macOS did not answer {what} within {}s", timeout.as_secs())))
+    rx.recv_timeout(timeout).map_err(|_| {
+        Error::new(
+            ErrorCode::BackendUnavailable,
+            format!("macOS did not answer {what} within {}s", timeout.as_secs()),
+        )
+    })
 }
 
 /// `NEVPNStatus`.
@@ -160,7 +166,10 @@ impl Manager {
         // SAFETY: the framework's constant, read once so it is linked.
         let _ = unsafe { NEVPNStatusDidChangeNotification };
         let Some(class) = AnyClass::get(c"NETunnelProviderManager") else {
-            return Err(Error::new(ErrorCode::Unsupported, "this macOS has no NetworkExtension framework"));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                "this macOS has no NetworkExtension framework",
+            ));
         };
         let (tx, rx) = mpsc::channel();
         let done = RcBlock::new(move |managers: *mut AnyObject, error: *mut AnyObject| {
@@ -174,7 +183,8 @@ impl Manager {
         if let Some(e) = error {
             return Err(refused("loading agent-hardware's VPN configuration", &e));
         }
-        let Some(existing) = managers.and_then(|list| crate::sys::on_main(|| find(&list, id))) else {
+        let Some(existing) = managers.and_then(|list| crate::sys::on_main(|| find(&list, id)))
+        else {
             return Manager::create(id);
         };
         let manager = Manager(Obj(existing));
@@ -210,11 +220,19 @@ impl Manager {
         });
         // SAFETY: the documented method, with a block of its signature.
         crate::sys::on_main(|| unsafe {
-            let _: () = msg_send![&*self.0 .0, removeFromPreferencesWithCompletionHandler: &*removed];
+            let _: () =
+                msg_send![&*self.0 .0, removeFromPreferencesWithCompletionHandler: &*removed];
         });
-        match wait(&rx, SAVE_WAIT, "removing agent-hardware's VPN configuration")? {
-            Some(e) => Err(refused("removing agent-hardware's VPN configuration", &e)
-                .with_fix(format!("remove \"{DESCRIPTION}\" in System Settings > VPN, then plug again"))),
+        match wait(
+            &rx,
+            SAVE_WAIT,
+            "removing agent-hardware's VPN configuration",
+        )? {
+            Some(e) => Err(
+                refused("removing agent-hardware's VPN configuration", &e).with_fix(format!(
+                    "remove \"{DESCRIPTION}\" in System Settings > VPN, then plug again"
+                )),
+            ),
             None => Ok(()),
         }
     }
@@ -230,9 +248,18 @@ impl Manager {
         crate::sys::on_main(|| unsafe {
             let _: () = msg_send![&*self.0 .0, saveToPreferencesWithCompletionHandler: &*saved];
         });
-        if let Some(e) = wait(&rx, SAVE_WAIT, "adding agent-hardware's VPN configuration (the user allows it once)")? {
-            return Err(refused("adding agent-hardware's VPN configuration (the user allows it once)", &e)
-                .with_fix("plug again, and allow \"AgentHardware\" to add VPN configurations when macOS asks"));
+        if let Some(e) = wait(
+            &rx,
+            SAVE_WAIT,
+            "adding agent-hardware's VPN configuration (the user allows it once)",
+        )? {
+            return Err(refused(
+                "adding agent-hardware's VPN configuration (the user allows it once)",
+                &e,
+            )
+            .with_fix(
+                "plug again, and allow \"AgentHardware\" to add VPN configurations when macOS asks",
+            ));
         }
         let (tx, rx) = mpsc::channel();
         let loaded = RcBlock::new(move |error: *mut AnyObject| {
@@ -250,7 +277,9 @@ impl Manager {
 
     fn connection(&self) -> Obj {
         // SAFETY: NEVPNManager's connection, never nil for a manager.
-        Obj(crate::sys::on_main(|| unsafe { msg_send![&*self.0 .0, connection] }))
+        Obj(crate::sys::on_main(|| unsafe {
+            msg_send![&*self.0 .0, connection]
+        }))
     }
 
     /// The connection's `NEVPNStatus`.
@@ -266,17 +295,25 @@ impl Manager {
         let started = crate::sys::on_main(|| unsafe {
             let value = ns_string(config);
             let key = ns_string("config");
-            let options: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionaryWithObject: &*value, forKey: &*key];
+            let options: Retained<AnyObject> =
+                msg_send![class!(NSDictionary), dictionaryWithObject: &*value, forKey: &*key];
             let mut error: *mut AnyObject = std::ptr::null_mut();
             // SAFETY: the documented method; `error` is set only when it returns NO.
             let ok: bool = msg_send![&*connection.0, startVPNTunnelWithOptions: &*options, andReturnError: &mut error];
             if ok {
                 Ok(())
             } else {
-                Err(take(error).map(|e| sysext::describe(&e.0)).unwrap_or_else(|| "no reason given".into()))
+                Err(take(error)
+                    .map(|e| sysext::describe(&e.0))
+                    .unwrap_or_else(|| "no reason given".into()))
             }
         });
-        started.map_err(|why| Error::new(ErrorCode::BackendUnavailable, format!("macOS would not start agent-hardware's tunnel: {why}")))
+        started.map_err(|why| {
+            Error::new(
+                ErrorCode::BackendUnavailable,
+                format!("macOS would not start agent-hardware's tunnel: {why}"),
+            )
+        })
     }
 
     fn stop(&self) {
@@ -292,7 +329,9 @@ impl Manager {
     fn last_error(&self) -> Option<Obj> {
         let connection = self.connection();
         // SAFETY: NSObject's respondsToSelector.
-        let has: bool = crate::sys::on_main(|| unsafe { msg_send![&*connection.0, respondsToSelector: sel!(fetchLastDisconnectErrorWithCompletionHandler:)] });
+        let has: bool = crate::sys::on_main(|| unsafe {
+            msg_send![&*connection.0, respondsToSelector: sel!(fetchLastDisconnectErrorWithCompletionHandler:)]
+        });
         if !has {
             return None;
         }
@@ -302,7 +341,8 @@ impl Manager {
         });
         // SAFETY: the documented method, with a block of its signature.
         crate::sys::on_main(|| unsafe {
-            let _: () = msg_send![&*connection.0, fetchLastDisconnectErrorWithCompletionHandler: &*fetched];
+            let _: () =
+                msg_send![&*connection.0, fetchLastDisconnectErrorWithCompletionHandler: &*fetched];
         });
         rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
     }
@@ -317,8 +357,11 @@ fn find(list: &Obj, id: &str) -> Option<Retained<AnyObject>> {
         (0..count).find_map(|i| {
             let manager: Retained<AnyObject> = msg_send![&*list.0, objectAtIndex: i];
             let protocol: Option<Retained<AnyObject>> = msg_send![&*manager, protocolConfiguration];
-            let provider: Option<Retained<AnyObject>> = protocol.and_then(|p| msg_send![&*p, providerBundleIdentifier]);
-            provider.is_some_and(|p| rust_string(&p) == id).then_some(manager)
+            let provider: Option<Retained<AnyObject>> =
+                protocol.and_then(|p| msg_send![&*p, providerBundleIdentifier]);
+            provider
+                .is_some_and(|p| rust_string(&p) == id)
+                .then_some(manager)
         })
     }
 }
@@ -339,7 +382,10 @@ fn create(id: &str) -> Retained<AnyObject> {
 }
 
 fn refused(what: &str, error: &Obj) -> Error {
-    Error::new(ErrorCode::BackendUnavailable, format!("{what}: {}", sysext::describe(&error.0)))
+    Error::new(
+        ErrorCode::BackendUnavailable,
+        format!("{what}: {}", sysext::describe(&error.0)),
+    )
 }
 
 // MARK: - The daemon's end of the tunnel
@@ -382,7 +428,10 @@ fn accept(listener: TcpListener, shared: Arc<Shared>, token: String) {
         let Ok(mut stream) = stream else { continue };
         let mut hello = [0u8; HELLO.len() + TOKEN_LEN];
         let _ = stream.set_read_timeout(Some(HELLO_WAIT));
-        if stream.read_exact(&mut hello).is_err() || &hello[..HELLO.len()] != HELLO || hello[HELLO.len()..] != *token.as_bytes() {
+        if stream.read_exact(&mut hello).is_err()
+            || &hello[..HELLO.len()] != HELLO
+            || hello[HELLO.len()..] != *token.as_bytes()
+        {
             shared.refused.fetch_add(1, Ordering::Relaxed);
             let _ = stream.shutdown(Shutdown::Both);
             continue;
@@ -390,13 +439,17 @@ fn accept(listener: TcpListener, shared: Arc<Shared>, token: String) {
         let _ = stream.set_read_timeout(None);
         let _ = stream.set_write_timeout(Some(WRITE_WAIT));
         let _ = stream.set_nodelay(true);
-        let (Ok(reader), Ok(peer)) = (stream.try_clone(), stream.peer_addr()) else { continue };
+        let (Ok(reader), Ok(peer)) = (stream.try_clone(), stream.peer_addr()) else {
+            continue;
+        };
         if let Some(old) = shared.link().replace(stream) {
             let _ = old.shutdown(Shutdown::Both);
         }
         shared.connections.fetch_add(1, Ordering::Relaxed);
         let shared = shared.clone();
-        let _ = std::thread::Builder::new().name("tunnel in".into()).spawn(move || read(reader, peer, &shared));
+        let _ = std::thread::Builder::new()
+            .name("tunnel in".into())
+            .spawn(move || read(reader, peer, &shared));
     }
 }
 
@@ -416,7 +469,10 @@ fn read(mut stream: TcpStream, peer: SocketAddr, shared: &Shared) {
         shared.lan().from_host_packet(now, &buf[..n]);
     }
     let mut link = shared.link();
-    if link.as_ref().is_some_and(|l| l.peer_addr().ok() == Some(peer)) {
+    if link
+        .as_ref()
+        .is_some_and(|l| l.peer_addr().ok() == Some(peer))
+    {
         *link = None;
     }
 }
@@ -438,14 +494,18 @@ fn tick(shared: &Shared) {
         }
         let mut link = shared.link();
         let Some(stream) = link.as_mut() else {
-            shared.discarded.fetch_add(packets.len() as u64, Ordering::Relaxed);
+            shared
+                .discarded
+                .fetch_add(packets.len() as u64, Ordering::Relaxed);
             continue;
         };
         if stream.write_all(&out).is_err() {
             // A write cut short leaves the stream mid-packet: the connection is done.
             let _ = stream.shutdown(Shutdown::Both);
             *link = None;
-            shared.discarded.fetch_add(packets.len() as u64, Ordering::Relaxed);
+            shared
+                .discarded
+                .fetch_add(packets.len() as u64, Ordering::Relaxed);
         }
     }
 }
@@ -476,12 +536,27 @@ fn interface_with(address: IpAddr) -> Option<String> {
                 continue;
             }
             let ip = match (*entry.ifa_addr).sa_family as i32 {
-                libc::AF_INET => IpAddr::from(u32::from_be((*entry.ifa_addr.cast::<libc::sockaddr_in>()).sin_addr.s_addr).to_be_bytes()),
-                libc::AF_INET6 => IpAddr::from((*entry.ifa_addr.cast::<libc::sockaddr_in6>()).sin6_addr.s6_addr),
+                libc::AF_INET => IpAddr::from(
+                    u32::from_be(
+                        (*entry.ifa_addr.cast::<libc::sockaddr_in>())
+                            .sin_addr
+                            .s_addr,
+                    )
+                    .to_be_bytes(),
+                ),
+                libc::AF_INET6 => IpAddr::from(
+                    (*entry.ifa_addr.cast::<libc::sockaddr_in6>())
+                        .sin6_addr
+                        .s6_addr,
+                ),
                 _ => continue,
             };
             if ip == address {
-                found = Some(CStr::from_ptr(entry.ifa_name).to_string_lossy().into_owned());
+                found = Some(
+                    CStr::from_ptr(entry.ifa_name)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
         }
         libc::freeifaddrs(list);
@@ -503,11 +578,19 @@ impl Backend for TunnelBackend {
     fn status(&self) -> BackendStatus {
         let (available, reason, fix) = match sysext::embedded(Extension::Tunnel) {
             None => (false, Some(NOT_BUILT), Some(FIX_BUILD)),
-            Some(_) if !sysext::provisioned(Extension::Tunnel) => (false, Some(UNSIGNED), Some(FIX_BUILD)),
+            Some(_) if !sysext::provisioned(Extension::Tunnel) => {
+                (false, Some(UNSIGNED), Some(FIX_BUILD))
+            }
             Some(id) if !sysext::active(&id) => (false, Some(NOT_ACTIVE), Some(FIX_ACTIVATE)),
             Some(_) => (true, None, None),
         };
-        BackendStatus { via: Via::Tunnel, available, kinds: self.kinds().to_vec(), reason: reason.map(String::from), fix: fix.map(String::from) }
+        BackendStatus {
+            via: Via::Tunnel,
+            available,
+            kinds: self.kinds().to_vec(),
+            reason: reason.map(String::from),
+            fix: fix.map(String::from),
+        }
     }
 
     fn caveat(&self, _kind: DeviceKind) -> Option<String> {
@@ -524,10 +607,16 @@ impl Backend for TunnelBackend {
             return Err(Error::new(ErrorCode::BackendUnavailable, NOT_BUILT).with_fix(FIX_BUILD));
         };
         if spec.network.metered {
-            return Err(Error::new(ErrorCode::Unsupported, "--metered: a packet tunnel's settings have no way to say a network is metered"));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                "--metered: a packet tunnel's settings have no way to say a network is metered",
+            ));
         }
         if spec.network.mac.is_some() {
-            return Err(Error::new(ErrorCode::Unsupported, "--mac: a packet tunnel carries IP packets, with no Ethernet and so no MAC address"));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                "--mac: a packet tunnel carries IP packets, with no Ethernet and so no MAC address",
+            ));
         }
         let manager = Manager::load_or_create(&id)?;
         // A tunnel still disconnecting is one going away, most often that of a daemon that has
@@ -546,8 +635,12 @@ impl Backend for TunnelBackend {
             )
             .with_fix("unplug that adapter first (`list` shows this session's devices), or disconnect \"agent-hardware network\" in System Settings > VPN"));
         }
-        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| Error::from_io("listening on a loopback port for the tunnel", &e))?;
-        let port = listener.local_addr().map_err(|e| Error::from_io("reading the tunnel's port", &e))?.port();
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|e| Error::from_io("listening on a loopback port for the tunnel", &e))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| Error::from_io("reading the tunnel's port", &e))?
+            .port();
         let token = token();
         let shared = Arc::new(Shared {
             lan: Mutex::new(Lan::new(&spec.network, &spec.serial)),
@@ -567,9 +660,20 @@ impl Backend for TunnelBackend {
         }
         {
             let shared = shared.clone();
-            std::thread::Builder::new().name(format!("tunnel {} tick", spec.id)).spawn(move || tick(&shared)).map_err(|e| Error::from_io("starting the tunnel's thread", &e))?;
+            std::thread::Builder::new()
+                .name(format!("tunnel {} tick", spec.id))
+                .spawn(move || tick(&shared))
+                .map_err(|e| Error::from_io("starting the tunnel's thread", &e))?;
         }
-        let mut device = TunnelDevice { shared, manager, extension: id, port, token, up: AtomicBool::new(true), stopped: AtomicBool::new(false) };
+        let mut device = TunnelDevice {
+            shared,
+            manager,
+            extension: id,
+            port,
+            token,
+            up: AtomicBool::new(true),
+            stopped: AtomicBool::new(false),
+        };
         // Dropped on failure, which stops the threads and the tunnel.
         if device.try_start()? == Start::Stale {
             // macOS ties a VPN configuration to the signature of the app that saved it, and
@@ -640,7 +744,8 @@ impl TunnelDevice {
         let mut asked = false;
         loop {
             let status = self.manager.status();
-            let connected = self.shared.connections.load(Ordering::Relaxed) > before && self.shared.link().is_some();
+            let connected = self.shared.connections.load(Ordering::Relaxed) > before
+                && self.shared.link().is_some();
             if status == CONNECTED && connected {
                 return Ok(Start::Up);
             }
@@ -651,14 +756,25 @@ impl TunnelDevice {
                 if error.as_ref().is_some_and(plugin_disabled) {
                     return Ok(Start::Stale);
                 }
-                let why = error.map(|e| sysext::describe(&e.0)).unwrap_or_else(|| "macOS gave no reason".into());
-                return Err(Error::new(ErrorCode::BackendUnavailable, format!("agent-hardware's tunnel stopped as it started: {why}")).with_fix(FIX_ACTIVATE));
+                let why = error
+                    .map(|e| sysext::describe(&e.0))
+                    .unwrap_or_else(|| "macOS gave no reason".into());
+                return Err(Error::new(
+                    ErrorCode::BackendUnavailable,
+                    format!("agent-hardware's tunnel stopped as it started: {why}"),
+                )
+                .with_fix(FIX_ACTIVATE));
             }
             // Down all along: refused before it was seen going, if its last error says so. The
             // error may be an earlier start's, but a configuration refused stays refused.
             if !seen_connecting && !asked && started.elapsed() >= REFUSED_AFTER {
                 asked = true;
-                if self.manager.last_error().as_ref().is_some_and(plugin_disabled) {
+                if self
+                    .manager
+                    .last_error()
+                    .as_ref()
+                    .is_some_and(plugin_disabled)
+                {
                     return Ok(Start::Stale);
                 }
             }
@@ -666,7 +782,11 @@ impl TunnelDevice {
                 self.manager.stop();
                 return Err(Error::new(
                     ErrorCode::BackendUnavailable,
-                    format!("agent-hardware's tunnel did not come up within {}s (it is {})", CONNECT_WAIT.as_secs(), status_name(status)),
+                    format!(
+                        "agent-hardware's tunnel did not come up within {}s (it is {})",
+                        CONNECT_WAIT.as_secs(),
+                        status_name(status)
+                    ),
                 )
                 .with_fix(FIX_ACTIVATE));
             }
@@ -685,7 +805,10 @@ impl TunnelDevice {
             let _ = link.shutdown(Shutdown::Both);
         }
         // Wake the accept loop to see `stop`.
-        let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], self.port)), Duration::from_millis(200));
+        let _ = TcpStream::connect_timeout(
+            &SocketAddr::from(([127, 0, 0, 1], self.port)),
+            Duration::from_millis(200),
+        );
         self.wait_down();
     }
 
@@ -704,14 +827,20 @@ impl TunnelDevice {
 
     fn interface(&self) -> Option<String> {
         let settings = self.shared.lan().tunnel_settings();
-        let address = settings.ipv4.map(|v| IpAddr::V4(v.address)).or(settings.ipv6.map(|v| IpAddr::V6(v.address)))?;
+        let address = settings
+            .ipv4
+            .map(|v| IpAddr::V4(v.address))
+            .or(settings.ipv6.map(|v| IpAddr::V6(v.address)))?;
         interface_with(address)
     }
 }
 
 impl Device for TunnelDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a network adapter takes no input events"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a network adapter takes no input events",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -741,7 +870,10 @@ impl Device for TunnelDevice {
 
     fn report(&self, state: &State) -> Result<()> {
         let State::Network(network) = state else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("a network adapter has no {} state", state.kind().name())));
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                format!("a network adapter has no {} state", state.kind().name()),
+            ));
         };
         self.shared.lan().set(network);
         // The cable is the tunnel: down stops it, up starts it again.
@@ -766,7 +898,10 @@ impl Device for TunnelDevice {
 
 impl NetworkPort for TunnelDevice {
     fn start_recording(&self) {
-        let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
+        let wall = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as u64;
         let now = self.shared.now();
         self.shared.lan().start_recording(now, wall);
     }
@@ -809,7 +944,10 @@ mod tests {
 
     #[test]
     fn loopback_is_found_by_its_address() {
-        assert_eq!(interface_with(IpAddr::from([127, 0, 0, 1])).as_deref(), Some("lo0"));
+        assert_eq!(
+            interface_with(IpAddr::from([127, 0, 0, 1])).as_deref(),
+            Some("lo0")
+        );
         assert_eq!(interface_with(IpAddr::from([198, 51, 100, 254])), None);
     }
 
@@ -841,14 +979,22 @@ mod tests {
         let mut stranger = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stranger.write_all(b"AHT1").unwrap();
         stranger.write_all(&[b'0'; TOKEN_LEN]).unwrap();
-        stranger.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        assert_eq!(stranger.read(&mut [0u8; 1]).unwrap_or(0), 0, "no token, no tunnel: the connection is closed");
+        stranger
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        assert_eq!(
+            stranger.read(&mut [0u8; 1]).unwrap_or(0),
+            0,
+            "no token, no tunnel: the connection is closed"
+        );
 
         let mut ext = TcpStream::connect(("127.0.0.1", port)).unwrap();
         ext.write_all(HELLO).unwrap();
         ext.write_all(token.as_bytes()).unwrap();
         // A ping to the gateway, 198.18.0.1, from the tunnel's address.
-        let mut echo = vec![0x45, 0, 0, 32, 0, 0, 0, 0, 64, 1, 0, 0, 198, 18, 0, 100, 198, 18, 0, 1];
+        let mut echo = vec![
+            0x45, 0, 0, 32, 0, 0, 0, 0, 64, 1, 0, 0, 198, 18, 0, 100, 198, 18, 0, 1,
+        ];
         let sum = checksum(&echo);
         echo[10..12].copy_from_slice(&sum.to_be_bytes());
         let mut icmp = vec![8, 0, 0, 0, 0, 1, 0, 1, b'a', b'h', b'h', b'w'];
@@ -874,14 +1020,20 @@ mod tests {
         while shared.link().is_some() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(shared.link().is_none(), "the extension's connection ending ends the link");
+        assert!(
+            shared.link().is_none(),
+            "the extension's connection ending ends the link"
+        );
         shared.stop.store(true, Ordering::Release);
         let _ = TcpStream::connect(("127.0.0.1", port));
     }
 
     /// The Internet checksum (RFC 1071).
     fn checksum(data: &[u8]) -> u16 {
-        let mut sum: u32 = data.chunks(2).map(|c| u32::from(u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)]))).sum();
+        let mut sum: u32 = data
+            .chunks(2)
+            .map(|c| u32::from(u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)])))
+            .sum();
         while sum > 0xFFFF {
             sum = (sum & 0xFFFF) + (sum >> 16);
         }

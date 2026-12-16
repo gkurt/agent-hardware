@@ -17,8 +17,9 @@
 //! program has not read of the last epoch dropped first, as on the USB receiver.
 
 use agent_hardware_core::{
-    travel, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Fix, GpsState, Inbox, InputEvent, LineCoding, LineEvent,
-    ModemLines, PlugSpec, Result, SerialPort, State, Via, MAX_UNREAD,
+    travel, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Fix, GpsState, Inbox,
+    InputEvent, LineCoding, LineEvent, ModemLines, PlugSpec, Result, SerialPort, State, Via,
+    MAX_UNREAD,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -63,13 +64,19 @@ impl Backend for PtyBackend {
                 .spawn(move || port.pump())
                 .map_err(|e| Error::from_io("starting the pty thread", &e))?
         };
-        let device = PtyDevice { port, pump: Mutex::new(Some(pump)) };
+        let device = PtyDevice {
+            port,
+            pump: Mutex::new(Some(pump)),
+        };
         match spec.kind {
             DeviceKind::Serial => Ok(Box::new(device)),
             DeviceKind::Gps => Ok(Box::new(Receiver::start(device, &spec.id)?)),
             other => {
                 let _ = device.unplug();
-                Err(Error::new(ErrorCode::Unsupported, format!("a pseudo-terminal cannot be a {}", other.name())))
+                Err(Error::new(
+                    ErrorCode::Unsupported,
+                    format!("a pseudo-terminal cannot be a {}", other.name()),
+                ))
             }
         }
     }
@@ -111,7 +118,10 @@ fn cloexec_nonblock(fd: libc::c_int) -> Result<()> {
     unsafe {
         check("fcntl", libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC))?;
         let flags = check("fcntl", libc::fcntl(fd, libc::F_GETFL))?;
-        check("fcntl", libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK))?;
+        check(
+            "fcntl",
+            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK),
+        )?;
     }
     Ok(())
 }
@@ -122,25 +132,43 @@ impl PtyPort {
         // bytes, NUL included (sys/ttycom.h), into a buffer of that size.
         unsafe {
             // macOS's posix_openpt takes only O_RDWR and O_NOCTTY; the rest is set after.
-            let fd = check("opening /dev/ptmx", libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY))?;
+            let fd = check(
+                "opening /dev/ptmx",
+                libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY),
+            )?;
             let master = OwnedFd::from_raw_fd(fd);
             cloexec_nonblock(fd)?;
             check("grantpt", libc::grantpt(fd))?;
             check("unlockpt", libc::unlockpt(fd))?;
             let mut name = [0 as libc::c_char; 128];
-            check("TIOCPTYGNAME", libc::ioctl(fd, libc::TIOCPTYGNAME as _, name.as_mut_ptr()))?;
+            check(
+                "TIOCPTYGNAME",
+                libc::ioctl(fd, libc::TIOCPTYGNAME as _, name.as_mut_ptr()),
+            )?;
             let path = CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned();
             // Open and close the slave once, so the master reports a hangup until a program
             // opens it: before the first close it does not, and `open` could not be told.
-            let c = std::ffi::CString::new(path.clone()).map_err(|_| Error::internal("a pty name with a NUL"))?;
-            let slave = check(&format!("opening {path}"), libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK))?;
+            let c = std::ffi::CString::new(path.clone())
+                .map_err(|_| Error::internal("a pty name with a NUL"))?;
+            let slave = check(
+                &format!("opening {path}"),
+                libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK),
+            )?;
             libc::close(slave);
             let mut pipe = [0; 2];
             check("pipe", libc::pipe(pipe.as_mut_ptr()))?;
             let (wake_rx, wake_tx) = (OwnedFd::from_raw_fd(pipe[0]), OwnedFd::from_raw_fd(pipe[1]));
             cloexec_nonblock(pipe[0])?;
             cloexec_nonblock(pipe[1])?;
-            Ok(PtyPort { master, path, wake_rx, wake_tx, inner: Mutex::default(), inbox: Mutex::default(), stop: AtomicBool::new(false) })
+            Ok(PtyPort {
+                master,
+                path,
+                wake_rx,
+                wake_tx,
+                inner: Mutex::default(),
+                inbox: Mutex::default(),
+                stop: AtomicBool::new(false),
+            })
         }
     }
 
@@ -171,8 +199,16 @@ impl PtyPort {
         while !self.stop.load(Ordering::Relaxed) {
             let want_out = !self.lock().outbox.is_empty();
             let mut fds = [
-                libc::pollfd { fd: master, events: libc::POLLIN | if want_out { libc::POLLOUT } else { 0 }, revents: 0 },
-                libc::pollfd { fd: self.wake_rx.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd {
+                    fd: master,
+                    events: libc::POLLIN | if want_out { libc::POLLOUT } else { 0 },
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: self.wake_rx.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
             ];
             // SAFETY: two valid pollfds.
             let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, 200) };
@@ -183,7 +219,13 @@ impl PtyPort {
             if fds[1].revents & libc::POLLIN != 0 {
                 let mut drain = [0u8; 64];
                 // SAFETY: reading into a buffer of the length given, draining the pipe.
-                unsafe { libc::read(self.wake_rx.as_raw_fd(), drain.as_mut_ptr().cast(), drain.len()) };
+                unsafe {
+                    libc::read(
+                        self.wake_rx.as_raw_fd(),
+                        drain.as_mut_ptr().cast(),
+                        drain.len(),
+                    )
+                };
             }
             let revents = fds[0].revents;
             // POLLHUP: no program has the slave open (the last one closed it).
@@ -194,7 +236,10 @@ impl PtyPort {
                 // SAFETY: reading into a buffer of the length given.
                 got = unsafe { libc::read(master, buf.as_mut_ptr().cast(), buf.len()) };
                 if got > 0 {
-                    self.inbox.lock().unwrap_or_else(|e| e.into_inner()).push(&buf[..got as usize]);
+                    self.inbox
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(&buf[..got as usize]);
                 }
             }
             if open && revents & libc::POLLOUT != 0 {
@@ -237,8 +282,17 @@ impl PtyPort {
             (true, true) => "odd",
             (true, false) => "even",
         };
-        let stop_bits = if t.c_cflag & libc::CSTOPB != 0 { "2" } else { "1" };
-        Some(LineCoding { baud: u32::try_from(speed).unwrap_or(u32::MAX), data_bits, parity, stop_bits })
+        let stop_bits = if t.c_cflag & libc::CSTOPB != 0 {
+            "2"
+        } else {
+            "1"
+        };
+        Some(LineCoding {
+            baud: u32::try_from(speed).unwrap_or(u32::MAX),
+            data_bits,
+            parity,
+            stop_bits,
+        })
     }
 }
 
@@ -258,7 +312,10 @@ impl SerialPort for PtyPort {
     }
 
     fn signal(&self, _lines: ModemLines, _events: &[LineEvent]) -> Result<()> {
-        Err(Error::new(ErrorCode::Unsupported, "a pseudo-terminal has no modem lines or line events"))
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            "a pseudo-terminal has no modem lines or line events",
+        ))
     }
 
     fn has_lines(&self) -> bool {
@@ -273,7 +330,10 @@ struct PtyDevice {
 
 impl Device for PtyDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a serial port takes no input events"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a serial port takes no input events",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -334,7 +394,8 @@ impl Track {
     fn now(&self) -> (Option<Fix>, bool) {
         match &self.state.fix {
             Some(fix) => {
-                let (at, arrived) = travel(fix, &self.state.route, self.since.elapsed().as_secs_f64());
+                let (at, arrived) =
+                    travel(fix, &self.state.route, self.since.elapsed().as_secs_f64());
                 (Some(at), arrived)
             }
             None => (None, false),
@@ -344,20 +405,41 @@ impl Track {
 
 impl Receiver {
     fn start(port: PtyDevice, id: &str) -> Result<Receiver> {
-        let track = Arc::new(Mutex::new(Track { state: GpsState { fix: None, route: Vec::new() }, since: Instant::now(), epochs: 0 }));
+        let track = Arc::new(Mutex::new(Track {
+            state: GpsState {
+                fix: None,
+                route: Vec::new(),
+            },
+            since: Instant::now(),
+            epochs: 0,
+        }));
         let stop = Arc::new(AtomicBool::new(false));
-        let (pty, t, halt) = (Arc::clone(&port.port), Arc::clone(&track), Arc::clone(&stop));
-        let started = std::thread::Builder::new().name(format!("gps {id}")).spawn(move || {
-            // At the top of each UTC second, as a receiver's epochs are.
-            while !halt.load(Ordering::Relaxed) {
-                let into = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos();
-                std::thread::sleep(Duration::from_secs(1).saturating_sub(Duration::from_nanos(into as u64)));
-                let mut t = t.lock().unwrap_or_else(|e| e.into_inner());
-                let (fix, _) = t.now();
-                pty.replace_pending(agent_hardware_usb::gps::sentences(fix.as_ref(), SystemTime::now()).as_bytes());
-                t.epochs += 1;
-            }
-        });
+        let (pty, t, halt) = (
+            Arc::clone(&port.port),
+            Arc::clone(&track),
+            Arc::clone(&stop),
+        );
+        let started = std::thread::Builder::new()
+            .name(format!("gps {id}"))
+            .spawn(move || {
+                // At the top of each UTC second, as a receiver's epochs are.
+                while !halt.load(Ordering::Relaxed) {
+                    let into = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .subsec_nanos();
+                    std::thread::sleep(
+                        Duration::from_secs(1).saturating_sub(Duration::from_nanos(into as u64)),
+                    );
+                    let mut t = t.lock().unwrap_or_else(|e| e.into_inner());
+                    let (fix, _) = t.now();
+                    pty.replace_pending(
+                        agent_hardware_usb::gps::sentences(fix.as_ref(), SystemTime::now())
+                            .as_bytes(),
+                    );
+                    t.epochs += 1;
+                }
+            });
         if let Err(e) = started {
             let _ = port.unplug();
             return Err(Error::from_io("starting the GPS thread", &e));
@@ -372,7 +454,10 @@ impl Receiver {
 
 impl Device for Receiver {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a GPS receiver takes no input events; use position"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a GPS receiver takes no input events; use position",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -401,7 +486,10 @@ impl Device for Receiver {
 
     fn report(&self, state: &State) -> Result<()> {
         let State::Gps(gps) = state else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("a GPS receiver cannot report a {}", state.kind().name())));
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                format!("a GPS receiver cannot report a {}", state.kind().name()),
+            ));
         };
         let mut t = self.lock();
         t.state = gps.clone();
@@ -422,7 +510,8 @@ mod tests {
     fn open_slave(path: &str) -> OwnedFd {
         let c = std::ffi::CString::new(path).unwrap();
         // SAFETY: opening a path; the fd is owned by the result.
-        let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
+        let fd =
+            unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
         assert!(fd >= 0, "open {path}: {}", std::io::Error::last_os_error());
         // SAFETY: a fresh fd from open.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
@@ -441,7 +530,10 @@ mod tests {
     fn wait(what: &str, mut ok: impl FnMut() -> bool) {
         let start = Instant::now();
         while !ok() {
-            assert!(start.elapsed() < Duration::from_secs(3), "timed out waiting for {what}");
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "timed out waiting for {what}"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -449,11 +541,18 @@ mod tests {
     #[test]
     fn bytes_cross_both_ways_and_open_is_seen() {
         let spec_dev = PtyBackend.plug(&spec(DeviceKind::Serial)).unwrap();
-        let path = spec_dev.details()["tty_nodes"][0].as_str().unwrap().to_string();
+        let path = spec_dev.details()["tty_nodes"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert_eq!(spec_dev.observed()["open"], false);
         spec_dev.serial().unwrap().send(b"held until opened");
         std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(spec_dev.observed()["delivered"], 0, "nothing goes to a port nobody has open");
+        assert_eq!(
+            spec_dev.observed()["delivered"],
+            0,
+            "nothing goes to a port nobody has open"
+        );
 
         let slave = open_slave(&path);
         wait("open", || spec_dev.observed()["open"] == true);
@@ -469,7 +568,9 @@ mod tests {
         });
         // SAFETY: writing from a slice of the length given.
         unsafe { libc::write(slave.as_raw_fd(), b"from the app".as_ptr().cast(), 12) };
-        wait("the app's bytes", || spec_dev.serial().unwrap().inbox().unread() == b"from the app");
+        wait("the app's bytes", || {
+            spec_dev.serial().unwrap().inbox().unread() == b"from the app"
+        });
         let line = &spec_dev.observed()["line_coding"];
         assert_eq!(line["baud"], 115_200, "{line}");
         assert_eq!(line["parity"], "none");
@@ -478,13 +579,17 @@ mod tests {
         wait("close", || spec_dev.observed()["open"] == false);
         spec_dev.unplug().unwrap();
         drop(spec_dev);
-        assert!(open_after_unplug_fails(&path), "the port is gone once the device is");
+        assert!(
+            open_after_unplug_fails(&path),
+            "the port is gone once the device is"
+        );
     }
 
     fn open_after_unplug_fails(path: &str) -> bool {
         let c = std::ffi::CString::new(path).unwrap();
         // SAFETY: opening a path; closed at once if it opened.
-        let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
+        let fd =
+            unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
         if fd >= 0 {
             // SAFETY: an fd from open.
             unsafe { libc::close(fd) };
@@ -497,7 +602,11 @@ mod tests {
         let gps = PtyBackend.plug(&spec(DeviceKind::Gps)).unwrap();
         let path = gps.details()["tty_nodes"][0].as_str().unwrap().to_string();
         let fix = Fix::at([41.0082, 28.9784]);
-        gps.report(&State::Gps(GpsState { fix: Some(fix), route: Vec::new() })).unwrap();
+        gps.report(&State::Gps(GpsState {
+            fix: Some(fix),
+            route: Vec::new(),
+        }))
+        .unwrap();
         let slave = open_slave(&path);
         let mut text = String::new();
         let start = Instant::now();
@@ -510,7 +619,10 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(text.contains("$GPRMC") && text.contains(",A,4100.49"), "{text}");
+        assert!(
+            text.contains("$GPRMC") && text.contains(",A,4100.49"),
+            "{text}"
+        );
         assert!(gps.observed()["epochs"].as_u64().unwrap() >= 1);
         gps.unplug().unwrap();
     }

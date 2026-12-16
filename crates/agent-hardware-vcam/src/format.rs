@@ -14,7 +14,8 @@ use windows::core::{Error, Result, GUID};
 use windows::Win32::Foundation::{BOOL, E_OUTOFMEMORY, FALSE, TRUE};
 use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
 use windows::Win32::Media::MediaFoundation::{
-    FORMAT_VideoInfo, MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32, MEDIASUBTYPE_YUY2, MEDIATYPE_Video, AM_MEDIA_TYPE, VIDEOINFOHEADER,
+    FORMAT_VideoInfo, MEDIATYPE_Video, AM_MEDIA_TYPE, MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32,
+    MEDIASUBTYPE_YUY2, VIDEOINFOHEADER,
 };
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
 
@@ -310,7 +311,11 @@ pub fn rgb([y, u, v]: [u8; 3]) -> [u8; 3] {
     let d = u as i32 - 128;
     let e = v as i32 - 128;
     let clamp = |x: i32| ((x + 128) >> 8).clamp(0, 255) as u8;
-    [clamp(c + 409 * e), clamp(c - 100 * d - 208 * e), clamp(c + 516 * d)]
+    [
+        clamp(c + 409 * e),
+        clamp(c - 100 * d - 208 * e),
+        clamp(c + 516 * d),
+    ]
 }
 
 #[cfg(test)]
@@ -330,7 +335,10 @@ mod tests {
         for (yuv, rgb_want) in cases {
             let got = rgb(yuv);
             for c in 0..3 {
-                assert!((got[c] as i32 - rgb_want[c] as i32).abs() <= 3, "{yuv:?} -> {got:?}, want {rgb_want:?}");
+                assert!(
+                    (got[c] as i32 - rgb_want[c] as i32).abs() <= 3,
+                    "{yuv:?} -> {got:?}, want {rgb_want:?}"
+                );
             }
         }
     }
@@ -338,13 +346,21 @@ mod tests {
     #[test]
     fn rgb_is_bottom_up_and_padded() {
         // 6x2: the top row white, the bottom row black. RGB24 rows are 18 bytes, padded to 20.
-        let g = Geometry { width: 6, height: 2, fps: 30 };
+        let g = Geometry {
+            width: 6,
+            height: 2,
+            fps: 30,
+        };
         let mut yuy2 = [235u8, 128, 235, 128].repeat(3);
         yuy2.extend([16u8, 128, 16, 128].repeat(3));
         let mut out = vec![7u8; g.image_bytes(Subtype::Rgb24)];
         assert_eq!(out.len(), 40);
         convert(&yuy2, g, Subtype::Rgb24, &mut out);
-        assert_eq!(&out[..18], &[0u8; 18], "the first DIB row is the picture's bottom");
+        assert_eq!(
+            &out[..18],
+            &[0u8; 18],
+            "the first DIB row is the picture's bottom"
+        );
         assert_eq!(&out[20..38], &[255u8; 18]);
         let mut out = vec![0u8; g.image_bytes(Subtype::Rgb32)];
         convert(&yuy2, g, Subtype::Rgb32, &mut out);

@@ -14,12 +14,17 @@ use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eCapture, eRender, AudioSessionStateActive, EDataFlow, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IAudioSessionManager2, IMMDevice,
-    IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_DEVICE_IN_USE,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+    eCapture, eRender, AudioSessionStateActive, EDataFlow, IAudioCaptureClient, IAudioClient,
+    IAudioRenderClient, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_DEVICE_IN_USE,
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
     DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVE_FORMAT_PCM,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+    COINIT_MULTITHREADED, STGM_READ,
+};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 /// One audio endpoint: the name Windows shows (and apps list), and its MMDevice id.
@@ -60,10 +65,14 @@ fn enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
 /// by Windows but carries nothing, so `DEVICE_STATE_ACTIVE` is what makes "found" mean
 /// "usable". An audio service that does not answer is no endpoints.
 pub fn endpoints(flow: EDataFlow) -> Vec<Endpoint> {
-    let Ok(enumerator) = enumerator() else { return Vec::new() };
+    let Ok(enumerator) = enumerator() else {
+        return Vec::new();
+    };
     // SAFETY: COM calls on live interfaces; the id string is task-allocated and freed here.
     unsafe {
-        let Ok(collection) = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else { return Vec::new() };
+        let Ok(collection) = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else {
+            return Vec::new();
+        };
         let count = collection.GetCount().unwrap_or(0);
         (0..count)
             .filter_map(|i| {
@@ -71,7 +80,12 @@ pub fn endpoints(flow: EDataFlow) -> Vec<Endpoint> {
                 let raw = device.GetId().ok()?;
                 let id = raw.to_string().ok();
                 CoTaskMemFree(Some(raw.0 as *const _));
-                let name = device.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_Device_FriendlyName).ok()?.to_string();
+                let name = device
+                    .OpenPropertyStore(STGM_READ)
+                    .ok()?
+                    .GetValue(&PKEY_Device_FriendlyName)
+                    .ok()?
+                    .to_string();
                 Some(Endpoint { id: id?, name })
             })
             .collect()
@@ -93,7 +107,10 @@ pub fn failure(context: &str, e: &windows::core::Error) -> Error {
         Error::new(ErrorCode::BackendUnavailable, format!("{context}: an app holds the endpoint in exclusive mode"))
             .with_fix("close the app using the cable exclusively, or untick \"Allow applications to take exclusive control\" in the endpoint's Sound properties")
     } else if e.code() == AUDCLNT_E_DEVICE_INVALIDATED {
-        Error::new(ErrorCode::DeviceGone, format!("{context}: the endpoint was disabled or removed"))
+        Error::new(
+            ErrorCode::DeviceGone,
+            format!("{context}: the endpoint was disabled or removed"),
+        )
     } else {
         Error::internal(format!("{context}: {e}"))
     }
@@ -102,7 +119,12 @@ pub fn failure(context: &str, e: &windows::core::Error) -> Error {
 pub fn device(id: &str) -> Result<IMMDevice> {
     let e = |err: windows::core::Error| failure(&format!("opening endpoint {id}"), &err);
     // SAFETY: COM calls on a live enumerator with an id string that outlives the call.
-    unsafe { enumerator().map_err(e)?.GetDevice(&HSTRING::from(id)).map_err(e) }
+    unsafe {
+        enumerator()
+            .map_err(e)?
+            .GetDevice(&HSTRING::from(id))
+            .map_err(e)
+    }
 }
 
 /// Whether any app has an active stream on the endpoint: a session in
@@ -125,9 +147,15 @@ impl Sessions {
     pub fn active(&self) -> bool {
         // SAFETY: COM calls on live interfaces.
         unsafe {
-            let Ok(list) = self.0.GetSessionEnumerator() else { return false };
+            let Ok(list) = self.0.GetSessionEnumerator() else {
+                return false;
+            };
             let count = list.GetCount().unwrap_or(0);
-            (0..count).any(|i| list.GetSession(i).and_then(|s| s.GetState()).is_ok_and(|state| state == AudioSessionStateActive))
+            (0..count).any(|i| {
+                list.GetSession(i)
+                    .and_then(|s| s.GetState())
+                    .is_ok_and(|state| state == AudioSessionStateActive)
+            })
         }
     }
 }
@@ -146,7 +174,12 @@ impl Volume {
 
     pub fn read(&self) -> (Option<f32>, Option<bool>) {
         // SAFETY: COM getters on a live interface.
-        unsafe { (self.0.GetMasterVolumeLevel().ok(), self.0.GetMute().ok().map(|m| m.as_bool())) }
+        unsafe {
+            (
+                self.0.GetMasterVolumeLevel().ok(),
+                self.0.GetMute().ok().map(|m| m.as_bool()),
+            )
+        }
     }
 }
 
@@ -184,12 +217,28 @@ impl Stream {
         // is closed in Drop after the client stops using it.
         unsafe {
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(e)?;
-            let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
             // REFERENCE_TIME is in 100 ns units; shared mode takes a periodicity of 0.
-            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, buffer_ms as i64 * 10_000, 0, &format, None).map_err(e)?;
+            client
+                .Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    flags,
+                    buffer_ms as i64 * 10_000,
+                    0,
+                    &format,
+                    None,
+                )
+                .map_err(e)?;
             let event = CreateEventW(None, false, false, None).map_err(e)?;
             // Owned from here, so Drop closes the event on every path out.
-            let mut stream = Stream { client, event, channels, buffer_frames: 0 };
+            let mut stream = Stream {
+                client,
+                event,
+                channels,
+                buffer_frames: 0,
+            };
             stream.client.SetEventHandle(stream.event).map_err(e)?;
             stream.buffer_frames = stream.client.GetBufferSize().map_err(e)?;
             Ok(stream)
@@ -209,14 +258,22 @@ impl Stream {
 
     pub fn render(self) -> Result<Render> {
         // SAFETY: GetService on an initialized client.
-        let client = unsafe { self.client.GetService::<IAudioRenderClient>() }.map_err(|e| failure("opening the render client", &e))?;
-        Ok(Render { stream: self, client })
+        let client = unsafe { self.client.GetService::<IAudioRenderClient>() }
+            .map_err(|e| failure("opening the render client", &e))?;
+        Ok(Render {
+            stream: self,
+            client,
+        })
     }
 
     pub fn capture(self) -> Result<Capture> {
         // SAFETY: GetService on an initialized client.
-        let client = unsafe { self.client.GetService::<IAudioCaptureClient>() }.map_err(|e| failure("opening the capture client", &e))?;
-        Ok(Capture { stream: self, client })
+        let client = unsafe { self.client.GetService::<IAudioCaptureClient>() }
+            .map_err(|e| failure("opening the capture client", &e))?;
+        Ok(Capture {
+            stream: self,
+            client,
+        })
     }
 }
 
@@ -240,7 +297,8 @@ impl Render {
     /// Frames queued in the engine and not yet played.
     pub fn queued(&self) -> Result<u32> {
         // SAFETY: COM call on a live client.
-        unsafe { self.stream.client.GetCurrentPadding() }.map_err(|e| failure("reading the stream's padding", &e))
+        unsafe { self.stream.client.GetCurrentPadding() }
+            .map_err(|e| failure("reading the stream's padding", &e))
     }
 
     /// Queue `frames` frames, written by `fill` into interleaved samples.
@@ -253,7 +311,10 @@ impl Render {
         // initialized with, 2-byte aligned, valid until ReleaseBuffer.
         unsafe {
             let data = self.client.GetBuffer(frames).map_err(e)?;
-            let samples = std::slice::from_raw_parts_mut(data as *mut i16, frames as usize * self.stream.channels as usize);
+            let samples = std::slice::from_raw_parts_mut(
+                data as *mut i16,
+                frames as usize * self.stream.channels as usize,
+            );
             fill(samples);
             self.client.ReleaseBuffer(frames, 0).map_err(e)
         }
@@ -277,7 +338,9 @@ impl Capture {
         unsafe {
             while self.client.GetNextPacketSize().map_err(e)? > 0 {
                 let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
-                self.client.GetBuffer(&mut data, &mut frames, &mut flags, None, None).map_err(e)?;
+                self.client
+                    .GetBuffer(&mut data, &mut frames, &mut flags, None, None)
+                    .map_err(e)?;
                 let len = frames as usize * self.stream.channels as usize;
                 if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
                     silence.resize(len, 0);
@@ -291,4 +354,3 @@ impl Capture {
         Ok(())
     }
 }
-

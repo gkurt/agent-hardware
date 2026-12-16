@@ -21,7 +21,10 @@
 mod section;
 mod spec;
 
-use agent_hardware_core::{Backend, BackendStatus, Device, DeviceKind, DisplayMode, Error, ErrorCode, InputEvent, Monitor, Picture, PlugSpec, Result, State, Via};
+use agent_hardware_core::{
+    Backend, BackendStatus, Device, DeviceKind, DisplayMode, Error, ErrorCode, InputEvent, Monitor,
+    Picture, PlugSpec, Result, State, Via,
+};
 use serde_json::{json, Value};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,16 +32,25 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use windows::core::{GUID, HRESULT, PCWSTR};
 use windows::Win32::Devices::Display::{
-    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
-    DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
+    DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
+    QDC_ONLY_ACTIVE_PATHS,
 };
 use windows::Win32::Devices::Enumeration::Pnp::{
-    SwDeviceClose, SwDeviceCreate, HSWDEVICE, SWDeviceCapabilitiesDriverRequired, SWDeviceCapabilitiesRemovable, SWDeviceCapabilitiesSilentInstall,
+    SWDeviceCapabilitiesDriverRequired, SWDeviceCapabilitiesRemovable,
+    SWDeviceCapabilitiesSilentInstall, SwDeviceClose, SwDeviceCreate, HSWDEVICE,
     SW_DEVICE_CREATE_INFO,
 };
-use windows::Win32::Devices::Properties::{DEVPROPCOMPKEY, DEVPROPERTY, DEVPROPKEY, DEVPROPTYPE, DEVPROP_STORE_SYSTEM, DEVPROP_TYPE_BINARY, DEVPROP_TYPE_STRING};
-use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, ERROR_SUCCESS, HANDLE};
-use windows::Win32::System::Memory::{MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS};
+use windows::Win32::Devices::Properties::{
+    DEVPROPCOMPKEY, DEVPROPERTY, DEVPROPKEY, DEVPROPTYPE, DEVPROP_STORE_SYSTEM,
+    DEVPROP_TYPE_BINARY, DEVPROP_TYPE_STRING,
+};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, E_ACCESSDENIED, HANDLE};
+use windows::Win32::System::Memory::{
+    MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ,
+    MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS,
+};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 use crate::{broker, displays, sys};
@@ -74,7 +86,10 @@ impl IddBackend {
     /// Why a display cannot be plugged here, with what to do about it; `None` if it can.
     fn unavailable(&self) -> Option<(String, &'static str)> {
         if !driver_installed() {
-            return Some(("agent-hardware's IddCx display driver is not installed".into(), INSTALL_FIX));
+            return Some((
+                "agent-hardware's IddCx display driver is not installed".into(),
+                INSTALL_FIX,
+            ));
         }
         if !sys::elevated() {
             if let Some(why) = broker::unavailable() {
@@ -113,7 +128,10 @@ impl Backend for IddBackend {
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         if spec.kind != DeviceKind::Display {
-            return Err(Error::new(ErrorCode::Unsupported, format!("the idd backend plugs displays, not a {}", spec.kind.name())));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("the idd backend plugs displays, not a {}", spec.kind.name()),
+            ));
         }
         if let Some((reason, fix)) = self.unavailable() {
             return Err(Error::new(ErrorCode::BackendUnavailable, reason).with_fix(fix));
@@ -121,14 +139,24 @@ impl Backend for IddBackend {
         let native = spec.display;
         let before = displays::snapshot();
         let (handle, section, instance_id) = if sys::elevated() {
-            let reader = sys::user_sid().ok_or_else(|| Error::internal("could not read this process's user SID"))?;
-            let (device, section, instance_id) = create_display(&spec.serial, &spec.name, native, &reader)?;
+            let reader = sys::user_sid()
+                .ok_or_else(|| Error::internal("could not read this process's user SID"))?;
+            let (device, section, instance_id) =
+                create_display(&spec.serial, &spec.name, native, &reader)?;
             (Handle::Own(device), section, instance_id)
         } else {
-            let reply = broker::request(&broker::Request::DisplayCreate { serial: spec.serial.clone(), name: spec.name.clone(), mode: native })?;
+            let reply = broker::request(&broker::Request::DisplayCreate {
+                serial: spec.serial.clone(),
+                name: spec.name.clone(),
+                mode: native,
+            })?;
             let reply = broker::check(reply, "creating the display's device")?;
-            let (Some(id), Some(section), Some(instance_id)) = (reply.id, reply.section, reply.instance_id) else {
-                return Err(Error::internal("the broker created a display but did not say which"));
+            let (Some(id), Some(section), Some(instance_id)) =
+                (reply.id, reply.section, reply.instance_id)
+            else {
+                return Err(Error::internal(
+                    "the broker created a display but did not say which",
+                ));
             };
             (Handle::Brokered(Brokered(id)), section, instance_id)
         };
@@ -169,7 +197,10 @@ const SETTLE: Duration = Duration::from_millis(700);
 fn keep(before: &displays::Snapshot, ours: &str, when: &str) {
     for _ in 0..2 {
         if let Err(e) = displays::keep_others(before, ours) {
-            eprintln!("idd {when}: putting the other displays back failed: {}", e.message);
+            eprintln!(
+                "idd {when}: putting the other displays back failed: {}",
+                e.message
+            );
             return;
         }
         std::thread::sleep(SETTLE);
@@ -194,10 +225,20 @@ fn nonce() -> u64 {
 /// it in `DriverStore\FileRepository\<inf name>_<arch>_<hash>`, which any user may list, so
 /// this needs no elevation and no SetupAPI enumeration of every installed driver.
 pub(crate) fn driver_installed() -> bool {
-    let root = std::env::var_os("SystemRoot").map_or_else(|| std::path::PathBuf::from(r"C:\Windows"), std::path::PathBuf::from);
+    let root = std::env::var_os("SystemRoot").map_or_else(
+        || std::path::PathBuf::from(r"C:\Windows"),
+        std::path::PathBuf::from,
+    );
     let prefix = format!("{INF_NAME}_");
     std::fs::read_dir(root.join(r"System32\DriverStore\FileRepository"))
-        .map(|dir| dir.flatten().any(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with(&prefix)))
+        .map(|dir| {
+            dir.flatten().any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .starts_with(&prefix)
+            })
+        })
         .unwrap_or(false)
 }
 
@@ -205,7 +246,8 @@ pub(crate) fn driver_installed() -> bool {
 /// may read (bcdedit needs an administrator). The driver does not need it; teardown mentions
 /// it to someone who turned it on for an older agent-hardware that said it did.
 pub(crate) fn test_signing() -> bool {
-    sys::reg_string(r"SYSTEM\CurrentControlSet\Control", "SystemStartOptions").is_some_and(|s| s.to_ascii_uppercase().contains("TESTSIGNING"))
+    sys::reg_string(r"SYSTEM\CurrentControlSet\Control", "SystemStartOptions")
+        .is_some_and(|s| s.to_ascii_uppercase().contains("TESTSIGNING"))
 }
 
 fn qpc_frequency() -> i64 {
@@ -231,16 +273,30 @@ struct Property {
 
 impl Property {
     fn key(pid: u32) -> DEVPROPKEY {
-        DEVPROPKEY { fmtid: GUID::from_u128(spec::PROPERTY_SET), pid }
+        DEVPROPKEY {
+            fmtid: GUID::from_u128(spec::PROPERTY_SET),
+            pid,
+        }
     }
 
     fn binary(pid: u32, data: &[u8]) -> Self {
-        Property { key: Self::key(pid), kind: DEVPROP_TYPE_BINARY, data: data.to_vec() }
+        Property {
+            key: Self::key(pid),
+            kind: DEVPROP_TYPE_BINARY,
+            data: data.to_vec(),
+        }
     }
 
     /// A NUL-terminated UTF-16 string, which DEVPROP_TYPE_STRING is.
     fn string(pid: u32, text: &str) -> Self {
-        Property { key: Self::key(pid), kind: DEVPROP_TYPE_STRING, data: sys::wide(text).iter().flat_map(|c| c.to_le_bytes()).collect() }
+        Property {
+            key: Self::key(pid),
+            kind: DEVPROP_TYPE_STRING,
+            data: sys::wide(text)
+                .iter()
+                .flat_map(|c| c.to_le_bytes())
+                .collect(),
+        }
     }
 }
 
@@ -248,17 +304,26 @@ impl Property {
 /// Windows has started it: its EDID and modes made from `native`, a fresh frame section name.
 /// Returns the device, the section's name and the device's instance id. The broker calls this
 /// for an unelevated daemon, with that daemon's user as the reader.
-pub(crate) fn create_display(serial: &str, name: &str, native: DisplayMode, reader: &str) -> Result<(SwDevice, String, String)> {
+pub(crate) fn create_display(
+    serial: &str,
+    name: &str,
+    native: DisplayMode,
+    reader: &str,
+) -> Result<(SwDevice, String, String)> {
     let edid = spec::edid(native, serial);
     let modes = spec::encode_modes(&spec::modes(native));
     let section = spec::section_name(serial, nonce());
     let instance = spec::instance_id(serial);
-    let device = create_device(&instance, name, &[
-        Property::binary(spec::PID_EDID, &edid),
-        Property::binary(spec::PID_MODES, &modes),
-        Property::string(spec::PID_SECTION, &section),
-        Property::string(spec::PID_READER, reader),
-    ])?;
+    let device = create_device(
+        &instance,
+        name,
+        &[
+            Property::binary(spec::PID_EDID, &edid),
+            Property::binary(spec::PID_MODES, &modes),
+            Property::string(spec::PID_SECTION, &section),
+            Property::string(spec::PID_READER, reader),
+        ],
+    )?;
     Ok((device, section, format!(r"SWD\{ENUMERATOR}\{instance}")))
 }
 
@@ -298,7 +363,12 @@ struct Created {
     done: Condvar,
 }
 
-unsafe extern "system" fn on_created(_device: HSWDEVICE, result: HRESULT, context: *const c_void, _instance: PCWSTR) {
+unsafe extern "system" fn on_created(
+    _device: HSWDEVICE,
+    result: HRESULT,
+    context: *const c_void,
+    _instance: PCWSTR,
+) {
     // SAFETY: `context` is the Arc<Created> create_device leaked for exactly this call.
     let created = unsafe { &*(context as *const Created) };
     *created.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
@@ -311,7 +381,11 @@ fn create_device(instance: &str, description: &str, properties: &[Property]) -> 
     let props: Vec<DEVPROPERTY> = properties
         .iter()
         .map(|p| DEVPROPERTY {
-            CompKey: DEVPROPCOMPKEY { Key: p.key, Store: DEVPROP_STORE_SYSTEM, LocaleName: PCWSTR::null() },
+            CompKey: DEVPROPCOMPKEY {
+                Key: p.key,
+                Store: DEVPROP_STORE_SYSTEM,
+                LocaleName: PCWSTR::null(),
+            },
             Type: p.kind,
             BufferSize: p.data.len() as u32,
             Buffer: p.data.as_ptr() as *mut c_void,
@@ -320,7 +394,12 @@ fn create_device(instance: &str, description: &str, properties: &[Property]) -> 
     // A list of one, ended by an empty string: what a PZZWSTR is.
     let mut hardware_ids = sys::wide(HARDWARE_ID);
     hardware_ids.push(0);
-    let (instance_w, description_w, enumerator, parent) = (sys::wide(instance), sys::wide(description), sys::wide(ENUMERATOR), sys::wide(r"HTREE\ROOT\0"));
+    let (instance_w, description_w, enumerator, parent) = (
+        sys::wide(instance),
+        sys::wide(description),
+        sys::wide(ENUMERATOR),
+        sys::wide(r"HTREE\ROOT\0"),
+    );
     let info = SW_DEVICE_CREATE_INFO {
         cbSize: std::mem::size_of::<SW_DEVICE_CREATE_INFO>() as u32,
         pszInstanceId: PCWSTR(instance_w.as_ptr()),
@@ -330,32 +409,63 @@ fn create_device(instance: &str, description: &str, properties: &[Property]) -> 
         // Removable, so the device leaves with the handle instead of outliving the daemon;
         // silent, so no installation UI; driver required, so a missing or refused driver is a
         // failed create rather than a device with a yellow mark.
-        CapabilityFlags: (SWDeviceCapabilitiesRemovable.0 | SWDeviceCapabilitiesSilentInstall.0 | SWDeviceCapabilitiesDriverRequired.0) as u32,
+        CapabilityFlags: (SWDeviceCapabilitiesRemovable.0
+            | SWDeviceCapabilitiesSilentInstall.0
+            | SWDeviceCapabilitiesDriverRequired.0) as u32,
         pszDeviceDescription: PCWSTR(description_w.as_ptr()),
         pszDeviceLocation: PCWSTR::null(),
         pSecurityDescriptor: std::ptr::null(),
     };
-    let created = Arc::new(Created { result: Mutex::new(None), done: Condvar::new() });
+    let created = Arc::new(Created {
+        result: Mutex::new(None),
+        done: Condvar::new(),
+    });
     // The callback's reference. Leaked on purpose: Windows may call back after a timeout here,
     // and a few bytes a failed plug is the price of never freeing what it still points at.
     let context = Arc::into_raw(created.clone()) as *const c_void;
     // SAFETY: every buffer `info` and `props` point into outlives the call, which copies them.
-    let handle = unsafe { SwDeviceCreate(PCWSTR(enumerator.as_ptr()), PCWSTR(parent.as_ptr()), &info, Some(&props), Some(on_created), Some(context)) }
-        .map_err(|e| {
-            if e.code() == E_ACCESSDENIED {
-                Error::new(ErrorCode::PermissionDenied, "Windows refused to create the display's device: it needs an administrator").with_fix(ELEVATE_FIX)
-            } else {
-                Error::internal(format!("SwDeviceCreate: {e}"))
-            }
-        })?;
+    let handle = unsafe {
+        SwDeviceCreate(
+            PCWSTR(enumerator.as_ptr()),
+            PCWSTR(parent.as_ptr()),
+            &info,
+            Some(&props),
+            Some(on_created),
+            Some(context),
+        )
+    }
+    .map_err(|e| {
+        if e.code() == E_ACCESSDENIED {
+            Error::new(
+                ErrorCode::PermissionDenied,
+                "Windows refused to create the display's device: it needs an administrator",
+            )
+            .with_fix(ELEVATE_FIX)
+        } else {
+            Error::internal(format!("SwDeviceCreate: {e}"))
+        }
+    })?;
     let device = SwDevice(handle);
     let guard = created.result.lock().unwrap_or_else(|e| e.into_inner());
-    let (guard, _) = created.done.wait_timeout_while(guard, CREATE_TIMEOUT, |r| r.is_none()).unwrap_or_else(|e| e.into_inner());
+    let (guard, _) = created
+        .done
+        .wait_timeout_while(guard, CREATE_TIMEOUT, |r| r.is_none())
+        .unwrap_or_else(|e| e.into_inner());
     match *guard {
-        None => Err(Error::internal(format!("the display's device was not installed within {}s", CREATE_TIMEOUT.as_secs())).unsafe_retry()),
-        Some(r) if r.is_err() => Err(Error::new(ErrorCode::BackendUnavailable, format!("Windows did not start the display's device: {}", r.message()))
-            .with_fix(INSTALL_FIX)
-            .with_details(json!({ "hresult": format!("{:#010x}", r.0), "driver_log": DRIVER_LOG }))),
+        None => Err(Error::internal(format!(
+            "the display's device was not installed within {}s",
+            CREATE_TIMEOUT.as_secs()
+        ))
+        .unsafe_retry()),
+        Some(r) if r.is_err() => Err(Error::new(
+            ErrorCode::BackendUnavailable,
+            format!(
+                "Windows did not start the display's device: {}",
+                r.message()
+            ),
+        )
+        .with_fix(INSTALL_FIX)
+        .with_details(json!({ "hresult": format!("{:#010x}", r.0), "driver_log": DRIVER_LOG }))),
         Some(_) => Ok(device),
     }
 }
@@ -384,7 +494,12 @@ impl Mapping {
                 return None;
             }
             let mut info = MEMORY_BASIC_INFORMATION::default();
-            if VirtualQuery(Some(base.Value), &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) == 0 {
+            if VirtualQuery(
+                Some(base.Value),
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            ) == 0
+            {
                 let _ = UnmapViewOfFile(base);
                 let _ = CloseHandle(handle);
                 return None;
@@ -431,7 +546,12 @@ impl IddDevice {
         if !self.mapped() {
             return None;
         }
-        self.mapping.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.view.header()
+        self.mapping
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()?
+            .view
+            .header()
     }
 }
 
@@ -443,17 +563,28 @@ fn display_path(adapter_luid: u64, target_id: u32) -> Option<Value> {
     // reports how many entries it wrote.
     unsafe {
         let (mut paths_len, mut modes_len) = (0u32, 0u32);
-        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len) != ERROR_SUCCESS {
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len)
+            != ERROR_SUCCESS
+        {
             return None;
         }
         let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); paths_len as usize];
         let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); modes_len as usize];
-        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, paths.as_mut_ptr(), &mut modes_len, modes.as_mut_ptr(), None) != ERROR_SUCCESS {
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut paths_len,
+            paths.as_mut_ptr(),
+            &mut modes_len,
+            modes.as_mut_ptr(),
+            None,
+        ) != ERROR_SUCCESS
+        {
             return None;
         }
         let path = paths[..paths_len as usize].iter().find(|p| {
             let luid = p.targetInfo.adapterId;
-            (luid.LowPart as u64 | ((luid.HighPart as u32 as u64) << 32)) == adapter_luid && p.targetInfo.id == target_id
+            (luid.LowPart as u64 | ((luid.HighPart as u32 as u64) << 32)) == adapter_luid
+                && p.targetInfo.id == target_id
         })?;
         let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
         name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
@@ -461,7 +592,11 @@ fn display_path(adapter_luid: u64, target_id: u32) -> Option<Value> {
         name.header.adapterId = path.sourceInfo.adapterId;
         name.header.id = path.sourceInfo.id;
         let gdi = (DisplayConfigGetDeviceInfo(&mut name.header) == 0).then(|| {
-            let end = name.viewGdiDeviceName.iter().position(|&c| c == 0).unwrap_or(name.viewGdiDeviceName.len());
+            let end = name
+                .viewGdiDeviceName
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(name.viewGdiDeviceName.len());
             String::from_utf16_lossy(&name.viewGdiDeviceName[..end])
         });
         let index = path.sourceInfo.Anonymous.modeInfoIdx as usize;
@@ -489,13 +624,19 @@ impl Monitor for IddDevice {
 
 impl Device for IddDevice {
     fn send(&self, _event: &InputEvent, state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, format!("a {} takes no input events", state.kind().name())))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            format!("a {} takes no input events", state.kind().name()),
+        ))
     }
 
     fn details(&self) -> Value {
         let header = self.header();
         let node = sys::node(&self.instance_id).map(|n| n.to_json());
-        let path = header.as_ref().filter(|h| h.adapter_luid != 0).and_then(|h| display_path(h.adapter_luid, h.target_id));
+        let path = header
+            .as_ref()
+            .filter(|h| h.adapter_luid != 0)
+            .and_then(|h| display_path(h.adapter_luid, h.target_id));
         json!({
             "instance_id": self.instance_id,
             "node": node,
@@ -513,11 +654,18 @@ impl Device for IddDevice {
         let Some(h) = self.header() else {
             return json!({ "native": self.native.name(), "section": false });
         };
-        let picture_age = self.mapping.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| {
-            let frame = m.view.latest_frame(&h)?;
-            let age = (self.qpc_hz > 0).then(|| ((qpc_now() - frame.qpc).max(0) as f64 * 1000.0 / self.qpc_hz as f64) as u64);
-            Some((frame.update > h.updates_at_modeset, age, frame.rect))
-        });
+        let picture_age = self
+            .mapping
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|m| {
+                let frame = m.view.latest_frame(&h)?;
+                let age = (self.qpc_hz > 0).then(|| {
+                    ((qpc_now() - frame.qpc).max(0) as f64 * 1000.0 / self.qpc_hz as f64) as u64
+                });
+                Some((frame.update > h.updates_at_modeset, age, frame.rect))
+            });
         let current = picture_age.filter(|(current, _, _)| *current);
         json!({
             "native": self.native.name(),
@@ -543,14 +691,19 @@ impl Device for IddDevice {
     /// The monitor's path in the display topology, by the adapter and target the driver got at
     /// arrival; `None` until the driver has written them.
     fn display_id(&self) -> Option<String> {
-        self.header().filter(|h| h.adapter_luid != 0).map(|h| crate::displays::id(h.adapter_luid, h.target_id))
+        self.header()
+            .filter(|h| h.adapter_luid != 0)
+            .map(|h| crate::displays::id(h.adapter_luid, h.target_id))
     }
 
     fn unplug(&self) -> Result<()> {
         let ours = self.display_id();
         let before = ours.as_ref().and_then(|_| displays::snapshot());
         // Our view first, so the driver's teardown is the last reference to the section.
-        self.mapping.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.mapping
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         self.device.lock().unwrap_or_else(|e| e.into_inner()).take();
         // As at plug: the set without ours gets its database layout, so the user's monitors
         // go back to how they were with ours still there.

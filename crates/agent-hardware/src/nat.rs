@@ -59,20 +59,34 @@ impl WayOut {
     /// This computer's way out as it is now: before the adapter is plugged, so its default
     /// route is still the old one. `pin` says whether sockets are pinned to it.
     pub fn of_host(pin: bool) -> WayOut {
-        let dns_servers = dns_servers().into_iter().map(|ip| SocketAddr::new(ip, 53)).collect();
-        WayOut { pin: if pin { default_pin() } else { None }, dns_servers }
+        let dns_servers = dns_servers()
+            .into_iter()
+            .map(|ip| SocketAddr::new(ip, 53))
+            .collect();
+        WayOut {
+            pin: if pin { default_pin() } else { None },
+            dns_servers,
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
 fn default_pin() -> Option<Pin> {
     // SO_BINDTODEVICE takes the name.
-    agent_hardware_linux::default_interface().map(|name| Pin { name, index4: None, index6: None })
+    agent_hardware_linux::default_interface().map(|name| Pin {
+        name,
+        index4: None,
+        index6: None,
+    })
 }
 
 #[cfg(windows)]
 fn default_pin() -> Option<Pin> {
-    agent_hardware_windows::way_out().map(|w| Pin { name: w.alias, index4: w.index4, index6: w.index6 })
+    agent_hardware_windows::way_out().map(|w| Pin {
+        name: w.alias,
+        index4: w.index4,
+        index6: w.index6,
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -81,7 +95,11 @@ fn default_pin() -> Option<Pin> {
     let c = std::ffi::CString::new(name.clone()).ok()?;
     // SAFETY: a NUL-terminated name.
     let index = unsafe { libc::if_nametoindex(c.as_ptr()) };
-    (index != 0).then_some(Pin { name, index4: Some(index), index6: Some(index) })
+    (index != 0).then_some(Pin {
+        name,
+        index4: Some(index),
+        index6: Some(index),
+    })
 }
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
@@ -91,7 +109,9 @@ fn default_pin() -> Option<Pin> {
 
 #[cfg(windows)]
 fn dns_servers() -> Vec<IpAddr> {
-    agent_hardware_windows::way_out().map(|w| w.dns_servers).unwrap_or_default()
+    agent_hardware_windows::way_out()
+        .map(|w| w.dns_servers)
+        .unwrap_or_default()
 }
 
 /// The servers in resolv.conf. On Linux, systemd-resolved's own list comes first: the one in
@@ -99,7 +119,10 @@ fn dns_servers() -> Vec<IpAddr> {
 #[cfg(unix)]
 fn dns_servers() -> Vec<IpAddr> {
     let files = ["/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"];
-    let conf = files.iter().find_map(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    let conf = files
+        .iter()
+        .find_map(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default();
     nameservers(&conf)
 }
 
@@ -164,7 +187,14 @@ fn lock(flows: &Mutex<Flows>) -> MutexGuard<'_, Flows> {
 
 impl Nat {
     pub fn new(rt: Handle, way: WayOut, subnet: Subnet, prefix6: Ipv6Addr) -> Nat {
-        Nat { rt, way: Arc::new(way), flows: Arc::default(), subnet, prefix6, looped: Arc::default() }
+        Nat {
+            rt,
+            way: Arc::new(way),
+            flows: Arc::default(),
+            subnet,
+            prefix6,
+            looped: Arc::default(),
+        }
     }
 
     fn task(&self, id: u64, work: impl std::future::Future<Output = ()> + Send + 'static) {
@@ -180,7 +210,12 @@ impl Nat {
 /// One DNS query over TCP to `to` (RFC 1035 §4.2.2: a two-byte length before each message), on
 /// a pinned socket unless the server is on this computer.
 async fn over_tcp(to: SocketAddr, way: &WayOut, query: &[u8]) -> Option<Vec<u8>> {
-    let socket = if to.is_ipv6() { tokio::net::TcpSocket::new_v6() } else { tokio::net::TcpSocket::new_v4() }.ok()?;
+    let socket = if to.is_ipv6() {
+        tokio::net::TcpSocket::new_v6()
+    } else {
+        tokio::net::TcpSocket::new_v4()
+    }
+    .ok()?;
     if !to.ip().is_loopback() {
         pin(&socket, way, to.is_ipv6()).ok()?;
     }
@@ -195,7 +230,10 @@ async fn over_tcp(to: SocketAddr, way: &WayOut, query: &[u8]) -> Option<Vec<u8>>
         stream.read_exact(&mut answer).await.ok()?;
         Some(answer)
     };
-    tokio::time::timeout(DNS_WAIT, exchange).await.ok().flatten()
+    tokio::time::timeout(DNS_WAIT, exchange)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Unplugging drops the uplink: every flow's task goes, and with it its socket.
@@ -234,7 +272,9 @@ impl Uplink for Nat {
                 SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4(),
                 SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6(),
             };
-            let Ok(socket) = socket.and_then(|s| pin(&s, &way, to.is_ipv6()).map(|()| s)) else { return set(UplinkStatus::Unreachable) };
+            let Ok(socket) = socket.and_then(|s| pin(&s, &way, to.is_ipv6()).map(|()| s)) else {
+                return set(UplinkStatus::Unreachable);
+            };
             let stream = match tokio::time::timeout(CONNECT_WAIT, socket.connect(to)).await {
                 Err(_) => return set(UplinkStatus::TimedOut),
                 Ok(Err(e)) => {
@@ -263,7 +303,10 @@ impl Uplink for Nat {
                 async move {
                     let mut buf = vec![0u8; 16 * 1024];
                     loop {
-                        let full = lock(&flows).tcp.get(&id).is_none_or(|c| c.inbound.len() >= BUFFER);
+                        let full = lock(&flows)
+                            .tcp
+                            .get(&id)
+                            .is_none_or(|c| c.inbound.len() >= BUFFER);
                         if full {
                             room.notified().await;
                             continue;
@@ -318,15 +361,25 @@ impl Uplink for Nat {
     }
 
     fn status(&mut self, id: u64) -> UplinkStatus {
-        lock(&self.flows).tcp.get(&id).map_or(UplinkStatus::Unreachable, |c| c.status.unwrap_or(UplinkStatus::Connecting))
+        lock(&self.flows)
+            .tcp
+            .get(&id)
+            .map_or(UplinkStatus::Unreachable, |c| {
+                c.status.unwrap_or(UplinkStatus::Connecting)
+            })
     }
 
     fn write(&mut self, id: u64, data: &[u8]) -> usize {
         let mut f = lock(&self.flows);
-        let Some(c) = f.tcp.get_mut(&id) else { return 0 };
+        let Some(c) = f.tcp.get_mut(&id) else {
+            return 0;
+        };
         // After the far end's FIN the host may still send (a half-close); only a reset, or the
         // host's own FIN, ends what it writes.
-        if c.status != Some(UplinkStatus::Connected) || matches!(c.end, Some(UplinkRead::Reset)) || c.shutdown {
+        if c.status != Some(UplinkStatus::Connected)
+            || matches!(c.end, Some(UplinkRead::Reset))
+            || c.shutdown
+        {
             return 0;
         }
         let n = data.len().min(BUFFER.saturating_sub(c.outbound.len()));
@@ -337,7 +390,9 @@ impl Uplink for Nat {
 
     fn read(&mut self, id: u64, max: usize) -> UplinkRead {
         let mut f = lock(&self.flows);
-        let Some(c) = f.tcp.get_mut(&id) else { return UplinkRead::Reset };
+        let Some(c) = f.tcp.get_mut(&id) else {
+            return UplinkRead::Reset;
+        };
         if !c.inbound.is_empty() {
             let n = c.inbound.len().min(max);
             c.room.notify_one();
@@ -364,7 +419,11 @@ impl Uplink for Nat {
             None => {
                 // Connected, so the OS picks its source address now (which says whether it
                 // looped) and passes up only what `to` sends back.
-                let bind: SocketAddr = if to.is_ipv6() { (Ipv6Addr::UNSPECIFIED, 0).into() } else { ([0, 0, 0, 0], 0).into() };
+                let bind: SocketAddr = if to.is_ipv6() {
+                    (Ipv6Addr::UNSPECIFIED, 0).into()
+                } else {
+                    ([0, 0, 0, 0], 0).into()
+                };
                 let made = std::net::UdpSocket::bind(bind).and_then(|s| {
                     pin(&s, &self.way, to.is_ipv6())?;
                     s.connect(to)?;
@@ -381,8 +440,16 @@ impl Uplink for Nat {
                 let _ = std_socket.send(data);
                 let first = true;
                 let _guard = self.rt.enter();
-                let Ok(socket) = tokio::net::UdpSocket::from_std(std_socket).map(Arc::new) else { return };
-                lock(&self.flows).udp.insert(id, Udp { socket: socket.clone(), inbound: VecDeque::new() });
+                let Ok(socket) = tokio::net::UdpSocket::from_std(std_socket).map(Arc::new) else {
+                    return;
+                };
+                lock(&self.flows).udp.insert(
+                    id,
+                    Udp {
+                        socket: socket.clone(),
+                        inbound: VecDeque::new(),
+                    },
+                );
                 let flows = self.flows.clone();
                 let receiving = socket.clone();
                 self.task(id, async move {
@@ -392,7 +459,15 @@ impl Uplink for Nat {
                             Ok(n) => n,
                             // An ICMP error the far end sent back for an earlier datagram, which
                             // the OS reports on the next receive: the flow goes on.
-                            Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::ConnectionReset) => continue,
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::ConnectionRefused
+                                        | std::io::ErrorKind::ConnectionReset
+                                ) =>
+                            {
+                                continue
+                            }
                             Err(_) => return,
                         };
                         let mut f = lock(&flows);
@@ -429,7 +504,11 @@ impl Uplink for Nat {
                     }
                     continue;
                 }
-                let bind: SocketAddr = if to.is_ipv6() { (Ipv6Addr::UNSPECIFIED, 0).into() } else { ([0, 0, 0, 0], 0).into() };
+                let bind: SocketAddr = if to.is_ipv6() {
+                    (Ipv6Addr::UNSPECIFIED, 0).into()
+                } else {
+                    ([0, 0, 0, 0], 0).into()
+                };
                 let made = std::net::UdpSocket::bind(bind).and_then(|s| {
                     // A server on this computer is reached over loopback, which a pin would
                     // shut off.
@@ -440,7 +519,9 @@ impl Uplink for Nat {
                     s.set_nonblocking(true)?;
                     Ok(s)
                 });
-                let Ok(socket) = made.and_then(tokio::net::UdpSocket::from_std) else { continue };
+                let Ok(socket) = made.and_then(tokio::net::UdpSocket::from_std) else {
+                    continue;
+                };
                 if socket.send(&query).await.is_err() {
                     continue;
                 }
@@ -449,7 +530,9 @@ impl Uplink for Nat {
                 let waited = tokio::time::timeout(DNS_WAIT, async {
                     loop {
                         match socket.recv(&mut buf).await {
-                            Ok(n) if n >= 2 && buf[..2] == query[..2] => return Some(buf[..n].to_vec()),
+                            Ok(n) if n >= 2 && buf[..2] == query[..2] => {
+                                return Some(buf[..n].to_vec())
+                            }
                             Ok(_) => continue,
                             Err(_) => return None,
                         }
@@ -459,7 +542,11 @@ impl Uplink for Nat {
                 if let Ok(Some(reply)) = waited {
                     // Truncated (TC): the whole answer comes over TCP from the same server, as a
                     // stub resolver asks again (RFC 7766 §5). Failing that, the cut answer stands.
-                    let whole = if reply.get(2).is_some_and(|f| f & 0x02 != 0) { over_tcp(to, &way, &query).await } else { None };
+                    let whole = if reply.get(2).is_some_and(|f| f & 0x02 != 0) {
+                        over_tcp(to, &way, &query).await
+                    } else {
+                        None
+                    };
                     answer = Some(whole.unwrap_or(reply));
                     break;
                 }
@@ -476,7 +563,11 @@ impl Uplink for Nat {
         let mut f = lock(&self.flows);
         // A connection the host closed gently keeps its writer until what the host sent has
         // gone, for at most `LINGER`, as an OS lingers on a closed socket.
-        if let Some(c) = f.tcp.get_mut(&id).filter(|c| c.shutdown && !c.written && c.status == Some(UplinkStatus::Connected)) {
+        if let Some(c) = f
+            .tcp
+            .get_mut(&id)
+            .filter(|c| c.shutdown && !c.written && c.status == Some(UplinkStatus::Connected))
+        {
             c.closing = true;
             c.inbound.clear();
             c.room.notify_one();
@@ -504,7 +595,10 @@ impl Uplink for Nat {
 
     fn ipv6(&self) -> bool {
         // Linux pins by name, and a device with no IPv6 route fails each connection by itself.
-        self.way.pin.as_ref().is_none_or(|p| cfg!(target_os = "linux") || p.index6.is_some())
+        self.way
+            .pin
+            .as_ref()
+            .is_none_or(|p| cfg!(target_os = "linux") || p.index6.is_some())
     }
 
     fn observed(&self) -> Value {
@@ -526,7 +620,15 @@ fn pin(socket: &impl std::os::fd::AsRawFd, way: &WayOut, _v6: bool) -> std::io::
     let Some(pin) = &way.pin else { return Ok(()) };
     // SO_BINDTODEVICE (socket(7)), which needs no privilege since Linux 5.7.
     // SAFETY: the name's bytes, for its length.
-    let r = unsafe { libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_BINDTODEVICE, pin.name.as_ptr().cast(), pin.name.len() as libc::socklen_t) };
+    let r = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_BINDTODEVICE,
+            pin.name.as_ptr().cast(),
+            pin.name.len() as libc::socklen_t,
+        )
+    };
     if r == 0 {
         Ok(())
     } else {
@@ -537,11 +639,23 @@ fn pin(socket: &impl std::os::fd::AsRawFd, way: &WayOut, _v6: bool) -> std::io::
 #[cfg(target_os = "macos")]
 fn pin(socket: &impl std::os::fd::AsRawFd, way: &WayOut, v6: bool) -> std::io::Result<()> {
     let Some(pin) = &way.pin else { return Ok(()) };
-    let (level, option, index) = if v6 { (libc::IPPROTO_IPV6, libc::IPV6_BOUND_IF, pin.index6) } else { (libc::IPPROTO_IP, libc::IP_BOUND_IF, pin.index4) };
+    let (level, option, index) = if v6 {
+        (libc::IPPROTO_IPV6, libc::IPV6_BOUND_IF, pin.index6)
+    } else {
+        (libc::IPPROTO_IP, libc::IP_BOUND_IF, pin.index4)
+    };
     let index = index.ok_or_else(no_way_out)?;
     // IP_BOUND_IF and IPV6_BOUND_IF take the interface's index (netinet/in.h).
     // SAFETY: a u32, for its size.
-    let r = unsafe { libc::setsockopt(socket.as_raw_fd(), level, option, (&index as *const u32).cast(), 4) };
+    let r = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            level,
+            option,
+            (&index as *const u32).cast(),
+            4,
+        )
+    };
     if r == 0 {
         Ok(())
     } else {
@@ -550,8 +664,14 @@ fn pin(socket: &impl std::os::fd::AsRawFd, way: &WayOut, v6: bool) -> std::io::R
 }
 
 #[cfg(windows)]
-fn pin(socket: &impl std::os::windows::io::AsRawSocket, way: &WayOut, v6: bool) -> std::io::Result<()> {
-    use windows::Win32::Networking::WinSock::{setsockopt, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IP_UNICAST_IF, SOCKET};
+fn pin(
+    socket: &impl std::os::windows::io::AsRawSocket,
+    way: &WayOut,
+    v6: bool,
+) -> std::io::Result<()> {
+    use windows::Win32::Networking::WinSock::{
+        setsockopt, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IP_UNICAST_IF, SOCKET,
+    };
     let Some(pin) = &way.pin else { return Ok(()) };
     // IP_UNICAST_IF takes the index in network byte order, IPV6_UNICAST_IF in host order
     // (Microsoft's IPPROTO_IP and IPPROTO_IPV6 socket options).
@@ -561,7 +681,14 @@ fn pin(socket: &impl std::os::windows::io::AsRawSocket, way: &WayOut, v6: bool) 
         (false, None, _) | (true, _, None) => return Err(no_way_out()),
     };
     // SAFETY: a socket this process owns, and a u32 for its size.
-    let r = unsafe { setsockopt(SOCKET(socket.as_raw_socket() as usize), level, option, Some(&value.to_ne_bytes())) };
+    let r = unsafe {
+        setsockopt(
+            SOCKET(socket.as_raw_socket() as usize),
+            level,
+            option,
+            Some(&value.to_ne_bytes()),
+        )
+    };
     if r == 0 {
         Ok(())
     } else {
@@ -573,13 +700,18 @@ fn pin(socket: &impl std::os::windows::io::AsRawSocket, way: &WayOut, v6: bool) 
 /// bound to a device with no such route fails to connect with ENETUNREACH).
 #[cfg(any(target_os = "macos", windows))]
 fn no_way_out() -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::NetworkUnreachable, "the interface the NAT is pinned to has no route for this IP version")
+    std::io::Error::new(
+        std::io::ErrorKind::NetworkUnreachable,
+        "the interface the NAT is pinned to has no route for this IP version",
+    )
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn pin<S>(_socket: &S, way: &WayOut, _v6: bool) -> std::io::Result<()> {
     match way.pin {
-        Some(_) => Err(std::io::Error::other("pinning a socket to an interface is not supported here")),
+        Some(_) => Err(std::io::Error::other(
+            "pinning a socket to an interface is not supported here",
+        )),
         None => Ok(()),
     }
 }
@@ -634,8 +766,16 @@ mod tests {
             buf[2] |= 0x80;
             dns.send_to(&buf[..n], from).await.unwrap();
         });
-        let way = WayOut { pin: None, dns_servers: vec![dns_at] };
-        let mut nat = Nat::new(Handle::current(), way, Subnet::parse("198.18.0.0/24").unwrap(), "fd12:3456:789a::".parse().unwrap());
+        let way = WayOut {
+            pin: None,
+            dns_servers: vec![dns_at],
+        };
+        let mut nat = Nat::new(
+            Handle::current(),
+            way,
+            Subnet::parse("198.18.0.0/24").unwrap(),
+            "fd12:3456:789a::".parse().unwrap(),
+        );
         nat.connect(1, tcp_at);
         until(|| (nat.status(1) == UplinkStatus::Connected).then_some(())).await;
         assert_eq!(nat.write(1, b"hello"), 5);
@@ -659,9 +799,15 @@ mod tests {
         let answer = until(|| nat.answer(3)).await.expect("answered");
         assert_eq!((answer[0], answer[1], answer[2] & 0x80), (0xAB, 0xCD, 0x80));
         // Nothing listens here: refused.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
         nat.connect(4, closed);
-        assert_eq!(until(|| Some(nat.status(4)).filter(|s| *s != UplinkStatus::Connecting)).await, UplinkStatus::Refused);
+        assert_eq!(
+            until(|| Some(nat.status(4)).filter(|s| *s != UplinkStatus::Connecting)).await,
+            UplinkStatus::Refused
+        );
         for id in 1..=4 {
             nat.close(id);
         }
@@ -672,8 +818,20 @@ mod tests {
     fn knows_a_socket_on_the_adapter() {
         let subnet = Subnet::parse("198.18.3.0/24").unwrap();
         let prefix6: Ipv6Addr = "fd12:3456:789a::".parse().unwrap();
-        assert!(on_adapter(Some("198.18.3.100:5000".parse().unwrap()), subnet, prefix6));
-        assert!(on_adapter(Some("[fd12:3456:789a:0:1::2]:5000".parse().unwrap()), subnet, prefix6));
-        assert!(!on_adapter(Some("192.168.1.20:5000".parse().unwrap()), subnet, prefix6));
+        assert!(on_adapter(
+            Some("198.18.3.100:5000".parse().unwrap()),
+            subnet,
+            prefix6
+        ));
+        assert!(on_adapter(
+            Some("[fd12:3456:789a:0:1::2]:5000".parse().unwrap()),
+            subnet,
+            prefix6
+        ));
+        assert!(!on_adapter(
+            Some("192.168.1.20:5000".parse().unwrap()),
+            subnet,
+            prefix6
+        ));
     }
 }

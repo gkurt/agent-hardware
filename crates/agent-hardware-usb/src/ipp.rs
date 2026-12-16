@@ -7,7 +7,6 @@
 //! and a value, each with a two-byte length; a further value of the same attribute has an
 //! empty name (§3.1.5).
 
-
 /// Delimiter tags (RFC 8010 §3.5.1).
 pub const OPERATION_GROUP: u8 = 0x01;
 pub const JOB_GROUP: u8 = 0x02;
@@ -56,11 +55,16 @@ pub struct Attr {
 
 impl Attr {
     pub fn text(&self) -> Option<String> {
-        self.values.first().map(|v| String::from_utf8_lossy(v).into_owned())
+        self.values
+            .first()
+            .map(|v| String::from_utf8_lossy(v).into_owned())
     }
 
     pub fn texts(&self) -> Vec<String> {
-        self.values.iter().map(|v| String::from_utf8_lossy(v).into_owned()).collect()
+        self.values
+            .iter()
+            .map(|v| String::from_utf8_lossy(v).into_owned())
+            .collect()
     }
 
     /// An integer, enum or boolean value.
@@ -116,14 +120,22 @@ impl Request {
                 // A further value of the attribute before it, or a member inside a collection
                 // (whose structure this does not keep: no operation here reads a collection).
                 Some(last) if name.is_empty() => last.values.push(value),
-                _ => attrs.push(Attr { tag, name: String::from_utf8_lossy(name).into_owned(), values: vec![value] }),
+                _ => attrs.push(Attr {
+                    tag,
+                    name: String::from_utf8_lossy(name).into_owned(),
+                    values: vec![value],
+                }),
             }
         }
     }
 
     /// The first attribute named `name` in a group with tag `group`.
     pub fn attr(&self, group: u8, name: &str) -> Option<&Attr> {
-        self.groups.iter().filter(|(g, _)| *g == group).flat_map(|(_, a)| a).find(|a| a.name == name)
+        self.groups
+            .iter()
+            .filter(|(g, _)| *g == group)
+            .flat_map(|(_, a)| a)
+            .find(|a| a.name == name)
     }
 
     pub fn op(&self, name: &str) -> Option<&Attr> {
@@ -142,7 +154,11 @@ impl Writer {
     pub fn new(request: &Request, status: u16) -> Writer {
         let mut buf = Vec::with_capacity(4096);
         // The version the client spoke, where this printer speaks it.
-        let version = if request.version[0] == 1 { [1, 1] } else { [2, 0] };
+        let version = if request.version[0] == 1 {
+            [1, 1]
+        } else {
+            [2, 0]
+        };
         buf.extend_from_slice(&version);
         buf.extend_from_slice(&status.to_be_bytes());
         buf.extend_from_slice(&request.request_id.to_be_bytes());
@@ -160,9 +176,11 @@ impl Writer {
     /// One value; an empty `name` adds it to the attribute before.
     pub fn attr(&mut self, tag: u8, name: &str, value: &[u8]) {
         self.buf.push(tag);
-        self.buf.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        self.buf
+            .extend_from_slice(&(name.len() as u16).to_be_bytes());
         self.buf.extend_from_slice(name.as_bytes());
-        self.buf.extend_from_slice(&(value.len() as u16).to_be_bytes());
+        self.buf
+            .extend_from_slice(&(value.len() as u16).to_be_bytes());
         self.buf.extend_from_slice(value);
     }
 
@@ -267,12 +285,19 @@ mod tests {
     fn parses_requests() {
         let b = request(
             0x000B,
-            &[(CHARSET, "attributes-charset", b"utf-8"), (KEYWORD, "requested-attributes", b"printer-state"), (KEYWORD, "", b"printer-name")],
+            &[
+                (CHARSET, "attributes-charset", b"utf-8"),
+                (KEYWORD, "requested-attributes", b"printer-state"),
+                (KEYWORD, "", b"printer-name"),
+            ],
             b"DOC",
         );
         let (r, data) = Request::parse(&b).unwrap();
         assert_eq!((r.operation, r.request_id), (0x000B, 7));
-        assert_eq!(r.op("requested-attributes").unwrap().texts(), ["printer-state", "printer-name"]);
+        assert_eq!(
+            r.op("requested-attributes").unwrap().texts(),
+            ["printer-state", "printer-name"]
+        );
         assert_eq!(data, b"DOC");
         assert!(Request::parse(&b[..12]).is_none());
     }
@@ -282,14 +307,29 @@ mod tests {
         let (r, _) = Request::parse(&request(0x000B, &[], b"")).unwrap();
         let mut w = Writer::new(&r, status::OK);
         w.group(PRINTER_GROUP);
-        w.strs(KEYWORD, "sides-supported", &["one-sided", "two-sided-long-edge"]);
-        w.collection("media-col-default", |w| w.member_int("media-top-margin", 423));
+        w.strs(
+            KEYWORD,
+            "sides-supported",
+            &["one-sided", "two-sided-long-edge"],
+        );
+        w.collection("media-col-default", |w| {
+            w.member_int("media-top-margin", 423)
+        });
         let out = w.finish();
         // Read back as a request, which has the same layout.
         let (back, rest) = Request::parse(&out).unwrap();
         assert!(rest.is_empty());
-        assert_eq!(back.attr(PRINTER_GROUP, "sides-supported").unwrap().values.len(), 2);
-        assert_eq!(back.op("attributes-charset").unwrap().text().as_deref(), Some("utf-8"));
+        assert_eq!(
+            back.attr(PRINTER_GROUP, "sides-supported")
+                .unwrap()
+                .values
+                .len(),
+            2
+        );
+        assert_eq!(
+            back.op("attributes-charset").unwrap().text().as_deref(),
+            Some("utf-8")
+        );
         assert!(back.attr(PRINTER_GROUP, "media-col-default").is_some());
     }
 }

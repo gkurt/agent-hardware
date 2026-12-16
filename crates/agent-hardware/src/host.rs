@@ -8,7 +8,9 @@
 //! orphan.
 
 use crate::paths;
-use agent_hardware_core::{plan_layout_restore, plan_restore, AudioDefaultChange, DisplayChange, HostSettings, Restore};
+use agent_hardware_core::{
+    plan_layout_restore, plan_restore, AudioDefaultChange, DisplayChange, HostSettings, Restore,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -59,7 +61,9 @@ pub fn save(session: &str, changes: &[AudioDefaultChange], layouts: &[DisplayCha
         return;
     }
     let Some(started) = started(std::process::id()) else {
-        eprintln!("cannot read this process's start time; host settings are not recorded for a crash");
+        eprintln!(
+            "cannot read this process's start time; host settings are not recorded for a crash"
+        );
         return;
     };
     let record = Record {
@@ -72,8 +76,15 @@ pub fn save(session: &str, changes: &[AudioDefaultChange], layouts: &[DisplayCha
     let result = (|| -> std::io::Result<()> {
         paths::private_dir(&paths::state_dir(), true)?;
         let tmp = path.with_extension("json.tmp");
-        let mut file = paths::private_file().write(true).create(true).truncate(true).open(&tmp)?;
-        std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(&record).unwrap_or_default())?;
+        let mut file = paths::private_file()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+        std::io::Write::write_all(
+            &mut file,
+            &serde_json::to_vec_pretty(&record).unwrap_or_default(),
+        )?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, &path)
@@ -87,14 +98,19 @@ pub fn save(session: &str, changes: &[AudioDefaultChange], layouts: &[DisplayCha
 /// start, before any request. Returns what was done, for the log.
 pub fn recover(settings: &dyn HostSettings) -> Vec<String> {
     let mut done = Vec::new();
-    let Ok(dir) = std::fs::read_dir(paths::state_dir()) else { return done };
+    let Ok(dir) = std::fs::read_dir(paths::state_dir()) else {
+        return done;
+    };
     for entry in dir.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if !(name.starts_with("host-") && name.ends_with(".json")) {
             continue;
         }
-        let record: Record = match std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        let record: Record = match std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+        {
             Some(r) => r,
             None => {
                 done.push(format!("{name}: unreadable, removed"));
@@ -106,13 +122,27 @@ pub fn recover(settings: &dyn HostSettings) -> Vec<String> {
             continue;
         }
         for change in record.audio_defaults.iter().rev() {
-            let current = settings.default_endpoint(change.direction, change.role).ok().flatten();
-            let what = format!("session {}'s default {} {}", record.session, change.direction.name(), change.role.name());
-            match plan_restore(change, current.as_deref(), &record.audio_defaults, |e| settings.exists(change.direction, e)) {
-                Restore::Put(to) => match settings.set_default_endpoint(change.direction, change.role, &to) {
-                    Ok(()) => done.push(format!("{what}: back to {to}")),
-                    Err(e) => done.push(format!("{what}: putting back {to} failed: {}", e.message)),
-                },
+            let current = settings
+                .default_endpoint(change.direction, change.role)
+                .ok()
+                .flatten();
+            let what = format!(
+                "session {}'s default {} {}",
+                record.session,
+                change.direction.name(),
+                change.role.name()
+            );
+            match plan_restore(change, current.as_deref(), &record.audio_defaults, |e| {
+                settings.exists(change.direction, e)
+            }) {
+                Restore::Put(to) => {
+                    match settings.set_default_endpoint(change.direction, change.role, &to) {
+                        Ok(()) => done.push(format!("{what}: back to {to}")),
+                        Err(e) => {
+                            done.push(format!("{what}: putting back {to} failed: {}", e.message))
+                        }
+                    }
+                }
                 Restore::Leave(reason) => done.push(format!("{what}: {reason}")),
             }
         }
@@ -122,14 +152,22 @@ pub fn recover(settings: &dyn HostSettings) -> Vec<String> {
             let displays = match settings.displays(&[]) {
                 Ok(d) => d,
                 Err(e) => {
-                    done.push(format!("{what}: reading the displays failed: {}", e.message));
+                    done.push(format!(
+                        "{what}: reading the displays failed: {}",
+                        e.message
+                    ));
                     continue;
                 }
             };
             match plan_layout_restore(change, &displays, &settings.display_status()) {
                 Restore::Put(arrangement) => match settings.arrange(&arrangement) {
-                    Ok(()) => done.push(format!("{what}: the other displays are back where they were")),
-                    Err(e) => done.push(format!("{what}: putting the displays back failed: {}", e.message)),
+                    Ok(()) => done.push(format!(
+                        "{what}: the other displays are back where they were"
+                    )),
+                    Err(e) => done.push(format!(
+                        "{what}: putting the displays back failed: {}",
+                        e.message
+                    )),
                 },
                 Restore::Leave(reason) if reason.is_empty() => {}
                 Restore::Leave(reason) => done.push(format!("{what}: {reason}")),
@@ -149,7 +187,12 @@ fn started(pid: u32) -> Option<String> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         // The command name (field 2) is in parentheses and may hold spaces; fields count on
         // from the last ')', which is followed by field 3.
-        let ticks = stat.rsplit_once(')')?.1.split_whitespace().nth(22 - 3)?.to_string();
+        let ticks = stat
+            .rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(22 - 3)?
+            .to_string();
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
         Some(format!("{}:{ticks}", boot.trim()))
     }

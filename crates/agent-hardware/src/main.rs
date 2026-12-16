@@ -4,6 +4,10 @@
 //!
 //! [`Request`]: agent_hardware_core::Request
 
+#[cfg(any(unix, windows))]
+mod ble;
+#[cfg(any(unix, windows))]
+mod capture;
 mod cli;
 #[cfg(any(unix, windows))]
 mod client;
@@ -11,39 +15,35 @@ mod client;
 mod daemon;
 #[cfg(any(unix, windows))]
 mod disk;
-#[cfg(any(unix, windows))]
-mod capture;
+mod download;
 #[cfg(any(unix, windows))]
 mod feed;
 #[cfg(any(unix, windows))]
 mod gesture;
 #[cfg(any(unix, windows))]
-mod paper;
-#[cfg(any(unix, windows))]
-mod paths;
+mod host;
+mod install;
+mod ledger;
+mod mcp;
 #[cfg(any(unix, windows))]
 mod midi;
 #[cfg(any(unix, windows))]
 mod nat;
 mod net;
 #[cfg(any(unix, windows))]
-mod serial;
+mod paper;
 #[cfg(any(unix, windows))]
-mod timeline;
-#[cfg(any(unix, windows))]
-mod vm;
-#[cfg(any(unix, windows))]
-mod ble;
-#[cfg(any(unix, windows))]
-mod host;
-mod download;
-mod install;
-mod ledger;
-mod uninstall;
-mod setup;
-mod mcp;
+mod paths;
 #[cfg(any(unix, windows))]
 mod script;
+#[cfg(any(unix, windows))]
+mod serial;
+mod setup;
+#[cfg(any(unix, windows))]
+mod timeline;
+mod uninstall;
+#[cfg(any(unix, windows))]
+mod vm;
 
 use agent_hardware_core::{Envelope, Error};
 use clap::Parser;
@@ -54,9 +54,18 @@ const GUIDE: &str = include_str!("../../../skills/agent-hardware/SKILL.md");
 /// The guide's references, `skills get <topic>`: the files beside SKILL.md, for agents that
 /// have only the binary.
 const REFERENCES: [(&str, &str); 3] = [
-    ("devices", include_str!("../../../skills/agent-hardware/references/devices.md")),
-    ("backends", include_str!("../../../skills/agent-hardware/references/backends.md")),
-    ("commands", include_str!("../../../skills/agent-hardware/references/commands.md")),
+    (
+        "devices",
+        include_str!("../../../skills/agent-hardware/references/devices.md"),
+    ),
+    (
+        "backends",
+        include_str!("../../../skills/agent-hardware/references/backends.md"),
+    ),
+    (
+        "commands",
+        include_str!("../../../skills/agent-hardware/references/commands.md"),
+    ),
 ];
 
 fn main() {
@@ -78,17 +87,27 @@ fn main() {
             std::process::exit(agent_hardware_macos::netprefs::helper_main());
         }
         if args.len() == 4 && args[1] == agent_hardware_macos::sysext::HELPER_ARG {
-            std::process::exit(agent_hardware_macos::sysext::helper_main(&args[2], &args[3]));
+            std::process::exit(agent_hardware_macos::sysext::helper_main(
+                &args[2], &args[3],
+            ));
         }
     }
     let cli = match Cli::try_parse_from(cli::points_last(std::env::args_os().collect())) {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;
-            if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) {
+            if matches!(
+                e.kind(),
+                ErrorKind::DisplayHelp
+                    | ErrorKind::DisplayVersion
+                    | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            ) {
                 e.exit();
             }
-            print(&Envelope::err("cli", usage_error(&e)), std::io::stdout().is_terminal());
+            print(
+                &Envelope::err("cli", usage_error(&e)),
+                std::io::stdout().is_terminal(),
+            );
             std::process::exit(2);
         }
     };
@@ -108,8 +127,10 @@ fn main() {
         #[cfg(windows)]
         let result = agent_hardware_windows::broker::run_service();
         #[cfg(not(windows))]
-        let result: agent_hardware_core::Result<()> =
-            Err(Error::new(agent_hardware_core::ErrorCode::Unsupported, "the broker is Windows' way to plug without an administrator; Linux has setup's group"));
+        let result: agent_hardware_core::Result<()> = Err(Error::new(
+            agent_hardware_core::ErrorCode::Unsupported,
+            "the broker is Windows' way to plug without an administrator; Linux has setup's group",
+        ));
         if let Err(e) = result {
             print(&Envelope::err("broker", e), pretty);
             std::process::exit(1);
@@ -139,7 +160,12 @@ fn run(cli: &Cli) -> Envelope {
 /// A clap error as an INVALID_ARGS error: its first line, and the whole as `usage`.
 fn usage_error(e: &clap::Error) -> Error {
     let message = e.to_string();
-    let first = message.lines().next().unwrap_or("invalid arguments").trim_start_matches("error: ").to_string();
+    let first = message
+        .lines()
+        .next()
+        .unwrap_or("invalid arguments")
+        .trim_start_matches("error: ")
+        .to_string();
     Error::invalid(first).with_details(serde_json::json!({ "usage": message }))
 }
 
@@ -148,7 +174,9 @@ fn usage_error(e: &clap::Error) -> Error {
 pub fn parse_words(words: &[String]) -> Result<Command, Error> {
     let mut args: Vec<std::ffi::OsString> = vec!["agent-hardware".into()];
     args.extend(words.iter().map(Into::into));
-    Cli::try_parse_from(cli::points_last(args)).map(|cli| cli.command).map_err(|e| usage_error(&e))
+    Cli::try_parse_from(cli::points_last(args))
+        .map(|cli| cli.command)
+        .map_err(|e| usage_error(&e))
 }
 
 /// Carry out one command in `session` and return its envelope. `stdin_text` is the text of
@@ -160,17 +188,33 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
         Command::Install { names, print } => return install::run(names, *print),
         Command::Teardown { print } => return setup::teardown(*print),
         Command::Uninstall { names, print } => return uninstall::run(names, *print),
-        Command::Skills { action: SkillsAction::Get { topic } } => {
+        Command::Skills {
+            action: SkillsAction::Get { topic },
+        } => {
             let Some(topic) = topic else {
                 let topics: Vec<&str> = REFERENCES.iter().map(|(t, _)| *t).collect();
-                return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "content": GUIDE, "topics": topics }));
+                return Envelope::ok(
+                    name,
+                    serde_json::json!({ "name": "agent-hardware", "content": GUIDE, "topics": topics }),
+                );
             };
             // clap admits only the topics REFERENCES has.
-            let content = REFERENCES.iter().find(|(t, _)| t == topic).map_or("", |(_, c)| *c);
-            return Envelope::ok(name, serde_json::json!({ "name": "agent-hardware", "topic": topic, "content": content }));
+            let content = REFERENCES
+                .iter()
+                .find(|(t, _)| t == topic)
+                .map_or("", |(_, c)| *c);
+            return Envelope::ok(
+                name,
+                serde_json::json!({ "name": "agent-hardware", "topic": topic, "content": content }),
+            );
         }
         Command::Mcp | Command::Daemon | Command::Broker => {
-            return Envelope::err(name, Error::invalid(format!("`{name}` is a server of its own, not a step of another command")));
+            return Envelope::err(
+                name,
+                Error::invalid(format!(
+                    "`{name}` is a server of its own, not a step of another command"
+                )),
+            );
         }
         _ => {}
     }
@@ -178,13 +222,23 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
     #[cfg(any(unix, windows))]
     {
         match command {
-            Command::Wait { target, until, timeout_ms, interval_ms } => {
+            Command::Wait {
+                target,
+                until,
+                timeout_ms,
+                interval_ms,
+            } => {
                 return script::wait(session, target, until.as_deref(), *timeout_ms, *interval_ms);
             }
             Command::Batch { commands, bail } => {
                 return match commands.clone().or(stdin_text) {
                     Some(json) => script::batch(session, &json, *bail),
-                    None => Envelope::err(name, Error::invalid("batch needs a JSON array of commands, as an argument or on stdin")),
+                    None => Envelope::err(
+                        name,
+                        Error::invalid(
+                            "batch needs a JSON array of commands, as an argument or on stdin",
+                        ),
+                    ),
                 };
             }
             _ => {}
@@ -208,7 +262,15 @@ pub fn execute(command: &Command, session: &str, stdin_text: Option<String>) -> 
 }
 
 fn print(envelope: &Envelope, pretty: bool) {
-    let json = if pretty { serde_json::to_string_pretty(envelope) } else { serde_json::to_string(envelope) };
+    let json = if pretty {
+        serde_json::to_string_pretty(envelope)
+    } else {
+        serde_json::to_string(envelope)
+    };
     let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{}", json.unwrap_or_else(|e| format!(r#"{{"ok":false,"error":"{e}"}}"#)));
+    let _ = writeln!(
+        out,
+        "{}",
+        json.unwrap_or_else(|e| format!(r#"{{"ok":false,"error":"{e}"}}"#))
+    );
 }

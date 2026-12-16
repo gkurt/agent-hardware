@@ -108,7 +108,11 @@ pub fn parse(data: &[u8]) -> Option<Query> {
 /// A name in DNS wire form: length-prefixed labels and the root's empty one.
 pub fn encode_name(name: &str) -> Vec<u8> {
     let mut d = Vec::with_capacity(name.len() + 2);
-    for label in name.trim_end_matches('.').split('.').filter(|l| !l.is_empty()) {
+    for label in name
+        .trim_end_matches('.')
+        .split('.')
+        .filter(|l| !l.is_empty())
+    {
         d.push(label.len().min(63) as u8);
         d.extend_from_slice(&label.as_bytes()[..label.len().min(63)]);
     }
@@ -122,7 +126,10 @@ pub fn select(records: &[DnsRecord], qtype: u16) -> Vec<&DnsRecord> {
     if let Some(cname) = records.iter().find(|r| matches!(r, DnsRecord::Cname(_))) {
         return vec![cname];
     }
-    records.iter().filter(|r| qtype == TYPE_ANY || r.qtype() == qtype).collect()
+    records
+        .iter()
+        .filter(|r| qtype == TYPE_ANY || r.qtype() == qtype)
+        .collect()
 }
 
 /// The answer to `query`: `rcode`, and `records` as given, each owned by the question's name
@@ -164,18 +171,37 @@ fn rdata(record: &DnsRecord) -> Vec<u8> {
         DnsRecord::Cname(target) => encode_name(target),
         // Character-strings of at most 255 bytes each, one after another.
         DnsRecord::Txt(text) if text.is_empty() => vec![0],
-        DnsRecord::Txt(text) => text.as_bytes().chunks(255).flat_map(|c| std::iter::once(c.len() as u8).chain(c.iter().copied())).collect(),
-        DnsRecord::Mx { preference, exchange } => [preference.to_be_bytes().as_slice(), &encode_name(exchange)].concat(),
-        DnsRecord::Srv { priority, weight, port, target } => {
-            [priority.to_be_bytes().as_slice(), &weight.to_be_bytes(), &port.to_be_bytes(), &encode_name(target)].concat()
-        }
+        DnsRecord::Txt(text) => text
+            .as_bytes()
+            .chunks(255)
+            .flat_map(|c| std::iter::once(c.len() as u8).chain(c.iter().copied()))
+            .collect(),
+        DnsRecord::Mx {
+            preference,
+            exchange,
+        } => [preference.to_be_bytes().as_slice(), &encode_name(exchange)].concat(),
+        DnsRecord::Srv {
+            priority,
+            weight,
+            port,
+            target,
+        } => [
+            priority.to_be_bytes().as_slice(),
+            &weight.to_be_bytes(),
+            &port.to_be_bytes(),
+            &encode_name(target),
+        ]
+        .concat(),
     }
 }
 
 /// An answer too large for a UDP datagram on the link, cut down as RFC 1035 §4.2.1 says: its
 /// header with TC set, the question, and no records, so the host asks again over TCP.
 pub fn truncated(query: &Query, answer: &[u8]) -> Vec<u8> {
-    let flags = answer.get(2..4).map_or(0x8000, |f| u16::from_be_bytes([f[0], f[1]])) | 0x0200;
+    let flags = answer
+        .get(2..4)
+        .map_or(0x8000, |f| u16::from_be_bytes([f[0], f[1]]))
+        | 0x0200;
     let mut d = Vec::with_capacity(12 + query.question.len());
     d.extend_from_slice(&query.id.to_be_bytes());
     d.extend_from_slice(&flags.to_be_bytes());
@@ -218,8 +244,12 @@ pub fn read_answer(data: &[u8]) -> Option<(u8, Vec<IpAddr>)> {
         let len = u16::from_be_bytes([fixed[8], fixed[9]]) as usize;
         let rdata = data.get(at + 10..at + 10 + len)?;
         match (kind, rdata.len()) {
-            (TYPE_A, 4) => addresses.push(IpAddr::from(<[u8; 4]>::try_from(rdata).expect("four bytes"))),
-            (TYPE_AAAA, 16) => addresses.push(IpAddr::from(<[u8; 16]>::try_from(rdata).expect("sixteen bytes"))),
+            (TYPE_A, 4) => addresses.push(IpAddr::from(
+                <[u8; 4]>::try_from(rdata).expect("four bytes"),
+            )),
+            (TYPE_AAAA, 16) => addresses.push(IpAddr::from(
+                <[u8; 16]>::try_from(rdata).expect("sixteen bytes"),
+            )),
             _ => {}
         }
         at += 10 + len;
@@ -252,8 +282,19 @@ pub(crate) mod tests {
     #[test]
     fn a_query_says_how_large_an_answer_it_takes() {
         assert_eq!(parse(&query("example.com", TYPE_A)).unwrap().udp_size, 512);
-        assert_eq!(parse(&query_edns("example.com", TYPE_A, 1232)).unwrap().udp_size, 1232);
-        assert_eq!(parse(&query_edns("example.com", TYPE_A, 100)).unwrap().udp_size, 512, "under 512 means 512");
+        assert_eq!(
+            parse(&query_edns("example.com", TYPE_A, 1232))
+                .unwrap()
+                .udp_size,
+            1232
+        );
+        assert_eq!(
+            parse(&query_edns("example.com", TYPE_A, 100))
+                .unwrap()
+                .udp_size,
+            512,
+            "under 512 means 512"
+        );
     }
 
     #[test]
@@ -262,8 +303,20 @@ pub(crate) mod tests {
         let a = DnsRecord::Address("93.184.215.14".parse().unwrap());
         let aaaa = DnsRecord::Address("2606:2800::1".parse().unwrap());
         let a = answer(&q, NOERROR, &[(None, &a), (None, &aaaa)]);
-        assert_eq!(read_answer(&a), Some((NOERROR, vec!["93.184.215.14".parse().unwrap(), "2606:2800::1".parse().unwrap()])));
-        assert_eq!(read_answer(&answer(&q, NXDOMAIN, &[])), Some((NXDOMAIN, vec![])));
+        assert_eq!(
+            read_answer(&a),
+            Some((
+                NOERROR,
+                vec![
+                    "93.184.215.14".parse().unwrap(),
+                    "2606:2800::1".parse().unwrap()
+                ]
+            ))
+        );
+        assert_eq!(
+            read_answer(&answer(&q, NXDOMAIN, &[])),
+            Some((NXDOMAIN, vec![]))
+        );
         assert_eq!(read_answer(&query("example.com", TYPE_A)), None, "a query");
     }
 
@@ -271,9 +324,16 @@ pub(crate) mod tests {
     fn answers_only_the_type_asked() {
         let q = parse(&query("API.example.com", TYPE_A)).unwrap();
         assert_eq!(q.name, "api.example.com");
-        let records = [DnsRecord::Address("198.18.0.10".parse().unwrap()), DnsRecord::Address("fd00::10".parse().unwrap())];
+        let records = [
+            DnsRecord::Address("198.18.0.10".parse().unwrap()),
+            DnsRecord::Address("fd00::10".parse().unwrap()),
+        ];
         let picked = select(&records, q.qtype);
-        let a = answer(&q, NOERROR, &picked.iter().map(|r| (None, *r)).collect::<Vec<_>>());
+        let a = answer(
+            &q,
+            NOERROR,
+            &picked.iter().map(|r| (None, *r)).collect::<Vec<_>>(),
+        );
         assert_eq!(&a[0..2], &[0xAB, 0xCD]);
         assert_eq!(u16::from_be_bytes([a[2], a[3]]) & 0x000F, 0);
         assert_eq!(u16::from_be_bytes([a[6], a[7]]), 1, "one A record, no AAAA");

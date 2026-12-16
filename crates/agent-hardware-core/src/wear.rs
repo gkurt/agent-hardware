@@ -18,7 +18,9 @@ impl EarState {
             "in" => Ok(EarState::In),
             "out" => Ok(EarState::Out),
             "case" => Ok(EarState::Case),
-            other => Err(Error::invalid(format!("unknown earbud position '{other}' (expected in, out or case)"))),
+            other => Err(Error::invalid(format!(
+                "unknown earbud position '{other}' (expected in, out or case)"
+            ))),
         }
     }
 }
@@ -35,7 +37,9 @@ impl EarSide {
         match input.trim().to_ascii_lowercase().as_str() {
             "left" => Ok(EarSide::Left),
             "right" => Ok(EarSide::Right),
-            other => Err(Error::invalid(format!("unknown earbud '{other}' (expected left or right)"))),
+            other => Err(Error::invalid(format!(
+                "unknown earbud '{other}' (expected left or right)"
+            ))),
         }
     }
 }
@@ -52,7 +56,11 @@ pub struct Wear {
 impl Default for Wear {
     /// Both worn, as earbuds someone listens to are.
     fn default() -> Self {
-        Wear { left: EarState::In, right: EarState::In, primary: EarSide::Left }
+        Wear {
+            left: EarState::In,
+            right: EarState::In,
+            primary: EarSide::Left,
+        }
     }
 }
 
@@ -90,11 +98,24 @@ mod tests {
     #[test]
     fn the_worn_earbud_becomes_the_primary() {
         let w = Wear::default().with(Some(EarSide::Left), EarState::Case);
-        assert_eq!(w, Wear { left: EarState::Case, right: EarState::In, primary: EarSide::Right });
+        assert_eq!(
+            w,
+            Wear {
+                left: EarState::Case,
+                right: EarState::In,
+                primary: EarSide::Right
+            }
+        );
         // It stays the primary until it leaves an ear while the other is in one.
-        assert_eq!(w.with(Some(EarSide::Left), EarState::In).primary, EarSide::Right);
+        assert_eq!(
+            w.with(Some(EarSide::Left), EarState::In).primary,
+            EarSide::Right
+        );
         let out = w.with(None, EarState::Out);
-        assert_eq!((out.left, out.right, out.primary), (EarState::Out, EarState::Out, EarSide::Right));
+        assert_eq!(
+            (out.left, out.right, out.primary),
+            (EarState::Out, EarState::Out, EarSide::Right)
+        );
         assert!(EarState::parse("on").is_err());
         assert!(EarSide::parse("both").is_err());
     }

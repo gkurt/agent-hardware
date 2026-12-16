@@ -9,8 +9,9 @@
 
 use crate::sys::{self, Nodes, FIX, VHCI};
 use agent_hardware_core::{
-    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, PlugSpec, Monitor, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort, State, Via,
-    VideoSink,
+    AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadModel,
+    InputEvent, Monitor, PlugSpec, Printer, Recorder, Result, Scanner, SecurityKey, SerialPort,
+    State, Via, VideoSink,
 };
 use agent_hardware_usb::{serve, Speed, UsbFunction};
 use serde_json::{json, Value};
@@ -52,7 +53,13 @@ impl Backend for UsbBackend {
             let (reason, fix) = sys::module_missing("vhci-hcd");
             (Some(reason), Some(fix))
         } else if !sys::writable(&vhci("attach")) {
-            (Some(format!("no permission to write {}", vhci("attach").display())), Some(FIX))
+            (
+                Some(format!(
+                    "no permission to write {}",
+                    vhci("attach").display()
+                )),
+                Some(FIX),
+            )
         } else {
             (None, None)
         };
@@ -123,7 +130,11 @@ impl Backend for UsbBackend {
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         let status = self.status();
         if !status.available {
-            return Err(Error::new(ErrorCode::BackendUnavailable, status.reason.unwrap_or_default()).with_fix(status.fix.unwrap_or_default()));
+            return Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                status.reason.unwrap_or_default(),
+            )
+            .with_fix(status.fix.unwrap_or_default()));
         }
         let (func, speed) = UsbFunction::new(spec)?;
 
@@ -132,7 +143,8 @@ impl Backend for UsbBackend {
         // The kernel holds its own reference to the socket now.
         drop(theirs);
 
-        ours.set_nonblocking(true).map_err(|e| Error::from_io("socket", &e))?;
+        ours.set_nonblocking(true)
+            .map_err(|e| Error::from_io("socket", &e))?;
         let stream = {
             let _guard = self.rt.enter();
             tokio::net::UnixStream::from_std(ours).map_err(|e| Error::from_io("socket", &e))?
@@ -155,11 +167,17 @@ impl Backend for UsbBackend {
         };
         // A first camera loads uvcvideo, which takes longer than an already-loaded usbhid;
         // usb-storage waits a second (its delay_use) before it scans a new disk.
-        device.locate(Duration::from_secs(if spec.kind == DeviceKind::Storage { 10 } else { 5 }));
+        device.locate(Duration::from_secs(if spec.kind == DeviceKind::Storage {
+            10
+        } else {
+            5
+        }));
         if !device.func.configured() {
             let _ = device.unplug();
-            return Err(Error::internal(format!("the kernel did not configure the device on vhci port {port}"))
-                .with_details(json!({ "port": port })));
+            return Err(Error::internal(format!(
+                "the kernel did not configure the device on vhci port {port}"
+            ))
+            .with_details(json!({ "port": port })));
         }
         Ok(Box::new(device))
     }
@@ -167,7 +185,8 @@ impl Backend for UsbBackend {
 
 /// Attach the socket `theirs` to the first free vhci port of the right speed.
 fn attach(theirs: &UnixStream, speed: Speed) -> Result<u32> {
-    let status = std::fs::read_to_string(vhci("status")).map_err(|e| Error::from_io("reading vhci status", &e))?;
+    let status = std::fs::read_to_string(vhci("status"))
+        .map_err(|e| Error::from_io("reading vhci status", &e))?;
     // Ports on the high-speed root hub take low/full/high speed devices; "ss" ports super speed.
     let hub = match speed {
         Speed::Full | Speed::High => "hs",
@@ -176,19 +195,28 @@ fn attach(theirs: &UnixStream, speed: Speed) -> Result<u32> {
         .lines()
         .filter_map(|line| {
             let cols: Vec<&str> = line.split_whitespace().collect();
-            let (h, port, sta) = (cols.first()?, cols.get(1)?.parse::<u32>().ok()?, cols.get(2)?.parse::<u32>().ok()?);
+            let (h, port, sta) = (
+                cols.first()?,
+                cols.get(1)?.parse::<u32>().ok()?,
+                cols.get(2)?.parse::<u32>().ok()?,
+            );
             (*h == hub && sta == PORT_FREE).then_some(port)
         })
         .collect();
     if free.is_empty() {
-        return Err(Error::new(ErrorCode::Unsupported, "every vhci-hcd port is in use")
-            .with_details(json!({ "status": status })));
+        return Err(
+            Error::new(ErrorCode::Unsupported, "every vhci-hcd port is in use")
+                .with_details(json!({ "status": status })),
+        );
     }
     let mut last = None;
     for port in free {
         let devid = 0x0001_0000 | (port + 2);
         let line = format!("{} {} {} {}", port, theirs.as_raw_fd(), devid, speed as u32);
-        let result = std::fs::OpenOptions::new().write(true).open(vhci("attach")).and_then(|mut f| f.write_all(line.as_bytes()));
+        let result = std::fs::OpenOptions::new()
+            .write(true)
+            .open(vhci("attach"))
+            .and_then(|mut f| f.write_all(line.as_bytes()));
         match result {
             Ok(()) => return Ok(port),
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -237,7 +265,9 @@ fn needed_module(kind: DeviceKind, model: GamepadModel) -> Option<&'static str> 
     match model {
         GamepadModel::Generic => None,
         GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 => Some("xpad"),
-        GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 => Some("hid-playstation"),
+        GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 => {
+            Some("hid-playstation")
+        }
         GamepadModel::SwitchPro => Some("hid-nintendo"),
         // hid-nintendo takes its HID interface, and waits for this one to take the other.
         GamepadModel::Switch2Pro => Some("hid-nintendo-switch2-usb"),
@@ -268,7 +298,9 @@ impl UsbDevice {
                 // kernel driver (ipp-usb reaches them through usbfs). ipp-usb detaches usblp
                 // as it takes the printer, often before the node is seen, so a printer it
                 // holds is ready too.
-                DeviceKind::Printer => !nodes.lp.is_empty() || !sys::has_module("usblp") || ipp_usb_holds(&sysfs),
+                DeviceKind::Printer => {
+                    !nodes.lp.is_empty() || !sys::has_module("usblp") || ipp_usb_holds(&sysfs)
+                }
                 // A scanner has no interface a kernel driver binds: ipp-usb reaches it through
                 // usbfs, so it is ready once enumerated.
                 DeviceKind::Scanner => true,
@@ -287,23 +319,37 @@ impl UsbDevice {
                 DeviceKind::Bluetooth => !nodes.bluetooth.is_empty() || !sys::has_module("btusb"),
                 // Never a USB device: the USB function refuses it before it is attached.
                 DeviceKind::Ble => false,
-                DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
-                    !nodes.events.is_empty()
-                }
+                DeviceKind::Keyboard
+                | DeviceKind::Mouse
+                | DeviceKind::Gamepad
+                | DeviceKind::Touchscreen
+                | DeviceKind::Pen => !nodes.events.is_empty(),
             };
             if !bound || !self.func.configured() {
                 return None;
             }
             let busid = sysfs.file_name()?.to_string_lossy().into_owned();
-            Some(Found { busid, sysfs, nodes })
+            Some(Found {
+                busid,
+                sysfs,
+                nodes,
+            })
         });
         *self.found.lock().unwrap_or_else(|e| e.into_inner()) = found;
     }
 
     fn alive(&self) -> Result<()> {
-        let finished = self.task.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|t| t.is_finished());
+        let finished = self
+            .task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_none_or(|t| t.is_finished());
         if finished {
-            return Err(Error::new(ErrorCode::DeviceGone, "the kernel detached this USB device").unsafe_retry());
+            return Err(
+                Error::new(ErrorCode::DeviceGone, "the kernel detached this USB device")
+                    .unsafe_retry(),
+            );
         }
         Ok(())
     }
@@ -320,17 +366,26 @@ fn alsa(d: &mut Value, nodes: &sys::Nodes) {
 
 /// ipp-usb has claimed the printer's first IPP-USB interface: it reaches it through usbfs.
 fn ipp_usb_holds(sysfs: &Path) -> bool {
-    let Some(busid) = sysfs.file_name() else { return false };
-    let driver = std::fs::read_link(sysfs.join(format!("{}:1.1", busid.to_string_lossy())).join("driver"));
+    let Some(busid) = sysfs.file_name() else {
+        return false;
+    };
+    let driver = std::fs::read_link(
+        sysfs
+            .join(format!("{}:1.1", busid.to_string_lossy()))
+            .join("driver"),
+    );
     driver.is_ok_and(|d| d.file_name().is_some_and(|n| n == "usbfs"))
 }
 
 fn find_by_serial(serial: &str) -> Option<PathBuf> {
-    std::fs::read_dir("/sys/bus/usb/devices").ok()?.flatten().find_map(|entry| {
-        let path = entry.path();
-        let s = std::fs::read_to_string(path.join("serial")).ok()?;
-        (s.trim() == serial).then(|| std::fs::canonicalize(&path).unwrap_or(path))
-    })
+    std::fs::read_dir("/sys/bus/usb/devices")
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            let path = entry.path();
+            let s = std::fs::read_to_string(path.join("serial")).ok()?;
+            (s.trim() == serial).then(|| std::fs::canonicalize(&path).unwrap_or(path))
+        })
 }
 
 impl Device for UsbDevice {
@@ -356,8 +411,16 @@ impl Device for UsbDevice {
             // Read again rather than reported from enumeration: a driver can let go of an
             // interface later (ipp-usb detaches usblp from a printer as it takes it), and a
             // node that is gone must not be reported.
-            let nodes = if f.sysfs.exists() { sys::device_nodes(&f.sysfs) } else { f.nodes.clone() };
-            let f = Found { busid: f.busid.clone(), sysfs: f.sysfs.clone(), nodes };
+            let nodes = if f.sysfs.exists() {
+                sys::device_nodes(&f.sysfs)
+            } else {
+                f.nodes.clone()
+            };
+            let f = Found {
+                busid: f.busid.clone(),
+                sysfs: f.sysfs.clone(),
+                nodes,
+            };
             match self.kind {
                 DeviceKind::Camera => d["video_nodes"] = json!(f.nodes.video),
                 DeviceKind::Microphone | DeviceKind::Speaker => alsa(&mut d, &f.nodes),
@@ -399,7 +462,11 @@ impl Device for UsbDevice {
                     d["fb_nodes"] = json!(f.nodes.fb);
                 }
                 DeviceKind::Smartcard | DeviceKind::Printer | DeviceKind::Scanner => {
-                    let read = |name: &str| std::fs::read_to_string(f.sysfs.join(name)).ok().and_then(|s| s.trim().parse::<u32>().ok());
+                    let read = |name: &str| {
+                        std::fs::read_to_string(f.sysfs.join(name))
+                            .ok()
+                            .and_then(|s| s.trim().parse::<u32>().ok())
+                    };
                     if let (Some(bus), Some(dev)) = (read("busnum"), read("devnum")) {
                         d["usb_node"] = json!(format!("/dev/bus/usb/{bus:03}/{dev:03}"));
                     }
@@ -410,7 +477,11 @@ impl Device for UsbDevice {
                         }
                     }
                 }
-                DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Gamepad | DeviceKind::Touchscreen | DeviceKind::Pen => {
+                DeviceKind::Keyboard
+                | DeviceKind::Mouse
+                | DeviceKind::Gamepad
+                | DeviceKind::Touchscreen
+                | DeviceKind::Pen => {
                     d["event_nodes"] = json!(f.nodes.events);
                     d["hidraw_nodes"] = json!(f.nodes.hidraw);
                 }

@@ -5,7 +5,9 @@
 //! HOGP 1.0 §5 also asks for a Battery Service and a Device Information Service with a PnP ID.
 
 use super::att::Database;
-use super::gatt::{Characteristic, Descriptor, GattSpec, Property, Security, Service, Uuid, COMPANY_TESTING};
+use super::gatt::{
+    Characteristic, Descriptor, GattSpec, Property, Security, Service, Uuid, COMPANY_TESTING,
+};
 
 // Services and characteristics (Assigned Numbers §3.4, §3.8), and descriptors (§3.7).
 const HID_SERVICE: u16 = 0x1812;
@@ -57,7 +59,11 @@ pub struct HidProfile {
 /// for the whole map.
 fn numbered(map: &[u8]) -> Vec<u8> {
     const APPLICATION_COLLECTION: [u8; 2] = [0xA1, 0x01];
-    let opened = map.windows(2).position(|w| w == APPLICATION_COLLECTION).expect("a report map has an Application collection") + 2;
+    let opened = map
+        .windows(2)
+        .position(|w| w == APPLICATION_COLLECTION)
+        .expect("a report map has an Application collection")
+        + 2;
     [&map[..opened], &[0x85, REPORT_ID], &map[opened..]].concat()
 }
 
@@ -65,23 +71,76 @@ impl GattSpec {
     /// The GATT services of a HID peripheral, called `name`. Its HID Service asks for an
     /// encrypted link, as HOGP 1.0 §6.1 has a HID device do, so a host pairs before it uses it.
     pub fn hid(profile: &HidProfile, name: &str) -> GattSpec {
-        let characteristic = |uuid: u16, properties: &[Property], value: Vec<u8>, security, descriptors: Vec<Descriptor>| Characteristic { uuid: Uuid::from_u16(uuid), properties: properties.to_vec(), value, security, descriptors };
-        let reference = |kind: u8| vec![Descriptor { uuid: Uuid::from_u16(REPORT_REFERENCE), value: vec![REPORT_ID, kind] }];
+        let characteristic =
+            |uuid: u16,
+             properties: &[Property],
+             value: Vec<u8>,
+             security,
+             descriptors: Vec<Descriptor>| Characteristic {
+                uuid: Uuid::from_u16(uuid),
+                properties: properties.to_vec(),
+                value,
+                security,
+                descriptors,
+            };
+        let reference = |kind: u8| {
+            vec![Descriptor {
+                uuid: Uuid::from_u16(REPORT_REFERENCE),
+                value: vec![REPORT_ID, kind],
+            }]
+        };
         let encrypted = Security::Encryption;
         let mut hid = vec![
             // The Battery Level belongs with the HID device: the report map says so with an
             // External Report Reference to it (HIDS 1.0 §3.5.1).
-            characteristic(REPORT_MAP, &[Property::Read], numbered(&profile.report_map), encrypted, vec![Descriptor { uuid: Uuid::from_u16(EXTERNAL_REPORT_REFERENCE), value: BATTERY_LEVEL.to_le_bytes().to_vec() }]),
+            characteristic(
+                REPORT_MAP,
+                &[Property::Read],
+                numbered(&profile.report_map),
+                encrypted,
+                vec![Descriptor {
+                    uuid: Uuid::from_u16(EXTERNAL_REPORT_REFERENCE),
+                    value: BATTERY_LEVEL.to_le_bytes().to_vec(),
+                }],
+            ),
             // bcdHID 1.11, no country, and normally connectable (HIDS 1.0 §3.7).
-            characteristic(HID_INFORMATION, &[Property::Read], vec![0x11, 0x01, 0x00, 0x02], encrypted, Vec::new()),
+            characteristic(
+                HID_INFORMATION,
+                &[Property::Read],
+                vec![0x11, 0x01, 0x00, 0x02],
+                encrypted,
+                Vec::new(),
+            ),
             // Suspend and Exit Suspend, which the host writes (HIDS 1.0 §3.8).
-            characteristic(HID_CONTROL_POINT, &[Property::WriteWithoutResponse], vec![0], encrypted, Vec::new()),
-            characteristic(REPORT, &[Property::Read, Property::Notify], profile.idle_report.clone(), encrypted, reference(INPUT_REPORT)),
+            characteristic(
+                HID_CONTROL_POINT,
+                &[Property::WriteWithoutResponse],
+                vec![0],
+                encrypted,
+                Vec::new(),
+            ),
+            characteristic(
+                REPORT,
+                &[Property::Read, Property::Notify],
+                profile.idle_report.clone(),
+                encrypted,
+                reference(INPUT_REPORT),
+            ),
         ];
         let appearance = match profile.role {
             // The keyboard's LEDs: its output report, which the host reads and writes.
             HidRole::Keyboard => {
-                hid.push(characteristic(REPORT, &[Property::Read, Property::Write, Property::WriteWithoutResponse], vec![0], encrypted, reference(OUTPUT_REPORT)));
+                hid.push(characteristic(
+                    REPORT,
+                    &[
+                        Property::Read,
+                        Property::Write,
+                        Property::WriteWithoutResponse,
+                    ],
+                    vec![0],
+                    encrypted,
+                    reference(OUTPUT_REPORT),
+                ));
                 0x03C1
             }
             HidRole::Mouse => 0x03C2,
@@ -91,12 +150,30 @@ impl GattSpec {
             pnp.extend_from_slice(&v.to_le_bytes());
         }
         let services = vec![
-            Service { uuid: Uuid::from_u16(HID_SERVICE), characteristics: hid },
-            Service { uuid: Uuid::from_u16(BATTERY_SERVICE), characteristics: vec![characteristic(BATTERY_LEVEL, &[Property::Read, Property::Notify], vec![100], Security::None, Vec::new())] },
+            Service {
+                uuid: Uuid::from_u16(HID_SERVICE),
+                characteristics: hid,
+            },
+            Service {
+                uuid: Uuid::from_u16(BATTERY_SERVICE),
+                characteristics: vec![characteristic(
+                    BATTERY_LEVEL,
+                    &[Property::Read, Property::Notify],
+                    vec![100],
+                    Security::None,
+                    Vec::new(),
+                )],
+            },
             Service {
                 uuid: Uuid::from_u16(DEVICE_INFORMATION),
                 characteristics: vec![
-                    characteristic(MANUFACTURER_NAME, &[Property::Read], b"agent-hardware".to_vec(), Security::None, Vec::new()),
+                    characteristic(
+                        MANUFACTURER_NAME,
+                        &[Property::Read],
+                        b"agent-hardware".to_vec(),
+                        Security::None,
+                        Vec::new(),
+                    ),
                     characteristic(PNP_ID, &[Property::Read], pnp, Security::None, Vec::new()),
                 ],
             },
@@ -127,8 +204,17 @@ pub struct HidReports {
 impl HidReports {
     /// The reports of a database built by [`GattSpec::hid`]; `None` for any other.
     pub fn of(db: &Database) -> Option<Self> {
-        let find = |kind: u8| db.find(Uuid::from_u16(REPORT), Uuid::from_u16(REPORT_REFERENCE), &[REPORT_ID, kind]);
-        Some(HidReports { input: find(INPUT_REPORT)?, output: find(OUTPUT_REPORT) })
+        let find = |kind: u8| {
+            db.find(
+                Uuid::from_u16(REPORT),
+                Uuid::from_u16(REPORT_REFERENCE),
+                &[REPORT_ID, kind],
+            )
+        };
+        Some(HidReports {
+            input: find(INPUT_REPORT)?,
+            output: find(OUTPUT_REPORT),
+        })
     }
 }
 
@@ -138,7 +224,14 @@ mod tests {
     use crate::bluetooth::att::DEFAULT_MTU;
 
     fn keyboard() -> HidProfile {
-        HidProfile { role: HidRole::Keyboard, report_map: vec![0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0xC0], idle_report: vec![0; 8], vendor_id: 0x1209, product_id: 0x0001, version: 0x0100 }
+        HidProfile {
+            role: HidRole::Keyboard,
+            report_map: vec![0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0xC0],
+            idle_report: vec![0; 8],
+            vendor_id: 0x1209,
+            product_id: 0x0001,
+            version: 0x0100,
+        }
     }
 
     #[test]
@@ -148,8 +241,17 @@ mod tests {
         assert_eq!(spec.advertised, [Uuid::from_u16(0x1812)]);
         let db = Database::new(&spec, "agent-hardware Keyboard");
         let layout = db.layout();
-        let uuids: Vec<&str> = layout.as_array().unwrap().iter().map(|s| s["uuid"].as_str().unwrap()).collect();
-        assert_eq!(uuids, ["1800", "1801", "1812", "180f", "180a"], "its own Device Information, with the PnP ID");
+        let uuids: Vec<&str> = layout
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["uuid"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            uuids,
+            ["1800", "1801", "1812", "180f", "180a"],
+            "its own Device Information, with the PnP ID"
+        );
         let reports = HidReports::of(&db).unwrap();
         assert_eq!(db.value(reports.input), [0; 8]);
         assert_eq!(db.value(reports.output.unwrap()), [0]);
@@ -159,21 +261,39 @@ mod tests {
 
     #[test]
     fn the_report_map_numbers_the_reports() {
-        assert_eq!(numbered(&keyboard().report_map), [0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01, 0xC0]);
+        assert_eq!(
+            numbered(&keyboard().report_map),
+            [0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01, 0xC0]
+        );
     }
 
     #[test]
     fn input_reports_are_notified_once_the_host_subscribes_over_an_encrypted_link() {
         let mut db = Database::new(&GattSpec::hid(&keyboard(), "k"), "k");
         let input = HidReports::of(&db).unwrap().input;
-        assert!(db.notify(input, Some(&[0, 0, 4, 0, 0, 0, 0, 0]), Some(DEFAULT_MTU)).unwrap().unwrap_err().contains("asks for encryption"));
-        db.set_link(crate::bluetooth::att::LinkSecurity { encrypted: true, authenticated: false, bonded: true });
-        assert!(db.notify(input, None, Some(DEFAULT_MTU)).unwrap().unwrap_err().contains("not subscribed"));
+        assert!(db
+            .notify(input, Some(&[0, 0, 4, 0, 0, 0, 0, 0]), Some(DEFAULT_MTU))
+            .unwrap()
+            .unwrap_err()
+            .contains("asks for encryption"));
+        db.set_link(crate::bluetooth::att::LinkSecurity {
+            encrypted: true,
+            authenticated: false,
+            bonded: true,
+        });
+        assert!(db
+            .notify(input, None, Some(DEFAULT_MTU))
+            .unwrap()
+            .unwrap_err()
+            .contains("not subscribed"));
     }
 
     #[test]
     fn a_mouse_has_no_output_report() {
-        let mouse = HidProfile { role: HidRole::Mouse, ..keyboard() };
+        let mouse = HidProfile {
+            role: HidRole::Mouse,
+            ..keyboard()
+        };
         let db = Database::new(&GattSpec::hid(&mouse, "m"), "m");
         assert_eq!(HidReports::of(&db).unwrap().output, None);
         assert_eq!(GattSpec::hid(&mouse, "m").appearance, 0x03C2);

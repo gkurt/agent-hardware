@@ -45,9 +45,15 @@ pub struct FileStore {
 
 impl FileStore {
     pub fn open(path: &std::path::Path, read_only: bool) -> std::io::Result<Self> {
-        let file = std::fs::OpenOptions::new().read(true).write(!read_only).open(path)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(!read_only)
+            .open(path)?;
         let blocks = file.metadata()?.len() / BLOCK_SIZE as u64;
-        Ok(FileStore { file: Mutex::new(file), blocks })
+        Ok(FileStore {
+            file: Mutex::new(file),
+            blocks,
+        })
     }
 }
 
@@ -86,14 +92,19 @@ impl BlockStore for MemStore {
     fn read(&self, lba: u64, buf: &mut [u8]) -> std::io::Result<()> {
         let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let at = lba as usize * BLOCK_SIZE;
-        buf.copy_from_slice(m.get(at..at + buf.len()).ok_or(std::io::ErrorKind::UnexpectedEof)?);
+        buf.copy_from_slice(
+            m.get(at..at + buf.len())
+                .ok_or(std::io::ErrorKind::UnexpectedEof)?,
+        );
         Ok(())
     }
 
     fn write(&self, lba: u64, data: &[u8]) -> std::io::Result<()> {
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let at = lba as usize * BLOCK_SIZE;
-        m.get_mut(at..at + data.len()).ok_or(std::io::ErrorKind::UnexpectedEof)?.copy_from_slice(data);
+        m.get_mut(at..at + data.len())
+            .ok_or(std::io::ErrorKind::UnexpectedEof)?
+            .copy_from_slice(data);
         Ok(())
     }
 }
@@ -177,10 +188,20 @@ enum Phase {
     Idle,
     /// Sending `data` to the host, then `csw`. `started` once the first piece (maybe empty)
     /// went out.
-    DataIn { data: Vec<u8>, sent: usize, started: bool, csw: Vec<u8> },
+    DataIn {
+        data: Vec<u8>,
+        sent: usize,
+        started: bool,
+        csw: Vec<u8>,
+    },
     /// Taking `expected` bytes from the host. A write lands at `lba`; `None` discards the data
     /// of a command that already failed (BOT §6.7.3: the host sends it anyway).
-    DataOut { cbw: Cbw, expected: usize, buf: Vec<u8>, lba: Option<u64> },
+    DataOut {
+        cbw: Cbw,
+        expected: usize,
+        buf: Vec<u8>,
+        lba: Option<u64>,
+    },
     /// The CSW, for the next IN transfer.
     Status(Vec<u8>),
 }
@@ -221,7 +242,12 @@ pub struct MscDevice {
 
 /// `text` as a space-padded ASCII field of `len` bytes (SPC-2 §7.3.2, INQUIRY strings).
 fn ascii_field(text: &str, len: usize) -> Vec<u8> {
-    let mut f: Vec<u8> = text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').map(|c| c as u8).take(len).collect();
+    let mut f: Vec<u8> = text
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .map(|c| c as u8)
+        .take(len)
+        .collect();
     f.resize(len, b' ');
     f
 }
@@ -312,11 +338,19 @@ impl MscDevice {
         const READ_CAPACITY_16: u8 = 0x10;
         let blocks = self.store.block_count();
         match cdb[0] {
-            TEST_UNIT_READY => if s.ejected { Err(Sense::MEDIUM_NOT_PRESENT) } else { Ok(Vec::new()) },
+            TEST_UNIT_READY => {
+                if s.ejected {
+                    Err(Sense::MEDIUM_NOT_PRESENT)
+                } else {
+                    Ok(Vec::new())
+                }
+            }
             REQUEST_SENSE => {
                 // Fixed-format sense data (SPC-2 §7.20.2), current error; reading it clears it.
                 let Sense(key, asc, ascq) = std::mem::replace(&mut s.sense, Sense::NONE);
-                let mut d = vec![0x70, 0, key, 0, 0, 0, 0, 10, 0, 0, 0, 0, asc, ascq, 0, 0, 0, 0];
+                let mut d = vec![
+                    0x70, 0, key, 0, 0, 0, 0, 10, 0, 0, 0, 0, asc, ascq, 0, 0, 0, 0,
+                ];
                 d.truncate(cdb[4] as usize);
                 Ok(d)
             }
@@ -334,7 +368,8 @@ impl MscDevice {
                     // VPD pages (SPC-2 §8.4): the supported list, and the unit serial number.
                     (1, 0x00) => vec![0x00, 0x00, 0x00, 2, 0x00, 0x80],
                     (1, 0x80) => {
-                        let serial = ascii_field(&self.identity.serial, self.identity.serial.len().min(250));
+                        let serial =
+                            ascii_field(&self.identity.serial, self.identity.serial.len().min(250));
                         let mut d = vec![0x00, 0x80, 0x00, serial.len() as u8];
                         d.extend(serial);
                         d
@@ -348,7 +383,9 @@ impl MscDevice {
                 // One page, caching (SBC-2 §6.3.3), with the write cache off: every write is
                 // in the store when it completes.
                 let page = match cdb[2] & 0x3F {
-                    0x08 | 0x3F => [0x08, 0x12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    0x08 | 0x3F => [
+                        0x08, 0x12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    ],
                     _ => return Err(Sense::INVALID_FIELD),
                 };
                 let protect = if self.read_only { 0x80 } else { 0 };
@@ -359,7 +396,11 @@ impl MscDevice {
                     vec![len[0], len[1], 0, protect, 0, 0, 0, 0]
                 };
                 d.extend_from_slice(&page);
-                let alloc = if cdb[0] == MODE_SENSE_6 { cdb[4] as usize } else { be16(&cdb[7..9]) as usize };
+                let alloc = if cdb[0] == MODE_SENSE_6 {
+                    cdb[4] as usize
+                } else {
+                    be16(&cdb[7..9]) as usize
+                };
                 d.truncate(alloc);
                 Ok(d)
             }
@@ -389,7 +430,9 @@ impl MscDevice {
                     return Err(Sense::MEDIUM_NOT_PRESENT);
                 }
                 // The last block's address; 0xFFFFFFFF sends the host to READ CAPACITY(16).
-                let mut d = (blocks.saturating_sub(1).min(u32::MAX as u64) as u32).to_be_bytes().to_vec();
+                let mut d = (blocks.saturating_sub(1).min(u32::MAX as u64) as u32)
+                    .to_be_bytes()
+                    .to_vec();
                 d.extend_from_slice(&(BLOCK_SIZE as u32).to_be_bytes());
                 Ok(d)
             }
@@ -415,11 +458,19 @@ impl MscDevice {
                     return Err(Sense::INVALID_FIELD);
                 }
                 let mut d = vec![0u8; len];
-                self.store.read(lba, &mut d).map_err(|_| Sense::READ_ERROR)?;
+                self.store
+                    .read(lba, &mut d)
+                    .map_err(|_| Sense::READ_ERROR)?;
                 s.bytes_read += len as u64;
                 Ok(d)
             }
-            SYNCHRONIZE_CACHE_10 | VERIFY_10 => if s.ejected { Err(Sense::MEDIUM_NOT_PRESENT) } else { Ok(Vec::new()) },
+            SYNCHRONIZE_CACHE_10 | VERIFY_10 => {
+                if s.ejected {
+                    Err(Sense::MEDIUM_NOT_PRESENT)
+                } else {
+                    Ok(Vec::new())
+                }
+            }
             _ => Err(Sense::INVALID_OPCODE),
         }
     }
@@ -438,11 +489,20 @@ impl MscDevice {
             } else {
                 (be64(&cdb[2..10]), be32(&cdb[10..14]) as u64)
             };
-            let checked = if self.read_only { Err(Sense::WRITE_PROTECTED) } else { self.range(s, lba, count) };
+            let checked = if self.read_only {
+                Err(Sense::WRITE_PROTECTED)
+            } else {
+                self.range(s, lba, count)
+            };
             match checked {
                 Ok((lba, count)) if !cbw.dir_in && expected > 0 && expected <= MAX_DATA => {
                     let take = expected.min(count as usize * BLOCK_SIZE);
-                    return Phase::DataOut { cbw, expected: take, buf: Vec::with_capacity(take), lba: Some(lba) };
+                    return Phase::DataOut {
+                        cbw,
+                        expected: take,
+                        buf: Vec::with_capacity(take),
+                        lba: Some(lba),
+                    };
                 }
                 Ok(_) if expected == 0 => Ok(Vec::new()),
                 Ok(_) => Err(Sense::INVALID_FIELD),
@@ -464,14 +524,24 @@ impl MscDevice {
             (_, true) => {
                 let data = data[..data.len().min(expected)].to_vec();
                 let csw = cbw.csw(data.len(), passed);
-                Phase::DataIn { data, sent: 0, started: false, csw }
+                Phase::DataIn {
+                    data,
+                    sent: 0,
+                    started: false,
+                    csw,
+                }
             }
             // Data the command did not want: take it and drop it, then report.
             (_, false) => {
                 if passed {
                     s.sense = Sense::INVALID_FIELD;
                 }
-                Phase::DataOut { cbw, expected: expected.min(MAX_DATA), buf: Vec::new(), lba: None }
+                Phase::DataOut {
+                    cbw,
+                    expected: expected.min(MAX_DATA),
+                    buf: Vec::new(),
+                    lba: None,
+                }
             }
         }
     }
@@ -496,7 +566,13 @@ impl Function for MscDevice {
             }
             // BOT §3.2: one logical unit, number 0.
             (1, 1, GET_MAX_LUN) => ControlReply::Data(vec![0]),
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -506,11 +582,21 @@ impl Function for MscDevice {
         }
         let mut s = self.lock();
         match std::mem::replace(&mut s.phase, Phase::Idle) {
-            Phase::DataIn { data, sent, started, csw } if !started || sent < data.len() => {
+            Phase::DataIn {
+                data,
+                sent,
+                started,
+                csw,
+            } if !started || sent < data.len() => {
                 let end = data.len().min(sent + max_len);
                 // An empty first piece is a zero-length packet: no data, as BOT §6.7.2 allows.
                 let piece = data[sent..end].to_vec();
-                s.phase = Phase::DataIn { data, sent: end, started: true, csw };
+                s.phase = Phase::DataIn {
+                    data,
+                    sent: end,
+                    started: true,
+                    csw,
+                };
                 Some(piece)
             }
             Phase::DataIn { csw, .. } | Phase::Status(csw) => Some(csw),
@@ -561,14 +647,27 @@ impl Function for MscDevice {
                 // An invalid CBW: stall, and the host resets (BOT §6.6.1).
                 None => return false,
             },
-            Phase::DataOut { cbw, expected, mut buf, lba } => {
+            Phase::DataOut {
+                cbw,
+                expected,
+                mut buf,
+                lba,
+            } => {
                 let take = data.len().min(expected - buf.len());
                 buf.extend_from_slice(&data[..take]);
                 if buf.len() < expected {
-                    Phase::DataOut { cbw, expected, buf, lba }
+                    Phase::DataOut {
+                        cbw,
+                        expected,
+                        buf,
+                        lba,
+                    }
                 } else {
                     let passed = match lba {
-                        Some(lba) => match self.store.write(lba, &buf[..buf.len() / BLOCK_SIZE * BLOCK_SIZE]) {
+                        Some(lba) => match self
+                            .store
+                            .write(lba, &buf[..buf.len() / BLOCK_SIZE * BLOCK_SIZE])
+                        {
                             Ok(()) => {
                                 s.bytes_written += buf.len() as u64;
                                 s.sense = Sense::NONE;
@@ -656,8 +755,17 @@ mod tests {
         async fn start(dev: &Arc<MscDevice>) -> Host {
             let (mut io, dev_end) = tokio::io::duplex(1024 * 1024);
             tokio::spawn(serve(dev_end, dev.clone()));
-            assert_eq!(control_out(&mut io, 1, [0x00, 0x09, 1, 0, 0, 0, 0, 0], &[]).await.status, 0);
-            Host { io, seq: 10, tag: 0 }
+            assert_eq!(
+                control_out(&mut io, 1, [0x00, 0x09, 1, 0, 0, 0, 0, 0], &[])
+                    .await
+                    .status,
+                0
+            );
+            Host {
+                io,
+                seq: 10,
+                tag: 0,
+            }
         }
 
         fn next(&mut self) -> u32 {
@@ -677,25 +785,66 @@ mod tests {
             block[..cdb.len()].copy_from_slice(cdb);
             cbw.extend_from_slice(&block);
             let seq = self.next();
-            self.io.write_all(&cmd_submit(seq, false, OUT_EP as u32, CBW_LEN as u32, [0; 8], &cbw)).await.unwrap();
-            assert_eq!(reply_dir(&mut self.io, false).await.status, 0, "CBW accepted");
+            self.io
+                .write_all(&cmd_submit(
+                    seq,
+                    false,
+                    OUT_EP as u32,
+                    CBW_LEN as u32,
+                    [0; 8],
+                    &cbw,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(
+                reply_dir(&mut self.io, false).await.status,
+                0,
+                "CBW accepted"
+            );
             let mut data = Vec::new();
             if len > 0 && dir_in {
                 let seq = self.next();
-                self.io.write_all(&cmd_submit(seq, true, IN_EP as u32, len, [0; 8], &[])).await.unwrap();
+                self.io
+                    .write_all(&cmd_submit(seq, true, IN_EP as u32, len, [0; 8], &[]))
+                    .await
+                    .unwrap();
                 data = reply_dir(&mut self.io, true).await.data;
             } else if len > 0 {
                 let seq = self.next();
-                self.io.write_all(&cmd_submit(seq, false, OUT_EP as u32, out.len() as u32, [0; 8], out)).await.unwrap();
+                self.io
+                    .write_all(&cmd_submit(
+                        seq,
+                        false,
+                        OUT_EP as u32,
+                        out.len() as u32,
+                        [0; 8],
+                        out,
+                    ))
+                    .await
+                    .unwrap();
                 assert_eq!(reply_dir(&mut self.io, false).await.status, 0);
             }
             let seq = self.next();
-            self.io.write_all(&cmd_submit(seq, true, IN_EP as u32, 13, [0; 8], &[])).await.unwrap();
+            self.io
+                .write_all(&cmd_submit(seq, true, IN_EP as u32, 13, [0; 8], &[]))
+                .await
+                .unwrap();
             let csw = reply_dir(&mut self.io, true).await.data;
             assert_eq!(csw.len(), 13);
-            assert_eq!(u32::from_le_bytes([csw[0], csw[1], csw[2], csw[3]]), CSW_SIGNATURE);
-            assert_eq!(u32::from_le_bytes([csw[4], csw[5], csw[6], csw[7]]), self.tag, "CSW tag echoes the CBW");
-            Done { data, status: csw[12], residue: u32::from_le_bytes([csw[8], csw[9], csw[10], csw[11]]) }
+            assert_eq!(
+                u32::from_le_bytes([csw[0], csw[1], csw[2], csw[3]]),
+                CSW_SIGNATURE
+            );
+            assert_eq!(
+                u32::from_le_bytes([csw[4], csw[5], csw[6], csw[7]]),
+                self.tag,
+                "CSW tag echoes the CBW"
+            );
+            Done {
+                data,
+                status: csw[12],
+                residue: u32::from_le_bytes([csw[8], csw[9], csw[10], csw[11]]),
+            }
         }
 
         async fn sense(&mut self) -> (u8, u8) {
@@ -713,8 +862,15 @@ mod tests {
     fn descriptor_layout() {
         let (_, config) = descriptors(&identity());
         assert_eq!(config.len(), 9 + 9 + 7 + 7);
-        assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, config.len());
-        assert_eq!(&config[9 + 5..9 + 8], &[0x08, 0x06, 0x50], "mass storage, SCSI, bulk-only");
+        assert_eq!(
+            u16::from_le_bytes([config[2], config[3]]) as usize,
+            config.len()
+        );
+        assert_eq!(
+            &config[9 + 5..9 + 8],
+            &[0x08, 0x06, 0x50],
+            "mass storage, SCSI, bulk-only"
+        );
         assert_eq!(&config[18 + 2..18 + 6], &[0x81, 0x02, 0x00, 0x02]);
         assert_eq!(&config[25 + 2..25 + 6], &[0x02, 0x02, 0x00, 0x02]);
     }
@@ -723,7 +879,13 @@ mod tests {
     async fn identifies_itself() {
         let dev = MscDevice::new(identity(), Box::new(MemStore::new(2048)), false);
         let mut host = Host::start(&dev).await;
-        assert_eq!(control_in(&mut host.io, 2, [0xA1, 0xFE, 0, 0, 0, 0, 1, 0]).await.data, vec![0], "max LUN");
+        assert_eq!(
+            control_in(&mut host.io, 2, [0xA1, 0xFE, 0, 0, 0, 0, 1, 0])
+                .await
+                .data,
+            vec![0],
+            "max LUN"
+        );
 
         let inq = host.run(&[0x12, 0, 0, 0, 36, 0], true, 36, &[]).await;
         assert_eq!((inq.status, inq.data.len()), (0, 36));
@@ -731,14 +893,23 @@ mod tests {
         assert_eq!(&inq.data[8..32], b"agent-hwStorage         ");
 
         assert_eq!(host.run(&[0x00; 6], false, 0, &[]).await.status, 0, "ready");
-        let cap = host.run(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0], true, 8, &[]).await;
+        let cap = host
+            .run(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0], true, 8, &[])
+            .await;
         assert_eq!((be32(&cap.data[0..4]), be32(&cap.data[4..8])), (2047, 512));
 
         let mode = host.run(&[0x1A, 0, 0x3F, 0, 192, 0], true, 192, &[]).await;
-        assert_eq!((mode.status, mode.data[2] & 0x80, mode.residue), (0, 0, 192 - 24), "writable, short data");
+        assert_eq!(
+            (mode.status, mode.data[2] & 0x80, mode.residue),
+            (0, 0, 192 - 24),
+            "writable, short data"
+        );
 
         // An unknown command fails, and REQUEST SENSE says why.
-        assert_eq!(host.run(&[0xC7, 0, 0, 0, 0, 0], false, 0, &[]).await.status, 1);
+        assert_eq!(
+            host.run(&[0xC7, 0, 0, 0, 0, 0], false, 0, &[]).await.status,
+            1
+        );
         assert_eq!(host.sense().await, (0x05, 0x20));
         assert_eq!(host.sense().await, (0x00, 0x00), "reading sense clears it");
     }
@@ -748,12 +919,19 @@ mod tests {
         let dev = MscDevice::new(identity(), Box::new(MemStore::new(2048)), false);
         let mut host = Host::start(&dev).await;
         let data: Vec<u8> = (0..8 * BLOCK_SIZE).map(|i| (i % 251) as u8).collect();
-        let w = host.run(&rw10(0x2A, 100, 8), false, data.len() as u32, &data).await;
+        let w = host
+            .run(&rw10(0x2A, 100, 8), false, data.len() as u32, &data)
+            .await;
         assert_eq!((w.status, w.residue), (0, 0));
-        let r = host.run(&rw10(0x28, 100, 8), true, data.len() as u32, &[]).await;
+        let r = host
+            .run(&rw10(0x28, 100, 8), true, data.len() as u32, &[])
+            .await;
         assert_eq!(r.status, 0);
         assert!(r.data == data, "read back what was written");
-        assert_eq!((dev.view().bytes_written, dev.view().bytes_read), (4096, 4096));
+        assert_eq!(
+            (dev.view().bytes_written, dev.view().bytes_read),
+            (4096, 4096)
+        );
 
         // Past the end: nothing moves, and the sense says the address is out of range.
         let r = host.run(&rw10(0x28, 2047, 2), true, 1024, &[]).await;
@@ -779,11 +957,22 @@ mod tests {
     async fn host_eject_removes_the_medium() {
         let dev = MscDevice::new(identity(), Box::new(MemStore::new(64)), false);
         let mut host = Host::start(&dev).await;
-        assert_eq!(host.run(&[0x1E, 0, 0, 0, 1, 0], false, 0, &[]).await.status, 0);
+        assert_eq!(
+            host.run(&[0x1E, 0, 0, 0, 1, 0], false, 0, &[]).await.status,
+            0
+        );
         assert!(dev.view().locked);
-        assert_eq!(host.run(&[0x1E, 0, 0, 0, 0, 0], false, 0, &[]).await.status, 0);
+        assert_eq!(
+            host.run(&[0x1E, 0, 0, 0, 0, 0], false, 0, &[]).await.status,
+            0
+        );
         // START STOP UNIT: LoEj, not Start.
-        assert_eq!(host.run(&[0x1B, 0, 0, 0, 0x02, 0], false, 0, &[]).await.status, 0);
+        assert_eq!(
+            host.run(&[0x1B, 0, 0, 0, 0x02, 0], false, 0, &[])
+                .await
+                .status,
+            0
+        );
         let v = dev.view();
         assert!(v.ejected && !v.locked);
         assert_eq!(host.run(&[0x00; 6], false, 0, &[]).await.status, 1);

@@ -15,8 +15,8 @@ use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{DisplayMode, Monitor, Picture};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
-use web_time::Instant;
 use tokio::sync::Notify;
+use web_time::Instant;
 
 const BULK_EP: u8 = 1;
 
@@ -73,8 +73,17 @@ const MODE_PREFERRED: u32 = 1 << 10;
 
 /// Sizes below the native one the monitor also offers, as monitors do, so the OS's display
 /// settings have a choice; each where it fits.
-const OTHER_SIZES: [(u32, u32); 9] =
-    [(2560, 1440), (1920, 1200), (1920, 1080), (1680, 1050), (1600, 900), (1280, 1024), (1280, 800), (1280, 720), (1024, 768)];
+const OTHER_SIZES: [(u32, u32); 9] = [
+    (2560, 1440),
+    (1920, 1200),
+    (1920, 1080),
+    (1680, 1050),
+    (1600, 900),
+    (1280, 1024),
+    (1280, 800),
+    (1280, 720),
+    (1024, 768),
+];
 
 /// The smallest mode the host may set: VGA.
 const MIN_SIZE: (u32, u32) = (640, 480);
@@ -100,7 +109,12 @@ impl Timing {
     /// horizontal blanking (48 front porch, 32 sync), at least 460 µs of vertical blanking
     /// with a 3-line front porch, and a sync length that tells the aspect ratio.
     pub fn cvt_rb(width: u32, height: u32, refresh: u32) -> Timing {
-        let vsync = match (width * 3 == height * 4, width * 9 == height * 16, width * 10 == height * 16, width * 4 == height * 5 || width * 9 == height * 15) {
+        let vsync = match (
+            width * 3 == height * 4,
+            width * 9 == height * 16,
+            width * 10 == height * 16,
+            width * 4 == height * 5 || width * 9 == height * 15,
+        ) {
             (true, _, _, _) => 4,
             (_, true, _, _) => 5,
             (_, _, true, _) => 6,
@@ -112,7 +126,8 @@ impl Timing {
         let vblank = ((460.0 / line_us).floor() as u32 + 1).max(3 + vsync + 6);
         let vtotal = height + vblank;
         // The pixel clock is a multiple of 0.25 MHz, rounded down.
-        let clock_khz = (refresh as f64 * htotal as f64 * vtotal as f64 / 1000.0 / 250.0).floor() as u32 * 250;
+        let clock_khz =
+            (refresh as f64 * htotal as f64 * vtotal as f64 / 1000.0 / 250.0).floor() as u32 * 250;
         Timing {
             clock_khz,
             hdisplay: width as u16,
@@ -135,9 +150,18 @@ impl Timing {
     fn encode(&self) -> [u8; 24] {
         let mut b = [0u8; 24];
         b[0..4].copy_from_slice(&self.clock_khz.to_le_bytes());
-        for (i, v) in [self.hdisplay, self.hsync_start, self.hsync_end, self.htotal, self.vdisplay, self.vsync_start, self.vsync_end, self.vtotal]
-            .iter()
-            .enumerate()
+        for (i, v) in [
+            self.hdisplay,
+            self.hsync_start,
+            self.hsync_end,
+            self.htotal,
+            self.vdisplay,
+            self.vsync_start,
+            self.vsync_end,
+            self.vtotal,
+        ]
+        .iter()
+        .enumerate()
         {
             b[4 + 2 * i..6 + 2 * i].copy_from_slice(&v.to_le_bytes());
         }
@@ -165,7 +189,10 @@ impl Timing {
 /// The modes the monitor offers: the native one first, marked preferred, then smaller
 /// standard sizes at up to 60 Hz.
 pub fn modes(native: DisplayMode) -> Vec<Timing> {
-    let mut list = vec![Timing { flags: Timing::cvt_rb(native.width, native.height, native.refresh).flags | MODE_PREFERRED, ..Timing::cvt_rb(native.width, native.height, native.refresh) }];
+    let mut list = vec![Timing {
+        flags: Timing::cvt_rb(native.width, native.height, native.refresh).flags | MODE_PREFERRED,
+        ..Timing::cvt_rb(native.width, native.height, native.refresh)
+    }];
     for (w, h) in OTHER_SIZES {
         if w <= native.width && h <= native.height && (w, h) != (native.width, native.height) {
             list.push(Timing::cvt_rb(w, h, native.refresh.min(60)));
@@ -191,15 +218,22 @@ fn size_mm(pixels: u32) -> u32 {
 /// in the device id while its start is shared by every device of the daemon: the field
 /// keeps the end. The numeric serial (bytes 12-15) is a hash of the whole serial.
 pub fn edid(native: DisplayMode, serial: &str) -> Vec<u8> {
-    let serial: Vec<u8> = serial.bytes().filter(|b| b.is_ascii_graphic() || *b == b' ').collect();
+    let serial: Vec<u8> = serial
+        .bytes()
+        .filter(|b| b.is_ascii_graphic() || *b == b' ')
+        .collect();
     // FNV-1a, 32-bit: stable across runs and platforms, unlike std's hasher.
-    let number = serial.iter().fold(0x811c_9dc5u32, |h, b| (h ^ *b as u32).wrapping_mul(0x0100_0193));
+    let number = serial.iter().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ *b as u32).wrapping_mul(0x0100_0193)
+    });
     let serial = &serial[serial.len().saturating_sub(13)..];
     let t = Timing::cvt_rb(native.width, native.height, native.refresh);
     let (w_mm, h_mm) = (size_mm(native.width), size_mm(native.height));
     let mut e = vec![0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00];
     // A PNP id: three letters of five bits each, 'A' = 1, big-endian.
-    let id = b"AHW".iter().fold(0u16, |acc, c| (acc << 5) | (c - b'@') as u16);
+    let id = b"AHW"
+        .iter()
+        .fold(0u16, |acc, c| (acc << 5) | (c - b'@') as u16);
     e.extend_from_slice(&id.to_be_bytes());
     e.extend_from_slice(&1u16.to_le_bytes()); // product code
     e.extend_from_slice(&number.to_le_bytes()); // serial number, also as text below
@@ -210,7 +244,7 @@ pub fn edid(native: DisplayMode, serial: &str) -> Vec<u8> {
     e.push(h_mm.div_ceil(10).min(255) as u8);
     e.push(120); // gamma 2.2
     e.push(0x06); // RGB 4:4:4, sRGB the default color space, preferred timing is native
-    // Chromaticity: sRGB's primaries and D65 white, as 10-bit fractions.
+                  // Chromaticity: sRGB's primaries and D65 white, as 10-bit fractions.
     e.extend_from_slice(&[0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54]);
     e.extend_from_slice(&[0, 0, 0]); // no established timings
     for _ in 0..8 {
@@ -224,11 +258,20 @@ pub fn edid(native: DisplayMode, serial: &str) -> Vec<u8> {
     e.extend_from_slice(&((t.clock_khz / 10) as u16).to_le_bytes());
     e.extend_from_slice(&[t.hdisplay as u8, hblank as u8, hi(t.hdisplay, hblank)]);
     e.extend_from_slice(&[t.vdisplay as u8, vblank as u8, hi(t.vdisplay, vblank)]);
-    e.extend_from_slice(&[hfront as u8, hsync as u8, ((vfront as u8 & 0x0F) << 4) | (vsync as u8 & 0x0F)]);
-    e.push((((hfront >> 8) as u8 & 3) << 6) | (((hsync >> 8) as u8 & 3) << 4) | (((vfront >> 4) as u8 & 3) << 2) | ((vsync >> 4) as u8 & 3));
+    e.extend_from_slice(&[
+        hfront as u8,
+        hsync as u8,
+        ((vfront as u8 & 0x0F) << 4) | (vsync as u8 & 0x0F),
+    ]);
+    e.push(
+        (((hfront >> 8) as u8 & 3) << 6)
+            | (((hsync >> 8) as u8 & 3) << 4)
+            | (((vfront >> 4) as u8 & 3) << 2)
+            | ((vsync >> 4) as u8 & 3),
+    );
     e.extend_from_slice(&[w_mm as u8, h_mm as u8, hi(w_mm as u16, h_mm as u16), 0, 0]);
     e.push(0x18 | 0x02); // digital separate sync, vertical negative, horizontal positive
-    // Descriptors 2 and 3: text, 13 bytes ended by a newline and padded with spaces.
+                         // Descriptors 2 and 3: text, 13 bytes ended by a newline and padded with spaces.
     for (tag, text) in [(0xFC, &b"agent-hw"[..]), (0xFF, serial)] {
         e.extend_from_slice(&[0, 0, 0, tag, 0]);
         let mut field = text.to_vec();
@@ -280,7 +323,8 @@ struct Screen {
 
 impl Screen {
     fn size(&self) -> Option<(usize, usize)> {
-        self.mode.map(|m| (m.hdisplay as usize, m.vdisplay as usize))
+        self.mode
+            .map(|m| (m.hdisplay as usize, m.vdisplay as usize))
     }
 }
 
@@ -312,7 +356,9 @@ fn configuration() -> Vec<u8> {
 impl GudDisplay {
     pub fn new(identity: Identity, native: DisplayMode) -> Arc<Self> {
         let modes = modes(native);
-        let max = modes.iter().fold((0, 0), |(w, h), m| (w.max(m.hdisplay as u32), h.max(m.vdisplay as u32)));
+        let max = modes.iter().fold((0, 0), |(w, h), m| {
+            (w.max(m.hdisplay as u32), h.max(m.vdisplay as u32))
+        });
         Arc::new(GudDisplay {
             device_descriptor: descriptors::device(&identity, 64, 0, 0, 0),
             configuration: configuration(),
@@ -390,7 +436,14 @@ impl GudDisplay {
     }
 
     fn get(&self, request: u8, connector: u16) -> std::result::Result<Vec<u8>, u8> {
-        let connector_request = matches!(request, GET_CONNECTOR_PROPERTIES | GET_CONNECTOR_TV_MODE_VALUES | GET_CONNECTOR_STATUS | GET_CONNECTOR_MODES | GET_CONNECTOR_EDID);
+        let connector_request = matches!(
+            request,
+            GET_CONNECTOR_PROPERTIES
+                | GET_CONNECTOR_TV_MODE_VALUES
+                | GET_CONNECTOR_STATUS
+                | GET_CONNECTOR_MODES
+                | GET_CONNECTOR_EDID
+        );
         if connector_request && connector != 0 {
             return Err(STATUS_INVALID_PARAMETER);
         }
@@ -421,7 +474,13 @@ impl GudDisplay {
                 let mode = Timing::decode(data).ok_or(STATUS_PROTOCOL_ERROR)?;
                 let (format, connector) = (data.get(24).copied(), data.get(25).copied());
                 let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
-                if format != Some(FORMAT_XRGB8888) || connector != Some(0) || w < MIN_SIZE.0 || h < MIN_SIZE.1 || w > self.max.0 || h > self.max.1 {
+                if format != Some(FORMAT_XRGB8888)
+                    || connector != Some(0)
+                    || w < MIN_SIZE.0
+                    || h < MIN_SIZE.1
+                    || w > self.max.0
+                    || h > self.max.1
+                {
                     return Err(STATUS_INVALID_PARAMETER);
                 }
                 s.checked = Some(mode);
@@ -431,7 +490,8 @@ impl GudDisplay {
                 let mode = s.checked.take().ok_or(STATUS_PROTOCOL_ERROR)?;
                 if s.size() != Some((mode.hdisplay as usize, mode.vdisplay as usize)) {
                     // A new size starts black, as a monitor shows nothing until drawn on.
-                    s.pixels = vec![0; mode.hdisplay as usize * mode.vdisplay as usize * BYTES_PER_PIXEL];
+                    s.pixels =
+                        vec![0; mode.hdisplay as usize * mode.vdisplay as usize * BYTES_PER_PIXEL];
                     s.updates = 0;
                     s.last_update = None;
                     s.last_rect = None;
@@ -454,13 +514,29 @@ impl GudDisplay {
                 if data.len() < 25 {
                     return Err(STATUS_PROTOCOL_ERROR);
                 }
-                let word = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as usize;
-                let (x, y, width, height, length, compression) = (word(0), word(4), word(8), word(12), word(16), data[20]);
+                let word = |at: usize| {
+                    u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+                        as usize
+                };
+                let (x, y, width, height, length, compression) =
+                    (word(0), word(4), word(8), word(12), word(16), data[20]);
                 let (w, h) = s.size().ok_or(STATUS_PROTOCOL_ERROR)?;
-                if compression != 0 || width == 0 || height == 0 || x + width > w || y + height > h || length != width * height * BYTES_PER_PIXEL {
+                if compression != 0
+                    || width == 0
+                    || height == 0
+                    || x + width > w
+                    || y + height > h
+                    || length != width * height * BYTES_PER_PIXEL
+                {
                     return Err(STATUS_INVALID_PARAMETER);
                 }
-                s.strip = Some(Strip { x, y, width, height, data: Vec::with_capacity(length) });
+                s.strip = Some(Strip {
+                    x,
+                    y,
+                    width,
+                    height,
+                    data: Vec::with_capacity(length),
+                });
                 Ok(())
             }
             _ => Err(STATUS_REQUEST_NOT_SUPPORTED),
@@ -488,7 +564,8 @@ impl Function for GudDisplay {
                         ControlReply::Data(d)
                     })
                 } else {
-                    self.set(&mut s, setup.request, data).map(|()| ControlReply::Ack)
+                    self.set(&mut s, setup.request, data)
+                        .map(|()| ControlReply::Ack)
                 };
                 match result {
                     Ok(reply) => {
@@ -503,7 +580,13 @@ impl Function for GudDisplay {
                     }
                 }
             }
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -530,7 +613,9 @@ impl Function for GudDisplay {
             return false;
         }
         let mut s = self.lock();
-        let Some(strip) = s.strip.as_mut() else { return false };
+        let Some(strip) = s.strip.as_mut() else {
+            return false;
+        };
         let want = strip.width * strip.height * BYTES_PER_PIXEL;
         if strip.data.len() + data.len() > want {
             s.strip = None;
@@ -560,7 +645,11 @@ impl Monitor for GudDisplay {
     fn picture(&self) -> Option<Picture> {
         let s = self.lock();
         let (w, h) = s.size()?;
-        let rgb = s.pixels.chunks_exact(BYTES_PER_PIXEL).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        let rgb = s
+            .pixels
+            .chunks_exact(BYTES_PER_PIXEL)
+            .flat_map(|p| [p[2], p[1], p[0]])
+            .collect();
         Some(Picture {
             width: w as u32,
             height: h as u32,
@@ -590,7 +679,13 @@ mod tests {
     }
 
     fn vendor(input: bool, request: u8, value: u16, length: u16) -> Setup {
-        Setup { request_type: if input { 0xC1 } else { 0x41 }, request, value, index: 0, length }
+        Setup {
+            request_type: if input { 0xC1 } else { 0x41 },
+            request,
+            value,
+            index: 0,
+            length,
+        }
     }
 
     fn get(d: &GudDisplay, request: u8, value: u16) -> Vec<u8> {
@@ -609,26 +704,57 @@ mod tests {
         // VESA's CVT-RB 1920x1080 at 60 Hz: 138.5 MHz, 2080 x 1111 total (DMT 0x52).
         let t = Timing::cvt_rb(1920, 1080, 60);
         assert_eq!((t.clock_khz, t.htotal, t.vtotal), (138_500, 2080, 1111));
-        assert_eq!((t.hsync_start, t.hsync_end, t.vsync_start, t.vsync_end), (1968, 2000, 1083, 1088));
+        assert_eq!(
+            (t.hsync_start, t.hsync_end, t.vsync_start, t.vsync_end),
+            (1968, 2000, 1083, 1088)
+        );
         // 1280x800 (16:10) at 60 Hz: 71 MHz, 1440 x 823 (DMT 0x1B).
         let t = Timing::cvt_rb(1280, 800, 60);
-        assert_eq!((t.clock_khz, t.htotal, t.vtotal, t.vsync_end - t.vsync_start), (71_000, 1440, 823, 6));
+        assert_eq!(
+            (t.clock_khz, t.htotal, t.vtotal, t.vsync_end - t.vsync_start),
+            (71_000, 1440, 823, 6)
+        );
         assert!((t.refresh() - 59.91).abs() < 0.01, "{}", t.refresh());
     }
 
     #[test]
     fn edid_is_a_valid_block_describing_the_monitor() {
-        let e = edid(DisplayMode { width: 1920, height: 1080, refresh: 60 }, "AH1-display1");
+        let e = edid(
+            DisplayMode {
+                width: 1920,
+                height: 1080,
+                refresh: 60,
+            },
+            "AH1-display1",
+        );
         assert_eq!(e.len(), 128);
         assert_eq!(&e[..8], &[0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0]);
         assert_eq!(e.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0, "checksum");
         assert_eq!(&e[8..10], &[0x05, 0x17], "AHW");
         // The detailed timing: 138.5 MHz, 1920 active + 160 blank, 1080 + 31.
         assert_eq!(u16::from_le_bytes([e[54], e[55]]), 13850);
-        assert_eq!((e[56] as u16 | ((e[58] as u16 >> 4) << 8), e[57] as u16 | ((e[58] as u16 & 0xF) << 8)), (1920, 160));
-        assert_eq!((e[59] as u16 | ((e[61] as u16 >> 4) << 8), e[60] as u16 | ((e[61] as u16 & 0xF) << 8)), (1080, 31));
+        assert_eq!(
+            (
+                e[56] as u16 | ((e[58] as u16 >> 4) << 8),
+                e[57] as u16 | ((e[58] as u16 & 0xF) << 8)
+            ),
+            (1920, 160)
+        );
+        assert_eq!(
+            (
+                e[59] as u16 | ((e[61] as u16 >> 4) << 8),
+                e[60] as u16 | ((e[61] as u16 & 0xF) << 8)
+            ),
+            (1080, 31)
+        );
         // 96 dpi: 508 x 286 mm.
-        assert_eq!((e[66] as u16 | ((e[68] as u16 >> 4) << 8), e[67] as u16 | ((e[68] as u16 & 0xF) << 8)), (508, 286));
+        assert_eq!(
+            (
+                e[66] as u16 | ((e[68] as u16 >> 4) << 8),
+                e[67] as u16 | ((e[68] as u16 & 0xF) << 8)
+            ),
+            (508, 286)
+        );
         // Descriptors at 72 and 90: the name and the serial number.
         assert_eq!(&e[72..77], &[0, 0, 0, 0xFC, 0]);
         assert_eq!(&e[77..86], b"agent-hw\n");
@@ -638,18 +764,29 @@ mod tests {
         // told apart, in the text and in the number.
         let one = edid(DisplayMode::default(), "AH2412768-display1");
         let two = edid(DisplayMode::default(), "AH2412768-display2");
-        assert_eq!((&one[95..108], &two[95..108]), (&b"2768-display1"[..], &b"2768-display2"[..]));
+        assert_eq!(
+            (&one[95..108], &two[95..108]),
+            (&b"2768-display1"[..], &b"2768-display2"[..])
+        );
         assert_ne!(one[12..16], two[12..16]);
     }
 
     #[test]
     fn the_host_probes_and_sets_a_mode() {
-        let d = display(DisplayMode { width: 1280, height: 800, refresh: 60 });
+        let d = display(DisplayMode {
+            width: 1280,
+            height: 800,
+            refresh: 60,
+        });
         let desc = get(&d, GET_DESCRIPTOR, 0);
         assert_eq!(desc.len(), 30);
         assert_eq!(u32::from_le_bytes(desc[0..4].try_into().unwrap()), MAGIC);
         assert_eq!(desc[4], 1, "version");
-        assert_eq!(u32::from_le_bytes(desc[18..22].try_into().unwrap()), 1280, "max width");
+        assert_eq!(
+            u32::from_le_bytes(desc[18..22].try_into().unwrap()),
+            1280,
+            "max width"
+        );
         assert_eq!(get(&d, GET_FORMATS, 0), [FORMAT_XRGB8888]);
         assert_eq!(get(&d, GET_PROPERTIES, 0), Vec::<u8>::new());
         assert_eq!(get(&d, GET_CONNECTORS, 0), [CONNECTOR_HDMI, 0, 0, 0, 0]);
@@ -657,14 +794,27 @@ mod tests {
         let modes = get(&d, GET_CONNECTOR_MODES, 0);
         assert_eq!(modes.len() % 24, 0);
         let first = Timing::decode(&modes).unwrap();
-        assert_eq!((first.hdisplay, first.vdisplay, first.flags & MODE_PREFERRED), (1280, 800, MODE_PREFERRED));
-        let sizes: Vec<_> = modes.chunks(24).map(|m| Timing::decode(m).unwrap()).map(|t| (t.hdisplay, t.vdisplay)).collect();
+        assert_eq!(
+            (first.hdisplay, first.vdisplay, first.flags & MODE_PREFERRED),
+            (1280, 800, MODE_PREFERRED)
+        );
+        let sizes: Vec<_> = modes
+            .chunks(24)
+            .map(|m| Timing::decode(m).unwrap())
+            .map(|t| (t.hdisplay, t.vdisplay))
+            .collect();
         assert_eq!(sizes, [(1280, 800), (1280, 720), (1024, 768)]);
         assert_eq!(get(&d, GET_CONNECTOR_EDID, 0).len(), 128);
         // Another connector, or an unknown request: a stall, and GET_STATUS says why.
-        assert_eq!(d.control(vendor(true, GET_CONNECTOR_MODES, 1, 64), &[]), ControlReply::Stall);
+        assert_eq!(
+            d.control(vendor(true, GET_CONNECTOR_MODES, 1, 64), &[]),
+            ControlReply::Stall
+        );
         assert_eq!(get(&d, GET_STATUS, 0), [STATUS_INVALID_PARAMETER]);
-        assert_eq!(d.control(vendor(true, 0x7F, 0, 64), &[]), ControlReply::Stall);
+        assert_eq!(
+            d.control(vendor(true, 0x7F, 0, 64), &[]),
+            ControlReply::Stall
+        );
         assert_eq!(get(&d, GET_STATUS, 0), [STATUS_REQUEST_NOT_SUPPORTED]);
         assert!(d.picture().is_none(), "no picture before a mode is set");
 
@@ -689,12 +839,24 @@ mod tests {
         assert_eq!(set(&d, SET_BUFFER, &buffer), ControlReply::Ack);
         let red: Vec<u8> = (0..8).flat_map(|_| [0x00, 0x00, 0xFF, 0x00]).collect();
         assert!(d.bulk_out(1, &red[..20]));
-        assert_eq!(d.picture().unwrap().updates, 0, "not until the strip is whole");
+        assert_eq!(
+            d.picture().unwrap().updates,
+            0,
+            "not until the strip is whole"
+        );
         assert!(d.bulk_out(1, &red[20..]));
         let p = d.picture().unwrap();
         assert_eq!(p.updates, 1);
         let px = |x: usize, y: usize| &p.rgb[(y * 1280 + x) * 3..(y * 1280 + x) * 3 + 3];
-        assert_eq!((px(10, 20), px(13, 21), px(14, 21), px(9, 20)), (&[255, 0, 0][..], &[255, 0, 0][..], &[0, 0, 0][..], &[0, 0, 0][..]));
+        assert_eq!(
+            (px(10, 20), px(13, 21), px(14, 21), px(9, 20)),
+            (
+                &[255, 0, 0][..],
+                &[255, 0, 0][..],
+                &[0, 0, 0][..],
+                &[0, 0, 0][..]
+            )
+        );
         // Data with no SET_BUFFER before it stalls; so does a rectangle off the screen.
         assert!(!d.bulk_out(1, &red));
         buffer[0..4].copy_from_slice(&1278u32.to_le_bytes());

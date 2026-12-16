@@ -18,7 +18,6 @@ const CREDIT_BASED_CONNECTION_REQUEST: u8 = 0x14;
 const ENHANCED_CONNECTION_REQUEST: u8 = 0x17;
 const RECONFIGURE_REQUEST: u8 = 0x19;
 
-
 /// A basic-mode frame: length, channel, payload (Vol 3 Part A §3.1).
 pub fn frame(cid: u16, payload: &[u8]) -> Vec<u8> {
     let mut f = (payload.len() as u16).to_le_bytes().to_vec();
@@ -29,18 +28,42 @@ pub fn frame(cid: u16, payload: &[u8]) -> Vec<u8> {
 
 /// One whole frame's payload from the host on channel `cid`: what goes back, on which
 /// channels. `mtu` is the link's ATT_MTU.
-pub fn receive(cid: u16, payload: &[u8], gatt: &mut Database, smp: &mut Smp, mtu: &mut u16, addresses: Addresses) -> Vec<(u16, Vec<u8>)> {
+pub fn receive(
+    cid: u16,
+    payload: &[u8],
+    gatt: &mut Database,
+    smp: &mut Smp,
+    mtu: &mut u16,
+    addresses: Addresses,
+) -> Vec<(u16, Vec<u8>)> {
     match cid {
-        ATT => gatt.request(payload, mtu).map(|r| (ATT, r)).into_iter().collect(),
-        SMP => smp.receive(payload, addresses).into_iter().map(|pdu| (SMP, pdu)).collect(),
+        ATT => gatt
+            .request(payload, mtu)
+            .map(|r| (ATT, r))
+            .into_iter()
+            .collect(),
+        SMP => smp
+            .receive(payload, addresses)
+            .into_iter()
+            .map(|pdu| (SMP, pdu))
+            .collect(),
         SIGNALING => {
-            let [code, identifier, ..] = *payload else { return Vec::new() };
+            let [code, identifier, ..] = *payload else {
+                return Vec::new();
+            };
             let request = matches!(
                 code,
-                DISCONNECTION_REQUEST | CONNECTION_PARAMETER_UPDATE_REQUEST | CREDIT_BASED_CONNECTION_REQUEST | ENHANCED_CONNECTION_REQUEST | RECONFIGURE_REQUEST
+                DISCONNECTION_REQUEST
+                    | CONNECTION_PARAMETER_UPDATE_REQUEST
+                    | CREDIT_BASED_CONNECTION_REQUEST
+                    | ENHANCED_CONNECTION_REQUEST
+                    | RECONFIGURE_REQUEST
             );
             // Command Reject, "Command not understood" (§4.1).
-            request.then(|| (SIGNALING, vec![COMMAND_REJECT, identifier, 2, 0, 0, 0])).into_iter().collect()
+            request
+                .then(|| (SIGNALING, vec![COMMAND_REJECT, identifier, 2, 0, 0, 0]))
+                .into_iter()
+                .collect()
         }
         // Responses, and anything on a channel no one opened, are dropped (§2.1).
         _ => Vec::new(),
@@ -55,7 +78,10 @@ mod tests {
     fn ask(cid: u16, payload: &[u8]) -> Vec<(u16, Vec<u8>)> {
         let mut gatt = Database::new(&GattSpec::preset("battery").unwrap(), "b");
         let mut smp = Smp::new(Default::default());
-        let addresses = Addresses { initiator: [0; 7], responder: [0; 7] };
+        let addresses = Addresses {
+            initiator: [0; 7],
+            responder: [0; 7],
+        };
         receive(cid, payload, &mut gatt, &mut smp, &mut 23, addresses)
     }
 
@@ -67,7 +93,28 @@ mod tests {
 
     #[test]
     fn signaling_requests_are_rejected_and_responses_dropped() {
-        assert_eq!(ask(SIGNALING, &[CREDIT_BASED_CONNECTION_REQUEST, 7, 10, 0, 0x80, 0, 0x40, 0, 0xF7, 0, 0x17, 0, 1, 0]), [(SIGNALING, vec![COMMAND_REJECT, 7, 2, 0, 0, 0])]);
+        assert_eq!(
+            ask(
+                SIGNALING,
+                &[
+                    CREDIT_BASED_CONNECTION_REQUEST,
+                    7,
+                    10,
+                    0,
+                    0x80,
+                    0,
+                    0x40,
+                    0,
+                    0xF7,
+                    0,
+                    0x17,
+                    0,
+                    1,
+                    0
+                ]
+            ),
+            [(SIGNALING, vec![COMMAND_REJECT, 7, 2, 0, 0, 0])]
+        );
         assert!(ask(SIGNALING, &[0x13, 1, 2, 0, 0, 0]).is_empty());
     }
 

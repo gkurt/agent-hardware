@@ -203,7 +203,11 @@ pub const OCTET_STREAM: &str = "application/octet-stream";
 /// The document's format from its first bytes, as a printer's auto-sensing does.
 pub fn sniff(data: &[u8]) -> &'static str {
     // A PJL wrapper (`ESC%-12345X@PJL ...`) comes before the language it switches to.
-    let body = if data.starts_with(b"\x1b%-12345X") { pjl_body(data) } else { data };
+    let body = if data.starts_with(b"\x1b%-12345X") {
+        pjl_body(data)
+    } else {
+        data
+    };
     let starts = |p: &[u8]| body.starts_with(p);
     if starts(b"%PDF-") {
         PDF
@@ -255,7 +259,9 @@ fn pdf_pages(data: &[u8]) -> Option<u32> {
         while data.get(j).is_some_and(|b| b.is_ascii_whitespace()) {
             j += 1;
         }
-        if data[j..].starts_with(b"/Page") && !data.get(j + 5).is_some_and(|b| b.is_ascii_alphanumeric()) {
+        if data[j..].starts_with(b"/Page")
+            && !data.get(j + 5).is_some_and(|b| b.is_ascii_alphanumeric())
+        {
             n += 1;
         }
         i = j;
@@ -279,7 +285,11 @@ const MAX_PIXELS: u64 = 7016 * 9921;
 
 /// Decode each page of a PWG Raster or Apple Raster document, in order, handing each to
 /// `page`. Returns how many pages there were.
-pub fn raster_pages(format: &str, data: &[u8], page: impl FnMut(RasterPage) -> Result<()>) -> Result<u32> {
+pub fn raster_pages(
+    format: &str,
+    data: &[u8],
+    page: impl FnMut(RasterPage) -> Result<()>,
+) -> Result<u32> {
     walk(format, data, true, page)
 }
 
@@ -326,11 +336,23 @@ impl Layout {
     }
 
     fn check(&self, what: &str) -> Result<()> {
-        if self.width == 0 || self.height == 0 || u64::from(self.width) * u64::from(self.height) > MAX_PIXELS {
-            return Err(Error::invalid(format!("{what} page of {}x{} pixels is empty or too large", self.width, self.height)));
+        if self.width == 0
+            || self.height == 0
+            || u64::from(self.width) * u64::from(self.height) > MAX_PIXELS
+        {
+            return Err(Error::invalid(format!(
+                "{what} page of {}x{} pixels is empty or too large",
+                self.width, self.height
+            )));
         }
-        if !matches!((self.bits, self.colors), (1, 1) | (8, 1) | (8, 3) | (8, 4) | (16, 1) | (16, 3) | (16, 4)) {
-            return Err(Error::invalid(format!("{what} with {} bits for each of {} colors is not decoded", self.bits, self.colors)));
+        if !matches!(
+            (self.bits, self.colors),
+            (1, 1) | (8, 1) | (8, 3) | (8, 4) | (16, 1) | (16, 3) | (16, 4)
+        ) {
+            return Err(Error::invalid(format!(
+                "{what} with {} bits for each of {} colors is not decoded",
+                self.bits, self.colors
+            )));
         }
         Ok(())
     }
@@ -347,18 +369,32 @@ impl Layout {
         for x in 0..w {
             let rgb = match (self.bits, self.space) {
                 (1, Space::White) => {
-                    let v = if line[x / 8] & (0x80 >> (x % 8)) != 0 { 0xFF } else { 0 };
+                    let v = if line[x / 8] & (0x80 >> (x % 8)) != 0 {
+                        0xFF
+                    } else {
+                        0
+                    };
                     [v; 3]
                 }
                 (1, _) => {
-                    let v = if line[x / 8] & (0x80 >> (x % 8)) != 0 { 0 } else { 0xFF };
+                    let v = if line[x / 8] & (0x80 >> (x % 8)) != 0 {
+                        0
+                    } else {
+                        0xFF
+                    };
                     [v; 3]
                 }
                 (_, Space::White) => [sample(x); 3],
                 (_, Space::Black) => [255 - sample(x); 3],
                 (_, Space::Rgb) => [sample(x * 3), sample(x * 3 + 1), sample(x * 3 + 2)],
                 (_, Space::Cmyk) => {
-                    let [c, m, y, k] = [sample(x * 4), sample(x * 4 + 1), sample(x * 4 + 2), sample(x * 4 + 3)].map(u32::from);
+                    let [c, m, y, k] = [
+                        sample(x * 4),
+                        sample(x * 4 + 1),
+                        sample(x * 4 + 2),
+                        sample(x * 4 + 3),
+                    ]
+                    .map(u32::from);
                     let ch = |v: u32| (255 - (v + k).min(255)) as u8;
                     [ch(c), ch(m), ch(y)]
                 }
@@ -382,7 +418,9 @@ fn pwg_layout(h: &[u8]) -> Result<Layout> {
     let bits = be32(h, 384);
     let bpp = be32(h, 388);
     if be32(h, 396) != 0 {
-        return Err(Error::invalid("PWG raster that is not chunky (cupsColorOrder 0) is not decoded"));
+        return Err(Error::invalid(
+            "PWG raster that is not chunky (cupsColorOrder 0) is not decoded",
+        ));
     }
     // cupsColorSpace values (PWG 5102.4 Table 7): 0 W, 1 RGB, 3 K, 6 CMYK, 18 sGray, 19 sRGB,
     // 20 AdobeRGB.
@@ -391,13 +429,26 @@ fn pwg_layout(h: &[u8]) -> Result<Layout> {
         3 => Space::Black,
         1 | 19 | 20 => Space::Rgb,
         6 => Space::Cmyk,
-        other => return Err(Error::invalid(format!("PWG raster color space {other} is not decoded"))),
+        other => {
+            return Err(Error::invalid(format!(
+                "PWG raster color space {other} is not decoded"
+            )))
+        }
     };
     let colors = bpp.checked_div(bits).unwrap_or(0);
-    let layout = Layout { width: be32(h, 372), height: be32(h, 376), dpi: [be32(h, 276), be32(h, 280)], bits, colors, space };
+    let layout = Layout {
+        width: be32(h, 372),
+        height: be32(h, 376),
+        dpi: [be32(h, 276), be32(h, 280)],
+        bits,
+        colors,
+        space,
+    };
     layout.check("a PWG raster")?;
     if be32(h, 392) as usize != layout.line_bytes() {
-        return Err(Error::invalid("a PWG raster page's cupsBytesPerLine does not match its width"));
+        return Err(Error::invalid(
+            "a PWG raster page's cupsBytesPerLine does not match its width",
+        ));
     }
     Ok(layout)
 }
@@ -413,7 +464,11 @@ fn urf_layout(h: &[u8]) -> Result<Layout> {
         0 | 4 => Space::White,
         1 | 3 | 5 => Space::Rgb,
         6 => Space::Cmyk,
-        other => return Err(Error::invalid(format!("Apple raster color space {other} is not decoded"))),
+        other => {
+            return Err(Error::invalid(format!(
+                "Apple raster color space {other} is not decoded"
+            )))
+        }
     };
     let colors = match space {
         Space::White | Space::Black => 1,
@@ -421,16 +476,30 @@ fn urf_layout(h: &[u8]) -> Result<Layout> {
         Space::Cmyk => 4,
     };
     let dpi = be32(h, 20);
-    let layout = Layout { width: be32(h, 12), height: be32(h, 16), dpi: [dpi, dpi], bits: bpp / colors, colors, space };
+    let layout = Layout {
+        width: be32(h, 12),
+        height: be32(h, 16),
+        dpi: [dpi, dpi],
+        bits: bpp / colors,
+        colors,
+        space,
+    };
     if layout.bits * colors != bpp {
-        return Err(Error::invalid(format!("Apple raster with {bpp} bits a pixel is not decoded")));
+        return Err(Error::invalid(format!(
+            "Apple raster with {bpp} bits a pixel is not decoded"
+        )));
     }
     layout.check("an Apple raster")?;
     Ok(layout)
 }
 
 /// Walk a raster document page by page, decoding pixels only when `pixels` is set.
-fn walk(format: &str, data: &[u8], pixels: bool, mut page: impl FnMut(RasterPage) -> Result<()>) -> Result<u32> {
+fn walk(
+    format: &str,
+    data: &[u8],
+    pixels: bool,
+    mut page: impl FnMut(RasterPage) -> Result<()>,
+) -> Result<u32> {
     let truncated = || Error::invalid("the raster document ends inside a page");
     type Header = fn(&[u8]) -> Result<Layout>;
     let (mut at, header_len, layout): (usize, usize, Header) = match format {
@@ -452,7 +521,12 @@ fn walk(format: &str, data: &[u8], pixels: bool, mut page: impl FnMut(RasterPage
         at = decode_page(&l, data, at, pixels.then_some(&mut rgb)).ok_or_else(truncated)?;
         pages += 1;
         if pixels {
-            page(RasterPage { width: l.width, height: l.height, dpi: l.dpi, rgb })?;
+            page(RasterPage {
+                width: l.width,
+                height: l.height,
+                dpi: l.dpi,
+                rgb,
+            })?;
         }
     }
     Ok(pages)
@@ -462,7 +536,12 @@ fn walk(format: &str, data: &[u8], pixels: bool, mut page: impl FnMut(RasterPage
 /// (PWG 5102.4 §4.4, and CUPS' Apple raster): each group of lines starts with a repeat count
 /// (lines - 1); then each run is a byte `n` and pixels: `n` 0..127 repeats the next pixel
 /// n + 1 times, 129..255 copies 257 - n pixels, and 128 fills the rest of the line with white.
-fn decode_page(l: &Layout, data: &[u8], mut at: usize, mut rgb: Option<&mut Vec<u8>>) -> Option<usize> {
+fn decode_page(
+    l: &Layout,
+    data: &[u8],
+    mut at: usize,
+    mut rgb: Option<&mut Vec<u8>>,
+) -> Option<usize> {
     let unit = l.unit();
     let line_len = l.line_bytes();
     let mut line = vec![0u8; line_len];
@@ -523,9 +602,18 @@ mod tests {
         let s = PrinterState::default();
         assert!(!s.stopped());
         assert_eq!(s.reasons(), ["none"]);
-        let s = s.with(&["out-of-paper".into(), "toner-low".into()]).unwrap();
+        let s = s
+            .with(&["out-of-paper".into(), "toner-low".into()])
+            .unwrap();
         assert!(s.stopped());
-        assert_eq!(s.reasons(), ["media-empty-error", "media-needed-error", "toner-low-warning"]);
+        assert_eq!(
+            s.reasons(),
+            [
+                "media-empty-error",
+                "media-needed-error",
+                "toner-low-warning"
+            ]
+        );
         assert_eq!(s.message(), "Out of paper, Toner low");
         let s = s.with(&["out-of-paper=off".into()]).unwrap();
         assert!(!s.stopped());
@@ -534,7 +622,11 @@ mod tests {
         assert!(s.with(&["smoke".into()]).is_err());
         assert!(s.with(&[]).is_err());
         let off = s.with(&["ready=off".into()]).unwrap_err();
-        assert!(off.message.contains("cannot be turned off"), "{}", off.message);
+        assert!(
+            off.message.contains("cannot be turned off"),
+            "{}",
+            off.message
+        );
     }
 
     #[test]
@@ -543,7 +635,10 @@ mod tests {
         assert_eq!(sniff(b"RaS2...."), PWG_RASTER);
         assert_eq!(sniff(b"UNIRAST\0...."), URF);
         assert_eq!(sniff(b"%!PS-Adobe-3.0"), POSTSCRIPT);
-        assert_eq!(sniff(b"\x1b%-12345X@PJL JOB\r\n@PJL ENTER LANGUAGE=PDF\r\n%PDF-1.4"), PDF);
+        assert_eq!(
+            sniff(b"\x1b%-12345X@PJL JOB\r\n@PJL ENTER LANGUAGE=PDF\r\n%PDF-1.4"),
+            PDF
+        );
         assert_eq!(sniff(b"\x1bE\x1b&l0O"), PCL);
         assert_eq!(sniff(b"hello"), OCTET_STREAM);
     }
@@ -583,14 +678,24 @@ mod tests {
         doc.extend(pwg_page());
         assert_eq!(count_pages(PWG_RASTER, &doc), Some(2));
         let mut pages = Vec::new();
-        assert_eq!(raster_pages(PWG_RASTER, &doc, |p| {
-            pages.push(p);
-            Ok(())
-        }).unwrap(), 2);
+        assert_eq!(
+            raster_pages(PWG_RASTER, &doc, |p| {
+                pages.push(p);
+                Ok(())
+            })
+            .unwrap(),
+            2
+        );
         let p = &pages[0];
         assert_eq!((p.width, p.height, p.dpi), (3, 2, [300, 300]));
-        assert_eq!(p.rgb, [255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255]);
-        assert!(raster_pages(PWG_RASTER, &doc[..doc.len() - 1], |_| Ok(())).is_err(), "truncated");
+        assert_eq!(
+            p.rgb,
+            [255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255]
+        );
+        assert!(
+            raster_pages(PWG_RASTER, &doc[..doc.len() - 1], |_| Ok(())).is_err(),
+            "truncated"
+        );
     }
 
     #[test]
@@ -609,10 +714,14 @@ mod tests {
             doc.extend_from_slice(&[2, 0xFF, 0x00, 0x80]);
         }
         let mut pages = Vec::new();
-        assert_eq!(raster_pages(URF, &doc, |p| {
-            pages.push(p);
-            Ok(())
-        }).unwrap(), 2);
+        assert_eq!(
+            raster_pages(URF, &doc, |p| {
+                pages.push(p);
+                Ok(())
+            })
+            .unwrap(),
+            2
+        );
         assert_eq!(pages[1].rgb, [0, 0, 0, 128, 128, 128].repeat(3));
     }
 }

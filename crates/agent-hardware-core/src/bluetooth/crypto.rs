@@ -56,7 +56,11 @@ pub fn cmac_msb(key: &[u8; 16], message: &[u8]) -> [u8; 16] {
     };
     let mut x = [0u8; 16];
     for i in 0..blocks {
-        let block: [u8; 16] = if i == blocks - 1 { std::array::from_fn(|j| last[j] ^ subkey[j]) } else { message[i * 16..i * 16 + 16].try_into().expect("16 octets") };
+        let block: [u8; 16] = if i == blocks - 1 {
+            std::array::from_fn(|j| last[j] ^ subkey[j])
+        } else {
+            message[i * 16..i * 16 + 16].try_into().expect("16 octets")
+        };
         x = aes(key, &std::array::from_fn(|j| x[j] ^ block[j]));
     }
     x
@@ -77,7 +81,16 @@ fn xor(a: &[u8; 16], b: &[u8; 16]) -> [u8; 16] {
 /// Response PDUs as sent; `ia` and `ra` the initiator's and responder's addresses, with their
 /// types `iat` and `rat` (1 random, 0 public).
 #[allow(clippy::too_many_arguments)]
-pub fn c1(k: &[u8; 16], r: &[u8; 16], preq: &[u8; 7], pres: &[u8; 7], iat: u8, ia: &[u8; 6], rat: u8, ra: &[u8; 6]) -> [u8; 16] {
+pub fn c1(
+    k: &[u8; 16],
+    r: &[u8; 16],
+    preq: &[u8; 7],
+    pres: &[u8; 7],
+    iat: u8,
+    ia: &[u8; 6],
+    rat: u8,
+    ra: &[u8; 6],
+) -> [u8; 16] {
     // p1 = pres || preq || rat' || iat', p2 = padding || ia || ra, most significant first.
     let mut p1 = [0u8; 16];
     p1[0] = iat;
@@ -109,8 +122,17 @@ pub fn f4(u: &[u8; 32], v: &[u8; 32], x: &[u8; 16], z: u8) -> [u8; 16] {
 
 /// LE Secure Connections' key generation (§2.2.7): the MacKey and the LTK, from the DHKey `w`,
 /// the nonces and the 7-octet addresses (the address, then its type).
-pub fn f5(w: &[u8; 32], n1: &[u8; 16], n2: &[u8; 16], a1: &[u8; 7], a2: &[u8; 7]) -> ([u8; 16], [u8; 16]) {
-    const SALT: [u8; 16] = [0xbe, 0x83, 0x60, 0x5a, 0xdb, 0x0b, 0x37, 0x60, 0x38, 0xa5, 0xf5, 0xaa, 0x91, 0x83, 0x88, 0x6c];
+pub fn f5(
+    w: &[u8; 32],
+    n1: &[u8; 16],
+    n2: &[u8; 16],
+    a1: &[u8; 7],
+    a2: &[u8; 7],
+) -> ([u8; 16], [u8; 16]) {
+    const SALT: [u8; 16] = [
+        0xbe, 0x83, 0x60, 0x5a, 0xdb, 0x0b, 0x37, 0x60, 0x38, 0xa5, 0xf5, 0xaa, 0x91, 0x83, 0x88,
+        0x6c,
+    ];
     let t = cmac(&SALT, w);
     // Length (256), A2, A1, N2, N1, keyID "btle", Counter.
     let mut m = vec![0x00, 0x01];
@@ -127,7 +149,15 @@ pub fn f5(w: &[u8; 32], n1: &[u8; 16], n2: &[u8; 16], a1: &[u8; 7], a2: &[u8; 7]
 
 /// LE Secure Connections' check value (§2.2.8).
 #[allow(clippy::too_many_arguments)]
-pub fn f6(w: &[u8; 16], n1: &[u8; 16], n2: &[u8; 16], r: &[u8; 16], io_cap: &[u8; 3], a1: &[u8; 7], a2: &[u8; 7]) -> [u8; 16] {
+pub fn f6(
+    w: &[u8; 16],
+    n1: &[u8; 16],
+    n2: &[u8; 16],
+    r: &[u8; 16],
+    io_cap: &[u8; 3],
+    a1: &[u8; 7],
+    a2: &[u8; 7],
+) -> [u8; 16] {
     let mut m = Vec::with_capacity(65);
     m.extend_from_slice(a2);
     m.extend_from_slice(a1);
@@ -153,7 +183,10 @@ mod tests {
     use super::*;
 
     fn hex<const N: usize>(s: &str) -> [u8; N] {
-        let v: Vec<u8> = s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
+        let v: Vec<u8> = s
+            .split_whitespace()
+            .map(|b| u8::from_str_radix(b, 16).unwrap())
+            .collect();
         let mut out = [0u8; N];
         out[..v.len()].copy_from_slice(&v);
         out
@@ -162,11 +195,20 @@ mod tests {
     #[test]
     fn cmac_matches_rfc_4493() {
         let k = hex::<16>("2b 7e 15 16 28 ae d2 a6 ab f7 15 88 09 cf 4f 3c");
-        assert_eq!(cmac_msb(&k, &[]), hex::<16>("bb 1d 69 29 e9 59 37 28 7f a3 7d 12 9b 75 67 46"));
+        assert_eq!(
+            cmac_msb(&k, &[]),
+            hex::<16>("bb 1d 69 29 e9 59 37 28 7f a3 7d 12 9b 75 67 46")
+        );
         let m = hex::<16>("6b c1 be e2 2e 40 9f 96 e9 3d 7e 11 73 93 17 2a");
-        assert_eq!(cmac_msb(&k, &m), hex::<16>("07 0a 16 b4 6b 4d 41 44 f7 9b dd 9d d0 4a 28 7c"));
+        assert_eq!(
+            cmac_msb(&k, &m),
+            hex::<16>("07 0a 16 b4 6b 4d 41 44 f7 9b dd 9d d0 4a 28 7c")
+        );
         let m40 = hex::<40>("6b c1 be e2 2e 40 9f 96 e9 3d 7e 11 73 93 17 2a ae 2d 8a 57 1e 03 ac 9c 9e b7 6f ac 45 af 8e 51 30 c8 1c 46 a3 5c e4 11");
-        assert_eq!(cmac_msb(&k, &m40), hex::<16>("df a6 67 47 de 9a e6 30 30 ca 32 61 14 97 c8 27"));
+        assert_eq!(
+            cmac_msb(&k, &m40),
+            hex::<16>("df a6 67 47 de 9a e6 30 30 ca 32 61 14 97 c8 27")
+        );
     }
 
     // The rest are the Linux kernel's self-test vectors (net/bluetooth/smp.c), in SMP's order.
@@ -178,9 +220,18 @@ mod tests {
         let preq = hex::<7>("01 01 00 00 10 07 07");
         let pres = hex::<7>("02 03 00 00 08 00 05");
         let (ia, ra) = (hex::<6>("a6 a5 a4 a3 a2 a1"), hex::<6>("b6 b5 b4 b3 b2 b1"));
-        assert_eq!(c1(&k, &r, &preq, &pres, 1, &ia, 0, &ra), hex::<16>("86 3b f1 be c5 4d a7 d2 ea 88 89 87 ef 3f 1e 1e"));
-        let (r1, r2) = (hex::<16>("88 77 66 55 44 33 22 11"), hex::<16>("00 ff ee dd cc bb aa 99"));
-        assert_eq!(s1(&k, &r1, &r2), hex::<16>("62 a0 6d 79 ae 16 42 5b 9b f4 b0 e8 f0 e1 1f 9a"));
+        assert_eq!(
+            c1(&k, &r, &preq, &pres, 1, &ia, 0, &ra),
+            hex::<16>("86 3b f1 be c5 4d a7 d2 ea 88 89 87 ef 3f 1e 1e")
+        );
+        let (r1, r2) = (
+            hex::<16>("88 77 66 55 44 33 22 11"),
+            hex::<16>("00 ff ee dd cc bb aa 99"),
+        );
+        assert_eq!(
+            s1(&k, &r1, &r2),
+            hex::<16>("62 a0 6d 79 ae 16 42 5b 9b f4 b0 e8 f0 e1 1f 9a")
+        );
     }
 
     const U: &str = "e6 9d 35 0e 48 01 03 cc db fd f4 ac 11 91 f4 ef b9 a5 f9 e9 a7 83 2c 5e 2c be 97 f2 d2 03 b0 20";
@@ -192,13 +243,36 @@ mod tests {
 
     #[test]
     fn secure_connections() {
-        assert_eq!(f4(&hex(U), &hex(V), &hex(N1), 0), hex::<16>("2d 87 74 a9 be a1 ed f1 1c bd a9 07 f1 16 c9 f2"));
+        assert_eq!(
+            f4(&hex(U), &hex(V), &hex(N1), 0),
+            hex::<16>("2d 87 74 a9 be a1 ed f1 1c bd a9 07 f1 16 c9 f2")
+        );
         let w = hex::<32>("98 a6 bf 73 f3 34 8d 86 f1 66 f8 b4 13 6b 79 99 9b 7d 39 0a a6 10 10 34 05 ad c8 57 a3 34 02 ec");
         let (mac_key, ltk) = f5(&w, &hex(N1), &hex(N2), &hex(A1), &hex(A2));
-        assert_eq!(mac_key, hex::<16>("20 6e 63 ce 20 6a 3f fd 02 4a 08 a1 76 f1 65 29"));
-        assert_eq!(ltk, hex::<16>("38 0a 75 94 b5 22 05 98 23 cd d7 69 11 79 86 69"));
+        assert_eq!(
+            mac_key,
+            hex::<16>("20 6e 63 ce 20 6a 3f fd 02 4a 08 a1 76 f1 65 29")
+        );
+        assert_eq!(
+            ltk,
+            hex::<16>("38 0a 75 94 b5 22 05 98 23 cd d7 69 11 79 86 69")
+        );
         let r = hex::<16>("c8 0f 2d 0c d2 42 da 08 54 bb 53 b4 3b 34 a3 12");
-        assert_eq!(f6(&mac_key, &hex(N1), &hex(N2), &r, &hex("02 01 01"), &hex(A1), &hex(A2)), hex::<16>("61 8f 95 da 09 0b 6c d2 c5 e8 d0 9c 98 73 c4 e3"));
-        assert_eq!(g2(&hex(U), &hex(V), &hex(N1), &hex(N2)), 0x2f9ed5ba % 1_000_000);
+        assert_eq!(
+            f6(
+                &mac_key,
+                &hex(N1),
+                &hex(N2),
+                &r,
+                &hex("02 01 01"),
+                &hex(A1),
+                &hex(A2)
+            ),
+            hex::<16>("61 8f 95 da 09 0b 6c d2 c5 e8 d0 9c 98 73 c4 e3")
+        );
+        assert_eq!(
+            g2(&hex(U), &hex(V), &hex(N1), &hex(N2)),
+            0x2f9ed5ba % 1_000_000
+        );
     }
 }

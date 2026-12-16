@@ -84,7 +84,15 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     body.extend_from_slice(&[6, CS_INTERFACE, 0x1A, 0x00, 0x01, 0x01]);
     // Notification endpoint: interrupt IN, 16 bytes (a speed change), every 2^(9-1)
     // microframes, 32 ms.
-    body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, 0x80 | NOTIFY_EP, 0x03, 16, 0, 9]);
+    body.extend_from_slice(&[
+        7,
+        descriptors::DT_ENDPOINT,
+        0x80 | NOTIFY_EP,
+        0x03,
+        16,
+        0,
+        9,
+    ]);
     // Data interface, setting 0: no endpoints, so the link is down (NCM 1.0 §5.3).
     body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 1, 0, 0, 0x0A, 0x00, 0x01, 0]);
     // Setting 1: two bulk endpoints.
@@ -116,7 +124,8 @@ fn ntb_parameters() -> Vec<u8> {
 }
 
 fn le16(d: &[u8], at: usize) -> Option<usize> {
-    d.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+    d.get(at..at + 2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
 }
 
 /// The Ethernet frames in an NTB16. Every pointer table the header chains is read; a frame
@@ -148,12 +157,16 @@ pub fn parse_ntb(data: &[u8]) -> Vec<Vec<u8>> {
         let len = le16(data, ndp + 4).unwrap_or(0);
         let mut at = ndp + 8;
         while at + 4 <= (ndp + len).min(data.len()) {
-            let (Some(index), Some(length)) = (le16(data, at), le16(data, at + 2)) else { break };
+            let (Some(index), Some(length)) = (le16(data, at), le16(data, at + 2)) else {
+                break;
+            };
             if index == 0 || length == 0 {
                 break;
             }
             let length = length.saturating_sub(crc);
-            let fits = index >= 12 && (14..=MAX_SEGMENT as usize).contains(&length) && total + length <= block;
+            let fits = index >= 12
+                && (14..=MAX_SEGMENT as usize).contains(&length)
+                && total + length <= block;
             if let Some(frame) = data.get(index..index + length).filter(|_| fits) {
                 frames.push(frame.to_vec());
                 total += length;
@@ -243,11 +256,17 @@ fn speed_change(bits: u64) -> Vec<u8> {
 
 /// The host's packet filter (ECM 1.2 table 8), by name.
 fn filter_names(filter: u16) -> Vec<&'static str> {
-    [(0, "promiscuous"), (1, "all-multicast"), (2, "directed"), (3, "broadcast"), (4, "multicast")]
-        .iter()
-        .filter(|(bit, _)| filter & (1 << bit) != 0)
-        .map(|(_, name)| *name)
-        .collect()
+    [
+        (0, "promiscuous"),
+        (1, "all-multicast"),
+        (2, "directed"),
+        (3, "broadcast"),
+        (4, "multicast"),
+    ]
+    .iter()
+    .filter(|(bit, _)| filter & (1 << bit) != 0)
+    .map(|(_, name)| *name)
+    .collect()
 }
 
 struct Link {
@@ -346,13 +365,15 @@ impl UsbNcm {
         // A notice the host has not read yet is stale once a newer one of its kind is queued, so
         // it goes: the queue holds at most one of each, however often the cable is toggled.
         if l.told_speed != Some(speed) {
-            l.notices.retain(|n| n.get(1) != Some(&CONNECTION_SPEED_CHANGE));
+            l.notices
+                .retain(|n| n.get(1) != Some(&CONNECTION_SPEED_CHANGE));
             l.notices.push_back(speed_change(speed));
             l.told_speed = Some(speed);
         }
         if l.told_up != Some(up) {
             l.notices.retain(|n| n.get(1) != Some(&NETWORK_CONNECTION));
-            l.notices.push_back(notification(NETWORK_CONNECTION, up as u16, &[]));
+            l.notices
+                .push_back(notification(NETWORK_CONNECTION, up as u16, &[]));
             l.told_up = Some(up);
         }
         drop(l);
@@ -385,7 +406,10 @@ impl UsbNcm {
 
     pub fn report(&self, state: &State) -> agent_hardware_core::Result<()> {
         let State::Network(network) = state else {
-            return Err(agent_hardware_core::Error::new(agent_hardware_core::ErrorCode::WrongKind, "a network adapter takes network state"));
+            return Err(agent_hardware_core::Error::new(
+                agent_hardware_core::ErrorCode::WrongKind,
+                "a network adapter takes network state",
+            ));
         };
         self.lan().set(network);
         self.announce();
@@ -410,7 +434,10 @@ impl UsbNcm {
 
 impl NetworkPort for UsbNcm {
     fn start_recording(&self) {
-        let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
+        let wall = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as u64;
         let now = self.now();
         self.lan().start_recording(now, wall);
     }
@@ -439,7 +466,8 @@ impl Function for UsbNcm {
         const SET_CONFIGURATION: u8 = 0x09;
         const GET_INTERFACE: u8 = 0x0A;
         const SET_INTERFACE: u8 = 0x0B;
-        let class_to_comm = setup.kind() == 1 && setup.recipient() == 1 && setup.index == COMM_INTERFACE;
+        let class_to_comm =
+            setup.kind() == 1 && setup.recipient() == 1 && setup.index == COMM_INTERFACE;
         match (setup.kind(), setup.recipient(), setup.request) {
             (0, 0, SET_CONFIGURATION) => {
                 let mut l = self.link();
@@ -451,7 +479,10 @@ impl Function for UsbNcm {
                 l.told_speed = None;
                 ControlReply::Ack
             }
-            (0, 0, GET_DESCRIPTOR) if setup.value == (u16::from(descriptors::DT_STRING) << 8) | u16::from(STRING_MAC) => {
+            (0, 0, GET_DESCRIPTOR)
+                if setup.value
+                    == (u16::from(descriptors::DT_STRING) << 8) | u16::from(STRING_MAC) =>
+            {
                 ControlReply::Data(descriptors::text_string(&self.mac.hex()))
             }
             (0, 1, SET_INTERFACE) if setup.index == DATA_INTERFACE && setup.value <= 1 => {
@@ -474,8 +505,12 @@ impl Function for UsbNcm {
                 self.announce();
                 ControlReply::Ack
             }
-            (0, 1, SET_INTERFACE) if setup.index == COMM_INTERFACE && setup.value == 0 => ControlReply::Ack,
-            (0, 1, GET_INTERFACE) if setup.index == DATA_INTERFACE => ControlReply::Data(vec![self.link().alt]),
+            (0, 1, SET_INTERFACE) if setup.index == COMM_INTERFACE && setup.value == 0 => {
+                ControlReply::Ack
+            }
+            (0, 1, GET_INTERFACE) if setup.index == DATA_INTERFACE => {
+                ControlReply::Data(vec![self.link().alt])
+            }
             (_, _, GET_NTB_PARAMETERS) if class_to_comm => ControlReply::Data(ntb_parameters()),
             (_, _, GET_NTB_FORMAT) if class_to_comm => ControlReply::Data(vec![0, 0]),
             // NTB16 is the only format offered.
@@ -486,20 +521,30 @@ impl Function for UsbNcm {
                     ControlReply::Stall
                 }
             }
-            (_, _, GET_NTB_INPUT_SIZE) if class_to_comm => ControlReply::Data(self.link().ntb_in_max.to_le_bytes().to_vec()),
+            (_, _, GET_NTB_INPUT_SIZE) if class_to_comm => {
+                ControlReply::Data(self.link().ntb_in_max.to_le_bytes().to_vec())
+            }
             // Four bytes, the size; eight only with the capability we do not offer.
-            (_, _, SET_NTB_INPUT_SIZE) if class_to_comm => match <[u8; 4]>::try_from(data).map(u32::from_le_bytes) {
-                Ok(size) if (NTB_MIN..=NTB_MAX).contains(&size) => {
-                    self.link().ntb_in_max = size;
-                    ControlReply::Ack
+            (_, _, SET_NTB_INPUT_SIZE) if class_to_comm => {
+                match <[u8; 4]>::try_from(data).map(u32::from_le_bytes) {
+                    Ok(size) if (NTB_MIN..=NTB_MAX).contains(&size) => {
+                        self.link().ntb_in_max = size;
+                        ControlReply::Ack
+                    }
+                    _ => ControlReply::Stall,
                 }
-                _ => ControlReply::Stall,
-            },
+            }
             (_, _, SET_ETHERNET_PACKET_FILTER) if class_to_comm => {
                 self.link().filter = setup.value;
                 ControlReply::Ack
             }
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -539,9 +584,16 @@ impl Function for UsbNcm {
             // The host may cancel several NTBs, in any order; their frames go back in the
             // order they were first sent, by the NTB's sequence number (NCM 1.0 §3.2.1),
             // compared with wrapping.
-            let sequence = data.get(6..8).map_or(0, |s| u16::from_le_bytes([s[0], s[1]]));
+            let sequence = data
+                .get(6..8)
+                .map_or(0, |s| u16::from_le_bytes([s[0], s[1]]));
             let frames = parse_ntb(&data);
-            let at: usize = l.returned.iter().filter(|(s, _)| sequence.wrapping_sub(*s) as i16 > 0).map(|(_, n)| n).sum();
+            let at: usize = l
+                .returned
+                .iter()
+                .filter(|(s, _)| sequence.wrapping_sub(*s) as i16 > 0)
+                .map(|(_, n)| n)
+                .sum();
             // Never past the end, whatever `returned` says.
             let at = at.min(l.backlog.len());
             l.returned.push((sequence, frames.len()));
@@ -609,11 +661,21 @@ mod tests {
     }
 
     fn spec() -> NetworkSpec {
-        NetworkSpec { subnet: Subnet::parse("198.18.0.0/24").unwrap(), domain: "net1.test".into(), ..NetworkSpec::default() }
+        NetworkSpec {
+            subnet: Subnet::parse("198.18.0.0/24").unwrap(),
+            domain: "net1.test".into(),
+            ..NetworkSpec::default()
+        }
     }
 
     fn setup(request_type: u8, request: u8, value: u16, index: u16, length: u16) -> Setup {
-        Setup { request_type, request, value, index, length }
+        Setup {
+            request_type,
+            request,
+            value,
+            index,
+            length,
+        }
     }
 
     // The interfaces, endpoints and functional descriptors are where cdc_ncm looks for them,
@@ -622,11 +684,17 @@ mod tests {
     fn descriptors_add_up() {
         let (device, configuration) = descriptors(&identity());
         assert_eq!(&device[4..7], &[0xEF, 0x02, 0x01]);
-        assert_eq!(u16::from_le_bytes([configuration[2], configuration[3]]) as usize, configuration.len());
+        assert_eq!(
+            u16::from_le_bytes([configuration[2], configuration[3]]) as usize,
+            configuration.len()
+        );
         let mut at = 0;
         let mut kinds = Vec::new();
         while at < configuration.len() {
-            kinds.push((configuration[at + 1], configuration.get(at + 2).copied().unwrap_or(0)));
+            kinds.push((
+                configuration[at + 1],
+                configuration.get(at + 2).copied().unwrap_or(0),
+            ));
             at += configuration[at] as usize;
         }
         assert_eq!(at, configuration.len());
@@ -679,7 +747,11 @@ mod tests {
             ntb[at + 2..at + 4].copy_from_slice(&1500u16.to_le_bytes());
         }
         let frames = parse_ntb(&ntb);
-        assert_eq!(frames.len(), 1, "no more than the block holds, and the table read once");
+        assert_eq!(
+            frames.len(),
+            1,
+            "no more than the block holds, and the table read once"
+        );
         // A datagram past an Ethernet frame's size, or on top of the header, is skipped.
         ntb[20..22].copy_from_slice(&4u16.to_le_bytes());
         ntb[22..24].copy_from_slice(&60u16.to_le_bytes());
@@ -695,18 +767,41 @@ mod tests {
     fn the_host_hears_the_cable() {
         let ncm = UsbNcm::new(identity(), &spec(), "AH00000000-net1");
         assert!(ncm.poll_in(NOTIFY_EP as u32, 16).is_none());
-        assert_eq!(ncm.control(setup(0x01, 0x0B, 1, DATA_INTERFACE, 0), &[]), ControlReply::Ack);
-        assert_eq!(ncm.poll_in(NOTIFY_EP as u32, 16).unwrap()[1], CONNECTION_SPEED_CHANGE);
-        assert_eq!(ncm.poll_in(NOTIFY_EP as u32, 16).unwrap()[..4], [0xA1, NETWORK_CONNECTION, 1, 0]);
-        let down = NetworkState::new(&spec()).with(&["down".to_string()]).unwrap();
+        assert_eq!(
+            ncm.control(setup(0x01, 0x0B, 1, DATA_INTERFACE, 0), &[]),
+            ControlReply::Ack
+        );
+        assert_eq!(
+            ncm.poll_in(NOTIFY_EP as u32, 16).unwrap()[1],
+            CONNECTION_SPEED_CHANGE
+        );
+        assert_eq!(
+            ncm.poll_in(NOTIFY_EP as u32, 16).unwrap()[..4],
+            [0xA1, NETWORK_CONNECTION, 1, 0]
+        );
+        let down = NetworkState::new(&spec())
+            .with(&["down".to_string()])
+            .unwrap();
         ncm.report(&State::Network(down)).unwrap();
-        assert_eq!(ncm.poll_in(NOTIFY_EP as u32, 16).unwrap()[..4], [0xA1, NETWORK_CONNECTION, 0, 0]);
+        assert_eq!(
+            ncm.poll_in(NOTIFY_EP as u32, 16).unwrap()[..4],
+            [0xA1, NETWORK_CONNECTION, 0, 0]
+        );
     }
 
     #[test]
     fn the_mac_string_is_twelve_hex_digits() {
-        let ncm = UsbNcm::new(identity(), &NetworkSpec { mac: Some(Mac::parse("02:41:48:aa:bb:cc").unwrap()), ..spec() }, "x");
-        let ControlReply::Data(d) = ncm.control(setup(0x80, 0x06, 0x0304, 0x0409, 255), &[]) else { panic!() };
+        let ncm = UsbNcm::new(
+            identity(),
+            &NetworkSpec {
+                mac: Some(Mac::parse("02:41:48:aa:bb:cc").unwrap()),
+                ..spec()
+            },
+            "x",
+        );
+        let ControlReply::Data(d) = ncm.control(setup(0x80, 0x06, 0x0304, 0x0409, 255), &[]) else {
+            panic!()
+        };
         let text: String = d[2..].chunks(2).map(|c| c[0] as char).collect();
         assert_eq!(text, "024148AABBCC");
     }
@@ -718,8 +813,13 @@ mod tests {
         ncm.control(setup(0x01, 0x0B, 1, DATA_INTERFACE, 0), &[]);
         let gateway = Mac::of_gateway(&spec().subnet).0;
         let host = [0x02, 0x41, 0x48, 1, 2, 3];
-        let mut ip = vec![0x45, 0, 0, 28, 0, 0, 0x40, 0, 64, 1, 0, 0, 198, 18, 0, 100, 198, 18, 0, 1];
-        let sum = !ip.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]]) as u32).sum::<u32>();
+        let mut ip = vec![
+            0x45, 0, 0, 28, 0, 0, 0x40, 0, 64, 1, 0, 0, 198, 18, 0, 100, 198, 18, 0, 1,
+        ];
+        let sum = !ip
+            .chunks(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]) as u32)
+            .sum::<u32>();
         let sum = ((sum & 0xFFFF) + (sum >> 16)) as u16;
         ip[10..12].copy_from_slice(&sum.to_be_bytes());
         ip.extend_from_slice(&[8, 0, 0xF7, 0xFE, 0, 1, 0, 0]);
@@ -728,11 +828,16 @@ mod tests {
         frame.extend_from_slice(&[0x08, 0x00]);
         frame.extend_from_slice(&ip);
         assert!(ncm.bulk_out(DATA_OUT_EP as u32, &build_ntb(0, &[frame])));
-        let ntb = ncm.poll_in(DATA_IN_EP as u32, NTB_MAX as usize).expect("the echo reply");
+        let ntb = ncm
+            .poll_in(DATA_IN_EP as u32, NTB_MAX as usize)
+            .expect("the echo reply");
         let replies = parse_ntb(&ntb);
         assert_eq!(&replies[0][0..6], &host);
         ncm.unpoll_in(DATA_IN_EP as u32, ntb.clone());
-        assert_eq!(ncm.poll_in(DATA_IN_EP as u32, NTB_MAX as usize).unwrap(), ntb);
+        assert_eq!(
+            ncm.poll_in(DATA_IN_EP as u32, NTB_MAX as usize).unwrap(),
+            ntb
+        );
 
         // Two NTBs cancelled, the later one first: their frames still go back in order.
         let first = build_ntb(5, &[vec![1; 60]]);

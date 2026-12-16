@@ -68,7 +68,12 @@ impl Shared {
     }
 
     /// The first event newer than `since` that `pred` accepts, waiting up to `timeout`.
-    pub fn wait_event(&self, since: u64, timeout: Duration, pred: impl Fn(&Value) -> bool) -> Option<Value> {
+    pub fn wait_event(
+        &self,
+        since: u64,
+        timeout: Duration,
+        pred: impl Fn(&Value) -> bool,
+    ) -> Option<Value> {
         let deadline = Instant::now() + timeout;
         let mut checked = since as usize;
         let mut log = self.log.lock().unwrap();
@@ -133,7 +138,10 @@ impl Request {
         let mut line = String::new();
         reader.read_line(&mut line)?;
         let mut parts = line.split_whitespace().map(str::to_string);
-        let (method, target) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        let (method, target) = (
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+        );
 
         let mut length = 0usize;
         let mut host = String::new();
@@ -155,14 +163,25 @@ impl Request {
         }
         let mut body = vec![0; length];
         reader.read_exact(&mut body)?;
-        Ok(Some(Request { method, target, host, body }))
+        Ok(Some(Request {
+            method,
+            target,
+            host,
+            body,
+        }))
     }
 }
 
 fn handle(stream: TcpStream, shared: &Shared, port: u16, echo: bool) -> std::io::Result<()> {
     let request = Request::read(&stream)?;
     let mut out = &stream;
-    let Some(Request { method, target, host, body }) = request else {
+    let Some(Request {
+        method,
+        target,
+        host,
+        body,
+    }) = request
+    else {
         return respond(&mut out, 413, "text/plain", b"too large");
     };
     // Only the probe's own origin: a page elsewhere that reaches this port through DNS
@@ -174,7 +193,12 @@ fn handle(stream: TcpStream, shared: &Shared, port: u16, echo: bool) -> std::io:
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     match (method.as_str(), path) {
         ("GET", "/") => respond(&mut out, 200, "text/html; charset=utf-8", INDEX.as_bytes()),
-        ("GET", "/probe.js") => respond(&mut out, 200, "text/javascript; charset=utf-8", SCRIPT.as_bytes()),
+        ("GET", "/probe.js") => respond(
+            &mut out,
+            200,
+            "text/javascript; charset=utf-8",
+            SCRIPT.as_bytes(),
+        ),
         // Where a freshly loaded page starts reading commands, so a reload never replays old ones.
         ("GET", "/hello") => {
             let body = json!({ "after": shared.last_command() }).to_string();
@@ -232,9 +256,13 @@ mod tests {
         let shared = Shared::default();
         shared.push_event(json!({"type": "a"}));
         let mark = shared.last_event();
-        assert!(shared.wait_event(mark, Duration::from_millis(10), |e| e["type"] == "a").is_none());
+        assert!(shared
+            .wait_event(mark, Duration::from_millis(10), |e| e["type"] == "a")
+            .is_none());
         shared.push_event(json!({"type": "a"}));
-        let found = shared.wait_event(mark, Duration::from_millis(10), |e| e["type"] == "a").unwrap();
+        let found = shared
+            .wait_event(mark, Duration::from_millis(10), |e| e["type"] == "a")
+            .unwrap();
         assert_eq!(found["seq"], 2);
     }
 }

@@ -122,7 +122,6 @@ struct Table {
 const NONE: char = '◌';
 
 fn table(layout: Layout) -> Table {
-
     match layout {
         Layout::Us => Table {
             rows: [
@@ -149,7 +148,11 @@ fn table(layout: Layout) -> Table {
                 "aA sS dD fF gG hH jJ kK lL öÖ äÄ #'",
                 "yY xX cC vV bB nN mMµ ,; .: -_ <>|",
             ],
-            dead: &[(Grave, 0, Accent::Circumflex), (Equal, 0, Accent::Acute), (Equal, 1, Accent::Grave)],
+            dead: &[
+                (Grave, 0, Accent::Circumflex),
+                (Equal, 0, Accent::Acute),
+                (Equal, 1, Accent::Grave),
+            ],
         },
         Layout::Fr => Table {
             rows: [
@@ -158,7 +161,10 @@ fn table(layout: Layout) -> Table {
                 "qQ sS dD fF gG hH jJ kK lL mM ù% *µ",
                 "wW xX cC vV bB nN ,? ;. :/ !§ <>",
             ],
-            dead: &[(LeftBracket, 0, Accent::Circumflex), (LeftBracket, 1, Accent::Diaeresis)],
+            dead: &[
+                (LeftBracket, 0, Accent::Circumflex),
+                (LeftBracket, 1, Accent::Diaeresis),
+            ],
         },
         Layout::Es => Table {
             rows: [
@@ -167,7 +173,12 @@ fn table(layout: Layout) -> Table {
                 "aA sS dD fF gG hH jJ kK lL ñÑ ◌◌{ çÇ}",
                 "zZ xX cC vV bB nN mM ,; .: -_ <>",
             ],
-            dead: &[(LeftBracket, 0, Accent::Grave), (LeftBracket, 1, Accent::Circumflex), (Apostrophe, 0, Accent::Acute), (Apostrophe, 1, Accent::Diaeresis)],
+            dead: &[
+                (LeftBracket, 0, Accent::Grave),
+                (LeftBracket, 1, Accent::Circumflex),
+                (Apostrophe, 0, Accent::Acute),
+                (Apostrophe, 1, Accent::Diaeresis),
+            ],
         },
         Layout::It => Table {
             rows: [
@@ -220,9 +231,16 @@ impl Keymap {
         let level = |l: usize| (l % 2 == 1, l >= 2);
         // Fewest modifiers first: a character two keys give comes from the plainer one.
         for l in 0..4 {
-            for (row, keys_of_row) in table.rows.iter().zip([&NUMBERS[..], &TOP[..], &HOME[..], &BOTTOM[..]]) {
+            for (row, keys_of_row) in
+                table
+                    .rows
+                    .iter()
+                    .zip([&NUMBERS[..], &TOP[..], &HOME[..], &BOTTOM[..]])
+            {
                 for (cell, &key) in row.split(' ').zip(keys_of_row) {
-                    let Some(c) = cell.chars().nth(l).filter(|c| *c != NONE) else { continue };
+                    let Some(c) = cell.chars().nth(l).filter(|c| *c != NONE) else {
+                        continue;
+                    };
                     let (shift, altgr) = level(l);
                     keys.entry(c).or_insert(Stroke { key, shift, altgr });
                 }
@@ -233,7 +251,14 @@ impl Keymap {
             dead.insert(accent, Stroke { key, shift, altgr });
         }
         for (c, key) in [(' ', Space), ('\n', Enter), ('\t', Tab)] {
-            keys.insert(c, Stroke { key, shift: false, altgr: false });
+            keys.insert(
+                c,
+                Stroke {
+                    key,
+                    shift: false,
+                    altgr: false,
+                },
+            );
         }
         Keymap { layout, keys, dead }
     }
@@ -256,10 +281,18 @@ impl Keymap {
 
     /// Every character this layout types, with the presses for each.
     pub fn all(&self) -> Vec<(char, Vec<Stroke>)> {
-        let mut chars: Vec<char> = self.keys.keys().copied().chain(COMPOSED.iter().flat_map(|(_, _, c)| c.chars())).collect();
+        let mut chars: Vec<char> = self
+            .keys
+            .keys()
+            .copied()
+            .chain(COMPOSED.iter().flat_map(|(_, _, c)| c.chars()))
+            .collect();
         chars.sort();
         chars.dedup();
-        chars.into_iter().filter_map(|c| self.strokes(c).map(|s| (c, s))).collect()
+        chars
+            .into_iter()
+            .filter_map(|c| self.strokes(c).map(|s| (c, s)))
+            .collect()
     }
 
     /// The presses for all of `text`, or which character this layout cannot type.
@@ -288,7 +321,11 @@ mod tests {
     fn every_table_fills_its_rows() {
         for &layout in Layout::ALL {
             let t = table(layout);
-            for (row, keys) in t.rows.iter().zip([NUMBERS.len(), TOP.len(), HOME.len(), BOTTOM.len()]) {
+            for (row, keys) in
+                t.rows
+                    .iter()
+                    .zip([NUMBERS.len(), TOP.len(), HOME.len(), BOTTOM.len()])
+            {
                 assert_eq!(row.split(' ').count(), keys, "{layout}: {row}");
             }
         }
@@ -302,7 +339,13 @@ mod tests {
         assert_eq!(us.strokes('<'), Some(vec![press(Comma, true, false)]));
         assert_eq!(us.strokes('\n'), Some(vec![press(Enter, false, false)]));
         assert!(us.strokes('é').is_none() && us.strokes('£').is_none());
-        assert_eq!((32u8..127).filter(|b| us.strokes(*b as char).is_none()).count(), 0, "every printable ASCII character");
+        assert_eq!(
+            (32u8..127)
+                .filter(|b| us.strokes(*b as char).is_none())
+                .count(),
+            0,
+            "every printable ASCII character"
+        );
     }
 
     #[test]
@@ -311,13 +354,28 @@ mod tests {
         assert_eq!(de.strokes('z'), Some(vec![press(Y, false, false)]));
         assert_eq!(de.strokes('@'), Some(vec![press(Q, false, true)]));
         assert_eq!(de.strokes('|'), Some(vec![press(Iso102, false, true)]));
-        assert_eq!(de.strokes('é'), Some(vec![press(Equal, false, false), press(E, false, false)]));
-        assert_eq!(de.strokes('^'), Some(vec![press(Grave, false, false), press(Space, false, false)]));
+        assert_eq!(
+            de.strokes('é'),
+            Some(vec![press(Equal, false, false), press(E, false, false)])
+        );
+        assert_eq!(
+            de.strokes('^'),
+            Some(vec![press(Grave, false, false), press(Space, false, false)])
+        );
         let fr = Keymap::new(Layout::Fr);
         assert_eq!(fr.strokes('1'), Some(vec![press(D1, true, false)]));
         assert_eq!(fr.strokes('m'), Some(vec![press(Semicolon, false, false)]));
-        assert_eq!(fr.strokes('ê'), Some(vec![press(LeftBracket, false, false), press(E, false, false)]));
-        assert_eq!(Keymap::new(Layout::Gb).strokes('"'), Some(vec![press(D2, true, false)]));
+        assert_eq!(
+            fr.strokes('ê'),
+            Some(vec![
+                press(LeftBracket, false, false),
+                press(E, false, false)
+            ])
+        );
+        assert_eq!(
+            Keymap::new(Layout::Gb).strokes('"'),
+            Some(vec![press(D2, true, false)])
+        );
         let err = de.text("ok ✓").unwrap_err();
         assert_eq!(err.details.as_ref().unwrap()["index"], 3);
         assert_eq!(Layout::parse("UK").unwrap(), Layout::Gb);
@@ -333,20 +391,43 @@ mod tests {
         assert_eq!(tr.strokes('.'), Some(vec![press(Slash, false, false)]));
         assert_eq!(tr.strokes('ö'), Some(vec![press(Comma, false, false)]));
         assert_eq!(tr.strokes('@'), Some(vec![press(Q, false, true)]));
-        assert_eq!(tr.strokes('<'), Some(vec![press(Iso102, false, false)]), "the plain key, not AltGr on the left of 1");
+        assert_eq!(
+            tr.strokes('<'),
+            Some(vec![press(Iso102, false, false)]),
+            "the plain key, not AltGr on the left of 1"
+        );
         assert!(tr.text("Hello, World! 123").is_ok());
     }
 
     #[test]
     fn host_layouts() {
         assert_eq!(Layout::from_windows_hkl(0x0409_0409), Ok(Layout::Us));
-        assert_eq!(Layout::from_windows_hkl(0x041F_0809), Ok(Layout::Tr), "English (UK) input with a Turkish Q keyboard");
-        assert!(Layout::from_windows_hkl(0xF002_041F).is_err(), "a variant (Turkish F style)");
+        assert_eq!(
+            Layout::from_windows_hkl(0x041F_0809),
+            Ok(Layout::Tr),
+            "English (UK) input with a Turkish Q keyboard"
+        );
+        assert!(
+            Layout::from_windows_hkl(0xF002_041F).is_err(),
+            "a variant (Turkish F style)"
+        );
         assert_eq!(Layout::from_xkb("tr", ""), Ok(Layout::Tr));
-        assert_eq!(Layout::from_xkb("de", "nodeadkeys"), Err("XKB layout de(nodeadkeys)".to_string()));
+        assert_eq!(
+            Layout::from_xkb("de", "nodeadkeys"),
+            Err("XKB layout de(nodeadkeys)".to_string())
+        );
         assert!(Layout::from_xkb("dvorak", "").is_err());
-        assert_eq!(Layout::from_macos("com.apple.keylayout.Turkish-QWERTY-PC"), Ok(Layout::Tr));
-        assert_eq!(Layout::from_macos("com.apple.keylayout.ABC"), Ok(Layout::Us));
-        assert!(Layout::from_macos("com.apple.keylayout.German").is_err(), "Apple's German is not the PC one");
+        assert_eq!(
+            Layout::from_macos("com.apple.keylayout.Turkish-QWERTY-PC"),
+            Ok(Layout::Tr)
+        );
+        assert_eq!(
+            Layout::from_macos("com.apple.keylayout.ABC"),
+            Ok(Layout::Us)
+        );
+        assert!(
+            Layout::from_macos("com.apple.keylayout.German").is_err(),
+            "Apple's German is not the PC one"
+        );
     }
 }

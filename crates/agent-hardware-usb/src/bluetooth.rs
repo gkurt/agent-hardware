@@ -12,7 +12,10 @@
 
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
-use agent_hardware_core::{address_text, BleCommand, ClassicPeripheral, HciController, HeadsetButton, LineEvent, ModemLines, Peripheral, PeripheralBattery, Radio, Result, Wear};
+use agent_hardware_core::{
+    address_text, BleCommand, ClassicPeripheral, HciController, HeadsetButton, LineEvent,
+    ModemLines, Peripheral, PeripheralBattery, Radio, Result, Wear,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -51,12 +54,32 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
         d.push(interval);
         d
     };
-    let mut body = vec![9, descriptors::DT_INTERFACE, 0, 0, 3, class, subclass, protocol, 0];
+    let mut body = vec![
+        9,
+        descriptors::DT_INTERFACE,
+        0,
+        0,
+        3,
+        class,
+        subclass,
+        protocol,
+        0,
+    ];
     body.extend(endpoint(0x80 | EVENT_EP, 0x03, EVENT_PACKET, 1));
     body.extend(endpoint(0x80 | ACL_EP, 0x02, ACL_PACKET, 0));
     body.extend(endpoint(ACL_EP, 0x02, ACL_PACKET, 0));
     for (alt, size) in SCO_PACKETS.into_iter().enumerate() {
-        body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 1, alt as u8, 2, class, subclass, protocol, 0]);
+        body.extend_from_slice(&[
+            9,
+            descriptors::DT_INTERFACE,
+            1,
+            alt as u8,
+            2,
+            class,
+            subclass,
+            protocol,
+            0,
+        ]);
         body.extend(endpoint(0x80 | SCO_EP, 0x01, size, 1));
         body.extend(endpoint(SCO_EP, 0x01, size, 1));
     }
@@ -96,7 +119,8 @@ impl Sending {
         let (place, part) = match self.again.pop_first() {
             Some(((n, at), mut part)) => {
                 if part.len() > max_len {
-                    self.again.insert((n, at + max_len), part.split_off(max_len));
+                    self.again
+                        .insert((n, at + max_len), part.split_off(max_len));
                 }
                 ((n, at), part)
             }
@@ -132,7 +156,9 @@ impl Sending {
     /// given: a host with several queued cancels them in any order. One given before the
     /// adapter was configured afresh is not remembered, and is dropped.
     fn unpoll(&mut self, part: Vec<u8>) {
-        let Some(i) = self.given.iter().position(|(_, p)| *p == part) else { return };
+        let Some(i) = self.given.iter().position(|(_, p)| *p == part) else {
+            return;
+        };
         let (place, part) = self.given.remove(i).expect("index in range");
         self.again.insert(place, part);
     }
@@ -302,7 +328,9 @@ impl Function for UsbBluetooth {
                 ControlReply::Ack
             }
             (0, 1, SET_INTERFACE) if setup.index == 0 && setup.value == 0 => ControlReply::Ack,
-            (0, 1, SET_INTERFACE) if setup.index == 1 && usize::from(setup.value) < SCO_PACKETS.len() => {
+            (0, 1, SET_INTERFACE)
+                if setup.index == 1 && usize::from(setup.value) < SCO_PACKETS.len() =>
+            {
                 let mut link = self.lock();
                 link.voice_alt = setup.value;
                 link.sco_in.clear();
@@ -317,7 +345,13 @@ impl Function for UsbBluetooth {
                 self.ready.notify_one();
                 ControlReply::Ack
             }
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -326,7 +360,12 @@ impl Function for UsbBluetooth {
             return None;
         }
         let mut link = self.lock();
-        let Link { controller, events, acl, .. } = &mut *link;
+        let Link {
+            controller,
+            events,
+            acl,
+            ..
+        } = &mut *link;
         match ep {
             e if e == EVENT_EP as u32 => events.poll(max_len, || controller.take_event()),
             e if e == ACL_EP as u32 => acl.poll(max_len, || controller.take_acl()),
@@ -362,7 +401,9 @@ impl Function for UsbBluetooth {
             return false;
         }
         let mut link = self.lock();
-        let Link { controller, acl_in, .. } = &mut *link;
+        let Link {
+            controller, acl_in, ..
+        } = &mut *link;
         acl_in.extend_from_slice(data);
         while let Some(&[_, _, lo, hi]) = acl_in.first_chunk::<4>() {
             let end = 4 + u16::from_le_bytes([lo, hi]) as usize;
@@ -389,14 +430,22 @@ impl Function for UsbBluetooth {
     /// cut to the frames' lengths.
     fn iso_in(&self, _ep: u32, lengths: &[u32]) -> Vec<Vec<u8>> {
         let mut link = self.lock();
-        let Link { controller, sco_out, voice_alt, .. } = &mut *link;
+        let Link {
+            controller,
+            sco_out,
+            voice_alt,
+            ..
+        } = &mut *link;
         if *voice_alt == 0 {
             return lengths.iter().map(|_| Vec::new()).collect();
         }
         sco_out.extend(controller.sco_take(lengths.len()).concat());
         let over = sco_out.len().saturating_sub(SCO_BACKLOG);
         sco_out.drain(..over);
-        lengths.iter().map(|&n| sco_out.drain(..sco_out.len().min(n as usize)).collect()).collect()
+        lengths
+            .iter()
+            .map(|&n| sco_out.drain(..sco_out.len().min(n as usize)).collect())
+            .collect()
     }
 
     fn has_iso_out(&self, ep: u32) -> bool {
@@ -407,7 +456,9 @@ impl Function for UsbBluetooth {
     /// says, Vol 4 Part E §5.4.3) goes to the controller.
     fn iso_out(&self, _ep: u32, packets: &[&[u8]]) {
         let mut link = self.lock();
-        let Link { controller, sco_in, .. } = &mut *link;
+        let Link {
+            controller, sco_in, ..
+        } = &mut *link;
         for p in packets {
             sco_in.extend_from_slice(p);
         }
@@ -449,7 +500,16 @@ mod tests {
     fn hci_command(opcode: u16) -> (Setup, Vec<u8>) {
         let mut packet = opcode.to_le_bytes().to_vec();
         packet.push(0);
-        (Setup { request_type: 0x20, request: 0, value: 0, index: 0, length: packet.len() as u16 }, packet)
+        (
+            Setup {
+                request_type: 0x20,
+                request: 0,
+                value: 0,
+                index: 0,
+                length: packet.len() as u16,
+            },
+            packet,
+        )
     }
 
     #[test]
@@ -476,11 +536,25 @@ mod tests {
     #[test]
     fn the_voice_interface_takes_its_alternate_settings() {
         let a = adapter();
-        let set = |alt: u16| a.control(Setup { request_type: 0x01, request: 0x0B, value: alt, index: 1, length: 0 }, &[]);
+        let set = |alt: u16| {
+            a.control(
+                Setup {
+                    request_type: 0x01,
+                    request: 0x0B,
+                    value: alt,
+                    index: 1,
+                    length: 0,
+                },
+                &[],
+            )
+        };
         assert_eq!(set(2), ControlReply::Ack);
         assert_eq!(set(6), ControlReply::Stall);
         // No voice link: the frames go empty.
-        assert_eq!(a.iso_in(SCO_EP as u32, &[17, 17]), [Vec::<u8>::new(), Vec::new()]);
+        assert_eq!(
+            a.iso_in(SCO_EP as u32, &[17, 17]),
+            [Vec::<u8>::new(), Vec::new()]
+        );
         // A packet split across frames, for no link, is dropped whole.
         a.iso_out(SCO_EP as u32, &[&[1, 0, 4, 9], &[9, 9, 9]]);
         assert!(a.lock().sco_in.is_empty());
@@ -524,7 +598,10 @@ mod tests {
         let end = a.poll_in(EVENT_EP as u32, 16).unwrap();
         assert!(end.is_empty());
         a.unpoll_in(EVENT_EP as u32, end);
-        assert!(a.poll_in(EVENT_EP as u32, 16).unwrap().is_empty(), "an unsent end is due again");
+        assert!(
+            a.poll_in(EVENT_EP as u32, 16).unwrap().is_empty(),
+            "an unsent end is due again"
+        );
         assert!(a.poll_in(EVENT_EP as u32, 16).is_none());
         // A 6-byte event is short already.
         let (setup, packet) = hci_command(0x0C03);
@@ -537,7 +614,13 @@ mod tests {
         let mut packet = opcode.to_le_bytes().to_vec();
         packet.push(params.len() as u8);
         packet.extend_from_slice(params);
-        let setup = Setup { request_type: 0x20, request: 0, value: 0, index: 0, length: packet.len() as u16 };
+        let setup = Setup {
+            request_type: 0x20,
+            request: 0,
+            value: 0,
+            index: 0,
+            length: packet.len() as u16,
+        };
         assert_eq!(a.control(setup, &packet), ControlReply::Ack);
     }
 
@@ -557,13 +640,19 @@ mod tests {
         command(&a, 0x200D, &p);
         Function::tick(a.as_ref());
         while a.poll_in(EVENT_EP as u32, 64).is_some() {}
-        assert_eq!(Radio::observed(a.as_ref(), "ble1").unwrap()["connected"], true);
+        assert_eq!(
+            Radio::observed(a.as_ref(), "ble1").unwrap()["connected"],
+            true
+        );
         // Read Request for the Device Name (handle 3), split across two transfers.
         let packet = [1, 0, 7, 0, 3, 0, 4, 0, 0x0A, 3, 0];
         assert!(a.bulk_out(ACL_EP as u32, &packet[..5]));
         assert!(a.poll_in(ACL_EP as u32, 64).is_none(), "half a packet");
         assert!(a.bulk_out(ACL_EP as u32, &packet[5..]));
-        assert_eq!(a.poll_in(ACL_EP as u32, 64).unwrap(), [1, 0x20, 6, 0, 2, 0, 4, 0, 0x0B, b'b']);
+        assert_eq!(
+            a.poll_in(ACL_EP as u32, 64).unwrap(),
+            [1, 0x20, 6, 0, 2, 0, 4, 0, 0x0B, b'b']
+        );
     }
 
     #[test]
@@ -581,7 +670,9 @@ mod tests {
         let a = adapter();
         let (setup, packet) = hci_command(0x0C14);
         a.control(setup, &packet);
-        let parts: Vec<_> = (0..3).map(|_| a.poll_in(EVENT_EP as u32, 16).unwrap()).collect();
+        let parts: Vec<_> = (0..3)
+            .map(|_| a.poll_in(EVENT_EP as u32, 16).unwrap())
+            .collect();
         // The host has the third, and drops the first two, the older one first.
         a.unpoll_in(EVENT_EP as u32, parts[0].clone());
         a.unpoll_in(EVENT_EP as u32, parts[1].clone());
@@ -597,12 +688,21 @@ mod tests {
         a.control(setup, &packet);
         let half = a.poll_in(EVENT_EP as u32, 16).unwrap();
         a.bulk_out(ACL_EP as u32, &[1, 0, 7, 0, 3]);
-        let configure = Setup { request_type: 0, request: 9, value: 1, index: 0, length: 0 };
+        let configure = Setup {
+            request_type: 0,
+            request: 9,
+            value: 1,
+            index: 0,
+            length: 0,
+        };
         assert_eq!(a.control(configure, &[]), ControlReply::Ack);
         a.unpoll_in(EVENT_EP as u32, half);
         let (setup, packet) = hci_command(0x0C03);
         a.control(setup, &packet);
-        assert_eq!(a.poll_in(EVENT_EP as u32, 16).unwrap(), [0x0E, 4, 1, 0x03, 0x0C, 0]);
+        assert_eq!(
+            a.poll_in(EVENT_EP as u32, 16).unwrap(),
+            [0x0E, 4, 1, 0x03, 0x0C, 0]
+        );
         assert!(a.lock().acl_in.is_empty());
     }
 }

@@ -114,7 +114,9 @@ const FILES: &[(&str, &str)] = scenarios![
 impl Scenario {
     /// Whether it needs the page: a browser is launched only for those that do.
     pub fn uses_page(&self) -> bool {
-        self.steps.iter().any(|s| s.page.is_some() || s.expect.is_some() || s.restart_browser.is_some())
+        self.steps
+            .iter()
+            .any(|s| s.page.is_some() || s.expect.is_some() || s.restart_browser.is_some())
     }
 }
 
@@ -128,9 +130,14 @@ pub fn select(mut all: Vec<Scenario>, only: &[String]) -> Result<Vec<Scenario>, 
     if only.is_empty() {
         return Ok(all);
     }
-    let unknown: Vec<&String> = only.iter().filter(|o| !all.iter().any(|s| &s.name == *o)).collect();
+    let unknown: Vec<&String> = only
+        .iter()
+        .filter(|o| !all.iter().any(|s| &s.name == *o))
+        .collect();
     if !unknown.is_empty() {
-        return Err(format!("no scenario named {unknown:?}; `agent-hardware-probe list` lists them"));
+        return Err(format!(
+            "no scenario named {unknown:?}; `agent-hardware-probe list` lists them"
+        ));
     }
     all.retain(|s| only.contains(&s.name));
     Ok(all)
@@ -145,7 +152,14 @@ pub fn load(path: &std::path::Path) -> Result<Scenario, String> {
 fn parse(file: &str, text: &str) -> Result<Scenario, String> {
     let s: Scenario = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
     for (i, step) in s.steps.iter().enumerate() {
-        let set = [step.plug.is_some(), step.run.is_some(), step.page.is_some(), step.native.is_some(), step.expect.is_some(), step.restart_browser.is_some()];
+        let set = [
+            step.plug.is_some(),
+            step.run.is_some(),
+            step.page.is_some(),
+            step.native.is_some(),
+            step.expect.is_some(),
+            step.restart_browser.is_some(),
+        ];
         if set.iter().filter(|b| **b).count() != 1 {
             return Err(format!("{file}: step {} must have exactly one of plug, run, page, native, expect, restart_browser", i + 1));
         }
@@ -160,16 +174,30 @@ fn parse(file: &str, text: &str) -> Result<Scenario, String> {
 pub fn substitute(value: &Value, devices: &Map<String, Value>) -> Value {
     match value {
         Value::String(s) => {
-            let Some(rest) = s.strip_prefix('$') else { return value.clone() };
-            let (alias, paths) = rest.split_once('.').map_or((rest, None), |(a, p)| (a, Some(p)));
+            let Some(rest) = s.strip_prefix('$') else {
+                return value.clone();
+            };
+            let (alias, paths) = rest
+                .split_once('.')
+                .map_or((rest, None), |(a, p)| (a, Some(p)));
             let Some(device) = devices.get(alias) else {
                 return value.clone();
             };
-            let Some(paths) = paths else { return device["id"].clone() };
-            paths.split('|').map(|path| field(device, path)).find(|v| !v.is_null()).unwrap_or(Value::Null)
+            let Some(paths) = paths else {
+                return device["id"].clone();
+            };
+            paths
+                .split('|')
+                .map(|path| field(device, path))
+                .find(|v| !v.is_null())
+                .unwrap_or(Value::Null)
         }
         Value::Array(items) => Value::Array(items.iter().map(|v| substitute(v, devices)).collect()),
-        Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), substitute(v, devices))).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), substitute(v, devices)))
+                .collect(),
+        ),
         _ => value.clone(),
     }
 }
@@ -201,25 +229,40 @@ pub fn matches(pattern: &Value, value: &Value) -> bool {
                 "$gt" => return matches!((num, arg.as_f64()), (Some(v), Some(a)) if v > a),
                 "$lt" => return matches!((num, arg.as_f64()), (Some(v), Some(a)) if v < a),
                 "$near" => {
-                    let (t, tol) = (arg.get(0).and_then(Value::as_f64), arg.get(1).and_then(Value::as_f64));
+                    let (t, tol) = (
+                        arg.get(0).and_then(Value::as_f64),
+                        arg.get(1).and_then(Value::as_f64),
+                    );
                     return matches!((num, t, tol), (Some(v), Some(t), Some(tol)) if (v - t).abs() <= tol);
                 }
                 "$contains" => {
                     return match (value, arg) {
-                        (Value::String(v), Value::String(a)) => v.to_lowercase().contains(&a.to_lowercase()),
+                        (Value::String(v), Value::String(a)) => {
+                            v.to_lowercase().contains(&a.to_lowercase())
+                        }
                         (Value::Array(items), _) => items.iter().any(|item| matches(arg, item)),
                         _ => false,
                     };
                 }
-                "$any" => return arg.as_array().is_some_and(|alts| alts.iter().any(|alt| matches(alt, value))),
+                "$any" => {
+                    return arg
+                        .as_array()
+                        .is_some_and(|alts| alts.iter().any(|alt| matches(alt, value)))
+                }
                 _ => {}
             }
         }
-        let Value::Object(v) = value else { return false };
-        return p.iter().all(|(k, pv)| v.get(k).is_some_and(|vv| matches(pv, vv)));
+        let Value::Object(v) = value else {
+            return false;
+        };
+        return p
+            .iter()
+            .all(|(k, pv)| v.get(k).is_some_and(|vv| matches(pv, vv)));
     }
     match (pattern, value) {
-        (Value::Array(p), Value::Array(v)) => p.len() == v.len() && p.iter().zip(v).all(|(p, v)| matches(p, v)),
+        (Value::Array(p), Value::Array(v)) => {
+            p.len() == v.len() && p.iter().zip(v).all(|(p, v)| matches(p, v))
+        }
         (Value::Number(p), Value::Number(v)) => p.as_f64() == v.as_f64(),
         _ => pattern == value,
     }
@@ -235,7 +278,11 @@ mod tests {
         let all = all().unwrap();
         assert_eq!(all.len(), FILES.len());
         for s in all.iter().filter(|s| s.only_network) {
-            assert!(s.skip.contains_key("host"), "{} would leave this computer's own network on", s.name);
+            assert!(
+                s.skip.contains_key("host"),
+                "{} would leave this computer's own network on",
+                s.name
+            );
         }
     }
 
@@ -245,7 +292,10 @@ mod tests {
         assert!(matches(&json!({"type": "gamepad"}), &ev));
         assert!(matches(&json!({"id": {"$contains": "VENDOR: 1209"}}), &ev));
         assert!(matches(&json!({"pressed": {"$contains": 3}}), &ev));
-        assert!(matches(&json!({"axes": [{"$near": [1, 0.05]}, {"$lt": -0.9}]}), &ev));
+        assert!(matches(
+            &json!({"axes": [{"$near": [1, 0.05]}, {"$lt": -0.9}]}),
+            &ev
+        ));
         assert!(matches(&json!({"n": 5.0}), &ev));
         assert!(matches(&json!({"n": {"$any": [1, {"$gt": 4}]}}), &ev));
         assert!(!matches(&json!({"pressed": [0]}), &ev));
@@ -256,11 +306,30 @@ mod tests {
     #[test]
     fn substitution() {
         let mut devices = Map::new();
-        devices.insert("kbd".into(), json!({"id": "kbd1", "name": "agent-hardware Keyboard", "os": {"serial": "AH1"}}));
-        let step = json!(["type", "$kbd", "$kbd.os.serial", "$kbd.os.none", "$other", "plain"]);
-        assert_eq!(substitute(&step, &devices), json!(["type", "kbd1", "AH1", null, "$other", "plain"]));
+        devices.insert(
+            "kbd".into(),
+            json!({"id": "kbd1", "name": "agent-hardware Keyboard", "os": {"serial": "AH1"}}),
+        );
+        let step = json!([
+            "type",
+            "$kbd",
+            "$kbd.os.serial",
+            "$kbd.os.none",
+            "$other",
+            "plain"
+        ]);
+        assert_eq!(
+            substitute(&step, &devices),
+            json!(["type", "kbd1", "AH1", null, "$other", "plain"])
+        );
         // The first field there: the name where os has no reader.
-        assert_eq!(substitute(&json!("$kbd.os.reader|name"), &devices), json!("agent-hardware Keyboard"));
-        assert_eq!(substitute(&json!("$kbd.os.serial|name"), &devices), json!("AH1"));
+        assert_eq!(
+            substitute(&json!("$kbd.os.reader|name"), &devices),
+            json!("agent-hardware Keyboard")
+        );
+        assert_eq!(
+            substitute(&json!("$kbd.os.serial|name"), &devices),
+            json!("AH1")
+        );
     }
 }

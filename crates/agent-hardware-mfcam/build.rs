@@ -14,7 +14,12 @@ fn main() {
     if !msvc {
         return;
     }
-    for name in ["DllGetClassObject", "DllCanUnloadNow", "DllRegisterServer", "DllUnregisterServer"] {
+    for name in [
+        "DllGetClassObject",
+        "DllCanUnloadNow",
+        "DllRegisterServer",
+        "DllUnregisterServer",
+    ] {
         println!("cargo:rustc-cdylib-link-arg=/EXPORT:{name}=agent_hardware_mfcam_{name},PRIVATE");
     }
 }

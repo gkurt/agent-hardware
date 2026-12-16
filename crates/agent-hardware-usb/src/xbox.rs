@@ -25,7 +25,11 @@ const EP_OUT: u8 = 1;
 pub const REPORT_LEN: usize = 20;
 
 /// What has Windows bind its XInput driver to interface 0.
-const MS_OS: MsOs = MsOs { interface: 0, compatible_id: b"XUSB10\0\0", interface_guid: None };
+const MS_OS: MsOs = MsOs {
+    interface: 0,
+    compatible_id: b"XUSB10\0\0",
+    interface_guid: None,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct XboxView {
@@ -65,7 +69,10 @@ impl XboxPad {
             },
             configuration: configuration(),
             identity,
-            inner: Mutex::new(Inner { view: XboxView::default(), queue: VecDeque::new() }),
+            inner: Mutex::new(Inner {
+                view: XboxView::default(),
+                queue: VecDeque::new(),
+            }),
             ready: Notify::new(),
         })
     }
@@ -101,7 +108,25 @@ fn configuration() -> Vec<u8> {
     let mut body = vec![9, descriptors::DT_INTERFACE, 0, 0, 2, 0xFF, 0x5D, 0x01, 0];
     // The controller's undocumented class descriptor (type 0x21), copied byte for byte:
     // it names the endpoints and their report sizes.
-    body.extend_from_slice(&[0x11, 0x21, 0x00, 0x01, 0x01, 0x25, 0x80 | EP_IN, 0x14, 0x00, 0x00, 0x00, 0x00, 0x13, EP_OUT, 0x08, 0x00, 0x00]);
+    body.extend_from_slice(&[
+        0x11,
+        0x21,
+        0x00,
+        0x01,
+        0x01,
+        0x25,
+        0x80 | EP_IN,
+        0x14,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x13,
+        EP_OUT,
+        0x08,
+        0x00,
+        0x00,
+    ]);
     body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, 0x80 | EP_IN, 0x03, 32, 0, 4]);
     body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, EP_OUT, 0x03, 32, 0, 8]);
     let total = (9 + body.len()) as u16;
@@ -118,7 +143,15 @@ fn configuration() -> Vec<u8> {
 pub fn report(state: &State) -> Vec<u8> {
     let mut r = vec![0u8; REPORT_LEN];
     r[1] = REPORT_LEN as u8;
-    let State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } = state else {
+    let State::Gamepad {
+        held,
+        left_stick,
+        right_stick,
+        left_trigger,
+        right_trigger,
+        ..
+    } = state
+    else {
         return r;
     };
     let mut buttons = 0u16;
@@ -140,14 +173,28 @@ pub fn report(state: &State) -> Vec<u8> {
             GamepadButton::X => 0x4000,
             GamepadButton::Y => 0x8000,
             // Not on a 360 pad: core refuses them for this model.
-            GamepadButton::Share | GamepadButton::MicMute | GamepadButton::Touchpad | GamepadButton::Paddle1 | GamepadButton::Paddle2 | GamepadButton::Paddle3 | GamepadButton::Paddle4 => 0,
-            GamepadButton::Fn1 | GamepadButton::Fn2 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => 0,
+            GamepadButton::Share
+            | GamepadButton::MicMute
+            | GamepadButton::Touchpad
+            | GamepadButton::Paddle1
+            | GamepadButton::Paddle2
+            | GamepadButton::Paddle3
+            | GamepadButton::Paddle4 => 0,
+            GamepadButton::Fn1
+            | GamepadButton::Fn2
+            | GamepadButton::C
+            | GamepadButton::QuickAccess
+            | GamepadButton::LeftPad
+            | GamepadButton::RightPad => 0,
         };
     }
     r[2..4].copy_from_slice(&buttons.to_le_bytes());
     r[4] = (left_trigger.clamp(0.0, 1.0) * 255.0).round() as u8;
     r[5] = (right_trigger.clamp(0.0, 1.0) * 255.0).round() as u8;
-    for (i, v) in [left_stick[0], left_stick[1], right_stick[0], right_stick[1]].iter().enumerate() {
+    for (i, v) in [left_stick[0], left_stick[1], right_stick[0], right_stick[1]]
+        .iter()
+        .enumerate()
+    {
         let raw = (v.clamp(-1.0, 1.0) * 32767.0).round() as i16;
         r[6 + i * 2..8 + i * 2].copy_from_slice(&raw.to_le_bytes());
     }
@@ -198,7 +245,13 @@ impl Function for XboxPad {
                 self.lock().view.configured = setup.value == 1;
                 ControlReply::Ack
             }
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -264,17 +317,34 @@ mod tests {
     }
 
     fn setup(request_type: u8, request: u8, value: u16, index: u16) -> Setup {
-        Setup { request_type, request, value, index, length: 255 }
+        Setup {
+            request_type,
+            request,
+            value,
+            index,
+            length: 255,
+        }
     }
 
     #[test]
     fn descriptors_are_the_controllers() {
         let p = pad();
-        let ControlReply::Data(d) = p.control(setup(0x80, 0x06, 0x0100, 0), &[]) else { panic!() };
-        assert_eq!((&d[4..7], d[7], u16::from_le_bytes([d[12], d[13]])), (&[0xFF, 0xFF, 0xFF][..], 8, 0x0114));
-        let ControlReply::Data(c) = p.control(setup(0x80, 0x06, 0x0200, 0), &[]) else { panic!() };
+        let ControlReply::Data(d) = p.control(setup(0x80, 0x06, 0x0100, 0), &[]) else {
+            panic!()
+        };
+        assert_eq!(
+            (&d[4..7], d[7], u16::from_le_bytes([d[12], d[13]])),
+            (&[0xFF, 0xFF, 0xFF][..], 8, 0x0114)
+        );
+        let ControlReply::Data(c) = p.control(setup(0x80, 0x06, 0x0200, 0), &[]) else {
+            panic!()
+        };
         assert_eq!(u16::from_le_bytes([c[2], c[3]]) as usize, c.len());
-        assert_eq!(&c[9..18], &[9, 4, 0, 0, 2, 0xFF, 0x5D, 0x01, 0], "interface 0: the 360's class");
+        assert_eq!(
+            &c[9..18],
+            &[9, 4, 0, 0, 2, 0xFF, 0x5D, 0x01, 0],
+            "interface 0: the 360's class"
+        );
         assert_eq!(&c[35..42], &[7, 5, 0x81, 3, 32, 0, 4]);
         assert_eq!(&c[42..49], &[7, 5, 0x01, 3, 32, 0, 8]);
     }
@@ -282,17 +352,35 @@ mod tests {
     #[test]
     fn windows_finds_xusb10() {
         let p = pad();
-        let ControlReply::Data(s) = p.control(setup(0x80, 0x06, 0x03EE, 0), &[]) else { panic!() };
+        let ControlReply::Data(s) = p.control(setup(0x80, 0x06, 0x03EE, 0), &[]) else {
+            panic!()
+        };
         assert_eq!((s.len(), s[0], s[16]), (18, 18, 0x90));
-        assert_eq!(String::from_utf16_lossy(&s[2..16].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()), "MSFT100");
-        let ControlReply::Data(c) = p.control(setup(0xC0, 0x90, 0, 4), &[]) else { panic!() };
+        assert_eq!(
+            String::from_utf16_lossy(
+                &s[2..16]
+                    .chunks(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect::<Vec<_>>()
+            ),
+            "MSFT100"
+        );
+        let ControlReply::Data(c) = p.control(setup(0xC0, 0x90, 0, 4), &[]) else {
+            panic!()
+        };
         assert_eq!((c.len(), &c[18..24]), (40, &b"XUSB10"[..]));
     }
 
     #[test]
     fn reports_and_commands() {
         let mut state = State::new(DeviceKind::Gamepad);
-        if let State::Gamepad { held, left_stick, right_trigger, .. } = &mut state {
+        if let State::Gamepad {
+            held,
+            left_stick,
+            right_trigger,
+            ..
+        } = &mut state
+        {
             held.insert(GamepadButton::A);
             held.insert(GamepadButton::DpadLeft);
             *left_stick = [1.0, -0.5];
@@ -302,7 +390,13 @@ mod tests {
         assert_eq!((r.len(), r[0], r[1]), (20, 0, 20));
         assert_eq!(u16::from_le_bytes([r[2], r[3]]), 0x1004);
         assert_eq!((r[4], r[5]), (0, 255));
-        assert_eq!((i16::from_le_bytes([r[6], r[7]]), i16::from_le_bytes([r[8], r[9]])), (32767, -16384));
+        assert_eq!(
+            (
+                i16::from_le_bytes([r[6], r[7]]),
+                i16::from_le_bytes([r[8], r[9]])
+            ),
+            (32767, -16384)
+        );
         let p = pad();
         assert!(p.bulk_out(1, &[0x00, 0x08, 0x00, 200, 40, 0, 0, 0]));
         assert!(p.bulk_out(1, &[0x01, 0x03, 0x06]));

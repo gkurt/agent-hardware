@@ -26,7 +26,11 @@ pub fn along(points: &[Point], steps: usize) -> Vec<Point> {
             let mut left = total * i as f32 / steps as f32;
             for (seg, len) in lengths.iter().enumerate() {
                 if left <= *len || seg + 1 == lengths.len() {
-                    let t = if *len > 0.0 { (left / len).min(1.0) } else { 1.0 };
+                    let t = if *len > 0.0 {
+                        (left / len).min(1.0)
+                    } else {
+                        1.0
+                    };
                     return lerp(points[seg], points[seg + 1], t);
                 }
                 left -= len;
@@ -41,8 +45,12 @@ pub fn side_by_side(at: Point, n: usize, spacing: f32) -> Result<Vec<Point>> {
     (0..n)
         .map(|k| {
             let dx = (k as f32 - (n - 1) as f32 / 2.0) * spacing;
-            point([at[0] + dx, at[1]])
-                .map_err(|_| Error::invalid(format!("{n} fingers {spacing} apart around {},{} go off the screen", at[0], at[1])))
+            point([at[0] + dx, at[1]]).map_err(|_| {
+                Error::invalid(format!(
+                    "{n} fingers {spacing} apart around {},{} go off the screen",
+                    at[0], at[1]
+                ))
+            })
         })
         .collect()
 }
@@ -52,8 +60,16 @@ pub fn side_by_side(at: Point, n: usize, spacing: f32) -> Result<Vec<Point>> {
 pub fn pair(center: Point, apart: f32, angle: f32) -> Result<[Point; 2]> {
     let (sin, cos) = angle.to_radians().sin_cos();
     let (dx, dy) = (cos * apart / 2.0, sin * apart / 2.0);
-    let off = |_| Error::invalid(format!("fingers {apart} apart around {},{} go off the screen", center[0], center[1]));
-    Ok([point([center[0] - dx, center[1] - dy]).map_err(off)?, point([center[0] + dx, center[1] + dy]).map_err(off)?])
+    let off = |_| {
+        Error::invalid(format!(
+            "fingers {apart} apart around {},{} go off the screen",
+            center[0], center[1]
+        ))
+    };
+    Ok([
+        point([center[0] - dx, center[1] - dy]).map_err(off)?,
+        point([center[0] + dx, center[1] + dy]).map_err(off)?,
+    ])
 }
 
 fn dist(a: Point, b: Point) -> f32 {
@@ -77,9 +93,17 @@ mod tests {
         // An L: 0.4 right, then 0.2 down. Six steps of 0.1 each.
         let p = along(&[[0.1, 0.1], [0.5, 0.1], [0.5, 0.3]], 6);
         assert_eq!(p.len(), 7);
-        assert!(close(p[0], [0.1, 0.1]) && close(p[4], [0.5, 0.1]) && close(p[5], [0.5, 0.2]) && close(p[6], [0.5, 0.3]), "{p:?}");
+        assert!(
+            close(p[0], [0.1, 0.1])
+                && close(p[4], [0.5, 0.1])
+                && close(p[5], [0.5, 0.2])
+                && close(p[6], [0.5, 0.3]),
+            "{p:?}"
+        );
         // A path that stays put.
-        assert!(along(&[[0.5, 0.5], [0.5, 0.5]], 3).iter().all(|q| close(*q, [0.5, 0.5])));
+        assert!(along(&[[0.5, 0.5], [0.5, 0.5]], 3)
+            .iter()
+            .all(|q| close(*q, [0.5, 0.5])));
     }
 
     #[test]

@@ -85,7 +85,15 @@ pub struct Rfcomm {
 
 impl Rfcomm {
     pub fn new(channel: u8) -> Self {
-        Rfcomm { channel, mux: false, dlc: Dlc::default(), all_stopped: false, lines: ModemLines::default(), outbox: VecDeque::new(), delivered: 0 }
+        Rfcomm {
+            channel,
+            mux: false,
+            dlc: Dlc::default(),
+            all_stopped: false,
+            lines: ModemLines::default(),
+            outbox: VecDeque::new(),
+            delivered: 0,
+        }
     }
 
     pub fn channel(&self) -> u8 {
@@ -99,15 +107,26 @@ impl Rfcomm {
     /// One frame from the host (an L2CAP payload): data goes into `inbox`, and the frames to
     /// answer with come back.
     pub fn receive(&mut self, f: &[u8], inbox: &mut Inbox) -> Vec<Vec<u8>> {
-        let Some(&[address, control, l0]) = f.first_chunk::<3>() else { return Vec::new() };
-        let (length, header) = if l0 & 1 == 1 { (usize::from(l0 >> 1), 3) } else { (usize::from(l0 >> 1) | usize::from(*f.get(3).unwrap_or(&0)) << 7, 4) };
+        let Some(&[address, control, l0]) = f.first_chunk::<3>() else {
+            return Vec::new();
+        };
+        let (length, header) = if l0 & 1 == 1 {
+            (usize::from(l0 >> 1), 3)
+        } else {
+            (
+                usize::from(l0 >> 1) | usize::from(*f.get(3).unwrap_or(&0)) << 7,
+                4,
+            )
+        };
         let dlci = address >> 2;
         let kind = control & !PF;
         let pf = control & PF != 0;
         // A UIH frame on a channel with credits carries a credit octet when P/F is set.
         let credit = kind == UIH && pf && dlci != 0 && self.dlc.credits_on;
         let start = header + credit as usize;
-        let Some(&fcs) = f.get(start + length) else { return Vec::new() };
+        let Some(&fcs) = f.get(start + length) else {
+            return Vec::new();
+        };
         // UIH's check covers the address and control fields only (TS 07.10 §5.2.1.6).
         let covered = if kind == UIH { &f[..2] } else { &f[..header] };
         if fcs != check(covered) || f.len() != start + length + 1 {
@@ -163,8 +182,12 @@ impl Rfcomm {
 
     /// A multiplexer control message on DLCI 0 (TS 07.10 §5.4.6).
     fn control(&mut self, info: &[u8]) -> Vec<Vec<u8>> {
-        let Some((&kind, rest)) = info.split_first() else { return Vec::new() };
-        let Some((&len, value)) = rest.split_first() else { return Vec::new() };
+        let Some((&kind, rest)) = info.split_first() else {
+            return Vec::new();
+        };
+        let Some((&len, value)) = rest.split_first() else {
+            return Vec::new();
+        };
         let value = &value[..usize::from(len >> 1).min(value.len())];
         let command = kind & CR != 0;
         let message = kind & !(CR | EA);
@@ -172,7 +195,14 @@ impl Rfcomm {
             // A response to this side's MSC.
             return Vec::new();
         }
-        let reply = |v: &[u8]| frame(0, UIH, false, &[&[message | EA, (v.len() as u8) << 1 | EA][..], v].concat());
+        let reply = |v: &[u8]| {
+            frame(
+                0,
+                UIH,
+                false,
+                &[&[message | EA, (v.len() as u8) << 1 | EA][..], v].concat(),
+            )
+        };
         match message {
             PN if value.len() == 8 => {
                 let dlci = value[0] & 0x3F;
@@ -186,7 +216,16 @@ impl Rfcomm {
                 self.dlc.granted = if offered { u32::from(CREDITS) } else { 0 };
                 let [f0, f1] = self.dlc.frame.to_le_bytes();
                 let cl = if offered { CFC_ACCEPTED } else { 0 };
-                vec![reply(&[dlci, cl, value[2], 0, f0, f1, 0, if offered { CREDITS } else { 0 }])]
+                vec![reply(&[
+                    dlci,
+                    cl,
+                    value[2],
+                    0,
+                    f0,
+                    f1,
+                    0,
+                    if offered { CREDITS } else { 0 },
+                ])]
             }
             MSC if value.len() >= 2 => {
                 let signals = value[1];
@@ -201,7 +240,9 @@ impl Rfcomm {
             }
             // A query (one octet) gets the port's settings, 9600 8N1 with no flow control; a
             // setting is taken as asked (RFCOMM §5.5.1, TS 07.10 §5.4.6.3.9).
-            RPN if value.len() == 1 => vec![reply(&[value[0], 0x03, 0x03, 0x00, 0x11, 0x13, 0xFF, 0x3F])],
+            RPN if value.len() == 1 => {
+                vec![reply(&[value[0], 0x03, 0x03, 0x00, 0x11, 0x13, 0xFF, 0x3F])]
+            }
             RPN => vec![reply(value)],
             RLS | TEST => vec![reply(value)],
             FCON | FCOFF => {
@@ -225,7 +266,12 @@ impl Rfcomm {
     pub fn flush(&mut self) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         let d = &mut self.dlc;
-        while d.open && !self.outbox.is_empty() && !d.stopped && !self.all_stopped && (!d.credits_on || d.to_send > 0) {
+        while d.open
+            && !self.outbox.is_empty()
+            && !d.stopped
+            && !self.all_stopped
+            && (!d.credits_on || d.to_send > 0)
+        {
             let n = self.outbox.len().min(usize::from(d.frame));
             let chunk: Vec<u8> = self.outbox.drain(..n).collect();
             self.delivered += n as u64;
@@ -262,10 +308,19 @@ impl Rfcomm {
         let mut out = vec![self.msc_frame(true, breaking.then_some(1))];
         // Overrun, parity and framing errors go in a Remote Line Status message: bit 0 says
         // there is one, bits 1 to 3 which (TS 07.10 §5.4.6.3.10).
-        for (event, bits) in [(LineEvent::Overrun, 0b0011), (LineEvent::Parity, 0b0101), (LineEvent::Framing, 0b1001)] {
+        for (event, bits) in [
+            (LineEvent::Overrun, 0b0011),
+            (LineEvent::Parity, 0b0101),
+            (LineEvent::Framing, 0b1001),
+        ] {
             if events.contains(&event) {
                 let value = [self.dlc.dlci << 2 | CR | EA, bits];
-                out.push(frame(0, UIH, false, &[&[RLS | CR | EA, (value.len() as u8) << 1 | EA][..], &value].concat()));
+                out.push(frame(
+                    0,
+                    UIH,
+                    false,
+                    &[&[RLS | CR | EA, (value.len() as u8) << 1 | EA][..], &value].concat(),
+                ));
             }
         }
         out
@@ -281,7 +336,12 @@ impl Rfcomm {
             value.push(n << 4 | 0x02 | EA);
         }
         let kind = MSC | EA | if command { CR } else { 0 };
-        frame(0, UIH, false, &[&[kind, (value.len() as u8) << 1 | EA][..], &value].concat())
+        frame(
+            0,
+            UIH,
+            false,
+            &[&[kind, (value.len() as u8) << 1 | EA][..], &value].concat(),
+        )
     }
 
     /// The L2CAP channel closed: the multiplexer and the channel with it.
@@ -335,7 +395,11 @@ pub(super) fn check(data: &[u8]) -> u8 {
     for &b in data {
         crc ^= b;
         for _ in 0..8 {
-            crc = if crc & 1 == 1 { crc >> 1 ^ 0xE0 } else { crc >> 1 };
+            crc = if crc & 1 == 1 {
+                crc >> 1 ^ 0xE0
+            } else {
+                crc >> 1
+            };
         }
     }
     0xFF - crc
@@ -359,11 +423,17 @@ mod tests {
     fn opened() -> (Rfcomm, Inbox) {
         let mut r = Rfcomm::new(1);
         let mut inbox = Inbox::default();
-        assert_eq!(r.receive(&host(0, SABM | PF, &[], None), &mut inbox), vec![vec![0x03, 0x73, 0x01, 0xD7]]);
+        assert_eq!(
+            r.receive(&host(0, SABM | PF, &[], None), &mut inbox),
+            vec![vec![0x03, 0x73, 0x01, 0xD7]]
+        );
         // PN for DLCI 2: UIH frames, credits offered, frame size 1000, 3 credits for us.
         let pn = [PN | CR | EA, 8 << 1 | 1, 2, 0xF0, 0, 0, 0xE8, 0x03, 0, 3];
         let out = r.receive(&host(0, UIH, &pn, None), &mut inbox);
-        assert_eq!(&out[0][3..13], [PN | EA, 8 << 1 | 1, 2, 0xE0, 0, 0, 0xE8, 0x03, 0, CREDITS]);
+        assert_eq!(
+            &out[0][3..13],
+            [PN | EA, 8 << 1 | 1, 2, 0xE0, 0, 0, 0xE8, 0x03, 0, CREDITS]
+        );
         let out = r.receive(&host(2, SABM | PF, &[], None), &mut inbox);
         assert_eq!(out[0][..2], [0x0B, 0x73], "UA on DLCI 2");
         assert!(r.connected());
@@ -410,10 +480,25 @@ mod tests {
     fn msc_carries_the_lines_both_ways() {
         let (mut r, mut inbox) = opened();
         // The host's DTR (RTC) and RTS (RTR) on.
-        let out = r.receive(&host(0, UIH, &[MSC | CR | EA, 2 << 1 | 1, 2 << 2 | CR | EA, EA | RTC | RTR], None), &mut inbox);
+        let out = r.receive(
+            &host(
+                0,
+                UIH,
+                &[MSC | CR | EA, 2 << 1 | 1, 2 << 2 | CR | EA, EA | RTC | RTR],
+                None,
+            ),
+            &mut inbox,
+        );
         assert_eq!(out[0][3], MSC | EA, "a response");
         assert_eq!(r.observed()["dtr"], true);
-        let out = r.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[LineEvent::Break, LineEvent::Parity]);
+        let out = r.signal(
+            ModemLines {
+                dcd: true,
+                dsr: true,
+                ri: false,
+            },
+            &[LineEvent::Break, LineEvent::Parity],
+        );
         assert_eq!(out[0][6], EA | RTR | RTC | DV);
         assert_eq!(out[0][7], 1 << 4 | 0x02 | EA, "a break");
         assert_eq!(out[1][3], RLS | CR | EA);

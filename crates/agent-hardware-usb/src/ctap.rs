@@ -156,11 +156,13 @@ impl Authenticator {
             match command {
                 GET_INFO => Ok(self.info()),
                 GET_NEXT_ASSERTION => self.next_assertion(),
-                MAKE_CREDENTIAL | GET_ASSERTION | CLIENT_PIN => decode(params).and_then(|p| match command {
-                    MAKE_CREDENTIAL => self.make_credential(&p, presence, &mut note),
-                    GET_ASSERTION => self.get_assertion(&p, presence, &mut note),
-                    _ => self.client_pin(&p, &mut note),
-                }),
+                MAKE_CREDENTIAL | GET_ASSERTION | CLIENT_PIN => {
+                    decode(params).and_then(|p| match command {
+                        MAKE_CREDENTIAL => self.make_credential(&p, presence, &mut note),
+                        GET_ASSERTION => self.get_assertion(&p, presence, &mut note),
+                        _ => self.client_pin(&p, &mut note),
+                    })
+                }
                 RESET => self.reset(presence),
                 _ => Err(ERR_INVALID_COMMAND),
             }
@@ -224,16 +226,23 @@ impl Authenticator {
         let client_data_hash = bytes(need(p, 1)?)?.to_vec();
         let rp = need(p, 2)?;
         let rp_id = text_of(field(rp, "id").ok_or(ERR_MISSING_PARAMETER)?)?.to_string();
-        let rp_name = field(rp, "name").and_then(|v| v.as_text()).map(str::to_string);
+        let rp_name = field(rp, "name")
+            .and_then(|v| v.as_text())
+            .map(str::to_string);
         let user = need(p, 3)?;
         let user_id = bytes(field(user, "id").ok_or(ERR_MISSING_PARAMETER)?)?.to_vec();
-        let user_name = field(user, "name").and_then(|v| v.as_text()).map(str::to_string);
-        let display_name = field(user, "displayName").and_then(|v| v.as_text()).map(str::to_string);
+        let user_name = field(user, "name")
+            .and_then(|v| v.as_text())
+            .map(str::to_string);
+        let display_name = field(user, "displayName")
+            .and_then(|v| v.as_text())
+            .map(str::to_string);
         note["rp"] = json!(rp_id);
         note["user"] = json!(user_name);
         let algorithms = need(p, 4)?.as_array().ok_or(ERR_CBOR_UNEXPECTED_TYPE)?;
         let es256 = algorithms.iter().any(|a| {
-            field(a, "alg").and_then(as_i64) == Some(ES256) && field(a, "type").and_then(|t| t.as_text()) == Some("public-key")
+            field(a, "alg").and_then(as_i64) == Some(ES256)
+                && field(a, "type").and_then(|t| t.as_text()) == Some("public-key")
         });
         if !es256 {
             return Err(ERR_UNSUPPORTED_ALGORITHM);
@@ -243,12 +252,22 @@ impl Authenticator {
         if option(options, "up")? == Some(false) {
             return Err(ERR_INVALID_OPTION);
         }
-        let uv = self.verify_pin(get(p, 8), get(p, 9), &client_data_hash, options, presence, note)?;
+        let uv = self.verify_pin(
+            get(p, 8),
+            get(p, 9),
+            &client_data_hash,
+            options,
+            presence,
+            note,
+        )?;
         let asked = json!({ "command": "make_credential", "rp": rp_id, "user": user_name });
 
         if let Some(exclude) = get(p, 5) {
             let exclude = exclude.as_array().ok_or(ERR_CBOR_UNEXPECTED_TYPE)?;
-            let known = exclude.iter().filter_map(|d| field(d, "id")?.as_bytes()).any(|id| self.find(id, &rp_id).is_some());
+            let known = exclude
+                .iter()
+                .filter_map(|d| field(d, "id")?.as_bytes())
+                .any(|id| self.find(id, &rp_id).is_some());
             if known {
                 // The touch comes first, so a page cannot learn silently that the key is
                 // already registered (§5.1 step 3).
@@ -261,7 +280,8 @@ impl Authenticator {
         if rk {
             // A new discoverable credential replaces the one for the same account (§5.1
             // step 4 of WebAuthn's authenticatorMakeCredential).
-            self.credentials.retain(|c| !(c.resident && c.rp_id == rp_id && c.user_id == user_id));
+            self.credentials
+                .retain(|c| !(c.resident && c.rp_id == rp_id && c.user_id == user_id));
             if self.credentials.iter().filter(|c| c.resident).count() >= MAX_RESIDENT {
                 return Err(0x28); // CTAP2_ERR_KEY_STORE_FULL
             }
@@ -275,7 +295,8 @@ impl Authenticator {
         auth_data.extend_from_slice(&AAGUID);
         auth_data.extend_from_slice(&(id.len() as u16).to_be_bytes());
         auth_data.extend_from_slice(&id);
-        ciborium::into_writer(&cose_key(&key, ES256), &mut auth_data).expect("writing to a Vec cannot fail");
+        ciborium::into_writer(&cose_key(&key, ES256), &mut auth_data)
+            .expect("writing to a Vec cannot fail");
         // Packed self-attestation: the credential's key signs authData || clientDataHash
         // (WebAuthn §8.2).
         let signature = sign(&key, &auth_data, &client_data_hash);
@@ -294,7 +315,13 @@ impl Authenticator {
         Ok(Value::Map(vec![
             (int(1), text("packed")),
             (int(2), Value::Bytes(auth_data)),
-            (int(3), Value::Map(vec![(text("alg"), int(ES256)), (text("sig"), Value::Bytes(signature))])),
+            (
+                int(3),
+                Value::Map(vec![
+                    (text("alg"), int(ES256)),
+                    (text("sig"), Value::Bytes(signature)),
+                ]),
+            ),
         ]))
     }
 
@@ -308,7 +335,14 @@ impl Authenticator {
             return Err(ERR_INVALID_OPTION);
         }
         let up = option(options, "up")?.unwrap_or(true);
-        let uv = self.verify_pin(get(p, 6), get(p, 7), &client_data_hash, options, presence, note)?;
+        let uv = self.verify_pin(
+            get(p, 6),
+            get(p, 7),
+            &client_data_hash,
+            options,
+            presence,
+            note,
+        )?;
 
         // The credentials that may answer: those the relying party listed, or else every
         // discoverable one for it, newest first.
@@ -322,13 +356,21 @@ impl Authenticator {
                     .cloned()
                     .collect()
             }
-            None => self.credentials.iter().rev().filter(|c| c.resident && c.rp_id == rp_id).map(|c| c.id.clone()).collect(),
+            None => self
+                .credentials
+                .iter()
+                .rev()
+                .filter(|c| c.resident && c.rp_id == rp_id)
+                .map(|c| c.id.clone())
+                .collect(),
         };
         if ids.is_empty() {
             return Err(ERR_NO_CREDENTIALS);
         }
         if up {
-            let user = self.find(&ids[0], &rp_id).and_then(|i| self.credentials[i].user_name.clone());
+            let user = self
+                .find(&ids[0], &rp_id)
+                .and_then(|i| self.credentials[i].user_name.clone());
             presence(&json!({ "command": "get_assertion", "rp": rp_id, "user": user }))?;
         }
         let flags = if up { FLAG_UP } else { 0 } | if uv { FLAG_UV } else { 0 };
@@ -340,7 +382,11 @@ impl Authenticator {
             if let Value::Map(m) = &mut reply {
                 m.push((int(5), int(count as i64)));
             }
-            self.next = Some(Pending { credentials: queue, client_data_hash, flags });
+            self.next = Some(Pending {
+                credentials: queue,
+                client_data_hash,
+                flags,
+            });
         } else {
             self.next = None;
         }
@@ -358,8 +404,18 @@ impl Authenticator {
         self.assertion(&id, &hash, flags, &mut json!({}))
     }
 
-    fn assertion(&mut self, id: &[u8], client_data_hash: &[u8], flags: u8, note: &mut Json) -> Reply {
-        let c = self.credentials.iter_mut().find(|c| c.id == id).ok_or(ERR_NO_CREDENTIALS)?;
+    fn assertion(
+        &mut self,
+        id: &[u8],
+        client_data_hash: &[u8],
+        flags: u8,
+        note: &mut Json,
+    ) -> Reply {
+        let c = self
+            .credentials
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or(ERR_NO_CREDENTIALS)?;
         c.sign_count += 1;
         let mut auth_data = rp_id_hash(&c.rp_id).to_vec();
         auth_data.push(flags);
@@ -368,7 +424,13 @@ impl Authenticator {
         note["user"] = json!(c.user_name);
         note["credential"] = json!(base64url(&c.id));
         let mut reply = vec![
-            (int(1), Value::Map(vec![(text("id"), Value::Bytes(c.id.clone())), (text("type"), text("public-key"))])),
+            (
+                int(1),
+                Value::Map(vec![
+                    (text("id"), Value::Bytes(c.id.clone())),
+                    (text("type"), text("public-key")),
+                ]),
+            ),
             (int(2), Value::Bytes(auth_data)),
             (int(3), Value::Bytes(signature)),
         ];
@@ -416,7 +478,11 @@ impl Authenticator {
             // key when several are plugged in): touch, then say whether a PIN is set (§5.1
             // step 2).
             presence(&json!({ "command": "select", "rp": note["rp"] }))?;
-            return Err(if self.pin_hash.is_some() { ERR_PIN_INVALID } else { ERR_PIN_NOT_SET });
+            return Err(if self.pin_hash.is_some() {
+                ERR_PIN_INVALID
+            } else {
+                ERR_PIN_NOT_SET
+            });
         }
         if protocol.and_then(as_i64) != Some(1) {
             return Err(ERR_PIN_AUTH_INVALID);
@@ -518,13 +584,18 @@ impl Authenticator {
     /// PIN protocol 1's shared secret: SHA-256 of the ECDH x coordinate with the host's
     /// key agreement key (§5.5.4).
     fn shared_secret(&self, host_key: &Value) -> Result<[u8; 32], u8> {
-        let x = field_int(host_key, -2).and_then(|v| v.as_bytes()).ok_or(ERR_MISSING_PARAMETER)?;
-        let y = field_int(host_key, -3).and_then(|v| v.as_bytes()).ok_or(ERR_MISSING_PARAMETER)?;
+        let x = field_int(host_key, -2)
+            .and_then(|v| v.as_bytes())
+            .ok_or(ERR_MISSING_PARAMETER)?;
+        let y = field_int(host_key, -3)
+            .and_then(|v| v.as_bytes())
+            .ok_or(ERR_MISSING_PARAMETER)?;
         let mut sec1 = vec![0x04];
         sec1.extend_from_slice(x);
         sec1.extend_from_slice(y);
         let public = p256::PublicKey::from_sec1_bytes(&sec1).map_err(|_| ERR_INVALID_PARAMETER)?;
-        let shared = p256::ecdh::diffie_hellman(self.key_agreement.to_nonzero_scalar(), public.as_affine());
+        let shared =
+            p256::ecdh::diffie_hellman(self.key_agreement.to_nonzero_scalar(), public.as_affine());
         Ok(Sha256::digest(shared.raw_secret_bytes()).into())
     }
 
@@ -544,7 +615,9 @@ impl Authenticator {
     }
 
     fn find(&self, id: &[u8], rp_id: &str) -> Option<usize> {
-        self.credentials.iter().position(|c| c.id == id && c.rp_id == rp_id)
+        self.credentials
+            .iter()
+            .position(|c| c.id == id && c.rp_id == rp_id)
     }
 }
 
@@ -609,11 +682,14 @@ fn text(s: &str) -> Value {
 }
 
 fn as_i64(v: &Value) -> Option<i64> {
-    v.as_integer().and_then(|i| i64::try_from(i128::from(i)).ok())
+    v.as_integer()
+        .and_then(|i| i64::try_from(i128::from(i)).ok())
 }
 
 fn get(p: &Params, key: i64) -> Option<&Value> {
-    p.iter().find(|(k, _)| as_i64(k) == Some(key)).map(|(_, v)| v)
+    p.iter()
+        .find(|(k, _)| as_i64(k) == Some(key))
+        .map(|(_, v)| v)
 }
 
 fn need(p: &Params, key: i64) -> Result<&Value, u8> {
@@ -621,7 +697,9 @@ fn need(p: &Params, key: i64) -> Result<&Value, u8> {
 }
 
 fn bytes(v: &Value) -> Result<&[u8], u8> {
-    v.as_bytes().map(Vec::as_slice).ok_or(ERR_CBOR_UNEXPECTED_TYPE)
+    v.as_bytes()
+        .map(Vec::as_slice)
+        .ok_or(ERR_CBOR_UNEXPECTED_TYPE)
 }
 
 fn text_of(v: &Value) -> Result<&str, u8> {
@@ -630,12 +708,18 @@ fn text_of(v: &Value) -> Result<&str, u8> {
 
 /// A text-keyed field of a CBOR map (rp, user, a credential descriptor).
 fn field<'a>(map: &'a Value, name: &str) -> Option<&'a Value> {
-    map.as_map()?.iter().find(|(k, _)| k.as_text() == Some(name)).map(|(_, v)| v)
+    map.as_map()?
+        .iter()
+        .find(|(k, _)| k.as_text() == Some(name))
+        .map(|(_, v)| v)
 }
 
 /// An integer-keyed field of a CBOR map (a COSE key).
 fn field_int(map: &Value, key: i64) -> Option<&Value> {
-    map.as_map()?.iter().find(|(k, _)| as_i64(k) == Some(key)).map(|(_, v)| v)
+    map.as_map()?
+        .iter()
+        .find(|(k, _)| as_i64(k) == Some(key))
+        .map(|(_, v)| v)
 }
 
 /// A boolean in the options map; absent is `None`.
@@ -652,7 +736,9 @@ fn rp_id_hash(rp_id: &str) -> [u8; 32] {
 }
 
 fn pin_hash(pin: impl AsRef<[u8]>) -> [u8; 16] {
-    Sha256::digest(pin.as_ref())[..16].try_into().expect("16 of 32 bytes")
+    Sha256::digest(pin.as_ref())[..16]
+        .try_into()
+        .expect("16 of 32 bytes")
 }
 
 /// LEFT(HMAC-SHA-256(key, parts...), 16): PIN protocol 1's pinAuth.
@@ -675,7 +761,9 @@ fn aes_cbc(key: &[u8; 32], data: &mut [u8], encrypt: bool) {
             .encrypt_padded_mut::<NoPadding>(data, len)
             .expect("whole blocks");
     } else {
-        cbc::Decryptor::<aes::Aes256>::new(key.into(), &iv.into()).decrypt_padded_mut::<NoPadding>(data).expect("whole blocks");
+        cbc::Decryptor::<aes::Aes256>::new(key.into(), &iv.into())
+            .decrypt_padded_mut::<NoPadding>(data)
+            .expect("whole blocks");
     }
 }
 
@@ -703,8 +791,14 @@ fn cose_key(key: &SigningKey, alg: i64) -> Value {
         (int(1), int(2)),
         (int(3), int(alg)),
         (int(-1), int(1)),
-        (int(-2), Value::Bytes(point.x().expect("uncompressed").to_vec())),
-        (int(-3), Value::Bytes(point.y().expect("uncompressed").to_vec())),
+        (
+            int(-2),
+            Value::Bytes(point.x().expect("uncompressed").to_vec()),
+        ),
+        (
+            int(-3),
+            Value::Bytes(point.y().expect("uncompressed").to_vec()),
+        ),
     ])
 }
 
@@ -721,7 +815,10 @@ pub fn base64url(data: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
         for i in 0..chunk.len() + 1 {
             out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
         }
@@ -743,13 +840,22 @@ mod tests {
         call_with(a, command, params, &mut approve)
     }
 
-    fn call_with(a: &mut Authenticator, command: u8, params: Value, presence: Presence) -> (u8, Value) {
+    fn call_with(
+        a: &mut Authenticator,
+        command: u8,
+        params: Value,
+        presence: Presence,
+    ) -> (u8, Value) {
         let mut message = vec![command];
         if params != Value::Null {
             ciborium::into_writer(&params, &mut message).unwrap();
         }
         let out = a.handle(&message, presence);
-        let body = if out.len() > 1 { ciborium::from_reader(&out[1..]).unwrap() } else { Value::Null };
+        let body = if out.len() > 1 {
+            ciborium::from_reader(&out[1..]).unwrap()
+        } else {
+            Value::Null
+        };
         (out[0], body)
     }
 
@@ -765,8 +871,21 @@ mod tests {
         let mut e = vec![
             (1, Value::Bytes(vec![7; 32])),
             (2, tmap(vec![("id", text(rp)), ("name", text("Example"))])),
-            (3, tmap(vec![("id", Value::Bytes(user.as_bytes().to_vec())), ("name", text(user)), ("displayName", text("A User"))])),
-            (4, Value::Array(vec![tmap(vec![("alg", int(-7)), ("type", text("public-key"))])])),
+            (
+                3,
+                tmap(vec![
+                    ("id", Value::Bytes(user.as_bytes().to_vec())),
+                    ("name", text(user)),
+                    ("displayName", text("A User")),
+                ]),
+            ),
+            (
+                4,
+                Value::Array(vec![tmap(vec![
+                    ("alg", int(-7)),
+                    ("type", text("public-key")),
+                ])]),
+            ),
             (7, tmap(vec![("rk", Value::Bool(rk))])),
         ];
         // Extra entries replace the defaults.
@@ -795,7 +914,8 @@ mod tests {
     fn verify(key: &VerifyingKey, auth_data: &[u8], hash: &[u8], sig: &[u8]) {
         let mut m = auth_data.to_vec();
         m.extend_from_slice(hash);
-        key.verify(&m, &Signature::from_der(sig).unwrap()).expect("signature verifies");
+        key.verify(&m, &Signature::from_der(sig).unwrap())
+            .expect("signature verifies");
     }
 
     #[test]
@@ -814,38 +934,86 @@ mod tests {
     #[test]
     fn register_and_sign_in() {
         let mut a = Authenticator::new(None);
-        let (status, made) = call(&mut a, MAKE_CREDENTIAL, make("example.com", "alice", false, vec![]));
+        let (status, made) = call(
+            &mut a,
+            MAKE_CREDENTIAL,
+            make("example.com", "alice", false, vec![]),
+        );
         assert_eq!(status, OK);
         assert_eq!(at(&made, 1), &text("packed"));
         let auth_data = at(&made, 2).as_bytes().unwrap();
         assert_eq!(&auth_data[..32], &rp_id_hash("example.com"));
         assert_eq!(auth_data[32], FLAG_UP | FLAG_AT);
         let (id, key) = attested(auth_data);
-        verify(&key, auth_data, &[7; 32], field(at(&made, 3), "sig").unwrap().as_bytes().unwrap());
+        verify(
+            &key,
+            auth_data,
+            &[7; 32],
+            field(at(&made, 3), "sig").unwrap().as_bytes().unwrap(),
+        );
 
         // Sign in with the credential the site listed: a fresh counter, a valid signature.
-        let allow = Value::Array(vec![tmap(vec![("id", Value::Bytes(id.clone())), ("type", text("public-key"))])]);
-        let request = map(vec![(1, text("example.com")), (2, Value::Bytes(vec![9; 32])), (3, allow.clone())]);
+        let allow = Value::Array(vec![tmap(vec![
+            ("id", Value::Bytes(id.clone())),
+            ("type", text("public-key")),
+        ])]);
+        let request = map(vec![
+            (1, text("example.com")),
+            (2, Value::Bytes(vec![9; 32])),
+            (3, allow.clone()),
+        ]);
         let (status, got) = call(&mut a, GET_ASSERTION, request.clone());
         assert_eq!(status, OK);
         let auth_data = at(&got, 2).as_bytes().unwrap();
-        assert_eq!((auth_data[32], &auth_data[33..37]), (FLAG_UP, &[0, 0, 0, 1][..]));
+        assert_eq!(
+            (auth_data[32], &auth_data[33..37]),
+            (FLAG_UP, &[0, 0, 0, 1][..])
+        );
         verify(&key, auth_data, &[9; 32], at(&got, 3).as_bytes().unwrap());
-        assert!(field_int(&got, 4).is_none(), "no user for a server-side credential");
+        assert!(
+            field_int(&got, 4).is_none(),
+            "no user for a server-side credential"
+        );
 
         // Another site cannot use it, nor can a silent check: up=false gives no UP flag.
-        let (status, _) = call(&mut a, GET_ASSERTION, map(vec![(1, text("evil.com")), (2, Value::Bytes(vec![9; 32])), (3, allow.clone())]));
+        let (status, _) = call(
+            &mut a,
+            GET_ASSERTION,
+            map(vec![
+                (1, text("evil.com")),
+                (2, Value::Bytes(vec![9; 32])),
+                (3, allow.clone()),
+            ]),
+        );
         assert_eq!(status, ERR_NO_CREDENTIALS);
-        let silent = map(vec![(1, text("example.com")), (2, Value::Bytes(vec![9; 32])), (3, allow), (5, tmap(vec![("up", Value::Bool(false))]))]);
-        assert_eq!(at(&call(&mut a, GET_ASSERTION, silent).1, 2).as_bytes().unwrap()[32], 0);
+        let silent = map(vec![
+            (1, text("example.com")),
+            (2, Value::Bytes(vec![9; 32])),
+            (3, allow),
+            (5, tmap(vec![("up", Value::Bool(false))])),
+        ]);
+        assert_eq!(
+            at(&call(&mut a, GET_ASSERTION, silent).1, 2)
+                .as_bytes()
+                .unwrap()[32],
+            0
+        );
 
         // Excluded: already registered, said after the touch.
-        let exclude = Value::Array(vec![tmap(vec![("id", Value::Bytes(id)), ("type", text("public-key"))])]);
+        let exclude = Value::Array(vec![tmap(vec![
+            ("id", Value::Bytes(id)),
+            ("type", text("public-key")),
+        ])]);
         let mut touched = 0;
-        let (status, _) = call_with(&mut a, MAKE_CREDENTIAL, make("example.com", "alice", false, vec![(5, exclude)]), &mut |_| {
-            touched += 1;
-            Ok(())
-        });
+        let (status, _) = call_with(
+            &mut a,
+            MAKE_CREDENTIAL,
+            make("example.com", "alice", false, vec![(5, exclude)]),
+            &mut |_| {
+                touched += 1;
+                Ok(())
+            },
+        );
         assert_eq!((status, touched), (ERR_CREDENTIAL_EXCLUDED, 1));
     }
 
@@ -853,27 +1021,72 @@ mod tests {
     fn discoverable_credentials() {
         let mut a = Authenticator::new(None);
         for user in ["alice", "bob"] {
-            assert_eq!(call(&mut a, MAKE_CREDENTIAL, make("example.com", user, true, vec![])).0, OK);
+            assert_eq!(
+                call(
+                    &mut a,
+                    MAKE_CREDENTIAL,
+                    make("example.com", user, true, vec![])
+                )
+                .0,
+                OK
+            );
         }
         // Re-registering alice replaces her credential.
-        assert_eq!(call(&mut a, MAKE_CREDENTIAL, make("example.com", "alice", true, vec![])).0, OK);
+        assert_eq!(
+            call(
+                &mut a,
+                MAKE_CREDENTIAL,
+                make("example.com", "alice", true, vec![])
+            )
+            .0,
+            OK
+        );
         assert_eq!(a.credentials.len(), 2);
 
-        let (status, got) = call(&mut a, GET_ASSERTION, map(vec![(1, text("example.com")), (2, Value::Bytes(vec![1; 32]))]));
+        let (status, got) = call(
+            &mut a,
+            GET_ASSERTION,
+            map(vec![
+                (1, text("example.com")),
+                (2, Value::Bytes(vec![1; 32])),
+            ]),
+        );
         assert_eq!(status, OK);
         assert_eq!(at(&got, 5), &int(2));
-        assert_eq!(field(at(&got, 4), "id").unwrap().as_bytes().unwrap(), b"alice", "newest first");
-        assert!(field(at(&got, 4), "name").is_none(), "names only after user verification");
+        assert_eq!(
+            field(at(&got, 4), "id").unwrap().as_bytes().unwrap(),
+            b"alice",
+            "newest first"
+        );
+        assert!(
+            field(at(&got, 4), "name").is_none(),
+            "names only after user verification"
+        );
         let (status, next) = call(&mut a, GET_NEXT_ASSERTION, Value::Null);
         assert_eq!(status, OK);
-        assert_eq!(field(at(&next, 4), "id").unwrap().as_bytes().unwrap(), b"bob");
-        assert_eq!(call(&mut a, GET_NEXT_ASSERTION, Value::Null).0, ERR_NOT_ALLOWED);
+        assert_eq!(
+            field(at(&next, 4), "id").unwrap().as_bytes().unwrap(),
+            b"bob"
+        );
+        assert_eq!(
+            call(&mut a, GET_NEXT_ASSERTION, Value::Null).0,
+            ERR_NOT_ALLOWED
+        );
 
-        let denied = call_with(&mut a, GET_ASSERTION, map(vec![(1, text("example.com")), (2, Value::Bytes(vec![1; 32]))]), &mut |_| {
-            Err(ERR_OPERATION_DENIED)
-        });
+        let denied = call_with(
+            &mut a,
+            GET_ASSERTION,
+            map(vec![
+                (1, text("example.com")),
+                (2, Value::Bytes(vec![1; 32])),
+            ]),
+            &mut |_| Err(ERR_OPERATION_DENIED),
+        );
         assert_eq!(denied.0, ERR_OPERATION_DENIED);
-        assert_eq!(a.view()["recent"].as_array().unwrap().last().unwrap()["status"], "operation_denied");
+        assert_eq!(
+            a.view()["recent"].as_array().unwrap().last().unwrap()["status"],
+            "operation_denied"
+        );
     }
 
     /// The host's half of PIN protocol 1: its own key agreement key and the shared secret.
@@ -886,14 +1099,26 @@ mod tests {
         let public = p256::PublicKey::from_sec1_bytes(&sec1).unwrap();
         let mine = p256::SecretKey::random(&mut OsRng);
         let shared = p256::ecdh::diffie_hellman(mine.to_nonzero_scalar(), public.as_affine());
-        (cose_key(&SigningKey::from(&mine), ECDH_ES_HKDF_256), Sha256::digest(shared.raw_secret_bytes()).into())
+        (
+            cose_key(&SigningKey::from(&mine), ECDH_ES_HKDF_256),
+            Sha256::digest(shared.raw_secret_bytes()).into(),
+        )
     }
 
     fn pin_token(a: &mut Authenticator, pin: &str) -> Result<Vec<u8>, u8> {
         let (key, shared) = host_secret(a);
         let mut hash = pin_hash(pin);
         aes_cbc(&shared, &mut hash, true);
-        let (status, reply) = call(a, CLIENT_PIN, map(vec![(1, int(1)), (2, int(5)), (3, key), (6, Value::Bytes(hash.to_vec()))]));
+        let (status, reply) = call(
+            a,
+            CLIENT_PIN,
+            map(vec![
+                (1, int(1)),
+                (2, int(5)),
+                (3, key),
+                (6, Value::Bytes(hash.to_vec())),
+            ]),
+        );
         if status != OK {
             return Err(status);
         }
@@ -911,23 +1136,69 @@ mod tests {
         new_pin.resize(64, 0);
         aes_cbc(&shared, &mut new_pin, true);
         let auth = hmac16(&shared, &[&new_pin]);
-        let set = map(vec![(1, int(1)), (2, int(3)), (3, key), (4, Value::Bytes(auth)), (5, Value::Bytes(new_pin))]);
+        let set = map(vec![
+            (1, int(1)),
+            (2, int(3)),
+            (3, key),
+            (4, Value::Bytes(auth)),
+            (5, Value::Bytes(new_pin)),
+        ]);
         assert_eq!(call(&mut a, CLIENT_PIN, set).0, OK);
-        assert_eq!(field(at(&call(&mut a, GET_INFO, Value::Null).1, 4), "clientPin"), Some(&Value::Bool(true)));
+        assert_eq!(
+            field(at(&call(&mut a, GET_INFO, Value::Null).1, 4), "clientPin"),
+            Some(&Value::Bool(true))
+        );
 
         // Now a credential needs the PIN's token.
-        assert_eq!(call(&mut a, MAKE_CREDENTIAL, make("example.com", "alice", true, vec![])).0, ERR_PIN_REQUIRED);
+        assert_eq!(
+            call(
+                &mut a,
+                MAKE_CREDENTIAL,
+                make("example.com", "alice", true, vec![])
+            )
+            .0,
+            ERR_PIN_REQUIRED
+        );
         let token = pin_token(&mut a, "1234").unwrap();
         let pin_auth = Value::Bytes(hmac16(&token, &[&[7; 32]]));
-        let (status, made) = call(&mut a, MAKE_CREDENTIAL, make("example.com", "alice", true, vec![(8, pin_auth), (9, int(1))]));
+        let (status, made) = call(
+            &mut a,
+            MAKE_CREDENTIAL,
+            make(
+                "example.com",
+                "alice",
+                true,
+                vec![(8, pin_auth), (9, int(1))],
+            ),
+        );
         assert_eq!(status, OK);
-        assert_eq!(at(&made, 2).as_bytes().unwrap()[32], FLAG_UP | FLAG_UV | FLAG_AT);
+        assert_eq!(
+            at(&made, 2).as_bytes().unwrap()[32],
+            FLAG_UP | FLAG_UV | FLAG_AT
+        );
         let bad = Value::Bytes(vec![0; 16]);
-        assert_eq!(call(&mut a, MAKE_CREDENTIAL, make("example.com", "bob", true, vec![(8, bad), (9, int(1))])).0, ERR_PIN_AUTH_INVALID);
+        assert_eq!(
+            call(
+                &mut a,
+                MAKE_CREDENTIAL,
+                make("example.com", "bob", true, vec![(8, bad), (9, int(1))])
+            )
+            .0,
+            ERR_PIN_AUTH_INVALID
+        );
 
         // A verified sign-in names the account.
         let pin_auth = Value::Bytes(hmac16(&token, &[&[3; 32]]));
-        let (status, got) = call(&mut a, GET_ASSERTION, map(vec![(1, text("example.com")), (2, Value::Bytes(vec![3; 32])), (6, pin_auth), (7, int(1))]));
+        let (status, got) = call(
+            &mut a,
+            GET_ASSERTION,
+            map(vec![
+                (1, text("example.com")),
+                (2, Value::Bytes(vec![3; 32])),
+                (6, pin_auth),
+                (7, int(1)),
+            ]),
+        );
         assert_eq!(status, OK);
         assert_eq!(field(at(&got, 4), "name"), Some(&text("alice")));
 
@@ -944,20 +1215,58 @@ mod tests {
         let mut a = Authenticator::new(Some("4321"));
         assert!(pin_token(&mut a, "4321").is_ok());
         // A zero-length pinAuth asks for a touch, then says a PIN is set.
-        let probe = make("example.com", "alice", false, vec![(8, Value::Bytes(vec![])), (9, int(1))]);
+        let probe = make(
+            "example.com",
+            "alice",
+            false,
+            vec![(8, Value::Bytes(vec![])), (9, int(1))],
+        );
         assert_eq!(call(&mut a, MAKE_CREDENTIAL, probe).0, ERR_PIN_INVALID);
         assert_eq!(call(&mut a, RESET, Value::Null).0, OK);
         assert_eq!(a.view()["pin_set"], false);
-        assert_eq!(call(&mut a, MAKE_CREDENTIAL, make("example.com", "alice", false, vec![])).0, OK);
+        assert_eq!(
+            call(
+                &mut a,
+                MAKE_CREDENTIAL,
+                make("example.com", "alice", false, vec![])
+            )
+            .0,
+            OK
+        );
     }
 
     #[test]
     fn malformed_requests() {
         let mut a = Authenticator::new(None);
-        assert_eq!(a.handle(&[MAKE_CREDENTIAL, 0xff], &mut approve), vec![ERR_INVALID_CBOR]);
-        assert_eq!(call(&mut a, MAKE_CREDENTIAL, map(vec![(1, Value::Bytes(vec![0; 32]))])).0, ERR_MISSING_PARAMETER);
-        let rs1 = make("x", "y", false, vec![(4, Value::Array(vec![tmap(vec![("alg", int(-257)), ("type", text("public-key"))])]))]);
-        assert_eq!(call(&mut a, MAKE_CREDENTIAL, rs1).0, ERR_UNSUPPORTED_ALGORITHM);
+        assert_eq!(
+            a.handle(&[MAKE_CREDENTIAL, 0xff], &mut approve),
+            vec![ERR_INVALID_CBOR]
+        );
+        assert_eq!(
+            call(
+                &mut a,
+                MAKE_CREDENTIAL,
+                map(vec![(1, Value::Bytes(vec![0; 32]))])
+            )
+            .0,
+            ERR_MISSING_PARAMETER
+        );
+        let rs1 = make(
+            "x",
+            "y",
+            false,
+            vec![(
+                4,
+                Value::Array(vec![tmap(vec![
+                    ("alg", int(-257)),
+                    ("type", text("public-key")),
+                ])]),
+            )],
+        );
+        assert_eq!(
+            call(&mut a, MAKE_CREDENTIAL, rs1).0,
+            ERR_UNSUPPORTED_ALGORITHM
+        );
         assert_eq!(a.handle(&[0x0A], &mut approve), vec![ERR_INVALID_COMMAND]);
     }
 

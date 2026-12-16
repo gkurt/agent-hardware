@@ -17,7 +17,10 @@ pub struct HttpRequest {
 
 impl HttpRequest {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -35,11 +38,15 @@ enum Body {
     /// Reading the request line and headers.
     Head,
     /// `remaining` bytes of a body with a Content-Length.
-    Fixed { remaining: usize },
+    Fixed {
+        remaining: usize,
+    },
     /// A chunked body (RFC 9112 §7.1): the next chunk's size line, its data, the CRLF after
     /// it, or the trailer section after the last chunk.
     ChunkSize,
-    ChunkData { remaining: usize },
+    ChunkData {
+        remaining: usize,
+    },
     ChunkEnd,
     Trailer,
 }
@@ -62,7 +69,12 @@ const MAX_LINE: usize = 8 * 1024;
 
 impl HttpConnection {
     pub fn new(max_body: usize) -> Self {
-        HttpConnection { buf: VecDeque::new(), body: Body::Head, request: None, max_body }
+        HttpConnection {
+            buf: VecDeque::new(),
+            body: Body::Head,
+            request: None,
+            max_body,
+        }
     }
 
     /// Start over, dropping anything half read (the host reset the interface).
@@ -110,7 +122,9 @@ impl HttpConnection {
 
     fn done(&mut self) -> Step {
         self.body = Body::Head;
-        Step::Event(HttpEvent::Request(self.request.take().expect("a request is being read")))
+        Step::Event(HttpEvent::Request(
+            self.request.take().expect("a request is being read"),
+        ))
     }
 
     /// Waiting for the rest of a line, unless it is already longer than any line may be.
@@ -133,13 +147,19 @@ impl HttpConnection {
         match self.body {
             Body::Head => {
                 let Some(end) = find(self.buf.make_contiguous(), b"\r\n\r\n") else {
-                    return if self.buf.len() > MAX_HEAD { self.malformed() } else { Step::More };
+                    return if self.buf.len() > MAX_HEAD {
+                        self.malformed()
+                    } else {
+                        Step::More
+                    };
                 };
                 let head: Vec<u8> = self.buf.drain(..end + 4).collect();
                 let text = String::from_utf8_lossy(&head[..end]).into_owned();
                 let mut lines = text.split("\r\n");
                 let mut first = lines.next().unwrap_or("").split(' ');
-                let (Some(method), Some(path), Some(version)) = (first.next(), first.next(), first.next()) else {
+                let (Some(method), Some(path), Some(version)) =
+                    (first.next(), first.next(), first.next())
+                else {
                     return self.malformed();
                 };
                 if !version.starts_with("HTTP/1.") {
@@ -149,11 +169,23 @@ impl HttpConnection {
                     .filter_map(|l| l.split_once(':'))
                     .map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))
                     .collect();
-                let req = HttpRequest { method: method.into(), path: path.into(), headers, body: Vec::new(), truncated: false };
-                let chunked = req.header("transfer-encoding").is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
+                let req = HttpRequest {
+                    method: method.into(),
+                    path: path.into(),
+                    headers,
+                    body: Vec::new(),
+                    truncated: false,
+                };
+                let chunked = req
+                    .header("transfer-encoding")
+                    .is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
                 // A Content-Length that is not a number, or two that differ, leave the body's end
                 // unknown: an error, not an empty body (RFC 9112 §6.3).
-                let mut lengths = req.headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.parse::<usize>().ok());
+                let mut lengths = req
+                    .headers
+                    .iter()
+                    .filter(|(n, _)| n.eq_ignore_ascii_case("content-length"))
+                    .map(|(_, v)| v.parse::<usize>().ok());
                 let length = match lengths.next() {
                     None => 0,
                     Some(None) => return self.malformed(),
@@ -164,9 +196,15 @@ impl HttpConnection {
                         first
                     }
                 };
-                let expect = req.header("expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
+                let expect = req
+                    .header("expect")
+                    .is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
                 self.request = Some(req);
-                self.body = if chunked { Body::ChunkSize } else { Body::Fixed { remaining: length } };
+                self.body = if chunked {
+                    Body::ChunkSize
+                } else {
+                    Body::Fixed { remaining: length }
+                };
                 if expect {
                     Step::Event(HttpEvent::Continue)
                 } else {
@@ -179,15 +217,25 @@ impl HttpConnection {
                 if n == remaining {
                     return self.done();
                 }
-                self.body = Body::Fixed { remaining: remaining - n };
+                self.body = Body::Fixed {
+                    remaining: remaining - n,
+                };
                 Step::More
             }
             Body::ChunkSize => {
-                let Some(line) = self.line() else { return self.more() };
+                let Some(line) = self.line() else {
+                    return self.more();
+                };
                 let text = String::from_utf8_lossy(&line);
                 let size = text.split(';').next().unwrap_or("").trim();
-                let Ok(size) = usize::from_str_radix(size, 16) else { return self.malformed() };
-                self.body = if size == 0 { Body::Trailer } else { Body::ChunkData { remaining: size } };
+                let Ok(size) = usize::from_str_radix(size, 16) else {
+                    return self.malformed();
+                };
+                self.body = if size == 0 {
+                    Body::Trailer
+                } else {
+                    Body::ChunkData { remaining: size }
+                };
                 Step::Again
             }
             Body::ChunkData { remaining } => {
@@ -196,11 +244,19 @@ impl HttpConnection {
                     return Step::More;
                 }
                 self.take_body(n);
-                self.body = if n == remaining { Body::ChunkEnd } else { Body::ChunkData { remaining: remaining - n } };
+                self.body = if n == remaining {
+                    Body::ChunkEnd
+                } else {
+                    Body::ChunkData {
+                        remaining: remaining - n,
+                    }
+                };
                 Step::Again
             }
             Body::ChunkEnd => {
-                let Some(line) = self.line() else { return self.more() };
+                let Some(line) = self.line() else {
+                    return self.more();
+                };
                 if !line.is_empty() {
                     return self.malformed();
                 }
@@ -208,7 +264,9 @@ impl HttpConnection {
                 Step::Again
             }
             Body::Trailer => {
-                let Some(line) = self.line() else { return self.more() };
+                let Some(line) = self.line() else {
+                    return self.more();
+                };
                 if line.is_empty() {
                     return self.done();
                 }
@@ -270,7 +328,12 @@ pub fn response(status: u16, reason: &str, content_type: &str, body: &[u8]) -> V
 }
 
 /// An HTTP/1.1 response with further headers (a `Location`), and a body of a type or none.
-pub fn response_with(status: u16, reason: &str, headers: &[(&str, &str)], body: Option<(&str, &[u8])>) -> Vec<u8> {
+pub fn response_with(
+    status: u16,
+    reason: &str,
+    headers: &[(&str, &str)],
+    body: Option<(&str, &[u8])>,
+) -> Vec<u8> {
     let mut r = format!("HTTP/1.1 {status} {reason}\r\n");
     for (name, value) in headers {
         r.push_str(&format!("{name}: {value}\r\n"));
@@ -294,12 +357,21 @@ mod tests {
         let mut c = HttpConnection::new(1024);
         c.push(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n");
         let ev = c.push(&vec![b'1'; MAX_LINE]);
-        assert!(matches!(ev[..], [HttpEvent::Malformed]), "a size line that never ends");
+        assert!(
+            matches!(ev[..], [HttpEvent::Malformed]),
+            "a size line that never ends"
+        );
         assert!(!c.busy());
         let ev = c.push(b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd");
-        assert!(matches!(ev[..], [HttpEvent::Malformed]), "two lengths that differ");
+        assert!(
+            matches!(ev[..], [HttpEvent::Malformed]),
+            "two lengths that differ"
+        );
         let ev = c.push(b"POST / HTTP/1.1\r\nContent-Length: x\r\n\r\n");
-        assert!(matches!(ev[..], [HttpEvent::Malformed]), "a length that is not a number");
+        assert!(
+            matches!(ev[..], [HttpEvent::Malformed]),
+            "a length that is not a number"
+        );
     }
 
     #[test]
@@ -309,15 +381,24 @@ mod tests {
         assert!(ev.is_empty());
         let ev = c.push(b"loGET / HTTP/1.1\r\n\r\n");
         assert_eq!(ev.len(), 2);
-        let HttpEvent::Request(r) = &ev[0] else { panic!() };
-        assert_eq!((r.method.as_str(), r.path.as_str(), r.body.as_slice()), ("POST", "/ipp/print", &b"hello"[..]));
-        let HttpEvent::Request(r) = &ev[1] else { panic!() };
+        let HttpEvent::Request(r) = &ev[0] else {
+            panic!()
+        };
+        assert_eq!(
+            (r.method.as_str(), r.path.as_str(), r.body.as_slice()),
+            ("POST", "/ipp/print", &b"hello"[..])
+        );
+        let HttpEvent::Request(r) = &ev[1] else {
+            panic!()
+        };
         assert_eq!(r.method, "GET");
 
         let ev = c.push(b"POST /ipp/print HTTP/1.1\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n3\r\nabc\r\n2;x=y\r\nde");
         assert_eq!(ev, [HttpEvent::Continue]);
         let ev = c.push(b"\r\n0\r\n\r\n");
-        let HttpEvent::Request(r) = &ev[0] else { panic!() };
+        let HttpEvent::Request(r) = &ev[0] else {
+            panic!()
+        };
         assert_eq!(r.body, b"abcde");
         assert!(!c.busy());
     }
@@ -326,7 +407,9 @@ mod tests {
     fn http_keeps_bodies_bounded() {
         let mut c = HttpConnection::new(4);
         let ev = c.push(b"POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\n0123456789");
-        let HttpEvent::Request(r) = &ev[0] else { panic!() };
+        let HttpEvent::Request(r) = &ev[0] else {
+            panic!()
+        };
         assert_eq!((r.body.as_slice(), r.truncated), (&b"0123"[..], true));
         assert_eq!(c.push(b"nonsense\r\n\r\n"), [HttpEvent::Malformed]);
     }

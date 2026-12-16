@@ -20,7 +20,10 @@ pub struct DiskSpec {
 /// Parse a size: bytes, or a number with K, M, G or T (binary: 64M is 64 MiB).
 pub fn parse_bytes(input: &str) -> Result<u64> {
     let s = input.trim().to_ascii_uppercase();
-    let s = s.strip_suffix("IB").or_else(|| s.strip_suffix('B')).unwrap_or(&s);
+    let s = s
+        .strip_suffix("IB")
+        .or_else(|| s.strip_suffix('B'))
+        .unwrap_or(&s);
     let (digits, shift) = match s.chars().last() {
         Some('K') => (&s[..s.len() - 1], 10),
         Some('M') => (&s[..s.len() - 1], 20),
@@ -28,7 +31,11 @@ pub fn parse_bytes(input: &str) -> Result<u64> {
         Some('T') => (&s[..s.len() - 1], 40),
         _ => (s, 0),
     };
-    let bad = || Error::invalid(format!("size '{input}' is not a number of bytes, or a number with K, M, G or T"));
+    let bad = || {
+        Error::invalid(format!(
+            "size '{input}' is not a number of bytes, or a number with K, M, G or T"
+        ))
+    };
     let n: f64 = digits.trim().parse().map_err(|_| bad())?;
     if !n.is_finite() || n <= 0.0 {
         return Err(bad());

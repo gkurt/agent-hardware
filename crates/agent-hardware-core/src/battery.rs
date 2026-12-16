@@ -25,31 +25,59 @@ pub struct BatteryState {
 impl Default for BatteryState {
     /// Full and on the charger: the state that changes nothing about how the OS behaves.
     fn default() -> Self {
-        BatteryState { level: 100, plugged: true, charging: false, minutes: FULL_RUNTIME_MIN }
+        BatteryState {
+            level: 100,
+            plugged: true,
+            charging: false,
+            minutes: FULL_RUNTIME_MIN,
+        }
     }
 }
 
 impl BatteryState {
     /// The state after the agent's change. Unset values follow from the rest: charging while
     /// plugged in below full, and time left in proportion to the charge.
-    pub fn with(self, level: Option<f32>, plugged: Option<bool>, charging: Option<bool>, minutes: Option<u32>) -> Result<BatteryState> {
-        let (level, plugged, charging) = charge(self.level, self.plugged, level, plugged, charging)?;
+    pub fn with(
+        self,
+        level: Option<f32>,
+        plugged: Option<bool>,
+        charging: Option<bool>,
+        minutes: Option<u32>,
+    ) -> Result<BatteryState> {
+        let (level, plugged, charging) =
+            charge(self.level, self.plugged, level, plugged, charging)?;
         if let Some(m) = minutes {
             if m > 100 * FULL_RUNTIME_MIN {
-                return Err(Error::invalid(format!("--minutes is at most {}", 100 * FULL_RUNTIME_MIN)));
+                return Err(Error::invalid(format!(
+                    "--minutes is at most {}",
+                    100 * FULL_RUNTIME_MIN
+                )));
             }
         }
         let minutes = minutes.unwrap_or(FULL_RUNTIME_MIN * level as u32 / 100);
-        Ok(BatteryState { level, plugged, charging, minutes })
+        Ok(BatteryState {
+            level,
+            plugged,
+            charging,
+            minutes,
+        })
     }
 }
 
 /// The level, charger and charging state after a change, the same way for every battery:
 /// charging follows (plugged in and not full) unless the agent sets it.
-fn charge(was_level: u8, was_plugged: bool, level: Option<f32>, plugged: Option<bool>, charging: Option<bool>) -> Result<(u8, bool, bool)> {
+fn charge(
+    was_level: u8,
+    was_plugged: bool,
+    level: Option<f32>,
+    plugged: Option<bool>,
+    charging: Option<bool>,
+) -> Result<(u8, bool, bool)> {
     let level = match level {
         Some(l) if !l.is_finite() || !(0.0..=100.0).contains(&l) => {
-            return Err(Error::invalid(format!("level {l} is outside 0..100 percent")))
+            return Err(Error::invalid(format!(
+                "level {l} is outside 0..100 percent"
+            )))
         }
         Some(l) => l.round() as u8,
         None => was_level,
@@ -81,15 +109,29 @@ pub struct PeripheralBattery {
 impl Default for PeripheralBattery {
     /// Full and off the cable: a wireless device just taken off its charger.
     fn default() -> Self {
-        PeripheralBattery { level: 100, plugged: false, charging: false }
+        PeripheralBattery {
+            level: 100,
+            plugged: false,
+            charging: false,
+        }
     }
 }
 
 impl PeripheralBattery {
     /// The state after the agent's change, derived as [`BatteryState::with`] derives it.
-    pub fn with(self, level: Option<f32>, plugged: Option<bool>, charging: Option<bool>) -> Result<PeripheralBattery> {
-        let (level, plugged, charging) = charge(self.level, self.plugged, level, plugged, charging)?;
-        Ok(PeripheralBattery { level, plugged, charging })
+    pub fn with(
+        self,
+        level: Option<f32>,
+        plugged: Option<bool>,
+        charging: Option<bool>,
+    ) -> Result<PeripheralBattery> {
+        let (level, plugged, charging) =
+            charge(self.level, self.plugged, level, plugged, charging)?;
+        Ok(PeripheralBattery {
+            level,
+            plugged,
+            charging,
+        })
     }
 }
 
@@ -127,26 +169,55 @@ mod tests {
 
     #[test]
     fn the_critical_level_trips_only_on_battery() {
-        let windows = CriticalPolicy { level: 5, minutes: None, action: "hibernate".into(), source: "power plan".into() };
+        let windows = CriticalPolicy {
+            level: 5,
+            minutes: None,
+            action: "hibernate".into(),
+            source: "power plan".into(),
+        };
         let full = BatteryState::default();
         assert!(!windows.trips(&full.with(Some(6.0), Some(false), None, None).unwrap()));
-        assert!(windows.trips(&full.with(Some(5.0), Some(false), None, None).unwrap()), "at the level");
-        assert!(!windows.trips(&full.with(Some(1.0), Some(true), None, None).unwrap()), "on the charger");
-        let by_time = CriticalPolicy { level: 0, minutes: Some(2), ..windows };
+        assert!(
+            windows.trips(&full.with(Some(5.0), Some(false), None, None).unwrap()),
+            "at the level"
+        );
+        assert!(
+            !windows.trips(&full.with(Some(1.0), Some(true), None, None).unwrap()),
+            "on the charger"
+        );
+        let by_time = CriticalPolicy {
+            level: 0,
+            minutes: Some(2),
+            ..windows
+        };
         assert!(by_time.trips(&full.with(Some(40.0), Some(false), None, Some(2)).unwrap()));
-        assert!(!by_time.trips(&full.with(Some(1.0), Some(false), None, Some(3)).unwrap()), "time, not percent");
+        assert!(
+            !by_time.trips(&full.with(Some(1.0), Some(false), None, Some(3)).unwrap()),
+            "time, not percent"
+        );
     }
 
     #[test]
     fn derives_what_is_left_out() {
         let full = BatteryState::default();
         let low = full.with(Some(15.0), Some(false), None, None).unwrap();
-        assert_eq!(low, BatteryState { level: 15, plugged: false, charging: false, minutes: 90 });
+        assert_eq!(
+            low,
+            BatteryState {
+                level: 15,
+                plugged: false,
+                charging: false,
+                minutes: 90
+            }
+        );
         let charging = low.with(None, Some(true), None, None).unwrap();
         assert!(charging.charging && charging.level == 15);
         let held = charging.with(None, None, Some(false), Some(30)).unwrap();
         assert!(!held.charging && held.minutes == 30);
-        assert!(low.with(None, None, Some(true), None).is_err(), "charging on battery");
+        assert!(
+            low.with(None, None, Some(true), None).is_err(),
+            "charging on battery"
+        );
         assert!(full.with(Some(101.0), None, None, None).is_err());
     }
 
@@ -154,9 +225,25 @@ mod tests {
     fn a_peripheral_battery_derives_charging_the_same_way() {
         let off = PeripheralBattery::default();
         let low = off.with(Some(20.0), None, None).unwrap();
-        assert_eq!(low, PeripheralBattery { level: 20, plugged: false, charging: false });
-        assert!(low.with(None, Some(true), None).unwrap().charging, "on the cable below full");
-        assert!(!off.with(None, Some(true), None).unwrap().charging, "full on the cable");
-        assert!(low.with(None, None, Some(true)).is_err(), "charging off the cable");
+        assert_eq!(
+            low,
+            PeripheralBattery {
+                level: 20,
+                plugged: false,
+                charging: false
+            }
+        );
+        assert!(
+            low.with(None, Some(true), None).unwrap().charging,
+            "on the cable below full"
+        );
+        assert!(
+            !off.with(None, Some(true), None).unwrap().charging,
+            "full on the cable"
+        );
+        assert!(
+            low.with(None, None, Some(true)).is_err(),
+            "charging off the cable"
+        );
     }
 }

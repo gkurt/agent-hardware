@@ -5,7 +5,11 @@ use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 
 pub(crate) fn normalize(name: &str) -> String {
-    name.trim().chars().filter(|c| *c != '-' && *c != '_').map(|c| c.to_ascii_lowercase()).collect()
+    name.trim()
+        .chars()
+        .filter(|c| *c != '-' && *c != '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 /// Declares a name-addressable enum: canonical name first, then accepted aliases.
@@ -287,19 +291,68 @@ impl GamepadModel {
     pub fn has(self, button: GamepadButton) -> bool {
         use GamepadButton as B;
         let extra = match button {
-            B::A | B::B | B::X | B::Y | B::LeftBumper | B::RightBumper | B::Back | B::Start | B::Guide | B::LeftStick | B::RightStick | B::DpadUp | B::DpadDown | B::DpadLeft | B::DpadRight => return true,
-            B::Share | B::MicMute | B::Touchpad | B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4 | B::Fn1 | B::Fn2 | B::C | B::QuickAccess | B::LeftPad | B::RightPad => button,
+            B::A
+            | B::B
+            | B::X
+            | B::Y
+            | B::LeftBumper
+            | B::RightBumper
+            | B::Back
+            | B::Start
+            | B::Guide
+            | B::LeftStick
+            | B::RightStick
+            | B::DpadUp
+            | B::DpadDown
+            | B::DpadLeft
+            | B::DpadRight => return true,
+            B::Share
+            | B::MicMute
+            | B::Touchpad
+            | B::Paddle1
+            | B::Paddle2
+            | B::Paddle3
+            | B::Paddle4
+            | B::Fn1
+            | B::Fn2
+            | B::C
+            | B::QuickAccess
+            | B::LeftPad
+            | B::RightPad => button,
         };
         match self {
             // Not the buttons that only one later model has: its report has no bits for them.
-            GamepadModel::Generic => matches!(extra, B::Share | B::MicMute | B::Touchpad | B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4),
+            GamepadModel::Generic => matches!(
+                extra,
+                B::Share
+                    | B::MicMute
+                    | B::Touchpad
+                    | B::Paddle1
+                    | B::Paddle2
+                    | B::Paddle3
+                    | B::Paddle4
+            ),
             GamepadModel::Xbox360 => false,
             GamepadModel::XboxSeries | GamepadModel::SwitchPro => extra == B::Share,
             GamepadModel::Switch2Pro => matches!(extra, B::Share | B::C | B::Paddle1 | B::Paddle3),
-            GamepadModel::SteamController => matches!(extra, B::QuickAccess | B::LeftPad | B::RightPad | B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4),
-            GamepadModel::XboxElite2 => matches!(extra, B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4),
+            GamepadModel::SteamController => matches!(
+                extra,
+                B::QuickAccess
+                    | B::LeftPad
+                    | B::RightPad
+                    | B::Paddle1
+                    | B::Paddle2
+                    | B::Paddle3
+                    | B::Paddle4
+            ),
+            GamepadModel::XboxElite2 => {
+                matches!(extra, B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4)
+            }
             GamepadModel::DualSense => matches!(extra, B::MicMute | B::Touchpad),
-            GamepadModel::DualSenseEdge => matches!(extra, B::MicMute | B::Touchpad | B::Fn1 | B::Fn2 | B::Paddle1 | B::Paddle3),
+            GamepadModel::DualSenseEdge => matches!(
+                extra,
+                B::MicMute | B::Touchpad | B::Fn1 | B::Fn2 | B::Paddle1 | B::Paddle3
+            ),
             GamepadModel::DualShock4 => extra == B::Touchpad,
         }
     }
@@ -309,7 +362,10 @@ impl GamepadModel {
     /// BTN_SELECT, as it does `back`.
     pub fn resolve(self, button: GamepadButton) -> GamepadButton {
         match (self, button) {
-            (GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4, GamepadButton::Share) => GamepadButton::Back,
+            (
+                GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4,
+                GamepadButton::Share,
+            ) => GamepadButton::Back,
             _ => button,
         }
     }
@@ -317,8 +373,16 @@ impl GamepadModel {
     /// Whether the model has an accelerometer and a gyroscope.
     pub fn has_motion(self) -> bool {
         match self {
-            GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro | GamepadModel::Switch2Pro | GamepadModel::SteamController => true,
-            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 => false,
+            GamepadModel::DualSense
+            | GamepadModel::DualSenseEdge
+            | GamepadModel::DualShock4
+            | GamepadModel::SwitchPro
+            | GamepadModel::Switch2Pro
+            | GamepadModel::SteamController => true,
+            GamepadModel::Generic
+            | GamepadModel::Xbox360
+            | GamepadModel::XboxSeries
+            | GamepadModel::XboxElite2 => false,
         }
     }
 
@@ -326,26 +390,48 @@ impl GamepadModel {
     /// the Steam Controller's trackpads (finger 0 on the left one, 1 on the right one).
     pub fn has_touchpad(self) -> bool {
         match self {
-            GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SteamController => true,
-            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 | GamepadModel::SwitchPro | GamepadModel::Switch2Pro => false,
+            GamepadModel::DualSense
+            | GamepadModel::DualSenseEdge
+            | GamepadModel::DualShock4
+            | GamepadModel::SteamController => true,
+            GamepadModel::Generic
+            | GamepadModel::Xbox360
+            | GamepadModel::XboxSeries
+            | GamepadModel::XboxElite2
+            | GamepadModel::SwitchPro
+            | GamepadModel::Switch2Pro => false,
         }
     }
 
     pub fn battery(self) -> PadBattery {
         match self {
-            GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro | GamepadModel::Switch2Pro | GamepadModel::SteamController => PadBattery::Native,
+            GamepadModel::DualSense
+            | GamepadModel::DualSenseEdge
+            | GamepadModel::DualShock4
+            | GamepadModel::SwitchPro
+            | GamepadModel::Switch2Pro
+            | GamepadModel::SteamController => PadBattery::Native,
             GamepadModel::Generic => PadBattery::Optional,
             // The wired 360 protocol has no battery field: only the wireless receiver's does.
-            GamepadModel::Xbox360 => PadBattery::None("an Xbox 360 controller reports no battery over USB"),
+            GamepadModel::Xbox360 => {
+                PadBattery::None("an Xbox 360 controller reports no battery over USB")
+            }
             // GIP has a battery message, but xpad reads none from a wired controller, and a
             // wired one is powered by the cable.
-            GamepadModel::XboxSeries | GamepadModel::XboxElite2 => PadBattery::None("a wired Xbox Series or Elite controller reports no battery over USB"),
+            GamepadModel::XboxSeries | GamepadModel::XboxElite2 => PadBattery::None(
+                "a wired Xbox Series or Elite controller reports no battery over USB",
+            ),
         }
     }
 
     /// The names of the models `wanted` picks, for an error that says which would do.
     pub fn names_of(wanted: impl Fn(GamepadModel) -> bool) -> String {
-        GamepadModel::ALL.iter().filter(|m| wanted(**m)).map(|m| m.name()).collect::<Vec<_>>().join(", ")
+        GamepadModel::ALL
+            .iter()
+            .filter(|m| wanted(**m))
+            .map(|m| m.name())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// A USB device whatever the backend: only the generic gamepad can be a uinput one.
@@ -372,11 +458,17 @@ pub struct Motion {
 impl Default for Motion {
     /// Lying still, face up.
     fn default() -> Self {
-        Motion { accel: [0.0, 0.0, -crate::G], gyro: [0.0; 3] }
+        Motion {
+            accel: [0.0, 0.0, -crate::G],
+            gyro: [0.0; 3],
+        }
     }
 }
 
-pub(crate) fn serialize_vec3<S: serde::Serializer>(v: &[f32; 3], s: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn serialize_vec3<S: serde::Serializer>(
+    v: &[f32; 3],
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
     [rounded(v[0]), rounded(v[1]), rounded(v[2])].serialize(s)
 }
 
@@ -394,9 +486,16 @@ pub type Point = [f32; 2];
 
 /// Parse `x,y` (each 0..1) into a [`Point`].
 pub fn parse_point(input: &str) -> Result<Point> {
-    let bad = || Error::invalid(format!("'{input}' is not a point: x,y, each 0..1 of the screen (0,0 top left)"));
+    let bad = || {
+        Error::invalid(format!(
+            "'{input}' is not a point: x,y, each 0..1 of the screen (0,0 top left)"
+        ))
+    };
     let (x, y) = input.split_once(',').ok_or_else(bad)?;
-    let p = [x.trim().parse::<f32>().map_err(|_| bad())?, y.trim().parse::<f32>().map_err(|_| bad())?];
+    let p = [
+        x.trim().parse::<f32>().map_err(|_| bad())?,
+        y.trim().parse::<f32>().map_err(|_| bad())?,
+    ];
     if p.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
         Ok(p)
     } else {
@@ -409,15 +508,24 @@ pub fn rounded(v: f32) -> f64 {
     (v as f64 * 1e4).round() / 1e4
 }
 
-pub(crate) fn serialize_point<S: serde::Serializer>(p: &Point, s: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn serialize_point<S: serde::Serializer>(
+    p: &Point,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
     [rounded(p[0]), rounded(p[1])].serialize(s)
 }
 
-pub(crate) fn serialize_at<S: serde::Serializer>(at: &Option<Point>, s: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn serialize_at<S: serde::Serializer>(
+    at: &Option<Point>,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
     at.map(|p| [rounded(p[0]), rounded(p[1])]).serialize(s)
 }
 
-pub(crate) fn serialize_f32<S: serde::Serializer>(v: &f32, s: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn serialize_f32<S: serde::Serializer>(
+    v: &f32,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
     rounded(*v).serialize(s)
 }
 
@@ -448,19 +556,49 @@ pub struct PenState {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InputEvent {
-    Key { key: Key, down: bool },
-    MouseButton { button: MouseButton, down: bool },
-    MouseMove { dx: i32, dy: i32 },
+    Key {
+        key: Key,
+        down: bool,
+    },
+    MouseButton {
+        button: MouseButton,
+        down: bool,
+    },
+    MouseMove {
+        dx: i32,
+        dy: i32,
+    },
     /// An absolute mouse's move to a point of the screen.
-    MouseMoveTo { #[serde(serialize_with = "serialize_point")] at: Point },
-    MouseWheel { dx: i32, dy: i32 },
-    PadButton { button: GamepadButton, down: bool },
-    Stick { stick: Stick, x: f32, y: f32 },
-    Trigger { trigger: Trigger, value: f32 },
-    HeadsetButton { button: HeadsetButton, down: bool },
+    MouseMoveTo {
+        #[serde(serialize_with = "serialize_point")]
+        at: Point,
+    },
+    MouseWheel {
+        dx: i32,
+        dy: i32,
+    },
+    PadButton {
+        button: GamepadButton,
+        down: bool,
+    },
+    Stick {
+        stick: Stick,
+        x: f32,
+        y: f32,
+    },
+    Trigger {
+        trigger: Trigger,
+        value: f32,
+    },
+    HeadsetButton {
+        button: HeadsetButton,
+        down: bool,
+    },
     /// Where each finger is touching (`None`: lifted). Fingers that move together are one
     /// event, so the OS sees them move in the same frame.
-    Touch { points: [Option<Point>; MAX_TOUCHES] },
+    Touch {
+        points: [Option<Point>; MAX_TOUCHES],
+    },
     Pen(PenState),
     /// A pad's motion sensors, both at once: what they read now.
     Motion(Motion),
@@ -470,7 +608,10 @@ impl InputEvent {
     /// Whether it lets a key or button go.
     pub fn releases(&self) -> bool {
         match self {
-            InputEvent::Key { down, .. } | InputEvent::MouseButton { down, .. } | InputEvent::PadButton { down, .. } | InputEvent::HeadsetButton { down, .. } => !down,
+            InputEvent::Key { down, .. }
+            | InputEvent::MouseButton { down, .. }
+            | InputEvent::PadButton { down, .. }
+            | InputEvent::HeadsetButton { down, .. } => !down,
             InputEvent::MouseMove { .. }
             | InputEvent::MouseMoveTo { .. }
             | InputEvent::MouseWheel { .. }
@@ -505,9 +646,11 @@ mod tests {
 
     #[test]
     fn combos() {
-        assert_eq!(parse_combo("Ctrl+Shift+T").unwrap(), vec![Key::LeftCtrl, Key::LeftShift, Key::T]);
+        assert_eq!(
+            parse_combo("Ctrl+Shift+T").unwrap(),
+            vec![Key::LeftCtrl, Key::LeftShift, Key::T]
+        );
         assert_eq!(parse_combo("page_up").unwrap(), vec![Key::PageUp]);
         assert!(parse_combo("ctrl+nope").is_err());
     }
-
 }

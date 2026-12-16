@@ -78,10 +78,32 @@ pub fn check(host: &str, path: &str, head: bool) -> Option<(u16, Vec<u8>)> {
     if !is_check(host) {
         return None;
     }
-    let found = CHECKS.iter().find(|c| c.host.eq_ignore_ascii_case(host) && c.path.is_none_or(|p| p == path));
+    let found = CHECKS
+        .iter()
+        .find(|c| c.host.eq_ignore_ascii_case(host) && c.path.is_none_or(|p| p == path));
     Some(match found {
-        Some(c) => (c.status, response(c.status, c.headers, "text/plain; charset=utf-8", c.body.as_bytes(), head, false)),
-        None => (404, response(404, &[], "text/plain; charset=utf-8", b"not found\n", head, false)),
+        Some(c) => (
+            c.status,
+            response(
+                c.status,
+                c.headers,
+                "text/plain; charset=utf-8",
+                c.body.as_bytes(),
+                head,
+                false,
+            ),
+        ),
+        None => (
+            404,
+            response(
+                404,
+                &[],
+                "text/plain; charset=utf-8",
+                b"not found\n",
+                head,
+                false,
+            ),
+        ),
     })
 }
 
@@ -89,7 +111,14 @@ pub fn check(host: &str, path: &str, head: bool) -> Option<(u16, Vec<u8>)> {
 /// send (RFC 9110 §15.4.3).
 pub fn redirect(url: &str, head: bool) -> Vec<u8> {
     let body = format!("<a href=\"{url}\">Sign in to the network</a>\n");
-    response(302, &[("Location", url), ("Cache-Control", "no-store")], "text/html; charset=utf-8", body.as_bytes(), head, false)
+    response(
+        302,
+        &[("Location", url), ("Cache-Control", "no-store")],
+        "text/html; charset=utf-8",
+        body.as_bytes(),
+        head,
+        false,
+    )
 }
 
 /// What the portal's own host answers, at the gateway: the page, the Accept button's POST,
@@ -98,18 +127,51 @@ pub fn serve(open: bool, method: &str, path: &str, url: &str, head: bool) -> (u1
     if path == "/api" {
         // RFC 8908 §5: whether the network is captive, and where its user portal is.
         let body = format!("{{\"captive\": {}, \"user-portal-url\": \"{url}\"}}", !open);
-        return (200, response(200, &[("Cache-Control", "private")], "application/captive+json", body.as_bytes(), head, false), false);
+        return (
+            200,
+            response(
+                200,
+                &[("Cache-Control", "private")],
+                "application/captive+json",
+                body.as_bytes(),
+                head,
+                false,
+            ),
+            false,
+        );
     }
     if path == "/accept" && method.eq_ignore_ascii_case("POST") {
         // See Other back to the page, which now says the network is open (RFC 9110 §15.4.4).
-        return (303, response(303, &[("Location", url)], "text/plain; charset=utf-8", b"accepted\n", false, false), true);
+        return (
+            303,
+            response(
+                303,
+                &[("Location", url)],
+                "text/plain; charset=utf-8",
+                b"accepted\n",
+                false,
+                false,
+            ),
+            true,
+        );
     }
     let page = if open {
         "<!doctype html><html><head><title>agent-hardware network</title></head><body><h1>You are online</h1><p>This network's portal is open.</p></body></html>\n".to_string()
     } else {
         "<!doctype html><html><head><title>agent-hardware network</title></head><body><h1>Sign in to the network</h1><p>This is agent-hardware's captive portal. Accept its terms to use the network.</p><form method=\"post\" action=\"/accept\"><button type=\"submit\" id=\"accept\">Accept</button></form></body></html>\n".to_string()
     };
-    (200, response(200, &[("Cache-Control", "no-store")], "text/html; charset=utf-8", page.as_bytes(), head, false), false)
+    (
+        200,
+        response(
+            200,
+            &[("Cache-Control", "no-store")],
+            "text/html; charset=utf-8",
+            page.as_bytes(),
+            head,
+            false,
+        ),
+        false,
+    )
 }
 
 /// The portal's URL: by its name where the host has the network's DNS, by address where it

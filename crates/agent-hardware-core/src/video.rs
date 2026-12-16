@@ -17,7 +17,11 @@ pub struct VideoFormat {
 
 impl Default for VideoFormat {
     fn default() -> Self {
-        VideoFormat { width: 640, height: 480, fps: 30 }
+        VideoFormat {
+            width: 640,
+            height: 480,
+            fps: 30,
+        }
     }
 }
 
@@ -29,7 +33,9 @@ impl VideoFormat {
             let (w, h) = size
                 .to_ascii_lowercase()
                 .split_once('x')
-                .and_then(|(w, h)| Some((w.trim().parse::<u16>().ok()?, h.trim().parse::<u16>().ok()?)))
+                .and_then(|(w, h)| {
+                    Some((w.trim().parse::<u16>().ok()?, h.trim().parse::<u16>().ok()?))
+                })
                 .ok_or_else(|| Error::invalid(format!("size '{size}' is not WIDTHxHEIGHT")))?;
             f.width = w;
             f.height = h;
@@ -38,7 +44,9 @@ impl VideoFormat {
             f.fps = fps;
         }
         if f.width < 16 || f.height < 16 || f.width > 1920 || f.height > 1080 || f.width % 2 != 0 {
-            return Err(Error::invalid("camera size must be 16x16 to 1920x1080, with an even width"));
+            return Err(Error::invalid(
+                "camera size must be 16x16 to 1920x1080, with an even width",
+            ));
         }
         if !(1..=60).contains(&f.fps) {
             return Err(Error::invalid("camera fps must be 1 to 60"));
@@ -144,10 +152,15 @@ fn parse_color(s: &str) -> Result<[u8; 3]> {
         return Ok(c);
     }
     let hex = s.strip_prefix('#').unwrap_or(s);
-    let byte = |i: usize| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
+    let byte = |i: usize| {
+        hex.get(i..i + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+    };
     match (hex.len(), byte(0), byte(2), byte(4)) {
         (6, Some(r), Some(g), Some(b)) => Ok([r, g, b]),
-        _ => Err(Error::invalid(format!("'{s}' is not a color (use #rrggbb or a name like red)"))),
+        _ => Err(Error::invalid(format!(
+            "'{s}' is not a color (use #rrggbb or a name like red)"
+        ))),
     }
 }
 
@@ -157,7 +170,11 @@ pub fn yuv([r, g, b]: [u8; 3]) -> [u8; 3] {
     let y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
     let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
     let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-    [y.clamp(0, 255) as u8, u.clamp(0, 255) as u8, v.clamp(0, 255) as u8]
+    [
+        y.clamp(0, 255) as u8,
+        u.clamp(0, 255) as u8,
+        v.clamp(0, 255) as u8,
+    ]
 }
 
 #[cfg(test)]
@@ -166,7 +183,14 @@ mod tests {
 
     #[test]
     fn formats() {
-        assert_eq!(VideoFormat::parse(Some("1280x720"), Some(15)).unwrap(), VideoFormat { width: 1280, height: 720, fps: 15 });
+        assert_eq!(
+            VideoFormat::parse(Some("1280x720"), Some(15)).unwrap(),
+            VideoFormat {
+                width: 1280,
+                height: 720,
+                fps: 15
+            }
+        );
         assert!(VideoFormat::parse(Some("641x480"), None).is_err());
         assert!(VideoFormat::parse(Some("big"), None).is_err());
         assert_eq!(VideoFormat::default().interval_100ns(), 333_333);
@@ -174,15 +198,29 @@ mod tests {
 
     #[test]
     fn patterns() {
-        let f = VideoFormat { width: 64, height: 48, fps: 30 };
-        assert_eq!(Pattern::parse("color:#ff0000").unwrap().unwrap(), Pattern::Color([255, 0, 0]));
-        assert_eq!(Pattern::parse("COLOR:red").unwrap().unwrap().name(), "color:#ff0000");
+        let f = VideoFormat {
+            width: 64,
+            height: 48,
+            fps: 30,
+        };
+        assert_eq!(
+            Pattern::parse("color:#ff0000").unwrap().unwrap(),
+            Pattern::Color([255, 0, 0])
+        );
+        assert_eq!(
+            Pattern::parse("COLOR:red").unwrap().unwrap().name(),
+            "color:#ff0000"
+        );
         assert!(Pattern::parse("color:nope").unwrap().is_err());
         assert!(Pattern::parse("/tmp/x.png").is_none());
         for p in [Pattern::Bars, Pattern::Color([1, 2, 3])] {
             assert_eq!(p.render(f, 7).len(), f.frame_len());
         }
-        assert_ne!(Pattern::Bars.render(f, 0), Pattern::Bars.render(f, 1), "bars move");
+        assert_ne!(
+            Pattern::Bars.render(f, 0),
+            Pattern::Bars.render(f, 1),
+            "bars move"
+        );
     }
 
     #[test]

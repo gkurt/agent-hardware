@@ -30,13 +30,19 @@ pub const DLL_ENV: &str = "AGENT_HARDWARE_VCAM_DLL";
 /// The DLL this build ships, or `None` with the places looked in.
 pub fn shipped() -> std::result::Result<PathBuf, Vec<PathBuf>> {
     let mut looked = Vec::new();
-    if let Some(path) = std::env::var_os(DLL_ENV).filter(|v| !v.is_empty()).map(PathBuf::from) {
+    if let Some(path) = std::env::var_os(DLL_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
         if path.is_file() {
             return Ok(path);
         }
         looked.push(path);
     }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
         let mut dirs = vec![dir.clone(), dir.join("deps")];
         dirs.extend(dir.parent().map(Path::to_path_buf));
         for candidate in dirs.into_iter().map(|d| d.join(DLL_NAME)) {
@@ -70,7 +76,10 @@ pub fn install(source: &Path) -> std::io::Result<PathBuf> {
     if dest.is_file() {
         return Ok(dest);
     }
-    let temp = dir.join(format!("agent_hardware_vcam-{hex}.{}.tmp", std::process::id()));
+    let temp = dir.join(format!(
+        "agent_hardware_vcam-{hex}.{}.tmp",
+        std::process::id()
+    ));
     std::fs::write(&temp, &bytes)?;
     if let Err(e) = std::fs::rename(&temp, &dest) {
         let _ = std::fs::remove_file(&temp);
@@ -94,7 +103,10 @@ pub fn sweep(keep: &[PathBuf]) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         let ours = name.starts_with("agent_hardware_vcam-") && name.ends_with(".dll");
         if ours && !keep.iter().any(|k| k.eq(&path)) {
             let _ = std::fs::remove_file(&path);

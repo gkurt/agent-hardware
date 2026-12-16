@@ -30,7 +30,13 @@ pub(crate) struct Recorder {
 
 impl Recorder {
     pub(crate) fn new(now: u64, wall: u64) -> Recorder {
-        Recorder { start: now, start_wall: wall, frames: VecDeque::new(), bytes: 0, dropped: 0 }
+        Recorder {
+            start: now,
+            start_wall: wall,
+            frames: VecDeque::new(),
+            bytes: 0,
+            dropped: 0,
+        }
     }
 
     pub(crate) fn push(&mut self, now: u64, direction: Direction, frame: &[u8]) {
@@ -38,7 +44,9 @@ impl Recorder {
         self.bytes += frame.len();
         self.frames.push_back((at, direction, frame.to_vec()));
         while self.bytes > MAX_BYTES {
-            let Some((_, _, gone)) = self.frames.pop_front() else { break };
+            let Some((_, _, gone)) = self.frames.pop_front() else {
+                break;
+            };
             self.bytes -= gone.len();
             self.dropped += 1;
         }
@@ -50,7 +58,13 @@ impl Recorder {
         for (at, direction, frame) in &self.frames {
             file.extend_from_slice(&enhanced_packet(*at, *direction, frame));
         }
-        Capture { frames: self.frames.len(), bytes: self.bytes, dropped: self.dropped, micros: now.saturating_sub(self.start), pcapng: file }
+        Capture {
+            frames: self.frames.len(),
+            bytes: self.bytes,
+            dropped: self.dropped,
+            micros: now.saturating_sub(self.start),
+            pcapng: file,
+        }
     }
 }
 
@@ -151,7 +165,10 @@ mod tests {
             let kind = u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
             let len = u32::from_le_bytes(file[at + 4..at + 8].try_into().unwrap()) as usize;
             assert_eq!(len % 4, 0);
-            assert_eq!(u32::from_le_bytes(file[at + len - 4..at + len].try_into().unwrap()) as usize, len);
+            assert_eq!(
+                u32::from_le_bytes(file[at + len - 4..at + len].try_into().unwrap()) as usize,
+                len
+            );
             kinds.push(kind);
             at += len;
         }

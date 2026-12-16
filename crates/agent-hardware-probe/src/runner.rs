@@ -46,13 +46,19 @@ impl Cli {
                 sibling.is_file().then_some(sibling)
             })
             .unwrap_or_else(|| PathBuf::from(name));
-        Cli { at: At::Here(exe), session }
+        Cli {
+            at: At::Here(exe),
+            session,
+        }
     }
 
     /// The CLI on the host of the VM this probe is in. The relay gives every command the
     /// session of the VM.
     pub fn on_host(relay: Relay, session: String) -> Cli {
-        Cli { at: At::Host(relay), session }
+        Cli {
+            at: At::Host(relay),
+            session,
+        }
     }
 
     pub fn name(&self) -> String {
@@ -74,7 +80,10 @@ impl Cli {
     }
 
     pub fn with_session(&self, session: String) -> Cli {
-        Cli { at: self.at.clone(), session }
+        Cli {
+            at: self.at.clone(),
+            session,
+        }
     }
 
     /// Run a command and return its envelope.
@@ -89,7 +98,12 @@ impl Cli {
             .output()
             .map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
         serde_json::from_slice(&out.stdout).map_err(|e| {
-            format!("`{}` printed no envelope ({e}): {}{}", args.join(" "), String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+            format!(
+                "`{}` printed no envelope ({e}): {}{}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
         })
     }
 
@@ -108,7 +122,9 @@ impl Cli {
 fn environment() -> Vec<&'static str> {
     let mut tags = vec![std::env::consts::OS];
     if cfg!(target_os = "linux") {
-        let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().to_lowercase();
+        let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .unwrap_or_default()
+            .to_lowercase();
         if release.contains("microsoft") || release.contains("wsl") {
             tags.push("wsl");
         }
@@ -119,17 +135,25 @@ fn environment() -> Vec<&'static str> {
         if !(ipp_usb && installed("lp")) {
             tags.push("no-print");
         }
-        if !(ipp_usb && installed("scanimage") && std::path::Path::new("/etc/sane.d/airscan.conf").exists()) {
+        if !(ipp_usb
+            && installed("scanimage")
+            && std::path::Path::new("/etc/sane.d/airscan.conf").exists())
+        {
             tags.push("no-scan");
         }
         // An X11 session (not Wayland, where XWayland lists its own devices, not the
         // kernel's), with xinput to ask X about its devices.
-        if std::env::var_os("DISPLAY").is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none() && installed("xinput") {
+        if std::env::var_os("DISPLAY").is_some()
+            && std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && installed("xinput")
+        {
             tags.push("x11");
         }
     }
     // A CI runner: no desktop session, so nothing a session starts (udisks' automount).
-    if std::env::var_os("GITHUB_ACTIONS").is_some() || std::env::var("CI").is_ok_and(|v| v == "true") {
+    if std::env::var_os("GITHUB_ACTIONS").is_some()
+        || std::env::var("CI").is_ok_and(|v| v == "true")
+    {
         tags.push("ci");
     }
     tags
@@ -138,14 +162,17 @@ fn environment() -> Vec<&'static str> {
 /// A program in the system's bin directories, where a package installs it (ipp-usb is in
 /// sbin, which a user's PATH may leave out).
 fn installed(program: &str) -> bool {
-    ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin"].iter().any(|d| std::path::Path::new(d).join(program).is_file())
+    ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin"]
+        .iter()
+        .any(|d| std::path::Path::new(d).join(program).is_file())
 }
 
 /// Whether a step's `only` list lets it run here: one of its tags applies (or it has only
 /// `!` tags), and none of its `!tag`s does.
 fn runs_here(only: &[String], env: &[&str], via: Option<&str>) -> bool {
     let (not, yes): (Vec<&String>, Vec<&String>) = only.iter().partition(|t| t.starts_with('!'));
-    (yes.is_empty() || yes.iter().any(|t| applies(t, env, via))) && !not.iter().any(|t| applies(&t[1..], env, via))
+    (yes.is_empty() || yes.iter().any(|t| applies(t, env, via)))
+        && !not.iter().any(|t| applies(&t[1..], env, via))
 }
 
 /// Whether a tag (`linux`, or `linux:usb` with a backend) names this environment and run.
@@ -158,38 +185,73 @@ fn applies(tag: &str, env: &[&str], via: Option<&str>) -> bool {
 
 /// Expand scenarios into runs, one per backend `status` reports for the kind under test.
 /// Returns the runs and the scenarios skipped, with why.
-pub fn plan<'a>(scenarios: &'a [Scenario], status: &Value, env: &[&str], only_via: &[String]) -> (Vec<Run<'a>>, Vec<(&'a Scenario, String)>) {
+pub fn plan<'a>(
+    scenarios: &'a [Scenario],
+    status: &Value,
+    env: &[&str],
+    only_via: &[String],
+) -> (Vec<Run<'a>>, Vec<(&'a Scenario, String)>) {
     let mut runs = Vec::new();
     let mut skipped = Vec::new();
     let backends = status["backends"].as_array().cloned().unwrap_or_default();
     'scenarios: for s in scenarios {
         for tag in env {
             if let Some(reason) = s.skip.get(*tag) {
-                skipped.push((s, format!("{tag}: {}", reason.as_str().unwrap_or("skipped here"))));
+                skipped.push((
+                    s,
+                    format!("{tag}: {}", reason.as_str().unwrap_or("skipped here")),
+                ));
                 continue 'scenarios;
             }
         }
         let mut unavailable = Vec::new();
         let mut vias = Vec::new();
         for b in &backends {
-            let serves = b["kinds"].as_array().is_some_and(|k| k.iter().any(|k| k == s.kind.as_str()));
-            let Some(via) = b["via"].as_str() else { continue };
-            if !serves || (!s.via.is_empty() && !s.via.iter().any(|v| v == via)) || (!only_via.is_empty() && !only_via.iter().any(|v| v == via)) {
+            let serves = b["kinds"]
+                .as_array()
+                .is_some_and(|k| k.iter().any(|k| k == s.kind.as_str()));
+            let Some(via) = b["via"].as_str() else {
+                continue;
+            };
+            if !serves
+                || (!s.via.is_empty() && !s.via.iter().any(|v| v == via))
+                || (!only_via.is_empty() && !only_via.iter().any(|v| v == via))
+            {
                 continue;
             }
-            if let Some((tag, reason)) = env.iter().find_map(|t| s.skip.get(&format!("{t}:{via}")).map(|r| (t, r))) {
-                skipped.push((s, format!("{tag}:{via}: {}", reason.as_str().unwrap_or("skipped here"))));
+            if let Some((tag, reason)) = env
+                .iter()
+                .find_map(|t| s.skip.get(&format!("{t}:{via}")).map(|r| (t, r)))
+            {
+                skipped.push((
+                    s,
+                    format!("{tag}:{via}: {}", reason.as_str().unwrap_or("skipped here")),
+                ));
             } else if b["available"] == true {
                 vias.push(via.to_string());
             } else {
-                unavailable.push(format!("{via}: {}", b.get("reason").or(b.get("fix")).unwrap_or(&Value::Null)));
+                unavailable.push(format!(
+                    "{via}: {}",
+                    b.get("reason").or(b.get("fix")).unwrap_or(&Value::Null)
+                ));
             }
         }
-        if vias.is_empty() && !skipped.last().is_some_and(|(last, _)| std::ptr::eq(*last, s)) {
-            let why = if unavailable.is_empty() { "no backend here plugs it".to_string() } else { unavailable.join("; ") };
+        if vias.is_empty()
+            && !skipped
+                .last()
+                .is_some_and(|(last, _)| std::ptr::eq(*last, s))
+        {
+            let why = if unavailable.is_empty() {
+                "no backend here plugs it".to_string()
+            } else {
+                unavailable.join("; ")
+            };
             skipped.push((s, format!("no available backend for {}: {why}", s.kind)));
         }
-        runs.extend(vias.into_iter().map(|via| Run { scenario: s, via: Some(via) }));
+        runs.extend(vias.into_iter().map(|via| Run {
+            scenario: s,
+            via: Some(via),
+        }));
     }
     (runs, skipped)
 }
@@ -199,7 +261,9 @@ fn arg_string(v: &Value) -> Result<String, String> {
         Value::String(s) => Ok(s.clone()),
         Value::Number(n) => Ok(n.to_string()),
         Value::Bool(b) => Ok(b.to_string()),
-        other => Err(format!("argument {other} is not a word (a missing device field?)")),
+        other => Err(format!(
+            "argument {other} is not a word (a missing device field?)"
+        )),
     }
 }
 
@@ -212,8 +276,16 @@ impl Consent {
         if !cfg!(windows) {
             return Consent(None);
         }
-        let script = format!("& {{ {} }} -Account '{}'", include_str!("consent.ps1"), account.replace('\'', "''"));
-        let child = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn();
+        let script = format!(
+            "& {{ {} }} -Account '{}'",
+            include_str!("consent.ps1"),
+            account.replace('\'', "''")
+        );
+        let child = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .spawn();
         if let Err(e) = &child {
             eprintln!("cannot confirm Windows' security key dialogs: {e}");
         }
@@ -246,7 +318,13 @@ pub fn page(shared: &Shared, command: Value, timeout: Duration) -> Result<Value,
 
 /// Run one scenario on one backend. The page is reset and the session stopped afterwards,
 /// whatever happened.
-pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
+pub fn execute(
+    run: &Run,
+    cli: &Cli,
+    shared: &Shared,
+    restart: &mut dyn FnMut() -> Result<(), String>,
+    verbose: bool,
+) -> Result<(), String> {
     // The session's name repeats between invocations, so a probe killed mid-run left its daemon
     // and devices under it: stop that first, so the run starts with nothing plugged.
     let _ = cli.envelope(&["stop".to_string()]);
@@ -254,7 +332,12 @@ pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() 
     RECORDED.lock().unwrap_or_else(|e| e.into_inner()).clear();
     // A failure says what the devices and the OS had at that moment, before the session
     // unplugs them: what a CI log needs when the run cannot be watched.
-    let result = steps(run, cli, shared, restart, verbose).map_err(|e| format!("{e}{}", state_at_failure(cli, run.scenario.uses_page().then_some(shared))));
+    let result = steps(run, cli, shared, restart, verbose).map_err(|e| {
+        format!(
+            "{e}{}",
+            state_at_failure(cli, run.scenario.uses_page().then_some(shared))
+        )
+    });
     if run.scenario.uses_page() {
         let _ = page(shared, json!({"do": "reset"}), PAGE_TIMEOUT);
     }
@@ -268,14 +351,26 @@ pub fn execute(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() 
 fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
     let mut out = String::new();
     if let Some(shared) = page_of {
-        let now = page(shared, json!({"do": "state"}), PAGE_TIMEOUT).map(|done| done["result"].clone());
-        out.push_str(&format!("\n      page now: {}", now.unwrap_or_else(|e| json!(e))));
+        let now =
+            page(shared, json!({"do": "state"}), PAGE_TIMEOUT).map(|done| done["result"].clone());
+        out.push_str(&format!(
+            "\n      page now: {}",
+            now.unwrap_or_else(|e| json!(e))
+        ));
     }
     if let Ok(data) = cli.ok(&["list".to_string()]) {
         for d in data["devices"].as_array().into_iter().flatten() {
-            out.push_str(&format!("\n      device {}: observed {} os {}", d["id"], d["observed"], d["os"]));
+            out.push_str(&format!(
+                "\n      device {}: observed {} os {}",
+                d["id"], d["observed"], d["os"]
+            ));
             #[cfg(target_os = "linux")]
-            for event in d["os"]["event_nodes"].as_array().into_iter().flatten().filter_map(|e| e.as_str()) {
+            for event in d["os"]["event_nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str())
+            {
                 out.push_str(&joystick_state(event));
             }
         }
@@ -291,7 +386,10 @@ fn state_at_failure(cli: &Cli, page_of: Option<&Shared>) -> String {
         }
     }
     if cfg!(target_os = "linux") {
-        out.push_str(&format!("\n      browser has open: {}", browser_nodes().join(" ")));
+        out.push_str(&format!(
+            "\n      browser has open: {}",
+            browser_nodes().join(" ")
+        ));
     }
     out
 }
@@ -323,10 +421,20 @@ fn record_pad(plugged: &Value) {
     use std::io::Read;
     let start = Instant::now();
     let note = move |line: String| {
-        RECORDED.lock().unwrap_or_else(|e| e.into_inner()).push(format!("+{} ms {line}", start.elapsed().as_millis()));
+        RECORDED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(format!("+{} ms {line}", start.elapsed().as_millis()));
     };
-    let hidraw = plugged["os"]["hidraw_nodes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(|n| (n.to_string(), true));
-    let event = plugged["os"]["event_nodes"][0].as_str().map(|n| (n.to_string(), false));
+    let hidraw = plugged["os"]["hidraw_nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str())
+        .map(|n| (n.to_string(), true));
+    let event = plugged["os"]["event_nodes"][0]
+        .as_str()
+        .map(|n| (n.to_string(), false));
     for (node, is_hidraw) in hidraw.chain(event) {
         std::thread::spawn(move || {
             // udev grants access a moment after the node appears.
@@ -340,7 +448,9 @@ fn record_pad(plugged: &Value) {
                     Err(_) => std::thread::sleep(Duration::from_millis(50)),
                 }
             }
-            let Some(mut file) = file else { return note(format!("{node}: could not open it")) };
+            let Some(mut file) = file else {
+                return note(format!("{node}: could not open it"));
+            };
             note(format!("{node}: reading"));
             let mut buf = [0u8; 4096];
             // Reads end when the device goes (ENODEV).
@@ -349,7 +459,10 @@ fn record_pad(plugged: &Value) {
                     break;
                 }
                 if is_hidraw {
-                    let hex: Vec<String> = buf[..n.min(12)].iter().map(|b| format!("{b:02x}")).collect();
+                    let hex: Vec<String> = buf[..n.min(12)]
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
                     note(format!("{node}: report of {n} bytes {}", hex.join(" ")));
                     continue;
                 }
@@ -360,7 +473,10 @@ fn record_pad(plugged: &Value) {
                     if kind == 1 {
                         let code = u16::from_le_bytes([e[18], e[19]]);
                         let value = i32::from_le_bytes([e[20], e[21], e[22], e[23]]);
-                        note(format!("{node}: key {code} {}", if value == 0 { "up" } else { "down" }));
+                        note(format!(
+                            "{node}: key {code} {}",
+                            if value == 0 { "up" } else { "down" }
+                        ));
                     }
                 }
             }
@@ -376,11 +492,17 @@ fn joystick_state(event: &str) -> String {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let name = event.rsplit('/').next().unwrap_or_default();
-    let Some(js) = js_beside(event) else { return String::new() };
+    let Some(js) = js_beside(event) else {
+        return String::new();
+    };
     // O_NONBLOCK, and read a second after opening: joydev replays the state as of the first
     // read, and a driver that polls the device only while it is open (hid-generic) has its
     // first report by then (about a second over USB/IP in WSL).
-    let mut file = match std::fs::OpenOptions::new().read(true).custom_flags(0o4000).open(format!("/dev/input/{js}")) {
+    let mut file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(0o4000)
+        .open(format!("/dev/input/{js}"))
+    {
         Ok(f) => f,
         Err(e) => return format!("\n      /dev/input/{js}: {e}"),
     };
@@ -395,7 +517,10 @@ fn joystick_state(event: &str) -> String {
     }
     // struct js_event (linux/joystick.h): u32 time, s16 value, u8 type, u8 number; the
     // replay first (type | 0x80), then changes, applied in order.
-    let (mut buttons, mut axes) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+    let (mut buttons, mut axes) = (
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    );
     for e in events.chunks_exact(8) {
         let value = i16::from_le_bytes([e[4], e[5]]);
         match e[6] & 0x7f {
@@ -408,7 +533,11 @@ fn joystick_state(event: &str) -> String {
             _ => {}
         }
     }
-    let held: Vec<u8> = buttons.iter().filter(|(_, down)| **down).map(|(n, _)| *n).collect();
+    let held: Vec<u8> = buttons
+        .iter()
+        .filter(|(_, down)| **down)
+        .map(|(n, _)| *n)
+        .collect();
     let axes: Vec<i16> = axes.into_values().collect();
     format!("\n      /dev/input/{js} (beside {name}), as the kernel has it: buttons held {held:?}, axes {axes:?}")
 }
@@ -419,10 +548,17 @@ fn browser_nodes() -> Vec<String> {
     let mut nodes = std::collections::BTreeSet::new();
     for proc in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
         let comm = std::fs::read_to_string(proc.path().join("comm")).unwrap_or_default();
-        if !["chrome", "chromium", "msedge"].iter().any(|b| comm.trim().starts_with(b)) {
+        if !["chrome", "chromium", "msedge"]
+            .iter()
+            .any(|b| comm.trim().starts_with(b))
+        {
             continue;
         }
-        for fd in std::fs::read_dir(proc.path().join("fd")).into_iter().flatten().flatten() {
+        for fd in std::fs::read_dir(proc.path().join("fd"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             if let Ok(target) = std::fs::read_link(fd.path()) {
                 let t = target.to_string_lossy();
                 if t.starts_with("/dev/input/") || t.starts_with("/dev/hidraw") {
@@ -434,7 +570,13 @@ fn browser_nodes() -> Vec<String> {
     nodes.into_iter().collect()
 }
 
-fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Result<(), String> {
+fn steps(
+    run: &Run,
+    cli: &Cli,
+    shared: &Shared,
+    restart: &mut dyn FnMut() -> Result<(), String>,
+    verbose: bool,
+) -> Result<(), String> {
     if run.scenario.uses_page() {
         page(shared, json!({"do": "reset"}), PAGE_TIMEOUT)?;
     }
@@ -450,7 +592,21 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             Some(hint) => format!("step {n}: {e}\n      hint: {hint}"),
             None => format!("step {n}: {e}"),
         };
-        let Step { plug, alias, args, run: command, check, page: page_cmd, native: native_cmd, expect, restart_browser, timeout_ms, hint, tries, only } = step;
+        let Step {
+            plug,
+            alias,
+            args,
+            run: command,
+            check,
+            page: page_cmd,
+            native: native_cmd,
+            expect,
+            restart_browser,
+            timeout_ms,
+            hint,
+            tries,
+            only,
+        } = step;
         if !runs_here(only, &env, run.via.as_deref()) {
             if verbose {
                 eprintln!("    step {n}: only on {}", only.join(", "));
@@ -486,7 +642,13 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
         } else if let Some(command) = command {
             mark = shared.last_event();
             let words = scenario::substitute(&Value::Array(command.clone()), &devices);
-            let words = words.as_array().unwrap().iter().map(arg_string).collect::<Result<Vec<_>, _>>().map_err(fail)?;
+            let words = words
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(arg_string)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(fail)?;
             // `tries`: run it again while what it returns does not match `check`, for state
             // that reaches the device a moment later (what the OS writes to it).
             let tries = tries.unwrap_or(1).max(1);
@@ -499,7 +661,10 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
                     break;
                 }
                 if attempt == tries {
-                    return Err(fail(format!("`{}` returned {data}, which does not match {pattern}", words.join(" "))));
+                    return Err(fail(format!(
+                        "`{}` returned {data}, which does not match {pattern}",
+                        words.join(" ")
+                    )));
                 }
                 std::thread::sleep(Duration::from_millis(300));
             }
@@ -509,7 +674,9 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             last_run = Some(words);
         } else if let Some(cmd) = page_cmd {
             mark = shared.last_event();
-            let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(PAGE_TIMEOUT);
+            let timeout = timeout_ms
+                .map(Duration::from_millis)
+                .unwrap_or(PAGE_TIMEOUT);
             let mut cmd = scenario::substitute(cmd, &devices);
             // The account has the run's name, by which its dialogs are told from another site's.
             let _consent = (cmd["do"] == "webauthn-create").then(|| {
@@ -520,7 +687,10 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             if let Some(pattern) = check {
                 let pattern = scenario::substitute(pattern, &devices);
                 if !scenario::matches(&pattern, &done["result"]) {
-                    return Err(fail(format!("the page's {cmd} returned {}, which does not match {pattern}", done["result"])));
+                    return Err(fail(format!(
+                        "the page's {cmd} returned {}, which does not match {pattern}",
+                        done["result"]
+                    )));
                 }
             }
             if let Some(name) = alias {
@@ -549,7 +719,9 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
                     break;
                 }
                 if attempt == tries {
-                    return Err(fail(format!("{cmd} returned {data}, which does not match {pattern}")));
+                    return Err(fail(format!(
+                        "{cmd} returned {data}, which does not match {pattern}"
+                    )));
                 }
                 std::thread::sleep(Duration::from_millis(300));
             }
@@ -558,7 +730,9 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
             }
         } else if let Some(pattern) = expect {
             let pattern = scenario::substitute(pattern, &devices);
-            let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(DEFAULT_TIMEOUT);
+            let timeout = timeout_ms
+                .map(Duration::from_millis)
+                .unwrap_or(DEFAULT_TIMEOUT);
             let tries = tries.unwrap_or(1).max(1);
             let mut seen = false;
             for attempt in 1..=tries {
@@ -571,13 +745,19 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
                         cli.ok(words).map_err(fail)?;
                     }
                 }
-                if shared.wait_event(mark, timeout, |e| scenario::matches(&pattern, e)).is_some() {
+                if shared
+                    .wait_event(mark, timeout, |e| scenario::matches(&pattern, e))
+                    .is_some()
+                {
                     seen = true;
                     break;
                 }
             }
             if !seen {
-                return Err(fail(format!("no event matching {pattern} within {timeout:?}{}", recent(shared, mark, &pattern))));
+                return Err(fail(format!(
+                    "no event matching {pattern} within {timeout:?}{}",
+                    recent(shared, mark, &pattern)
+                )));
             }
         }
     }
@@ -592,11 +772,21 @@ fn recent(shared: &Shared, mark: u64, pattern: &Value) -> String {
         Some(t) => events.iter().filter(|e| e.get("type") == Some(t)).collect(),
         None => Vec::new(),
     };
-    let pick: Vec<&Value> = if same.is_empty() { events.iter().collect() } else { same };
+    let pick: Vec<&Value> = if same.is_empty() {
+        events.iter().collect()
+    } else {
+        same
+    };
     if pick.is_empty() {
         return "; the page reported nothing".to_string();
     }
-    let tail: Vec<String> = pick.iter().rev().take(6).rev().map(|e| format!("\n      {e}")).collect();
+    let tail: Vec<String> = pick
+        .iter()
+        .rev()
+        .take(6)
+        .rev()
+        .map(|e| format!("\n      {e}"))
+        .collect();
     format!("; last reported:{}", tail.concat())
 }
 
@@ -617,14 +807,34 @@ pub struct Report {
 /// invocation, as a scenario runs once per backend, so `{run}` names still tell runs apart.
 /// Two probes at once would share sessions; they would fight over the foreground window anyway.
 fn session_name(run: &Run) -> String {
-    let name = format!("probe-{}-{}", run.scenario.name, run.via.as_deref().unwrap_or("default"));
+    let name = format!(
+        "probe-{}-{}",
+        run.scenario.name,
+        run.via.as_deref().unwrap_or("default")
+    );
     // The daemon takes 1-64 letters, digits, '-' or '_' (`validate_session`).
-    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).take(64).collect()
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(64)
+        .collect()
 }
 
 /// Run every planned run, printing a line per run on stderr. `restart` relaunches the
 /// browser, for `restart_browser` steps.
-pub fn run_all(runs: &[Run], skipped: &[(&Scenario, String)], cli: &Cli, shared: &Arc<Shared>, restart: &mut dyn FnMut() -> Result<(), String>, verbose: bool) -> Report {
+pub fn run_all(
+    runs: &[Run],
+    skipped: &[(&Scenario, String)],
+    cli: &Cli,
+    shared: &Arc<Shared>,
+    restart: &mut dyn FnMut() -> Result<(), String>,
+    verbose: bool,
+) -> Report {
     let mut results = Vec::new();
     let mut failed = 0;
     for (s, why) in skipped {
@@ -632,7 +842,11 @@ pub fn run_all(runs: &[Run], skipped: &[(&Scenario, String)], cli: &Cli, shared:
         results.push(json!({"scenario": s.name, "via": null, "result": "skip", "reason": why}));
     }
     for run in runs {
-        let label = format!("{} [{}]", run.scenario.name, run.via.as_deref().unwrap_or("default"));
+        let label = format!(
+            "{} [{}]",
+            run.scenario.name,
+            run.via.as_deref().unwrap_or("default")
+        );
         let session = cli.with_session(session_name(run));
         let start = Instant::now();
         let outcome = execute(run, &session, shared, restart, verbose);
@@ -680,8 +894,17 @@ mod tests {
             {"name": "x".repeat(80), "about": "", "kind": "mouse", "steps": []},
         ]))
         .unwrap();
-        let run = |s, via: Option<&str>| session_name(&Run { scenario: &scenarios[s], via: via.map(str::to_string) });
-        assert_eq!(run(0, Some("sendinput")), "probe-mouse-absolute-sendinput", "the same on every invocation");
+        let run = |s, via: Option<&str>| {
+            session_name(&Run {
+                scenario: &scenarios[s],
+                via: via.map(str::to_string),
+            })
+        };
+        assert_eq!(
+            run(0, Some("sendinput")),
+            "probe-mouse-absolute-sendinput",
+            "the same on every invocation"
+        );
         assert_eq!(run(0, None), "probe-mouse-absolute-default");
         assert_eq!(run(0, Some("a.b")), "probe-mouse-absolute-a-b");
         assert_eq!(run(1, Some("usb")).len(), 64);
@@ -701,7 +924,10 @@ mod tests {
             {"via": "cable", "available": false, "kinds": ["microphone"], "reason": "no cable"},
         ]});
         let (runs, skipped) = plan(&scenarios, &status, &["linux", "wsl"], &[]);
-        let runs: Vec<_> = runs.iter().map(|r| (r.scenario.name.as_str(), r.via.as_deref().unwrap())).collect();
+        let runs: Vec<_> = runs
+            .iter()
+            .map(|r| (r.scenario.name.as_str(), r.via.as_deref().unwrap()))
+            .collect();
         assert_eq!(runs, [("cam", "usb"), ("cam", "mf")]);
         assert_eq!(skipped.len(), 2);
         assert!(skipped[1].1.contains("no cable"), "{}", skipped[1].1);
@@ -714,8 +940,21 @@ mod tests {
         ]))
         .unwrap();
         let (runs, skipped) = plan(&only_cam, &status, &["windows"], &[]);
-        assert_eq!(runs.iter().map(|r| r.via.as_deref().unwrap()).collect::<Vec<_>>(), ["usb"]);
-        assert_eq!(skipped.len(), 1, "one line for the skipped backend, none for the scenario");
-        assert!(skipped[0].1.starts_with("windows:mf: no frame server"), "{}", skipped[0].1);
+        assert_eq!(
+            runs.iter()
+                .map(|r| r.via.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["usb"]
+        );
+        assert_eq!(
+            skipped.len(),
+            1,
+            "one line for the skipped backend, none for the scenario"
+        );
+        assert!(
+            skipped[0].1.starts_with("windows:mf: no frame server"),
+            "{}",
+            skipped[0].1
+        );
     }
 }

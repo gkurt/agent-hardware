@@ -30,7 +30,11 @@ fn busctl(args: &[&str]) -> std::result::Result<Value, String> {
         .output()
         .map_err(|e| format!("running busctl (systemd): {e}"))?;
     if !out.status.success() {
-        return Err(format!("busctl {}: {}", args.get(3).unwrap_or(&""), String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "busctl {}: {}",
+            args.get(3).unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     let text = String::from_utf8_lossy(&out.stdout);
     if text.trim().is_empty() {
@@ -45,8 +49,15 @@ fn failed(why: String) -> Error {
 
 /// Whether Mutter's DisplayConfig is on the session bus.
 pub(super) fn present() -> bool {
-    busctl(&["org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", DEST])
-        .is_ok_and(|v| v["data"][0].as_bool() == Some(true))
+    busctl(&[
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "NameHasOwner",
+        "s",
+        DEST,
+    ])
+    .is_ok_and(|v| v["data"][0].as_bool() == Some(true))
 }
 
 /// Whether Mutter lays monitors out in logical pixels, so a scale changes their size.
@@ -105,7 +116,9 @@ fn variant<'a>(dict: &'a Value, key: &str) -> Option<&'a Value> {
 fn parse_state(reply: &Value) -> std::result::Result<State, String> {
     let bad = |what: &str| format!("GetCurrentState's reply has no {what}");
     let data = reply["data"].as_array().ok_or_else(|| bad("data"))?;
-    let [serial, monitors, logical, properties] = data.as_slice() else { return Err(bad("four values")) };
+    let [serial, monitors, logical, properties] = data.as_slice() else {
+        return Err(bad("four values"));
+    };
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let mut all = Vec::new();
     for m in monitors.as_array().ok_or_else(|| bad("monitors"))? {
@@ -119,7 +132,10 @@ fn parse_state(reply: &Value) -> std::result::Result<State, String> {
                 width: mode[1].as_u64().unwrap_or_default() as u32,
                 height: mode[2].as_u64().unwrap_or_default() as u32,
                 refresh: mode[3].as_f64().unwrap_or_default(),
-                scales: mode[5].as_array().map(|s| s.iter().filter_map(Value::as_f64).collect()).unwrap_or_default(),
+                scales: mode[5]
+                    .as_array()
+                    .map(|s| s.iter().filter_map(Value::as_f64).collect())
+                    .unwrap_or_default(),
                 current: variant(&mode[6], "is-current").and_then(Value::as_bool) == Some(true),
             })
             .collect();
@@ -128,7 +144,9 @@ fn parse_state(reply: &Value) -> std::result::Result<State, String> {
             vendor: text(&spec[1]),
             product: text(&spec[2]),
             serial: text(&spec[3]),
-            display_name: variant(&m[2], "display-name").and_then(Value::as_str).map(str::to_string),
+            display_name: variant(&m[2], "display-name")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             modes,
         });
     }
@@ -142,15 +160,22 @@ fn parse_state(reply: &Value) -> std::result::Result<State, String> {
             scale: l[2].as_f64().unwrap_or(1.0),
             transform: l[3].as_u64().unwrap_or_default() as u32,
             primary: l[4].as_bool() == Some(true),
-            monitors: l[5].as_array().map(|s| s.iter().map(|spec| text(&spec[0])).collect()).unwrap_or_default(),
+            monitors: l[5]
+                .as_array()
+                .map(|s| s.iter().map(|spec| text(&spec[0])).collect())
+                .unwrap_or_default(),
         })
         .collect();
     Ok(State {
         serial: serial.as_u64().ok_or_else(|| bad("serial"))?,
         monitors: all,
         logical,
-        layout_mode: variant(properties, "layout-mode").and_then(Value::as_u64).unwrap_or(LOGICAL),
-        can_change_layout_mode: variant(properties, "supports-changing-layout-mode").and_then(Value::as_bool) == Some(true),
+        layout_mode: variant(properties, "layout-mode")
+            .and_then(Value::as_u64)
+            .unwrap_or(LOGICAL),
+        can_change_layout_mode: variant(properties, "supports-changing-layout-mode")
+            .and_then(Value::as_bool)
+            == Some(true),
     })
 }
 
@@ -166,10 +191,15 @@ fn model(state: &State) -> Vec<Output> {
     let mut outputs = Vec::new();
     for l in &state.logical {
         for (k, connector) in l.monitors.iter().enumerate() {
-            let Some(m) = state.monitors.iter().find(|m| m.connector == *connector) else { continue };
+            let Some(m) = state.monitors.iter().find(|m| m.connector == *connector) else {
+                continue;
+            };
             outputs.push(Output {
                 id: m.connector.clone(),
-                name: m.display_name.clone().unwrap_or_else(|| format!("{} {}", m.vendor, m.product)),
+                name: m
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| format!("{} {}", m.vendor, m.product)),
                 position: [l.x, l.y],
                 transform: l.transform,
                 scale: l.scale,
@@ -178,7 +208,12 @@ fn model(state: &State) -> Vec<Output> {
                 modes: m
                     .modes
                     .iter()
-                    .map(|mode| super::Mode { width: mode.width, height: mode.height, refresh: mode.refresh, scales: mode.scales.clone() })
+                    .map(|mode| super::Mode {
+                        width: mode.width,
+                        height: mode.height,
+                        refresh: mode.refresh,
+                        scales: mode.scales.clone(),
+                    })
                     .collect(),
                 primary: l.primary,
                 mirrors: (k > 0).then(|| l.monitors[0].clone()),
@@ -199,22 +234,46 @@ pub(super) fn outputs() -> Result<Vec<Output>> {
 fn apply_args(state: &State, arrangement: &Arrangement) -> Result<Vec<String>> {
     let outputs = model(state);
     let targets = super::targets(&outputs, arrangement, true)?;
-    let mut args = vec!["uua(iiduba(ssa{sv}))a{sv}".to_string(), state.serial.to_string(), TEMPORARY.to_string()];
+    let mut args = vec![
+        "uua(iiduba(ssa{sv}))a{sv}".to_string(),
+        state.serial.to_string(),
+        TEMPORARY.to_string(),
+    ];
     args.push(state.logical.len().to_string());
     for l in &state.logical {
-        let lead = outputs.iter().position(|o| Some(&o.id) == l.monitors.first());
+        let lead = outputs
+            .iter()
+            .position(|o| Some(&o.id) == l.monitors.first());
         let t = lead.and_then(|i| targets.iter().find(|t| t.output == i));
         let (x, y, scale, transform, primary) = match t {
-            Some(t) => (t.position[0], t.position[1], t.scale, t.transform, t.primary),
+            Some(t) => (
+                t.position[0],
+                t.position[1],
+                t.scale,
+                t.transform,
+                t.primary,
+            ),
             None => (l.x, l.y, l.scale, l.transform, l.primary),
         };
-        args.extend([x.to_string(), y.to_string(), scale.to_string(), transform.to_string(), primary.to_string()]);
+        args.extend([
+            x.to_string(),
+            y.to_string(),
+            scale.to_string(),
+            transform.to_string(),
+            primary.to_string(),
+        ]);
         args.push(l.monitors.len().to_string());
         for connector in &l.monitors {
-            let m = state.monitors.iter().find(|m| m.connector == *connector).ok_or_else(|| Error::internal(format!("monitor {connector} is gone")))?;
+            let m = state
+                .monitors
+                .iter()
+                .find(|m| m.connector == *connector)
+                .ok_or_else(|| Error::internal(format!("monitor {connector} is gone")))?;
             // The lead monitor's mode is its target's; a mirror keeps its own.
             let mode = match t {
-                Some(t) if Some(connector) == l.monitors.first() => t.mode.and_then(|i| m.modes.get(i)),
+                Some(t) if Some(connector) == l.monitors.first() => {
+                    t.mode.and_then(|i| m.modes.get(i))
+                }
                 _ => m.modes.iter().find(|mode| mode.current),
             }
             .ok_or_else(|| Error::internal(format!("monitor {connector} has no current mode")))?;
@@ -222,7 +281,12 @@ fn apply_args(state: &State, arrangement: &Arrangement) -> Result<Vec<String>> {
         }
     }
     if state.can_change_layout_mode {
-        args.extend(["1".into(), "layout-mode".into(), "u".into(), state.layout_mode.to_string()]);
+        args.extend([
+            "1".into(),
+            "layout-mode".into(),
+            "u".into(),
+            state.layout_mode.to_string(),
+        ]);
     } else {
         args.push("0".into());
     }
@@ -234,7 +298,9 @@ pub(super) fn arrange(arrangement: &Arrangement) -> Result<()> {
     let args = apply_args(&state, arrangement)?;
     let mut all = vec![DEST, PATH, DEST, "ApplyMonitorsConfig"];
     all.extend(args.iter().map(String::as_str));
-    busctl(&all).map(|_| ()).map_err(|e| Error::internal(format!("mutter refused the arrangement: {e}")))
+    busctl(&all)
+        .map(|_| ())
+        .map_err(|e| Error::internal(format!("mutter refused the arrangement: {e}")))
 }
 
 #[cfg(test)]
@@ -259,12 +325,18 @@ mod tests {
     #[test]
     fn reads_the_current_state() {
         let s = parsed();
-        assert_eq!((s.serial, s.layout_mode, s.can_change_layout_mode), (7, 1, false));
+        assert_eq!(
+            (s.serial, s.layout_mode, s.can_change_layout_mode),
+            (7, 1, false)
+        );
         assert_eq!(s.monitors[1].serial, "2768-display1");
         assert_eq!(s.logical[0].monitors, ["eDP-1"]);
         let outs = model(&s);
         let panel = outs[0].host_display(&[]);
-        assert_eq!((panel.bounds, panel.primary, panel.name.as_str()), ([0, 0, 1805, 1203], true, "Built-in display"));
+        assert_eq!(
+            (panel.bounds, panel.primary, panel.name.as_str()),
+            ([0, 0, 1805, 1203], true, "Built-in display")
+        );
         let ours = outs[1].host_display(&["HDMI-1".into()]);
         assert_eq!(ours.bounds, [1805, 0, 1920, 1080]);
         assert_eq!(ours.modes.len(), 5, "each mode at each scale it supports");
@@ -275,7 +347,12 @@ mod tests {
     fn builds_the_temporary_configuration() {
         let s = parsed();
         // Ours left of the panel, at 1280x720 and 1.25, turned, and the primary.
-        let mode = HostMode { width: 1280, height: 720, points: [1024, 576], refresh: 59.855 };
+        let mode = HostMode {
+            width: 1280,
+            height: 720,
+            points: [1024, 576],
+            refresh: 59.855,
+        };
         let a = Arrangement {
             origins: vec![("eDP-1".into(), [0, 0]), ("HDMI-1".into(), [-576, 0])],
             primary: "HDMI-1".into(),
@@ -300,8 +377,18 @@ mod tests {
         s.logical[0].monitors.push("HDMI-1".into());
         let outs = model(&s);
         assert_eq!(outs[1].mirrors.as_deref(), Some("eDP-1"));
-        let a = Arrangement { origins: vec![("eDP-1".into(), [0, 0])], primary: "eDP-1".into(), mode: None, rotation: None };
+        let a = Arrangement {
+            origins: vec![("eDP-1".into(), [0, 0])],
+            primary: "eDP-1".into(),
+            mode: None,
+            rotation: None,
+        };
         let args = apply_args(&s, &a).unwrap().join(" ");
-        assert!(args.ends_with("0 0 1.25 0 true 2 eDP-1 2256x1504@59.999 0 HDMI-1 1920x1080@59.934 0 0"), "{args}");
+        assert!(
+            args.ends_with(
+                "0 0 1.25 0 true 2 eDP-1 2256x1504@59.999 0 HDMI-1 1920x1080@59.934 0 0"
+            ),
+            "{args}"
+        );
     }
 }

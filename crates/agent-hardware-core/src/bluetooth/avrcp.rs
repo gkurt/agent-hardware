@@ -77,7 +77,9 @@ pub struct Avrcp {
 impl Avrcp {
     /// One AVCTP packet from the host: what goes back.
     pub fn receive(&mut self, packet: &[u8]) -> Option<Vec<u8>> {
-        let &[head, p0, p1, ref frame @ ..] = packet else { return None };
+        let &[head, p0, p1, ref frame @ ..] = packet else {
+            return None;
+        };
         let label = head >> 4;
         if head >> 2 & 0b11 != 0 {
             // Fragmented messages carry only browsing-sized data, which this side never
@@ -100,11 +102,25 @@ impl Avrcp {
             // Invalid profile identifier: the header alone, with IPID set (§6.1.1).
             return Some(vec![label << 4 | 0b10 | 1, p0, p1]);
         }
-        let respond = |payload: Vec<u8>| Some([&[label << 4 | 0b10, PID[0], PID[1]][..], &payload].concat());
-        let &[ctype, subunit, opcode, ref operands @ ..] = frame else { return None };
+        let respond =
+            |payload: Vec<u8>| Some([&[label << 4 | 0b10, PID[0], PID[1]][..], &payload].concat());
+        let &[ctype, subunit, opcode, ref operands @ ..] = frame else {
+            return None;
+        };
         match opcode {
-            UNIT_INFO => respond(vec![STABLE, UNIT, UNIT_INFO, 0x07, PANEL, BT_SIG[0], BT_SIG[1], BT_SIG[2]]),
-            SUBUNIT_INFO => respond(vec![STABLE, UNIT, SUBUNIT_INFO, 0x07, PANEL, 0xFF, 0xFF, 0xFF]),
+            UNIT_INFO => respond(vec![
+                STABLE, UNIT, UNIT_INFO, 0x07, PANEL, BT_SIG[0], BT_SIG[1], BT_SIG[2],
+            ]),
+            SUBUNIT_INFO => respond(vec![
+                STABLE,
+                UNIT,
+                SUBUNIT_INFO,
+                0x07,
+                PANEL,
+                0xFF,
+                0xFF,
+                0xFF,
+            ]),
             // The host's own buttons, sent to these earbuds: taken, and nothing to do with them.
             PASS_THROUGH => respond([&[ACCEPTED, subunit, PASS_THROUGH][..], operands].concat()),
             VENDOR_DEPENDENT => respond(self.vendor(ctype, subunit, operands, label)),
@@ -116,22 +132,43 @@ impl Avrcp {
     /// parameters (§6.3.1). The AV/C frame to answer with.
     fn vendor(&mut self, ctype: u8, subunit: u8, operands: &[u8], label: u8) -> Vec<u8> {
         let frame = |code: u8, pdu: u8, params: &[u8]| {
-            let mut f = vec![code, subunit, VENDOR_DEPENDENT, BT_SIG[0], BT_SIG[1], BT_SIG[2], pdu, 0];
+            let mut f = vec![
+                code,
+                subunit,
+                VENDOR_DEPENDENT,
+                BT_SIG[0],
+                BT_SIG[1],
+                BT_SIG[2],
+                pdu,
+                0,
+            ];
             f.extend((params.len() as u16).to_be_bytes());
             f.extend_from_slice(params);
             f
         };
-        let &[c0, c1, c2, pdu, _, _, _, ref params @ ..] = operands else { return frame(REJECTED, 0, &[INVALID_COMMAND]) };
+        let &[c0, c1, c2, pdu, _, _, _, ref params @ ..] = operands else {
+            return frame(REJECTED, 0, &[INVALID_COMMAND]);
+        };
         if [c0, c1, c2] != BT_SIG {
             return [&[NOT_IMPLEMENTED, subunit, VENDOR_DEPENDENT][..], operands].concat();
         }
         match (pdu, ctype, params) {
-            (GET_CAPABILITIES, STATUS, [COMPANY_ID, ..]) => frame(STABLE, pdu, &[COMPANY_ID, 1, BT_SIG[0], BT_SIG[1], BT_SIG[2]]),
-            (GET_CAPABILITIES, STATUS, [EVENTS_SUPPORTED, ..]) => frame(STABLE, pdu, &[EVENTS_SUPPORTED, 1, EVENT_VOLUME_CHANGED]),
+            (GET_CAPABILITIES, STATUS, [COMPANY_ID, ..]) => frame(
+                STABLE,
+                pdu,
+                &[COMPANY_ID, 1, BT_SIG[0], BT_SIG[1], BT_SIG[2]],
+            ),
+            (GET_CAPABILITIES, STATUS, [EVENTS_SUPPORTED, ..]) => {
+                frame(STABLE, pdu, &[EVENTS_SUPPORTED, 1, EVENT_VOLUME_CHANGED])
+            }
             (REGISTER_NOTIFICATION, NOTIFY, [EVENT_VOLUME_CHANGED, ..]) => {
                 self.volume_watch = Some(label);
                 self.absolute = true;
-                frame(INTERIM, pdu, &[EVENT_VOLUME_CHANGED, self.volume.unwrap_or(MAX_VOLUME)])
+                frame(
+                    INTERIM,
+                    pdu,
+                    &[EVENT_VOLUME_CHANGED, self.volume.unwrap_or(MAX_VOLUME)],
+                )
             }
             (SET_ABSOLUTE_VOLUME, CONTROL, [volume, ..]) => {
                 let volume = volume & MAX_VOLUME;
@@ -139,7 +176,9 @@ impl Avrcp {
                 self.absolute = true;
                 frame(ACCEPTED, pdu, &[volume])
             }
-            (GET_CAPABILITIES | REGISTER_NOTIFICATION | SET_ABSOLUTE_VOLUME, _, _) => frame(REJECTED, pdu, &[INVALID_PARAMETER]),
+            (GET_CAPABILITIES | REGISTER_NOTIFICATION | SET_ABSOLUTE_VOLUME, _, _) => {
+                frame(REJECTED, pdu, &[INVALID_PARAMETER])
+            }
             _ => frame(REJECTED, pdu, &[INVALID_COMMAND]),
         }
     }
@@ -149,7 +188,16 @@ impl Avrcp {
         let label = self.label;
         self.label = (self.label + 1) % 16;
         let state = if down { 0 } else { 0x80 };
-        vec![label << 4, PID[0], PID[1], CONTROL, PANEL, PASS_THROUGH, op | state, 0]
+        vec![
+            label << 4,
+            PID[0],
+            PID[1],
+            CONTROL,
+            PANEL,
+            PASS_THROUGH,
+            op | state,
+            0,
+        ]
     }
 
     /// Whether the host keeps the volume here, so the
@@ -163,10 +211,28 @@ impl Avrcp {
     /// (§6.7.1), and the answer to that has the volume, with any change made in between.
     pub fn step_volume(&mut self, up: bool) -> Option<Vec<u8>> {
         let now = self.volume.unwrap_or(MAX_VOLUME);
-        let volume = if up { now.saturating_add(VOLUME_STEP).min(MAX_VOLUME) } else { now.saturating_sub(VOLUME_STEP) };
+        let volume = if up {
+            now.saturating_add(VOLUME_STEP).min(MAX_VOLUME)
+        } else {
+            now.saturating_sub(VOLUME_STEP)
+        };
         self.volume = Some(volume);
         let label = self.volume_watch.take()?;
-        let mut f = vec![label << 4 | 0b10, PID[0], PID[1], CHANGED, PANEL, VENDOR_DEPENDENT, BT_SIG[0], BT_SIG[1], BT_SIG[2], REGISTER_NOTIFICATION, 0, 0, 2];
+        let mut f = vec![
+            label << 4 | 0b10,
+            PID[0],
+            PID[1],
+            CHANGED,
+            PANEL,
+            VENDOR_DEPENDENT,
+            BT_SIG[0],
+            BT_SIG[1],
+            BT_SIG[2],
+            REGISTER_NOTIFICATION,
+            0,
+            0,
+            2,
+        ];
         f.extend([EVENT_VOLUME_CHANGED, volume]);
         Some(f)
     }
@@ -192,36 +258,135 @@ mod tests {
     use super::*;
 
     fn command(a: &mut Avrcp, frame: &[u8]) -> Vec<u8> {
-        a.receive(&[&[0x50, 0x11, 0x0E][..], frame].concat()).expect("an answer")
+        a.receive(&[&[0x50, 0x11, 0x0E][..], frame].concat())
+            .expect("an answer")
     }
 
     #[test]
     fn the_host_reads_the_unit_and_its_events() {
         let mut a = Avrcp::default();
-        assert_eq!(command(&mut a, &[STATUS, UNIT, UNIT_INFO, 7, 0xFF, 0xFF, 0xFF, 0xFF]), [0x52, 0x11, 0x0E, STABLE, UNIT, UNIT_INFO, 7, PANEL, 0x00, 0x19, 0x58]);
-        let events = command(&mut a, &[STATUS, PANEL, VENDOR_DEPENDENT, 0x00, 0x19, 0x58, GET_CAPABILITIES, 0, 0, 1, EVENTS_SUPPORTED]);
-        assert_eq!(&events[3..], [STABLE, PANEL, VENDOR_DEPENDENT, 0x00, 0x19, 0x58, GET_CAPABILITIES, 0, 0, 3, EVENTS_SUPPORTED, 1, EVENT_VOLUME_CHANGED]);
+        assert_eq!(
+            command(
+                &mut a,
+                &[STATUS, UNIT, UNIT_INFO, 7, 0xFF, 0xFF, 0xFF, 0xFF]
+            ),
+            [0x52, 0x11, 0x0E, STABLE, UNIT, UNIT_INFO, 7, PANEL, 0x00, 0x19, 0x58]
+        );
+        let events = command(
+            &mut a,
+            &[
+                STATUS,
+                PANEL,
+                VENDOR_DEPENDENT,
+                0x00,
+                0x19,
+                0x58,
+                GET_CAPABILITIES,
+                0,
+                0,
+                1,
+                EVENTS_SUPPORTED,
+            ],
+        );
+        assert_eq!(
+            &events[3..],
+            [
+                STABLE,
+                PANEL,
+                VENDOR_DEPENDENT,
+                0x00,
+                0x19,
+                0x58,
+                GET_CAPABILITIES,
+                0,
+                0,
+                3,
+                EVENTS_SUPPORTED,
+                1,
+                EVENT_VOLUME_CHANGED
+            ]
+        );
         // Another profile's PID.
-        assert_eq!(a.receive(&[0x50, 0x11, 0x0F, STATUS]).unwrap(), [0x53, 0x11, 0x0F]);
+        assert_eq!(
+            a.receive(&[0x50, 0x11, 0x0F, STATUS]).unwrap(),
+            [0x53, 0x11, 0x0F]
+        );
     }
 
     #[test]
     fn absolute_volume_is_set_watched_and_stepped() {
         let mut a = Avrcp::default();
-        let set = command(&mut a, &[CONTROL, PANEL, VENDOR_DEPENDENT, 0x00, 0x19, 0x58, SET_ABSOLUTE_VOLUME, 0, 0, 1, 0x40]);
+        let set = command(
+            &mut a,
+            &[
+                CONTROL,
+                PANEL,
+                VENDOR_DEPENDENT,
+                0x00,
+                0x19,
+                0x58,
+                SET_ABSOLUTE_VOLUME,
+                0,
+                0,
+                1,
+                0x40,
+            ],
+        );
         assert_eq!(&set[3..4], [ACCEPTED]);
         assert_eq!(set.last(), Some(&0x40));
-        let interim = command(&mut a, &[NOTIFY, PANEL, VENDOR_DEPENDENT, 0x00, 0x19, 0x58, REGISTER_NOTIFICATION, 0, 0, 5, EVENT_VOLUME_CHANGED, 0, 0, 0, 0]);
+        let interim = command(
+            &mut a,
+            &[
+                NOTIFY,
+                PANEL,
+                VENDOR_DEPENDENT,
+                0x00,
+                0x19,
+                0x58,
+                REGISTER_NOTIFICATION,
+                0,
+                0,
+                5,
+                EVENT_VOLUME_CHANGED,
+                0,
+                0,
+                0,
+                0,
+            ],
+        );
         assert_eq!(interim[3], INTERIM);
         assert_eq!(&interim[interim.len() - 2..], [EVENT_VOLUME_CHANGED, 0x40]);
         assert!(a.absolute_volume());
         let changed = a.step_volume(true).unwrap();
-        assert_eq!((changed[0], changed[3]), (0x52, CHANGED), "on the notification's label");
+        assert_eq!(
+            (changed[0], changed[3]),
+            (0x52, CHANGED),
+            "on the notification's label"
+        );
         assert_eq!(&changed[changed.len() - 2..], [EVENT_VOLUME_CHANGED, 0x48]);
         // The next change waits until the host registers again, whose answer has it.
         assert!(a.step_volume(true).is_none());
         assert!(a.absolute_volume(), "the volume is still kept here");
-        let interim = command(&mut a, &[NOTIFY, PANEL, VENDOR_DEPENDENT, 0x00, 0x19, 0x58, REGISTER_NOTIFICATION, 0, 0, 5, EVENT_VOLUME_CHANGED, 0, 0, 0, 0]);
+        let interim = command(
+            &mut a,
+            &[
+                NOTIFY,
+                PANEL,
+                VENDOR_DEPENDENT,
+                0x00,
+                0x19,
+                0x58,
+                REGISTER_NOTIFICATION,
+                0,
+                0,
+                5,
+                EVENT_VOLUME_CHANGED,
+                0,
+                0,
+                0,
+                0,
+            ],
+        );
         assert_eq!(interim.last(), Some(&0x50));
         a.closed();
         assert!(!a.absolute_volume());
@@ -230,10 +395,29 @@ mod tests {
     #[test]
     fn a_button_is_a_press_and_a_release() {
         let mut a = Avrcp::default();
-        assert_eq!(a.pass_through(PLAY, true), [0x00, 0x11, 0x0E, CONTROL, PANEL, PASS_THROUGH, PLAY, 0]);
-        assert_eq!(a.pass_through(PLAY, false), [0x10, 0x11, 0x0E, CONTROL, PANEL, PASS_THROUGH, PLAY | 0x80, 0]);
-        assert!(a.receive(&[0x02, 0x11, 0x0E, ACCEPTED, PANEL, PASS_THROUGH, PLAY, 0]).is_none());
-        assert!(a.receive(&[0x12, 0x11, 0x0E, REJECTED, PANEL, PASS_THROUGH, PAUSE, 0]).is_none());
+        assert_eq!(
+            a.pass_through(PLAY, true),
+            [0x00, 0x11, 0x0E, CONTROL, PANEL, PASS_THROUGH, PLAY, 0]
+        );
+        assert_eq!(
+            a.pass_through(PLAY, false),
+            [
+                0x10,
+                0x11,
+                0x0E,
+                CONTROL,
+                PANEL,
+                PASS_THROUGH,
+                PLAY | 0x80,
+                0
+            ]
+        );
+        assert!(a
+            .receive(&[0x02, 0x11, 0x0E, ACCEPTED, PANEL, PASS_THROUGH, PLAY, 0])
+            .is_none());
+        assert!(a
+            .receive(&[0x12, 0x11, 0x0E, REJECTED, PANEL, PASS_THROUGH, PAUSE, 0])
+            .is_none());
         assert_eq!(a.observed()["buttons_accepted"], 1);
         assert_eq!(a.observed()["refused"], "0x46");
     }

@@ -29,7 +29,11 @@ impl Default for Resampler {
                 for (k, t) in taps.iter_mut().enumerate() {
                     // The distance from the output sample to this input frame, at most HALF.
                     let x = k as f64 - (HALF - 1) as f64 - p as f64 / UP as f64;
-                    let sinc = if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) };
+                    let sinc = if x == 0.0 {
+                        1.0
+                    } else {
+                        (PI * x).sin() / (PI * x)
+                    };
                     *t = sinc * (0.5 + 0.5 * (PI * x / HALF as f64).cos());
                 }
                 // A level of 1 at every position, so a steady input stays steady.
@@ -38,7 +42,11 @@ impl Default for Resampler {
             })
             .collect();
         // Silence before the first frame.
-        Resampler { phases, input: vec![0; (HALF - 1) * CHANNELS], phase: 0 }
+        Resampler {
+            phases,
+            input: vec![0; (HALF - 1) * CHANNELS],
+            phase: 0,
+        }
     }
 }
 
@@ -51,7 +59,11 @@ impl Resampler {
         let mut at = 0;
         while let Some(window) = self.input.get(at..at + 2 * HALF * CHANNELS) {
             for c in 0..CHANNELS {
-                let y: f64 = self.phases[self.phase].iter().zip(window[c..].iter().step_by(CHANNELS)).map(|(t, &x)| t * f64::from(x)).sum();
+                let y: f64 = self.phases[self.phase]
+                    .iter()
+                    .zip(window[c..].iter().step_by(CHANNELS))
+                    .map(|(t, &x)| t * f64::from(x))
+                    .sum();
                 // A float cast saturates, as clipping does.
                 out.push(y.round() as i16);
             }
@@ -73,17 +85,31 @@ mod tests {
     #[test]
     fn tones_keep_their_pitch_and_level_however_the_input_is_split() {
         // 1 kHz on the left and 10 kHz on the right.
-        let tone = |hz: f64, rate: f64, n: usize| 10_000.0 * (2.0 * PI * hz * n as f64 / rate).sin();
-        let input: Vec<i16> = (0..44_100).flat_map(|n| [tone(1000.0, 44_100.0, n).round() as i16, tone(10_000.0, 44_100.0, n).round() as i16]).collect();
+        let tone =
+            |hz: f64, rate: f64, n: usize| 10_000.0 * (2.0 * PI * hz * n as f64 / rate).sin();
+        let input: Vec<i16> = (0..44_100)
+            .flat_map(|n| {
+                [
+                    tone(1000.0, 44_100.0, n).round() as i16,
+                    tone(10_000.0, 44_100.0, n).round() as i16,
+                ]
+            })
+            .collect();
         let mut r = Resampler::default();
         let out: Vec<i16> = input.chunks(254).flat_map(|c| r.push(c)).collect();
         let frames = out.len() / 2;
-        assert!((47_980..=48_000).contains(&frames), "{frames} frames for a second");
+        assert!(
+            (47_980..=48_000).contains(&frames),
+            "{frames} frames for a second"
+        );
         // Past the silence before the first frame.
         for n in 100..frames {
             let (l, r) = (f64::from(out[2 * n]), f64::from(out[2 * n + 1]));
             assert!((l - tone(1000.0, 48_000.0, n)).abs() < 5.0, "left {n}: {l}");
-            assert!((r - tone(10_000.0, 48_000.0, n)).abs() < 50.0, "right {n}: {r}");
+            assert!(
+                (r - tone(10_000.0, 48_000.0, n)).abs() < 50.0,
+                "right {n}: {r}"
+            );
         }
     }
 }

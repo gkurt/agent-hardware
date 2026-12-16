@@ -14,8 +14,11 @@
 //! on each axis, with the physical size of a 15.6" 16:9 panel.
 
 use crate::descriptors::HidInterface;
-use crate::hid_reports::{Items, DATA_VAR, CONST_VAR};
-use agent_hardware_core::{DeviceKind, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, PenState, PeripheralBattery, Point, Result, State, MAX_TOUCHES};
+use crate::hid_reports::{Items, CONST_VAR, DATA_VAR};
+use agent_hardware_core::{
+    DeviceKind, Error, ErrorCode, GamepadButton, InputEvent, Key, MouseButton, PenState,
+    PeripheralBattery, Point, Result, State, MAX_TOUCHES,
+};
 use std::sync::LazyLock;
 
 /// Logical maximum of a touch or pen coordinate: the screen's far edge.
@@ -54,7 +57,8 @@ pub static TOUCHSCREEN_REPORT_DESCRIPTOR: LazyLock<Vec<u8>> = LazyLock::new(|| {
     for _ in 0..MAX_TOUCHES {
         d.extend_from_slice(&[
             0x09, 0x22, 0xA1, 0x02, // Finger, Logical
-            0x09, 0x42, 0x09, 0x47, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81, 0x02, // Tip Switch, Confidence
+            0x09, 0x42, 0x09, 0x47, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81,
+            0x02, // Tip Switch, Confidence
             0x95, 0x06, 0x81, 0x03, // padding
             0x09, 0x51, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, // Contact Identifier
         ]);
@@ -62,17 +66,84 @@ pub static TOUCHSCREEN_REPORT_DESCRIPTOR: LazyLock<Vec<u8>> = LazyLock::new(|| {
         d.push(0xC0);
     }
     d.extend_from_slice(&[
-        0xA4, 0x55, 0x0C, 0x66, 0x01, 0x10, // Push; unit exponent -4, seconds: 100 µs ticks
-        0x15, 0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00, 0x35, 0x00, 0x47, 0xFF, 0xFF, 0x00, 0x00,
-        0x75, 0x10, 0x95, 0x01, 0x09, 0x56, 0x81, 0x02, 0xB4, // Scan Time; Pop
-        0x09, 0x54, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, // Contact Count
-        0x85, CONTACT_MAX_REPORT_ID, 0x09, 0x55, 0x25, MAX_TOUCHES as u8, 0xB1, 0x02, // Contact Count Maximum
+        0xA4,
+        0x55,
+        0x0C,
+        0x66,
+        0x01,
+        0x10, // Push; unit exponent -4, seconds: 100 µs ticks
+        0x15,
+        0x00,
+        0x27,
+        0xFF,
+        0xFF,
+        0x00,
+        0x00,
+        0x35,
+        0x00,
+        0x47,
+        0xFF,
+        0xFF,
+        0x00,
+        0x00,
+        0x75,
+        0x10,
+        0x95,
+        0x01,
+        0x09,
+        0x56,
+        0x81,
+        0x02,
+        0xB4, // Scan Time; Pop
+        0x09,
+        0x54,
+        0x25,
+        0x7F,
+        0x75,
+        0x08,
+        0x95,
+        0x01,
+        0x81,
+        0x02, // Contact Count
+        0x85,
+        CONTACT_MAX_REPORT_ID,
+        0x09,
+        0x55,
+        0x25,
+        MAX_TOUCHES as u8,
+        0xB1,
+        0x02, // Contact Count Maximum
         0xC0,
         // Device Configuration: the Input Mode the host sets (Windows and hid-multitouch set 2,
         // multi-input) and the Device Index.
-        0x05, 0x0D, 0x09, 0x0E, 0xA1, 0x01, 0x85, INPUT_MODE_REPORT_ID, 0x09, 0x23, 0xA1, 0x02,
-        0x09, 0x52, 0x09, 0x53, 0x15, 0x00, 0x25, 0x0A, 0x75, 0x08, 0x95, 0x02, 0xB1, 0x02,
-        0xC0, 0xC0,
+        0x05,
+        0x0D,
+        0x09,
+        0x0E,
+        0xA1,
+        0x01,
+        0x85,
+        INPUT_MODE_REPORT_ID,
+        0x09,
+        0x23,
+        0xA1,
+        0x02,
+        0x09,
+        0x52,
+        0x09,
+        0x53,
+        0x15,
+        0x00,
+        0x25,
+        0x0A,
+        0x75,
+        0x08,
+        0x95,
+        0x02,
+        0xB1,
+        0x02,
+        0xC0,
+        0xC0,
     ]);
     d
 });
@@ -84,15 +155,19 @@ pub static PEN_REPORT_DESCRIPTOR: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut d = vec![
         0x05, 0x0D, 0x09, 0x02, 0xA1, 0x01, // Digitizer, Pen, Application
         0x09, 0x20, 0xA1, 0x00, // Stylus, Physical
-        0x09, 0x42, 0x09, 0x44, 0x09, 0x3C, 0x09, 0x45, 0x09, 0x32, // Tip, Barrel, Invert, Eraser, In Range
-        0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x05, 0x81, 0x02,
-        0x95, 0x03, 0x81, 0x03, // padding
+        0x09, 0x42, 0x09, 0x44, 0x09, 0x3C, 0x09, 0x45, 0x09,
+        0x32, // Tip, Barrel, Invert, Eraser, In Range
+        0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x05, 0x81, 0x02, 0x95, 0x03, 0x81,
+        0x03, // padding
     ];
     xy(&mut d);
     d.extend_from_slice(&[
-        0x09, 0x30, 0x15, 0x00, 0x26, 0xFF, 0x0F, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02, // Tip Pressure 0..4095
-        0xA4, 0x15, 0xA6, 0x25, 0x5A, 0x35, 0xA6, 0x45, 0x5A, 0x65, 0x14, // Push; -90..90, degrees
-        0x75, 0x08, 0x95, 0x02, 0x09, 0x3D, 0x09, 0x3E, 0x81, 0x02, 0xB4, // X Tilt, Y Tilt; Pop
+        0x09, 0x30, 0x15, 0x00, 0x26, 0xFF, 0x0F, 0x75, 0x10, 0x95, 0x01, 0x81,
+        0x02, // Tip Pressure 0..4095
+        0xA4, 0x15, 0xA6, 0x25, 0x5A, 0x35, 0xA6, 0x45, 0x5A, 0x65,
+        0x14, // Push; -90..90, degrees
+        0x75, 0x08, 0x95, 0x02, 0x09, 0x3D, 0x09, 0x3E, 0x81, 0x02,
+        0xB4, // X Tilt, Y Tilt; Pop
         0xC0, 0xC0,
     ]);
     d
@@ -101,11 +176,13 @@ pub static PEN_REPORT_DESCRIPTOR: LazyLock<Vec<u8>> = LazyLock::new(|| {
 /// Boot keyboard (HID 1.11 appendix B.1): modifiers, reserved, six keys; five LED outputs.
 pub const KEYBOARD_REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, // Generic Desktop, Keyboard, Application
-    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, // modifiers
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81,
+    0x02, // modifiers
     0x95, 0x01, 0x75, 0x08, 0x81, 0x01, // reserved byte
     0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02, // LEDs
     0x95, 0x01, 0x75, 0x03, 0x91, 0x01, // LED padding
-    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x73, 0x05, 0x07, 0x19, 0x00, 0x29, 0x73, 0x81, 0x00, // keys, up to F24 (0x73)
+    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x73, 0x05, 0x07, 0x19, 0x00, 0x29, 0x73, 0x81,
+    0x00, // keys, up to F24 (0x73)
     0xC0,
 ];
 
@@ -113,11 +190,14 @@ pub const KEYBOARD_REPORT_DESCRIPTOR: &[u8] = &[
 pub const MOUSE_REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, // Generic Desktop, Mouse, Application
     0x09, 0x01, 0xA1, 0x00, // Pointer, Physical
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02, // buttons
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81,
+    0x02, // buttons
     0x95, 0x01, 0x75, 0x03, 0x81, 0x01, // padding
-    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x16, 0x01, 0x80, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x02, 0x81, 0x06, // X, Y
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x16, 0x01, 0x80, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x02,
+    0x81, 0x06, // X, Y
     0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // wheel
-    0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // AC Pan
+    0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81,
+    0x06, // AC Pan
     0xC0, 0xC0,
 ];
 
@@ -128,24 +208,30 @@ pub const MOUSE_REPORT_DESCRIPTOR: &[u8] = &[
 pub const ABSOLUTE_MOUSE_REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, // Generic Desktop, Mouse, Application
     0x09, 0x01, 0xA1, 0x00, // Pointer, Physical
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02, // buttons
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81,
+    0x02, // buttons
     0x95, 0x01, 0x75, 0x03, 0x81, 0x01, // padding
-    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, // X, Y absolute
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x02, 0x81,
+    0x02, // X, Y absolute
     0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // wheel
-    0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // AC Pan
+    0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81,
+    0x06, // AC Pan
     0xC0, 0xC0,
 ];
 
 /// Twenty-four buttons, a hat switch, four 16-bit stick axes and two 10-bit triggers.
 pub const GAMEPAD_REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, // Generic Desktop, Gamepad, Application
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x18, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x18, 0x81, 0x02, // buttons 1-24
-    0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14, // hat: 0-7, 0-315 degrees
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x18, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x18, 0x81,
+    0x02, // buttons 1-24
+    0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x65,
+    0x14, // hat: 0-7, 0-315 degrees
     0x75, 0x04, 0x95, 0x01, 0x81, 0x42, // ... 4 bits, null state
-    0x65, 0x00, 0x35, 0x00, 0x45, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x01, // padding; reset unit and physical range
+    0x65, 0x00, 0x35, 0x00, 0x45, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81,
+    0x01, // padding; reset unit and physical range
     0x09, 0x30, 0x09, 0x31, 0x09, 0x33, 0x09, 0x34, // X, Y, Rx, Ry
-    0x16, 0x01, 0x80, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x04, 0x81, 0x02,
-    0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xFF, 0x03, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, // Z, Rz triggers
+    0x16, 0x01, 0x80, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x04, 0x81, 0x02, 0x09, 0x32, 0x09, 0x35,
+    0x15, 0x00, 0x26, 0xFF, 0x03, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, // Z, Rz triggers
     0xC0,
 ];
 
@@ -187,8 +273,14 @@ pub fn with_battery(descriptor: &[u8]) -> Vec<u8> {
         items.push((i, descriptor[i] & 0xFC, descriptor.get(i + 1).copied()));
         i += 1 + size;
     }
-    assert!(items.iter().all(|&(_, tag, _)| tag != REPORT_ID), "a battery numbers an unnumbered descriptor");
-    let (open, _, _) = *items.iter().find(|&&(_, tag, data)| tag == COLLECTION && data == Some(super::hid_reports::APPLICATION)).expect("an application collection");
+    assert!(
+        items.iter().all(|&(_, tag, _)| tag != REPORT_ID),
+        "a battery numbers an unnumbered descriptor"
+    );
+    let (open, _, _) = *items
+        .iter()
+        .find(|&&(_, tag, data)| tag == COLLECTION && data == Some(super::hid_reports::APPLICATION))
+        .expect("an application collection");
     // The End Collection that closes it: the first one back at depth zero.
     let mut depth = 0;
     let close = items
@@ -238,7 +330,11 @@ pub fn battery_items(items: &mut Items) -> &mut Items {
 
 /// The battery's input report, as [`with_battery`] lays it out.
 pub fn battery_report(battery: &PeripheralBattery) -> Vec<u8> {
-    vec![BATTERY_REPORT_ID, battery.level.min(100), battery.charging as u8]
+    vec![
+        BATTERY_REPORT_ID,
+        battery.level.min(100),
+        battery.charging as u8,
+    ]
 }
 
 /// The report descriptor for a HID kind; `None` for kinds that are not HID (cameras).
@@ -249,9 +345,24 @@ pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
         DeviceKind::Gamepad => Some(GAMEPAD_REPORT_DESCRIPTOR),
         DeviceKind::Touchscreen => Some(&TOUCHSCREEN_REPORT_DESCRIPTOR),
         DeviceKind::Pen => Some(&PEN_REPORT_DESCRIPTOR),
-        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial => None,
+        DeviceKind::Camera
+        | DeviceKind::Microphone
+        | DeviceKind::Speaker
+        | DeviceKind::Storage
+        | DeviceKind::Serial => None,
         // A security key is HID too, but its reports are CTAPHID messages: see `fido`.
-        DeviceKind::SecurityKey | DeviceKind::Gps | DeviceKind::Sensors | DeviceKind::Battery | DeviceKind::Smartcard | DeviceKind::Display | DeviceKind::Printer | DeviceKind::Scanner | DeviceKind::Midi | DeviceKind::Network | DeviceKind::Bluetooth | DeviceKind::Ble => None,
+        DeviceKind::SecurityKey
+        | DeviceKind::Gps
+        | DeviceKind::Sensors
+        | DeviceKind::Battery
+        | DeviceKind::Smartcard
+        | DeviceKind::Display
+        | DeviceKind::Printer
+        | DeviceKind::Scanner
+        | DeviceKind::Midi
+        | DeviceKind::Network
+        | DeviceKind::Bluetooth
+        | DeviceKind::Ble => None,
         // A headset's HID interface is one interface of a composite device: see `headset`.
         DeviceKind::Headset => None,
     }
@@ -261,8 +372,12 @@ pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
 /// count maximum and its input mode. `None` for any other.
 pub fn feature_report(kind: DeviceKind, id: u8, input_mode: Option<u8>) -> Option<Vec<u8>> {
     match (kind, id) {
-        (DeviceKind::Touchscreen, CONTACT_MAX_REPORT_ID) => Some(vec![CONTACT_MAX_REPORT_ID, MAX_TOUCHES as u8]),
-        (DeviceKind::Touchscreen, INPUT_MODE_REPORT_ID) => Some(vec![INPUT_MODE_REPORT_ID, input_mode.unwrap_or(0), 0]),
+        (DeviceKind::Touchscreen, CONTACT_MAX_REPORT_ID) => {
+            Some(vec![CONTACT_MAX_REPORT_ID, MAX_TOUCHES as u8])
+        }
+        (DeviceKind::Touchscreen, INPUT_MODE_REPORT_ID) => {
+            Some(vec![INPUT_MODE_REPORT_ID, input_mode.unwrap_or(0), 0])
+        }
         _ => None,
     }
 }
@@ -274,7 +389,11 @@ fn coord(v: f32) -> [u8; 2] {
 /// A touch report: every finger down now, and once more with its tip switch off, each finger
 /// that just lifted (at its last position), as a contact's end is reported. `scan_time` is the
 /// device's clock, in 100 µs ticks.
-pub fn touch_report(before: &[Option<Point>; MAX_TOUCHES], now: &[Option<Point>; MAX_TOUCHES], scan_time: u16) -> Vec<u8> {
+pub fn touch_report(
+    before: &[Option<Point>; MAX_TOUCHES],
+    now: &[Option<Point>; MAX_TOUCHES],
+    scan_time: u16,
+) -> Vec<u8> {
     let mut r = vec![0u8; TOUCH_REPORT_LEN];
     r[0] = TOUCH_REPORT_ID;
     let mut count = 0;
@@ -313,7 +432,9 @@ pub fn pen_report(pen: &PenState) -> Vec<u8> {
     let mut r = vec![bits];
     r.extend_from_slice(&coord(at[0]));
     r.extend_from_slice(&coord(at[1]));
-    r.extend_from_slice(&((pen.pressure.clamp(0.0, 1.0) * PRESSURE_MAX).round() as u16).to_le_bytes());
+    r.extend_from_slice(
+        &((pen.pressure.clamp(0.0, 1.0) * PRESSURE_MAX).round() as u16).to_le_bytes(),
+    );
     r.push(pen.tilt[0].round() as i8 as u8);
     r.push(pen.tilt[1].round() as i8 as u8);
     r
@@ -331,8 +452,17 @@ pub fn pen_report_tip_by_pressure(report: &mut [u8], threshold: f32) {
     let touching = report[0] & 0b1001 != 0; // tip, or the eraser touching
     let p = f32::from(u16::from_le_bytes([report[5], report[6]])) / PRESSURE_MAX;
     let bottom = (threshold * PRESSURE_MAX).ceil();
-    let raw = if touching { bottom + p * (PRESSURE_MAX - bottom) } else { p.min(threshold) * PRESSURE_MAX }.round();
-    let raw = if touching { raw.max(bottom) } else { raw.min(bottom - 1.0) };
+    let raw = if touching {
+        bottom + p * (PRESSURE_MAX - bottom)
+    } else {
+        p.min(threshold) * PRESSURE_MAX
+    }
+    .round();
+    let raw = if touching {
+        raw.max(bottom)
+    } else {
+        raw.min(bottom - 1.0)
+    };
     report[5..7].copy_from_slice(&(raw as u16).to_le_bytes());
 }
 
@@ -341,8 +471,13 @@ pub fn pen_report_tip_by_pressure(report: &mut [u8], threshold: f32) {
 /// on macOS 27). When the touch changed and the position did not since `last`, X moves by
 /// one unit of 32767, far below a pixel.
 pub fn pen_report_nudge_if_still(report: &mut [u8], last: Option<&[u8]>) {
-    let Some(last) = last.filter(|l| l.len() >= PEN_REPORT_LEN) else { return };
-    if report.len() < PEN_REPORT_LEN || report[1..5] != last[1..5] || (report[0] & 0b1001 != 0) == (last[0] & 0b1001 != 0) {
+    let Some(last) = last.filter(|l| l.len() >= PEN_REPORT_LEN) else {
+        return;
+    };
+    if report.len() < PEN_REPORT_LEN
+        || report[1..5] != last[1..5]
+        || (report[0] & 0b1001 != 0) == (last[0] & 0b1001 != 0)
+    {
         return;
     }
     let x = u16::from_le_bytes([report[1], report[2]]);
@@ -353,13 +488,30 @@ pub fn pen_report_nudge_if_still(report: &mut [u8], last: Option<&[u8]>) {
 pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
     let (subclass, protocol, max_packet, interval) = match kind {
         DeviceKind::Keyboard => (1, 1, 8, 1), // boot interface, keyboard
-        DeviceKind::Mouse => (0, 0, 8, 1),    // report protocol only: the boot mouse format is 8-bit
+        DeviceKind::Mouse => (0, 0, 8, 1), // report protocol only: the boot mouse format is 8-bit
         DeviceKind::Gamepad => (0, 0, 16, 4),
         // A 64-byte touch report every 4 ms, a 9-byte pen report every 4 ms: 250 Hz, a
         // little above a typical panel's scan rate.
         DeviceKind::Touchscreen => (0, 0, TOUCH_REPORT_LEN as u16, 4),
         DeviceKind::Pen => (0, 0, 16, 4),
-        DeviceKind::Camera | DeviceKind::Microphone | DeviceKind::Speaker | DeviceKind::Storage | DeviceKind::Serial | DeviceKind::SecurityKey | DeviceKind::Gps | DeviceKind::Sensors | DeviceKind::Battery | DeviceKind::Smartcard | DeviceKind::Display | DeviceKind::Headset | DeviceKind::Printer | DeviceKind::Scanner | DeviceKind::Midi | DeviceKind::Network | DeviceKind::Bluetooth | DeviceKind::Ble => return None,
+        DeviceKind::Camera
+        | DeviceKind::Microphone
+        | DeviceKind::Speaker
+        | DeviceKind::Storage
+        | DeviceKind::Serial
+        | DeviceKind::SecurityKey
+        | DeviceKind::Gps
+        | DeviceKind::Sensors
+        | DeviceKind::Battery
+        | DeviceKind::Smartcard
+        | DeviceKind::Display
+        | DeviceKind::Headset
+        | DeviceKind::Printer
+        | DeviceKind::Scanner
+        | DeviceKind::Midi
+        | DeviceKind::Network
+        | DeviceKind::Bluetooth
+        | DeviceKind::Ble => return None,
     };
     Some(HidInterface {
         subclass,
@@ -376,25 +528,106 @@ pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
 pub fn key_usage(key: Key) -> u8 {
     use Key::*;
     match key {
-        A => 0x04, B => 0x05, C => 0x06, D => 0x07, E => 0x08, F => 0x09, G => 0x0A, H => 0x0B,
-        I => 0x0C, J => 0x0D, K => 0x0E, L => 0x0F, M => 0x10, N => 0x11, O => 0x12, P => 0x13,
-        Q => 0x14, R => 0x15, S => 0x16, T => 0x17, U => 0x18, V => 0x19, W => 0x1A, X => 0x1B,
-        Y => 0x1C, Z => 0x1D,
-        D1 => 0x1E, D2 => 0x1F, D3 => 0x20, D4 => 0x21, D5 => 0x22, D6 => 0x23, D7 => 0x24,
-        D8 => 0x25, D9 => 0x26, D0 => 0x27,
-        Enter => 0x28, Escape => 0x29, Backspace => 0x2A, Tab => 0x2B, Space => 0x2C,
-        Minus => 0x2D, Equal => 0x2E, LeftBracket => 0x2F, RightBracket => 0x30, Backslash => 0x31,
-        Semicolon => 0x33, Apostrophe => 0x34, Grave => 0x35, Comma => 0x36, Period => 0x37,
-        Slash => 0x38, CapsLock => 0x39,
-        F1 => 0x3A, F2 => 0x3B, F3 => 0x3C, F4 => 0x3D, F5 => 0x3E, F6 => 0x3F,
-        F7 => 0x40, F8 => 0x41, F9 => 0x42, F10 => 0x43, F11 => 0x44, F12 => 0x45,
-        F13 => 0x68, F14 => 0x69, F15 => 0x6A, F16 => 0x6B, F17 => 0x6C, F18 => 0x6D,
-        F19 => 0x6E, F20 => 0x6F, F21 => 0x70, F22 => 0x71, F23 => 0x72, F24 => 0x73,
-        PrintScreen => 0x46, ScrollLock => 0x47, Pause => 0x48, Insert => 0x49, Home => 0x4A,
-        PageUp => 0x4B, Delete => 0x4C, End => 0x4D, PageDown => 0x4E, Right => 0x4F,
-        Left => 0x50, Down => 0x51, Up => 0x52, NumLock => 0x53, Menu => 0x65,
-        LeftCtrl => 0xE0, LeftShift => 0xE1, LeftAlt => 0xE2, LeftMeta => 0xE3,
-        RightCtrl => 0xE4, RightShift => 0xE5, RightAlt => 0xE6, RightMeta => 0xE7,
+        A => 0x04,
+        B => 0x05,
+        C => 0x06,
+        D => 0x07,
+        E => 0x08,
+        F => 0x09,
+        G => 0x0A,
+        H => 0x0B,
+        I => 0x0C,
+        J => 0x0D,
+        K => 0x0E,
+        L => 0x0F,
+        M => 0x10,
+        N => 0x11,
+        O => 0x12,
+        P => 0x13,
+        Q => 0x14,
+        R => 0x15,
+        S => 0x16,
+        T => 0x17,
+        U => 0x18,
+        V => 0x19,
+        W => 0x1A,
+        X => 0x1B,
+        Y => 0x1C,
+        Z => 0x1D,
+        D1 => 0x1E,
+        D2 => 0x1F,
+        D3 => 0x20,
+        D4 => 0x21,
+        D5 => 0x22,
+        D6 => 0x23,
+        D7 => 0x24,
+        D8 => 0x25,
+        D9 => 0x26,
+        D0 => 0x27,
+        Enter => 0x28,
+        Escape => 0x29,
+        Backspace => 0x2A,
+        Tab => 0x2B,
+        Space => 0x2C,
+        Minus => 0x2D,
+        Equal => 0x2E,
+        LeftBracket => 0x2F,
+        RightBracket => 0x30,
+        Backslash => 0x31,
+        Semicolon => 0x33,
+        Apostrophe => 0x34,
+        Grave => 0x35,
+        Comma => 0x36,
+        Period => 0x37,
+        Slash => 0x38,
+        CapsLock => 0x39,
+        F1 => 0x3A,
+        F2 => 0x3B,
+        F3 => 0x3C,
+        F4 => 0x3D,
+        F5 => 0x3E,
+        F6 => 0x3F,
+        F7 => 0x40,
+        F8 => 0x41,
+        F9 => 0x42,
+        F10 => 0x43,
+        F11 => 0x44,
+        F12 => 0x45,
+        F13 => 0x68,
+        F14 => 0x69,
+        F15 => 0x6A,
+        F16 => 0x6B,
+        F17 => 0x6C,
+        F18 => 0x6D,
+        F19 => 0x6E,
+        F20 => 0x6F,
+        F21 => 0x70,
+        F22 => 0x71,
+        F23 => 0x72,
+        F24 => 0x73,
+        PrintScreen => 0x46,
+        ScrollLock => 0x47,
+        Pause => 0x48,
+        Insert => 0x49,
+        Home => 0x4A,
+        PageUp => 0x4B,
+        Delete => 0x4C,
+        End => 0x4D,
+        PageDown => 0x4E,
+        Right => 0x4F,
+        Left => 0x50,
+        Down => 0x51,
+        Up => 0x52,
+        NumLock => 0x53,
+        Menu => 0x65,
+        LeftCtrl => 0xE0,
+        LeftShift => 0xE1,
+        LeftAlt => 0xE2,
+        LeftMeta => 0xE3,
+        RightCtrl => 0xE4,
+        RightShift => 0xE5,
+        RightAlt => 0xE6,
+        RightMeta => 0xE7,
         Iso102 => 0x64,
     }
 }
@@ -417,7 +650,14 @@ pub fn report(state: &State) -> Vec<u8> {
             r
         }
         State::Mouse { .. } => mouse_report(state, 0, 0, 0, 0),
-        State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } => {
+        State::Gamepad {
+            held,
+            left_stick,
+            right_stick,
+            left_trigger,
+            right_trigger,
+            ..
+        } => {
             let mut r = vec![0u8; GAMEPAD_REPORT_LEN];
             let mut buttons = 0u32;
             for &b in held {
@@ -427,7 +667,12 @@ pub fn report(state: &State) -> Vec<u8> {
             }
             r[0..3].copy_from_slice(&buttons.to_le_bytes()[..3]);
             r[3] = hat(held);
-            let axes = [left_stick[0], -left_stick[1], right_stick[0], -right_stick[1]];
+            let axes = [
+                left_stick[0],
+                -left_stick[1],
+                right_stick[0],
+                -right_stick[1],
+            ];
             for (i, v) in axes.iter().enumerate() {
                 let raw = (v * 32767.0).round() as i16;
                 r[4 + i * 2..6 + i * 2].copy_from_slice(&raw.to_le_bytes());
@@ -440,7 +685,23 @@ pub fn report(state: &State) -> Vec<u8> {
         }
         State::Touchscreen { contacts } => touch_report(&[None; MAX_TOUCHES], contacts, 0),
         State::Pen(pen) => pen_report(pen),
-        State::Camera { .. } | State::Microphone { .. } | State::Speaker { .. } | State::Storage { .. } | State::Serial(_) | State::SecurityKey { .. } | State::Gps(_) | State::Sensors(_) | State::Battery(_) | State::Smartcard { .. } | State::Display { .. } | State::Printer(_) | State::Scanner(_) | State::Midi(_) | State::Network(_) | State::Bluetooth { .. } | State::Ble { .. } => Vec::new(),
+        State::Camera { .. }
+        | State::Microphone { .. }
+        | State::Speaker { .. }
+        | State::Storage { .. }
+        | State::Serial(_)
+        | State::SecurityKey { .. }
+        | State::Gps(_)
+        | State::Sensors(_)
+        | State::Battery(_)
+        | State::Smartcard { .. }
+        | State::Display { .. }
+        | State::Printer(_)
+        | State::Scanner(_)
+        | State::Midi(_)
+        | State::Network(_)
+        | State::Bluetooth { .. }
+        | State::Ble { .. } => Vec::new(),
         // Two reports, telephony and consumer: `headset::reports`.
         State::Headset { .. } => Vec::new(),
     }
@@ -482,15 +743,44 @@ pub fn event_reports(event: &InputEvent, state: &State) -> Result<Vec<Vec<u8>>> 
     Ok(match *event {
         InputEvent::MouseMove { dx, dy } => {
             let (xs, ys) = (steps(dx, i16::MAX as i32), steps(dy, i16::MAX as i32));
-            (0..xs.len().max(ys.len())).map(|i| mouse_report(state, xs.get(i).copied().unwrap_or(0) as i16, ys.get(i).copied().unwrap_or(0) as i16, 0, 0)).collect()
+            (0..xs.len().max(ys.len()))
+                .map(|i| {
+                    mouse_report(
+                        state,
+                        xs.get(i).copied().unwrap_or(0) as i16,
+                        ys.get(i).copied().unwrap_or(0) as i16,
+                        0,
+                        0,
+                    )
+                })
+                .collect()
         }
         InputEvent::MouseWheel { dx, dy } => {
             // HID wheel +1 is away from the user (scroll up); agents say +dy = down.
             let (xs, ys) = (steps(dx, i8::MAX as i32), steps(-dy, i8::MAX as i32));
-            (0..xs.len().max(ys.len())).map(|i| mouse_report(state, 0, 0, ys.get(i).copied().unwrap_or(0) as i8, xs.get(i).copied().unwrap_or(0) as i8)).collect()
+            (0..xs.len().max(ys.len()))
+                .map(|i| {
+                    mouse_report(
+                        state,
+                        0,
+                        0,
+                        ys.get(i).copied().unwrap_or(0) as i8,
+                        xs.get(i).copied().unwrap_or(0) as i8,
+                    )
+                })
+                .collect()
         }
-        InputEvent::Touch { .. } => return Err(Error::internal("a touch report comes from the touchscreen's own state")),
-        InputEvent::Motion(_) => return Err(Error::new(ErrorCode::WrongKind, "a HID gamepad has no motion sensors")),
+        InputEvent::Touch { .. } => {
+            return Err(Error::internal(
+                "a touch report comes from the touchscreen's own state",
+            ))
+        }
+        InputEvent::Motion(_) => {
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                "a HID gamepad has no motion sensors",
+            ))
+        }
         InputEvent::Key { .. }
         | InputEvent::MouseButton { .. }
         | InputEvent::MouseMoveTo { .. }
@@ -556,8 +846,10 @@ fn gamepad_button_number(b: GamepadButton) -> Option<u16> {
 
 /// Hat switch value: 0 = up, clockwise in 45° steps, 8 (out of range) = centered.
 pub(crate) fn hat(held: &std::collections::BTreeSet<GamepadButton>) -> u8 {
-    let x = held.contains(&GamepadButton::DpadRight) as i8 - held.contains(&GamepadButton::DpadLeft) as i8;
-    let y = held.contains(&GamepadButton::DpadDown) as i8 - held.contains(&GamepadButton::DpadUp) as i8;
+    let x = held.contains(&GamepadButton::DpadRight) as i8
+        - held.contains(&GamepadButton::DpadLeft) as i8;
+    let y =
+        held.contains(&GamepadButton::DpadDown) as i8 - held.contains(&GamepadButton::DpadUp) as i8;
     match (x, y) {
         (0, -1) => 0,
         (1, -1) => 1,
@@ -579,7 +871,10 @@ pub(crate) mod tests {
     #[test]
     fn a_touching_pen_reports_pressure_above_the_threshold_in_order() {
         let pressure = |r: &[u8]| u16::from_le_bytes([r[5], r[6]]);
-        let mut pen = PenState { at: Some([0.5, 0.5]), ..PenState::default() };
+        let mut pen = PenState {
+            at: Some([0.5, 0.5]),
+            ..PenState::default()
+        };
         let mut hover = pen_report(&pen);
         pen_report_tip_by_pressure(&mut hover, 0.75);
         assert_eq!(pressure(&hover), 0, "hovering stays at 0");
@@ -589,25 +884,51 @@ pub(crate) mod tests {
             pen_report_tip_by_pressure(&mut r, 0.75);
             pressure(&r)
         };
-        assert_eq!(at(0.0), 3072, "a touch with no pressure is at the threshold");
+        assert_eq!(
+            at(0.0),
+            3072,
+            "a touch with no pressure is at the threshold"
+        );
         assert!(at(0.3) > at(0.0) && at(0.7) > at(0.3));
         assert_eq!(at(1.0), 4095);
     }
 
     #[test]
     fn a_touch_without_moving_nudges_x_by_one_unit() {
-        let hover = pen_report(&PenState { at: Some([0.5, 0.5]), ..PenState::default() });
-        let mut down = pen_report(&PenState { at: Some([0.5, 0.5]), touching: true, pressure: 0.5, ..PenState::default() });
+        let hover = pen_report(&PenState {
+            at: Some([0.5, 0.5]),
+            ..PenState::default()
+        });
+        let mut down = pen_report(&PenState {
+            at: Some([0.5, 0.5]),
+            touching: true,
+            pressure: 0.5,
+            ..PenState::default()
+        });
         let x = |r: &[u8]| u16::from_le_bytes([r[1], r[2]]);
         let before = x(&down);
         pen_report_nudge_if_still(&mut down, Some(&hover));
         assert_eq!(x(&down), before + 1);
-        let mut moved = pen_report(&PenState { at: Some([0.6, 0.5]), touching: true, ..PenState::default() });
+        let mut moved = pen_report(&PenState {
+            at: Some([0.6, 0.5]),
+            touching: true,
+            ..PenState::default()
+        });
         let unchanged = moved.clone();
         pen_report_nudge_if_still(&mut moved, Some(&down));
         assert_eq!(moved, unchanged, "a report that moves is left alone");
-        let mut edge = pen_report(&PenState { at: Some([1.0, 0.5]), touching: true, ..PenState::default() });
-        pen_report_nudge_if_still(&mut edge, Some(&pen_report(&PenState { at: Some([1.0, 0.5]), ..PenState::default() })));
+        let mut edge = pen_report(&PenState {
+            at: Some([1.0, 0.5]),
+            touching: true,
+            ..PenState::default()
+        });
+        pen_report_nudge_if_still(
+            &mut edge,
+            Some(&pen_report(&PenState {
+                at: Some([1.0, 0.5]),
+                ..PenState::default()
+            })),
+        );
         assert_eq!(x(&edge), 32766, "at the far edge it moves back");
     }
 
@@ -624,16 +945,45 @@ pub(crate) mod tests {
     fn gamepad_report() {
         let mut s = State::new(DeviceKind::Gamepad);
         assert_eq!(report(&s)[3], 8, "hat centered");
-        s.apply(&InputEvent::PadButton { button: GamepadButton::A, down: true }).unwrap();
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Paddle4, down: true }).unwrap();
-        s.apply(&InputEvent::PadButton { button: GamepadButton::DpadUp, down: true }).unwrap();
-        s.apply(&InputEvent::Stick { stick: agent_hardware_core::Stick::Left, x: 1.0, y: 1.0 }).unwrap();
-        s.apply(&InputEvent::Trigger { trigger: agent_hardware_core::Trigger::Right, value: 1.0 }).unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::A,
+            down: true,
+        })
+        .unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::Paddle4,
+            down: true,
+        })
+        .unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::DpadUp,
+            down: true,
+        })
+        .unwrap();
+        s.apply(&InputEvent::Stick {
+            stick: agent_hardware_core::Stick::Left,
+            x: 1.0,
+            y: 1.0,
+        })
+        .unwrap();
+        s.apply(&InputEvent::Trigger {
+            trigger: agent_hardware_core::Trigger::Right,
+            value: 1.0,
+        })
+        .unwrap();
         let r = report(&s);
         assert_eq!(r.len(), GAMEPAD_REPORT_LEN);
-        assert_eq!(&r[0..4], &[1, 0, 0x80, 0], "A is button 1, the last paddle button 24, the hat up");
+        assert_eq!(
+            &r[0..4],
+            &[1, 0, 0x80, 0],
+            "A is button 1, the last paddle button 24, the hat up"
+        );
         assert_eq!(i16::from_le_bytes([r[4], r[5]]), 32767);
-        assert_eq!(i16::from_le_bytes([r[6], r[7]]), -32767, "stick up is HID -Y");
+        assert_eq!(
+            i16::from_le_bytes([r[6], r[7]]),
+            -32767,
+            "stick up is HID -Y"
+        );
         assert_eq!(u16::from_le_bytes([r[14], r[15]]), 1023);
     }
 
@@ -654,8 +1004,14 @@ pub(crate) mod tests {
         let (mut depth, mut i) = (0i32, 0);
         while i < d.len() {
             let prefix = d[i];
-            let len = match prefix & 0b11 { 3 => 4, n => n as usize };
-            let value = d[i + 1..i + 1 + len].iter().rev().fold(0u32, |v, b| v << 8 | *b as u32);
+            let len = match prefix & 0b11 {
+                3 => 4,
+                n => n as usize,
+            };
+            let value = d[i + 1..i + 1 + len]
+                .iter()
+                .rev()
+                .fold(0u32, |v, b| v << 8 | *b as u32);
             match prefix & 0xFC {
                 0x74 => size = value,
                 0x94 => count = value,
@@ -670,7 +1026,11 @@ pub(crate) mod tests {
             i += 1 + len;
         }
         assert_eq!(i, d.len(), "items end on the last byte");
-        assert_eq!((depth, stack.len()), (0, 0), "every collection and push is closed");
+        assert_eq!(
+            (depth, stack.len()),
+            (0, 0),
+            "every collection and push is closed"
+        );
         bits
     }
 
@@ -678,16 +1038,35 @@ pub(crate) mod tests {
     fn a_battery_numbers_the_reports_and_adds_its_own() {
         let d = with_battery(GAMEPAD_REPORT_DESCRIPTOR);
         let bits = report_bits(&d);
-        assert_eq!(bits[&(0x80, MAIN_REPORT_ID)], GAMEPAD_REPORT_LEN as u32 * 8, "the pad's report, unchanged");
-        assert_eq!(bits[&(0x80, BATTERY_REPORT_ID)], (BATTERY_REPORT_LEN as u32 - 1) * 8);
+        assert_eq!(
+            bits[&(0x80, MAIN_REPORT_ID)],
+            GAMEPAD_REPORT_LEN as u32 * 8,
+            "the pad's report, unchanged"
+        );
+        assert_eq!(
+            bits[&(0x80, BATTERY_REPORT_ID)],
+            (BATTERY_REPORT_LEN as u32 - 1) * 8
+        );
         assert!(!bits.contains_key(&(0x80, 0)), "every report is numbered");
         // The ID leads the collection's items, and the battery closes it.
-        assert_eq!(&d[..8], &[0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x85, MAIN_REPORT_ID]);
+        assert_eq!(
+            &d[..8],
+            &[0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x85, MAIN_REPORT_ID]
+        );
         assert_eq!(*d.last().unwrap(), 0xC0);
-        let charging = PeripheralBattery { level: 40, plugged: true, charging: true };
+        let charging = PeripheralBattery {
+            level: 40,
+            plugged: true,
+            charging: true,
+        };
         assert_eq!(battery_report(&charging), vec![BATTERY_REPORT_ID, 40, 1]);
         // Any unnumbered kind can take one.
-        for d in [KEYBOARD_REPORT_DESCRIPTOR, MOUSE_REPORT_DESCRIPTOR, ABSOLUTE_MOUSE_REPORT_DESCRIPTOR, &PEN_REPORT_DESCRIPTOR] {
+        for d in [
+            KEYBOARD_REPORT_DESCRIPTOR,
+            MOUSE_REPORT_DESCRIPTOR,
+            ABSOLUTE_MOUSE_REPORT_DESCRIPTOR,
+            &PEN_REPORT_DESCRIPTOR,
+        ] {
             let bits = report_bits(&with_battery(d));
             assert_eq!(bits[&(0x80, BATTERY_REPORT_ID)], 16);
             assert_eq!(bits[&(0x80, MAIN_REPORT_ID)], report_bits(d)[&(0x80, 0)]);
@@ -708,30 +1087,61 @@ pub(crate) mod tests {
         }
         // The touchscreen numbers its reports; each is its ID byte plus what the items add up to.
         let bits = report_bits(&TOUCHSCREEN_REPORT_DESCRIPTOR);
-        assert_eq!(bits[&(0x80, TOUCH_REPORT_ID)], (TOUCH_REPORT_LEN as u32 - 1) * 8);
+        assert_eq!(
+            bits[&(0x80, TOUCH_REPORT_ID)],
+            (TOUCH_REPORT_LEN as u32 - 1) * 8
+        );
         assert_eq!(bits[&(0xB0, CONTACT_MAX_REPORT_ID)], 8);
         assert_eq!(bits[&(0xB0, INPUT_MODE_REPORT_ID)], 16);
         assert_eq!(TOUCH_REPORT_LEN, 64, "one full-speed packet");
         for id in [CONTACT_MAX_REPORT_ID, INPUT_MODE_REPORT_ID] {
-            let len = feature_report(DeviceKind::Touchscreen, id, None).unwrap().len() as u32;
+            let len = feature_report(DeviceKind::Touchscreen, id, None)
+                .unwrap()
+                .len() as u32;
             assert_eq!((len - 1) * 8, bits[&(0xB0, id)]);
         }
     }
 
     #[test]
     fn an_absolute_mouse_reports_where_it_is_with_every_report() {
-        let mut state = State::Mouse { held: Default::default(), absolute: true, at: None };
-        state.apply(&InputEvent::MouseMoveTo { at: [1.0, 0.5] }).unwrap();
+        let mut state = State::Mouse {
+            held: Default::default(),
+            absolute: true,
+            at: None,
+        };
+        state
+            .apply(&InputEvent::MouseMoveTo { at: [1.0, 0.5] })
+            .unwrap();
         let moved = report(&state);
-        assert_eq!(&moved[1..5], &[0xFF, 0x7F, 0x00, 0x40], "32767 and 16384, little-endian");
-        state.apply(&InputEvent::MouseButton { button: MouseButton::Left, down: true }).unwrap();
+        assert_eq!(
+            &moved[1..5],
+            &[0xFF, 0x7F, 0x00, 0x40],
+            "32767 and 16384, little-endian"
+        );
+        state
+            .apply(&InputEvent::MouseButton {
+                button: MouseButton::Left,
+                down: true,
+            })
+            .unwrap();
         let click = report(&state);
-        assert_eq!((click[0], &click[1..5]), (1, &moved[1..5]), "a click stays where the mouse is");
+        assert_eq!(
+            (click[0], &click[1..5]),
+            (1, &moved[1..5]),
+            "a click stays where the mouse is"
+        );
         // The wheel too: the counts a relative mouse would move by are not used.
         let wheel = mouse_report(&state, 5, 5, -1, 0);
         assert_eq!((&wheel[1..5], wheel[5]), (&moved[1..5], 0xFF));
         // X and Y are absolute items (Input Data,Var,Abs: 0x81 0x02) in the absolute mouse.
-        let xy = |d: &[u8]| d.windows(2).position(|w| w == [0x09, 0x30]).map(|i| d[i..].windows(2).position(|w| w[0] == 0x81).map(|j| d[i + j + 1]));
+        let xy = |d: &[u8]| {
+            d.windows(2).position(|w| w == [0x09, 0x30]).map(|i| {
+                d[i..]
+                    .windows(2)
+                    .position(|w| w[0] == 0x81)
+                    .map(|j| d[i + j + 1])
+            })
+        };
         assert_eq!(xy(ABSOLUTE_MOUSE_REPORT_DESCRIPTOR), Some(Some(0x02)));
         assert_eq!(xy(MOUSE_REPORT_DESCRIPTOR), Some(Some(0x06)));
     }
@@ -742,7 +1152,11 @@ pub(crate) mod tests {
         let mut now = [None; MAX_TOUCHES];
         now[2] = Some([0.5, 1.0]);
         let r = touch_report(&before, &now, 0x1234);
-        assert_eq!(&r[..7], &[TOUCH_REPORT_ID, 0b11, 2, 0x00, 0x40, 0xFF, 0x7F], "finger 2 down at the middle of the bottom edge");
+        assert_eq!(
+            &r[..7],
+            &[TOUCH_REPORT_ID, 0b11, 2, 0x00, 0x40, 0xFF, 0x7F],
+            "finger 2 down at the middle of the bottom edge"
+        );
         assert_eq!((&r[61..63], r[63]), (&[0x34, 0x12][..], 1));
         // Finger 2 lifts while finger 0 lands: both in the report, finger 2 with its tip off.
         before = now;
@@ -753,16 +1167,41 @@ pub(crate) mod tests {
         assert_eq!(&r[7..13], &[0b10, 2, 0x00, 0x40, 0xFF, 0x7F]);
         assert_eq!(r[63], 2);
         // Nothing before or now: an empty report.
-        assert_eq!(touch_report(&[None; MAX_TOUCHES], &[None; MAX_TOUCHES], 0)[63], 0);
+        assert_eq!(
+            touch_report(&[None; MAX_TOUCHES], &[None; MAX_TOUCHES], 0)[63],
+            0
+        );
     }
 
     #[test]
     fn pen_reports() {
-        let pen = PenState { at: Some([1.0, 0.0]), touching: true, pressure: 1.0, tilt: [-90.0, 45.0], barrel: true, eraser: false };
-        assert_eq!(pen_report(&pen), vec![0b10011, 0xFF, 0x7F, 0, 0, 0xFF, 0x0F, 0xA6, 45]);
-        let erasing = PenState { eraser: true, barrel: false, ..pen };
-        assert_eq!(pen_report(&erasing)[0], 0b11100, "invert, eraser, in range; no tip");
-        let hovering = PenState { touching: false, pressure: 0.0, ..erasing };
+        let pen = PenState {
+            at: Some([1.0, 0.0]),
+            touching: true,
+            pressure: 1.0,
+            tilt: [-90.0, 45.0],
+            barrel: true,
+            eraser: false,
+        };
+        assert_eq!(
+            pen_report(&pen),
+            vec![0b10011, 0xFF, 0x7F, 0, 0, 0xFF, 0x0F, 0xA6, 45]
+        );
+        let erasing = PenState {
+            eraser: true,
+            barrel: false,
+            ..pen
+        };
+        assert_eq!(
+            pen_report(&erasing)[0],
+            0b11100,
+            "invert, eraser, in range; no tip"
+        );
+        let hovering = PenState {
+            touching: false,
+            pressure: 0.0,
+            ..erasing
+        };
         assert_eq!(pen_report(&hovering)[0], 0b10100);
         assert_eq!(pen_report(&PenState::default())[0], 0, "out of range");
     }

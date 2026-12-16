@@ -29,13 +29,21 @@ extern "C" {
     fn CFGetTypeID(cf: CFTypeRef) -> usize;
     fn CFArrayGetCount(a: CFTypeRef) -> CFIndex;
     fn CFArrayGetValueAtIndex(a: CFTypeRef, i: CFIndex) -> CFTypeRef;
-    fn CFArrayCreateMutable(alloc: CFAllocatorRef, capacity: CFIndex, callbacks: *const CFArrayCallBacks) -> CFTypeRef;
+    fn CFArrayCreateMutable(
+        alloc: CFAllocatorRef,
+        capacity: CFIndex,
+        callbacks: *const CFArrayCallBacks,
+    ) -> CFTypeRef;
     fn CFArrayAppendValue(a: CFTypeRef, value: CFTypeRef);
 }
 
 #[link(name = "SystemConfiguration", kind = "framework")]
 extern "C" {
-    fn SCPreferencesCreate(alloc: CFAllocatorRef, name: CFStringRef, prefs_id: CFStringRef) -> CFTypeRef;
+    fn SCPreferencesCreate(
+        alloc: CFAllocatorRef,
+        name: CFStringRef,
+        prefs_id: CFStringRef,
+    ) -> CFTypeRef;
     fn SCPreferencesLock(prefs: CFTypeRef, wait: Boolean) -> Boolean;
     fn SCPreferencesUnlock(prefs: CFTypeRef) -> Boolean;
     fn SCPreferencesCommitChanges(prefs: CFTypeRef) -> Boolean;
@@ -54,7 +62,9 @@ extern "C" {
 /// SystemConfiguration's last error, as text.
 fn sc_error(what: &str) -> String {
     // SAFETY: SCErrorString returns a static C string for any status.
-    let text = unsafe { CStr::from_ptr(SCErrorString(SCError())) }.to_string_lossy().into_owned();
+    let text = unsafe { CStr::from_ptr(SCErrorString(SCError())) }
+        .to_string_lossy()
+        .into_owned();
     format!("{what}: {text}")
 }
 
@@ -66,13 +76,17 @@ fn elements(array: &Owned) -> Vec<Owned> {
         if CFGetTypeID(array.as_ptr()) != CFArrayGetTypeID() {
             return Vec::new();
         }
-        (0..CFArrayGetCount(array.as_ptr())).filter_map(|i| Owned::from_get(CFArrayGetValueAtIndex(array.as_ptr(), i))).collect()
+        (0..CFArrayGetCount(array.as_ptr()))
+            .filter_map(|i| Owned::from_get(CFArrayGetValueAtIndex(array.as_ptr(), i)))
+            .collect()
     }
 }
 
 /// Whether an interface of this name exists now.
 fn present(name: &str) -> bool {
-    let Ok(name) = CString::new(name) else { return false };
+    let Ok(name) = CString::new(name) else {
+        return false;
+    };
     // SAFETY: a C string; if_nametoindex reads it.
     unsafe { libc::if_nametoindex(name.as_ptr()) != 0 }
 }
@@ -82,8 +96,14 @@ fn preferences(id: Option<&str>) -> Result<Owned, String> {
     let name = Owned::string("agent-hardware");
     let id = id.map(Owned::string);
     // SAFETY: two strings, or null for the default preferences; the result is +1.
-    unsafe { Owned::from_create(SCPreferencesCreate(std::ptr::null(), name.as_ptr(), id.as_ref().map_or(std::ptr::null(), Owned::as_ptr))) }
-        .ok_or_else(|| sc_error("opening the network preferences"))
+    unsafe {
+        Owned::from_create(SCPreferencesCreate(
+            std::ptr::null(),
+            name.as_ptr(),
+            id.as_ref().map_or(std::ptr::null(), Owned::as_ptr),
+        ))
+    }
+    .ok_or_else(|| sc_error("opening the network preferences"))
 }
 
 /// Forget the services and interface records of agent-hardware's adapters that are gone; with
@@ -93,11 +113,25 @@ pub fn forget_ethernet(apply: bool) -> Result<Value, String> {
     let services = preferences(None)?;
     let key = Owned::string("Interfaces");
     // SAFETY: a value borrowed from the preferences, retained.
-    let records = unsafe { Owned::from_get(SCPreferencesGetValue(interfaces.as_ptr(), key.as_ptr())) }.map(|a| elements(&a)).unwrap_or_default();
-    let ours = |r: &Owned| r.get("IOPathMatch").and_then(|p| p.to_string()).is_some_and(|p| p.contains(OURS));
-    let gone: Vec<String> = records.iter().filter(|r| ours(r)).filter_map(|r| r.get("BSD Name")?.to_string()).filter(|n| !present(n)).collect();
+    let records =
+        unsafe { Owned::from_get(SCPreferencesGetValue(interfaces.as_ptr(), key.as_ptr())) }
+            .map(|a| elements(&a))
+            .unwrap_or_default();
+    let ours = |r: &Owned| {
+        r.get("IOPathMatch")
+            .and_then(|p| p.to_string())
+            .is_some_and(|p| p.contains(OURS))
+    };
+    let gone: Vec<String> = records
+        .iter()
+        .filter(|r| ours(r))
+        .filter_map(|r| r.get("BSD Name")?.to_string())
+        .filter(|n| !present(n))
+        .collect();
     // SAFETY: an array of services, +1.
-    let all = unsafe { Owned::from_create(SCNetworkServiceCopyAll(services.as_ptr())) }.map(|a| elements(&a)).unwrap_or_default();
+    let all = unsafe { Owned::from_create(SCNetworkServiceCopyAll(services.as_ptr())) }
+        .map(|a| elements(&a))
+        .unwrap_or_default();
     let doomed: Vec<(Owned, String)> = all
         .into_iter()
         .filter_map(|s| {
@@ -105,7 +139,12 @@ pub fn forget_ethernet(apply: bool) -> Result<Value, String> {
             let (interface, name) = unsafe {
                 let i = Owned::from_get(SCNetworkServiceGetInterface(s.as_ptr()))?;
                 let bsd = Owned::from_get(SCNetworkInterfaceGetBSDName(i.as_ptr()))?.to_string()?;
-                (bsd, Owned::from_get(SCNetworkServiceGetName(s.as_ptr())).and_then(|n| n.to_string()).unwrap_or_default())
+                (
+                    bsd,
+                    Owned::from_get(SCNetworkServiceGetName(s.as_ptr()))
+                        .and_then(|n| n.to_string())
+                        .unwrap_or_default(),
+                )
             };
             gone.contains(&interface).then_some((s, name))
         })
@@ -118,7 +157,9 @@ pub fn forget_ethernet(apply: bool) -> Result<Value, String> {
     // SAFETY: preferences made above; locked, changed, committed, applied and unlocked here.
     unsafe {
         if SCPreferencesLock(services.as_ptr(), 1) == 0 {
-            return Err(sc_error("locking the network preferences (teardown runs as root)"));
+            return Err(sc_error(
+                "locking the network preferences (teardown runs as root)",
+            ));
         }
         for (service, name) in &doomed {
             if SCNetworkServiceRemove(service.as_ptr()) == 0 {
@@ -126,7 +167,8 @@ pub fn forget_ethernet(apply: bool) -> Result<Value, String> {
                 return Err(sc_error(&format!("removing the service {name}")));
             }
         }
-        let saved = SCPreferencesCommitChanges(services.as_ptr()) != 0 && SCPreferencesApplyChanges(services.as_ptr()) != 0;
+        let saved = SCPreferencesCommitChanges(services.as_ptr()) != 0
+            && SCPreferencesApplyChanges(services.as_ptr()) != 0;
         SCPreferencesUnlock(services.as_ptr());
         if !saved {
             return Err(sc_error("saving the network preferences"));
@@ -140,7 +182,12 @@ pub fn forget_ethernet(apply: bool) -> Result<Value, String> {
             SCPreferencesUnlock(interfaces.as_ptr());
             return Err("making the list of interface records".into());
         };
-        for r in records.iter().filter(|r| !(ours(r) && r.get("BSD Name").and_then(|n| n.to_string()).is_some_and(|n| gone.contains(&n)))) {
+        for r in records.iter().filter(|r| {
+            !(ours(r)
+                && r.get("BSD Name")
+                    .and_then(|n| n.to_string())
+                    .is_some_and(|n| gone.contains(&n)))
+        }) {
             CFArrayAppendValue(kept.as_ptr(), r.as_ptr());
         }
         let saved = SCPreferencesSetValue(interfaces.as_ptr(), key.as_ptr(), kept.as_ptr()) != 0

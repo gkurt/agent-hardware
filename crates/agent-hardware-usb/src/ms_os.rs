@@ -27,12 +27,21 @@ impl MsOs {
     pub fn control(&self, setup: Setup) -> Option<ControlReply> {
         const GET_DESCRIPTOR: u8 = 0x06;
         match (setup.kind(), setup.recipient(), setup.request) {
-            (0, 0, GET_DESCRIPTOR) if setup.value == (u16::from(descriptors::DT_STRING) << 8) | u16::from(STRING_INDEX) => Some(ControlReply::Data(string())),
+            (0, 0, GET_DESCRIPTOR)
+                if setup.value
+                    == (u16::from(descriptors::DT_STRING) << 8) | u16::from(STRING_INDEX) =>
+            {
+                Some(ControlReply::Data(string()))
+            }
             // Asked of the device or of the interface, as hosts differ.
             (2, 0 | 1, VENDOR_CODE) => match (setup.index, self.interface_guid) {
                 (EXTENDED_COMPAT_ID, _) => Some(ControlReply::Data(self.compat_id())),
                 // The interface is the low byte of wValue.
-                (EXTENDED_PROPERTIES, Some(guid)) if setup.value.to_le_bytes()[0] == self.interface => Some(ControlReply::Data(properties(guid))),
+                (EXTENDED_PROPERTIES, Some(guid))
+                    if setup.value.to_le_bytes()[0] == self.interface =>
+                {
+                    Some(ControlReply::Data(properties(guid)))
+                }
                 _ => Some(ControlReply::Stall),
             },
             _ => None,
@@ -92,25 +101,55 @@ fn utf16(text: &str) -> impl Iterator<Item = u8> + '_ {
 mod tests {
     use super::*;
 
-    const WINUSB: MsOs = MsOs { interface: 1, compatible_id: b"WINUSB\0\0", interface_guid: Some("{0}") };
+    const WINUSB: MsOs = MsOs {
+        interface: 1,
+        compatible_id: b"WINUSB\0\0",
+        interface_guid: Some("{0}"),
+    };
 
     fn ask(request_type: u8, request: u8, value: u16, index: u16) -> Option<ControlReply> {
-        WINUSB.control(Setup { request_type, request, value, index, length: 4096 })
+        WINUSB.control(Setup {
+            request_type,
+            request,
+            value,
+            index,
+            length: 4096,
+        })
     }
 
     #[test]
     fn windows_is_told_the_driver_and_the_interface_class() {
-        let Some(ControlReply::Data(s)) = ask(0x80, 0x06, 0x03EE, 0) else { panic!("no OS string") };
+        let Some(ControlReply::Data(s)) = ask(0x80, 0x06, 0x03EE, 0) else {
+            panic!("no OS string")
+        };
         assert_eq!((s.len(), s[16]), (18, VENDOR_CODE));
-        let Some(ControlReply::Data(c)) = ask(0xC0, VENDOR_CODE, 0, EXTENDED_COMPAT_ID) else { panic!("no compat id") };
+        let Some(ControlReply::Data(c)) = ask(0xC0, VENDOR_CODE, 0, EXTENDED_COMPAT_ID) else {
+            panic!("no compat id")
+        };
         assert_eq!((c.len(), c[16], &c[18..24]), (40, 1, &b"WINUSB"[..]));
-        let Some(ControlReply::Data(p)) = ask(0xC1, VENDOR_CODE, 1, EXTENDED_PROPERTIES) else { panic!("no properties") };
-        assert_eq!(u32::from_le_bytes([p[0], p[1], p[2], p[3]]) as usize, p.len());
+        let Some(ControlReply::Data(p)) = ask(0xC1, VENDOR_CODE, 1, EXTENDED_PROPERTIES) else {
+            panic!("no properties")
+        };
+        assert_eq!(
+            u32::from_le_bytes([p[0], p[1], p[2], p[3]]) as usize,
+            p.len()
+        );
         // The property's own size, its type, then its name with the terminator.
-        assert_eq!(u32::from_le_bytes([p[10], p[11], p[12], p[13]]) as usize, p.len() - 10);
+        assert_eq!(
+            u32::from_le_bytes([p[10], p[11], p[12], p[13]]) as usize,
+            p.len() - 10
+        );
         assert_eq!((p[14], u16::from_le_bytes([p[18], p[19]])), (7, 42));
         assert_eq!(&p[p.len() - 10..], [b'{', 0, b'0', 0, b'}', 0, 0, 0, 0, 0]);
-        assert_eq!(ask(0xC1, VENDOR_CODE, 0, EXTENDED_PROPERTIES), Some(ControlReply::Stall), "another interface");
-        assert_eq!(ask(0x80, 0x06, 0x0100, 0), None, "any other request is the device's");
+        assert_eq!(
+            ask(0xC1, VENDOR_CODE, 0, EXTENDED_PROPERTIES),
+            Some(ControlReply::Stall),
+            "another interface"
+        );
+        assert_eq!(
+            ask(0x80, 0x06, 0x0100, 0),
+            None,
+            "any other request is the device's"
+        );
     }
 }

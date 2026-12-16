@@ -14,7 +14,10 @@
 //! after coreaudiod restarts.
 
 use crate::setup::{self, CARD_PORT, CARD_READERS};
-use agent_hardware_core::{Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, State, Via};
+use agent_hardware_core::{
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result,
+    State, Via,
+};
 use agent_hardware_usb::piv::{self, PivCard};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -51,13 +54,26 @@ impl IfdBackend {
             ));
         }
         if !std::path::Path::new(setup::CARD_DRIVER).exists() {
-            return Some(("agent-hardware's smart card reader driver is not installed".into(), FIX));
+            return Some((
+                "agent-hardware's smart card reader driver is not installed".into(),
+                FIX,
+            ));
         }
         if !setup::installed_card_driver_matches() {
-            return Some(("the installed smart card reader driver is from another build of agent-hardware".into(), FIX));
+            return Some((
+                "the installed smart card reader driver is from another build of agent-hardware"
+                    .into(),
+                FIX,
+            ));
         }
         if !setup::readers_listed() {
-            return Some((format!("{} does not list agent-hardware's readers", setup::READER_CONF), FIX));
+            return Some((
+                format!(
+                    "{} does not list agent-hardware's readers",
+                    setup::READER_CONF
+                ),
+                FIX,
+            ));
         }
         None
     }
@@ -85,14 +101,23 @@ impl Backend for IfdBackend {
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
         if spec.kind != DeviceKind::Smartcard {
-            return Err(Error::new(ErrorCode::Unsupported, format!("a smart card reader cannot be a {}", spec.kind.name())));
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("a smart card reader cannot be a {}", spec.kind.name()),
+            ));
         }
         if let Some((why, fix)) = Self::missing() {
             return Err(Error::new(ErrorCode::BackendUnavailable, why).with_fix(fix));
         }
         let card = PivCard::new(&spec.card)?;
         let (stream, reader) = take_reader()?;
-        Ok(Box::new(IfdCard::start(card, reader, CARD_PORT + reader, stream, &spec.id)?))
+        Ok(Box::new(IfdCard::start(
+            card,
+            reader,
+            CARD_PORT + reader,
+            stream,
+            &spec.id,
+        )?))
     }
 }
 
@@ -107,8 +132,11 @@ fn take_reader() -> Result<(TcpStream, u16)> {
         }
     }
     Err(if busy == CARD_READERS {
-        Error::new(ErrorCode::BackendUnavailable, format!("all {CARD_READERS} of agent-hardware's smart card readers hold a card"))
-            .with_fix("unplug a smart card, in this session or another")
+        Error::new(
+            ErrorCode::BackendUnavailable,
+            format!("all {CARD_READERS} of agent-hardware's smart card readers hold a card"),
+        )
+        .with_fix("unplug a smart card, in this session or another")
     } else {
         Error::new(ErrorCode::BackendUnavailable, "no agent-hardware smart card reader is listening: macOS's reader service has not loaded the driver")
             .with_fix("sudo pkill -9 -f com.apple.ifdreader.slotd  (launchd starts it again, and it reads /etc/reader.conf), or sudo agent-hardware setup")
@@ -136,7 +164,8 @@ fn read_message(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
 }
 
 fn write_message(stream: &mut TcpStream, body: &[u8]) -> std::io::Result<()> {
-    let len = u16::try_from(body.len()).map_err(|_| std::io::Error::other("a message over 64 KiB"))?;
+    let len =
+        u16::try_from(body.len()).map_err(|_| std::io::Error::other("a message over 64 KiB"))?;
     let mut out = len.to_be_bytes().to_vec();
     out.extend_from_slice(body);
     stream.write_all(&out)
@@ -255,12 +284,25 @@ struct IfdCard {
 
 impl IfdCard {
     /// The card in reader `reader` (0-based), listening on `port`, connected as `stream`.
-    fn start(card: PivCard, reader: u16, port: u16, stream: TcpStream, id: &str) -> Result<IfdCard> {
+    fn start(
+        card: PivCard,
+        reader: u16,
+        port: u16,
+        stream: TcpStream,
+        id: &str,
+    ) -> Result<IfdCard> {
         let shared = Arc::new(Shared {
             reader,
             port,
             stop: AtomicBool::new(false),
-            inner: Mutex::new(Inner { card, inserted: true, connected: true, powered: false, stream: None, reconnects: 0 }),
+            inner: Mutex::new(Inner {
+                card,
+                inserted: true,
+                connected: true,
+                powered: false,
+                stream: None,
+                reconnects: 0,
+            }),
         });
         let pump = {
             let shared = Arc::clone(&shared);
@@ -269,13 +311,19 @@ impl IfdCard {
                 .spawn(move || shared.pump(Some(stream)))
                 .map_err(|e| Error::from_io("starting the card thread", &e))?
         };
-        Ok(IfdCard { shared, pump: Mutex::new(Some(pump)) })
+        Ok(IfdCard {
+            shared,
+            pump: Mutex::new(Some(pump)),
+        })
     }
 }
 
 impl Device for IfdCard {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a smart card takes no input events: use `card <id> insert|remove`"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a smart card takes no input events: use `card <id> insert|remove`",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -306,7 +354,10 @@ impl Device for IfdCard {
                 self.shared.insert(*inserted);
                 Ok(())
             }
-            other => Err(Error::new(ErrorCode::WrongKind, format!("a smart card has no {} state", other.kind().name()))),
+            other => Err(Error::new(
+                ErrorCode::WrongKind,
+                format!("a smart card has no {} state", other.kind().name()),
+            )),
         }
     }
 
@@ -342,7 +393,14 @@ mod tests {
         let accept = std::thread::spawn(move || (reader_side(&listener), listener));
         let stream = connect(port).unwrap().expect("the reader is ours");
         let (mut reader, listener) = accept.join().unwrap();
-        let card = IfdCard::start(PivCard::new(&CardSpec::default()).unwrap(), 0, port, stream, "card1").unwrap();
+        let card = IfdCard::start(
+            PivCard::new(&CardSpec::default()).unwrap(),
+            0,
+            port,
+            stream,
+            "card1",
+        )
+        .unwrap();
 
         write_message(&mut reader, &[MSG_ON]).unwrap();
         write_message(&mut reader, &[MSG_ATR]).unwrap();
@@ -351,13 +409,20 @@ mod tests {
         let mut select = vec![0x00, 0xA4, 0x04, 0x00, piv::PIV_AID.len() as u8];
         select.extend_from_slice(&piv::PIV_AID);
         let answer = read_after(&mut reader, &select);
-        assert_eq!((answer[0], &answer[answer.len() - 2..]), (0x61, &[0x90, 0x00][..]), "{answer:02x?}");
+        assert_eq!(
+            (answer[0], &answer[answer.len() - 2..]),
+            (0x61, &[0x90, 0x00][..]),
+            "{answer:02x?}"
+        );
         assert_eq!(card.observed()["powered"], true);
 
         // The reader service restarts: the card goes back in once the reader listens again.
         drop(reader);
         let mut reader = reader_side(&listener);
-        assert_eq!(read_after(&mut reader, &select)[answer.len() - 2..], [0x90, 0x00]);
+        assert_eq!(
+            read_after(&mut reader, &select)[answer.len() - 2..],
+            [0x90, 0x00]
+        );
         assert_eq!(card.observed()["reconnects"], 1);
 
         // Taken out: the reader sees the connection close, and no new one comes.
@@ -371,7 +436,10 @@ mod tests {
         // Back in.
         card.report(&State::Smartcard { inserted: true }).unwrap();
         let mut reader = reader_side(&listener);
-        assert_eq!(read_after(&mut reader, &select)[answer.len() - 2..], [0x90, 0x00]);
+        assert_eq!(
+            read_after(&mut reader, &select)[answer.len() - 2..],
+            [0x90, 0x00]
+        );
         card.unplug().unwrap();
         assert!(read_message(&mut reader).is_err());
     }

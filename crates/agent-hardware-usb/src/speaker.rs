@@ -39,7 +39,13 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     ]
     .concat();
     let mut body = uac::control_interface(&[AS_INTERFACE as u8], &units);
-    body.extend(uac::streaming_interface(AS_INTERFACE as u8, 1, SPEAKER_CHANNELS as u8, STREAM_EP, 0x09));
+    body.extend(uac::streaming_interface(
+        AS_INTERFACE as u8,
+        1,
+        SPEAKER_CHANNELS as u8,
+        STREAM_EP,
+        0x09,
+    ));
     (device, uac::configuration(2, &body))
 }
 
@@ -58,7 +64,13 @@ pub(crate) struct Playback {
 
 impl Default for Playback {
     fn default() -> Self {
-        Playback { streaming: false, feature: FeatureUnit::default(), tape: Tape::default(), ms_received: 0, peaks: VecDeque::with_capacity(LEVEL_WINDOW) }
+        Playback {
+            streaming: false,
+            feature: FeatureUnit::default(),
+            tape: Tape::default(),
+            ms_received: 0,
+            peaks: VecDeque::with_capacity(LEVEL_WINDOW),
+        }
     }
 }
 
@@ -77,7 +89,8 @@ impl Playback {
     /// settings, as the speaker's amplifier would.
     pub fn take(&mut self, packets: &[&[u8]]) {
         let gain = self.feature.gain();
-        let mut samples = Vec::with_capacity(packets.len() * FRAMES_PER_PACKET * SPEAKER_CHANNELS as usize);
+        let mut samples =
+            Vec::with_capacity(packets.len() * FRAMES_PER_PACKET * SPEAKER_CHANNELS as usize);
         for packet in packets {
             // Whole frames only: a stray partial frame would swap left and right from then on.
             let whole = packet.len() / FRAME_BYTES * FRAME_BYTES;
@@ -104,8 +117,15 @@ impl Playback {
             muted: self.feature.muted,
             volume_db: self.feature.volume_db(),
             ms_received: self.ms_received,
-            level_dbfs: if self.streaming { dbfs(peak as f64) } else { None },
-            recording_ms: self.tape.recording().map(|r| r.frames() * 1000 / SAMPLE_RATE as u64),
+            level_dbfs: if self.streaming {
+                dbfs(peak as f64)
+            } else {
+                None
+            },
+            recording_ms: self
+                .tape
+                .recording()
+                .map(|r| r.frames() * 1000 / SAMPLE_RATE as u64),
             recording_truncated: self.tape.recording().is_some_and(|r| r.truncated),
         }
     }
@@ -147,7 +167,10 @@ impl UacSpeaker {
             identity,
             device_descriptor,
             configuration,
-            inner: Mutex::new(Inner { configured: false, playback: Playback::default() }),
+            inner: Mutex::new(Inner {
+                configured: false,
+                playback: Playback::default(),
+            }),
             ready: Notify::new(),
         })
     }
@@ -192,10 +215,19 @@ impl Function for UacSpeaker {
                 self.lock().playback.set_streaming(setup.value == 1);
                 ControlReply::Ack
             }
-            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => ControlReply::Data(vec![self.lock().playback.streaming() as u8]),
-            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => self.lock().playback.feature.request(setup, data),
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration)
-                .unwrap_or(ControlReply::Stall),
+            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => {
+                ControlReply::Data(vec![self.lock().playback.streaming() as u8])
+            }
+            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => {
+                self.lock().playback.feature.request(setup, data)
+            }
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -245,23 +277,49 @@ mod tests {
     fn descriptor_layout() {
         let (device, config) = descriptors(&identity());
         assert_eq!((device.len(), device[4]), (18, 0));
-        assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, config.len());
+        assert_eq!(
+            u16::from_le_bytes([config[2], config[3]]) as usize,
+            config.len()
+        );
         let mut kinds = Vec::new();
         let mut i = 0;
         while i < config.len() {
             let (len, kind) = (config[i] as usize, config[i + 1]);
-            assert!(len >= 2 && i + len <= config.len(), "descriptor at {i} overruns");
-            kinds.push((kind, if kind >= CS_INTERFACE { config[i + 2] } else { 0 }));
+            assert!(
+                len >= 2 && i + len <= config.len(),
+                "descriptor at {i} overruns"
+            );
+            kinds.push((
+                kind,
+                if kind >= CS_INTERFACE {
+                    config[i + 2]
+                } else {
+                    0
+                },
+            ));
             i += len;
         }
         assert_eq!(
             kinds,
             vec![
-                (2, 0), (4, 0), (CS_INTERFACE, 1), (CS_INTERFACE, 2), (CS_INTERFACE, 6), (CS_INTERFACE, 3),
-                (4, 0), (4, 0), (CS_INTERFACE, 1), (CS_INTERFACE, 2), (5, 0), (CS_ENDPOINT, 1),
+                (2, 0),
+                (4, 0),
+                (CS_INTERFACE, 1),
+                (CS_INTERFACE, 2),
+                (CS_INTERFACE, 6),
+                (CS_INTERFACE, 3),
+                (4, 0),
+                (4, 0),
+                (CS_INTERFACE, 1),
+                (CS_INTERFACE, 2),
+                (5, 0),
+                (CS_ENDPOINT, 1),
             ]
         );
-        assert_eq!(u16::from_le_bytes([config[18 + 5], config[18 + 6]]), 9 + 12 + 10 + 9);
+        assert_eq!(
+            u16::from_le_bytes([config[18 + 5], config[18 + 6]]),
+            9 + 12 + 10 + 9
+        );
         // The endpoint: OUT 1, isochronous adaptive, 192 bytes.
         let ep = config.len() - 7 - 9;
         assert_eq!(&config[ep + 2..ep + 6], &[0x01, 0x09, 192, 0]);
@@ -282,17 +340,28 @@ mod tests {
     /// Read one isochronous OUT RET_SUBMIT of `n` packets: (status, actual lengths).
     async fn iso_ack(host: &mut DuplexStream, n: usize) -> (i32, Vec<u32>) {
         let mut h = [0u8; HEADER_LEN];
-        timeout(Duration::from_secs(2), host.read_exact(&mut h)).await.expect("reply in time").unwrap();
+        timeout(Duration::from_secs(2), host.read_exact(&mut h))
+            .await
+            .expect("reply in time")
+            .unwrap();
         let be = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
         let mut desc = vec![0u8; n * ISO_DESCRIPTOR_LEN];
         host.read_exact(&mut desc).await.unwrap();
-        (be(&h, 20) as i32, desc.chunks(ISO_DESCRIPTOR_LEN).map(|d| be(d, 8)).collect())
+        (
+            be(&h, 20) as i32,
+            desc.chunks(ISO_DESCRIPTOR_LEN).map(|d| be(d, 8)).collect(),
+        )
     }
 
     async fn start(speaker: &Arc<UacSpeaker>) -> DuplexStream {
         let (mut host, dev_end) = tokio::io::duplex(256 * 1024);
         tokio::spawn(serve(dev_end, speaker.clone()));
-        assert_eq!(control_out(&mut host, 1, [0x01, 0x0B, 1, 0, 1, 0, 0, 0], &[]).await.status, 0);
+        assert_eq!(
+            control_out(&mut host, 1, [0x01, 0x0B, 1, 0, 1, 0, 0, 0], &[])
+                .await
+                .status,
+            0
+        );
         host
     }
 
@@ -305,14 +374,20 @@ mod tests {
         let began = Instant::now();
         // Played before the recording starts: heard, not recorded.
         let early = tone_packet(0, 8000.0);
-        host.write_all(&cmd_submit_iso_out(2, 1, &[&early])).await.unwrap();
+        host.write_all(&cmd_submit_iso_out(2, 1, &[&early]))
+            .await
+            .unwrap();
         iso_ack(&mut host, 1).await;
         speaker.start();
 
         for seq in 0..3u32 {
-            let packets: Vec<Vec<u8>> = (0..10).map(|i| tone_packet((seq as usize * 10 + i) * 48, 8000.0)).collect();
+            let packets: Vec<Vec<u8>> = (0..10)
+                .map(|i| tone_packet((seq as usize * 10 + i) * 48, 8000.0))
+                .collect();
             let refs: Vec<&[u8]> = packets.iter().map(|p| p.as_slice()).collect();
-            host.write_all(&cmd_submit_iso_out(3 + seq, 1, &refs)).await.unwrap();
+            host.write_all(&cmd_submit_iso_out(3 + seq, 1, &refs))
+                .await
+                .unwrap();
         }
         for _ in 0..3 {
             let (status, actual) = iso_ack(&mut host, 10).await;
@@ -320,7 +395,10 @@ mod tests {
             assert!(actual.iter().all(|&n| n as usize == PACKET_BYTES));
         }
         let elapsed = began.elapsed();
-        assert!(elapsed >= Duration::from_millis(30), "31 ms of audio played in {elapsed:?}");
+        assert!(
+            elapsed >= Duration::from_millis(30),
+            "31 ms of audio played in {elapsed:?}"
+        );
 
         let view = speaker.view();
         assert_eq!((view.ms_received, view.recording_ms), (31, Some(30)));
@@ -330,7 +408,10 @@ mod tests {
         // Left and right kept apart: right is the inverse of left.
         assert!(r.samples.chunks(2).all(|f| f[0] == -f[1]));
         let left: Vec<i16> = r.samples.iter().step_by(2).copied().collect();
-        assert_eq!(left.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count(), 29);
+        assert_eq!(
+            left.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count(),
+            29
+        );
         assert!(speaker.stop().is_none());
     }
 
@@ -340,16 +421,37 @@ mod tests {
         let mut host = start(&speaker).await;
         // SET_CUR volume to -20 dB on the feature unit.
         let v = (-20i16 * 256).to_le_bytes();
-        assert_eq!(control_out(&mut host, 2, [0x21, 0x01, 0, 2, 0, 2, 2, 0], &v).await.status, 0);
+        assert_eq!(
+            control_out(&mut host, 2, [0x21, 0x01, 0, 2, 0, 2, 2, 0], &v)
+                .await
+                .status,
+            0
+        );
         speaker.start();
-        host.write_all(&cmd_submit_iso_out(3, 1, &[&tone_packet(0, 8000.0)])).await.unwrap();
+        host.write_all(&cmd_submit_iso_out(3, 1, &[&tone_packet(0, 8000.0)]))
+            .await
+            .unwrap();
         iso_ack(&mut host, 1).await;
-        let peak = speaker.stop().unwrap().samples.iter().copied().max().unwrap();
+        let peak = speaker
+            .stop()
+            .unwrap()
+            .samples
+            .iter()
+            .copied()
+            .max()
+            .unwrap();
         assert!((795..=805).contains(&peak), "peak {peak}");
 
-        assert_eq!(control_out(&mut host, 4, [0x21, 0x01, 0, 1, 0, 2, 1, 0], &[1]).await.status, 0);
+        assert_eq!(
+            control_out(&mut host, 4, [0x21, 0x01, 0, 1, 0, 2, 1, 0], &[1])
+                .await
+                .status,
+            0
+        );
         speaker.start();
-        host.write_all(&cmd_submit_iso_out(5, 1, &[&tone_packet(0, 8000.0)])).await.unwrap();
+        host.write_all(&cmd_submit_iso_out(5, 1, &[&tone_packet(0, 8000.0)]))
+            .await
+            .unwrap();
         iso_ack(&mut host, 1).await;
         assert!(speaker.view().muted);
         assert!(speaker.stop().unwrap().summary().silent);
@@ -362,7 +464,13 @@ mod tests {
         speaker.start();
         let mut ragged = tone_packet(0, 1000.0);
         ragged.truncate(PACKET_BYTES - 2);
-        host.write_all(&cmd_submit_iso_out(2, 1, &[&ragged, &tone_packet(48, 1000.0)])).await.unwrap();
+        host.write_all(&cmd_submit_iso_out(
+            2,
+            1,
+            &[&ragged, &tone_packet(48, 1000.0)],
+        ))
+        .await
+        .unwrap();
         let (_, actual) = iso_ack(&mut host, 2).await;
         assert_eq!(actual, vec![PACKET_BYTES as u32 - 2, PACKET_BYTES as u32]);
         let r = speaker.stop().unwrap();

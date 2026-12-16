@@ -41,7 +41,9 @@ impl HciController {
     /// Setup Synchronous Connection (§7.1.26): the host's call audio to earbuds. Earbuds take
     /// it at once if they have a Service Level Connection, as a hands-free unit does.
     pub(super) fn setup_sco(&mut self, p: &[u8]) -> Reply {
-        let Some(i) = self.classic_link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
+        let Some(i) = self.classic_link(p) else {
+            return Reply::Status(UNKNOWN_CONNECTION);
+        };
         if self.classic_links[i].sco.is_some() {
             return Reply::Status(CONNECTION_ALREADY_EXISTS);
         }
@@ -56,7 +58,10 @@ impl HciController {
         e.extend(PACKET_LENGTH.to_le_bytes());
         e.push(AIR_CVSD);
         if accepted {
-            self.classic_links[i].sco = Some(Sco { handle, pending: Vec::new() });
+            self.classic_links[i].sco = Some(Sco {
+                handle,
+                pending: Vec::new(),
+            });
         }
         self.event(EV_SYNCHRONOUS_CONNECTION_COMPLETE, &e);
         Reply::Status(SUCCESS)
@@ -65,12 +70,16 @@ impl HciController {
     /// The ACL link whose voice link has this handle.
     pub(super) fn sco_link(&self, p: &[u8]) -> Option<usize> {
         let handle = u16::from_le_bytes([p[0], p[1]]);
-        self.classic_links.iter().position(|l| l.sco.as_ref().is_some_and(|s| s.handle == handle))
+        self.classic_links
+            .iter()
+            .position(|l| l.sco.as_ref().is_some_and(|s| s.handle == handle))
     }
 
     /// End link `index`'s voice link, with `reason`.
     pub(super) fn sco_disconnect(&mut self, index: usize, reason: u8) {
-        let Some(sco) = self.classic_links[index].sco.take() else { return };
+        let Some(sco) = self.classic_links[index].sco.take() else {
+            return;
+        };
         if let Some(d) = self.peer(index) {
             d.sco_closed();
         }
@@ -88,13 +97,22 @@ impl HciController {
             if self.classic_links[i].sco.is_none() {
                 continue;
             }
-            let samples = self.peer(i).map(|d| d.voice_in(ms * SAMPLES_PER_MS)).unwrap_or_default();
-            let Some(sco) = self.classic_links[i].sco.as_mut() else { continue };
+            let samples = self
+                .peer(i)
+                .map(|d| d.voice_in(ms * SAMPLES_PER_MS))
+                .unwrap_or_default();
+            let Some(sco) = self.classic_links[i].sco.as_mut() else {
+                continue;
+            };
             sco.pending.extend(samples);
             while sco.pending.len() >= SAMPLES_PER_PACKET {
                 let mut packet = sco.handle.to_le_bytes().to_vec();
                 packet.push((SAMPLES_PER_PACKET * 2) as u8);
-                packet.extend(sco.pending.drain(..SAMPLES_PER_PACKET).flat_map(i16::to_le_bytes));
+                packet.extend(
+                    sco.pending
+                        .drain(..SAMPLES_PER_PACKET)
+                        .flat_map(i16::to_le_bytes),
+                );
                 out.push(packet);
             }
         }
@@ -103,10 +121,19 @@ impl HciController {
 
     /// One SCO data packet from the host (§5.4.3): its samples go to the earbuds' speaker.
     pub fn sco(&mut self, packet: &[u8]) {
-        let Some(&[h0, h1, len]) = packet.first_chunk::<3>() else { return };
-        let Some(data) = packet.get(3..3 + usize::from(len)) else { return };
-        let Some(i) = self.sco_link(&[h0, h1 & 0x0F]) else { return };
-        let samples: Vec<i16> = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let Some(&[h0, h1, len]) = packet.first_chunk::<3>() else {
+            return;
+        };
+        let Some(data) = packet.get(3..3 + usize::from(len)) else {
+            return;
+        };
+        let Some(i) = self.sco_link(&[h0, h1 & 0x0F]) else {
+            return;
+        };
+        let samples: Vec<i16> = data
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
         if let Some(d) = self.peer(i) {
             d.voice_out(&samples);
         }

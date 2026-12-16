@@ -16,7 +16,10 @@ pub fn runtime_dir() -> PathBuf {
     }
     #[cfg(windows)]
     {
-        let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let base = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
         base.join("agent-hardware").join("run")
     }
 }
@@ -37,7 +40,10 @@ pub fn state_dir() -> PathBuf {
     }
     #[cfg(windows)]
     {
-        let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let base = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
         base.join("agent-hardware").join("state")
     }
 }
@@ -45,11 +51,15 @@ pub fn state_dir() -> PathBuf {
 pub fn validate_session(session: &str) -> Result<()> {
     let ok = !session.is_empty()
         && session.len() <= 64
-        && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && session
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if ok {
         Ok(())
     } else {
-        Err(Error::invalid(format!("session name '{session}' must be 1-64 letters, digits, '-' or '_'")))
+        Err(Error::invalid(format!(
+            "session name '{session}' must be 1-64 letters, digits, '-' or '_'"
+        )))
     }
 }
 
@@ -66,7 +76,13 @@ pub fn pipe(session: &str) -> String {
     let user: String = std::env::var("USERNAME")
         .unwrap_or_default()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     format!(r"\\.\pipe\agent-hardware-{user}-{session}")
 }
@@ -86,7 +102,10 @@ pub fn private_dir(dir: &Path, recursive: bool) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        std::fs::DirBuilder::new().recursive(recursive).mode(0o700).create(dir)?;
+        std::fs::DirBuilder::new()
+            .recursive(recursive)
+            .mode(0o700)
+            .create(dir)?;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
     }
     #[cfg(windows)]

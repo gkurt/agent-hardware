@@ -27,8 +27,9 @@
 pub(crate) mod wasapi;
 
 use agent_hardware_core::{
-    dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Player, PlugSpec, Recorder, Recording, Result,
-    Sound, State, Tape, Via, SAMPLE_RATE, SPEAKER_CHANNELS,
+    dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent,
+    Player, PlugSpec, Recorder, Recording, Result, Sound, State, Tape, Via, SAMPLE_RATE,
+    SPEAKER_CHANNELS,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -93,34 +94,65 @@ const MODELS: &[Model] = &[
     Model {
         product: "VB-CABLE",
         capture: "CABLE Output (VB-Audio Virtual Cable)",
-        render: &["CABLE Input (VB-Audio Virtual Cable)", "CABLE In 16ch (VB-Audio Virtual Cable)"],
+        render: &[
+            "CABLE Input (VB-Audio Virtual Cable)",
+            "CABLE In 16ch (VB-Audio Virtual Cable)",
+        ],
     },
     Model {
         product: "VB-CABLE A",
         capture: "CABLE-A Output (VB-Audio Cable A)",
-        render: &["CABLE-A Input (VB-Audio Cable A)", "CABLE-A In 16ch (VB-Audio Cable A)"],
+        render: &[
+            "CABLE-A Input (VB-Audio Cable A)",
+            "CABLE-A In 16ch (VB-Audio Cable A)",
+        ],
     },
     Model {
         product: "VB-CABLE B",
         capture: "CABLE-B Output (VB-Audio Cable B)",
-        render: &["CABLE-B Input (VB-Audio Cable B)", "CABLE-B In 16ch (VB-Audio Cable B)"],
+        render: &[
+            "CABLE-B Input (VB-Audio Cable B)",
+            "CABLE-B In 16ch (VB-Audio Cable B)",
+        ],
     },
     Model {
         product: "VB-CABLE C",
         capture: "CABLE-C Output (VB-Audio Cable C)",
-        render: &["CABLE-C Input (VB-Audio Cable C)", "CABLE-C In 16ch (VB-Audio Cable C)"],
+        render: &[
+            "CABLE-C Input (VB-Audio Cable C)",
+            "CABLE-C In 16ch (VB-Audio Cable C)",
+        ],
     },
     Model {
         product: "VB-CABLE D",
         capture: "CABLE-D Output (VB-Audio Cable D)",
-        render: &["CABLE-D Input (VB-Audio Cable D)", "CABLE-D In 16ch (VB-Audio Cable D)"],
+        render: &[
+            "CABLE-D Input (VB-Audio Cable D)",
+            "CABLE-D In 16ch (VB-Audio Cable D)",
+        ],
     },
     // Both halves of a Virtual Audio Cable line carry one name; the data flow tells them
     // apart. Lines past the first are made in VAC's control panel.
-    Model { product: "Virtual Audio Cable", capture: "Line 1 (Virtual Audio Cable)", render: &["Line 1 (Virtual Audio Cable)"] },
-    Model { product: "Virtual Audio Cable", capture: "Line 2 (Virtual Audio Cable)", render: &["Line 2 (Virtual Audio Cable)"] },
-    Model { product: "Virtual Audio Cable", capture: "Line 3 (Virtual Audio Cable)", render: &["Line 3 (Virtual Audio Cable)"] },
-    Model { product: "Virtual Audio Cable", capture: "Line 4 (Virtual Audio Cable)", render: &["Line 4 (Virtual Audio Cable)"] },
+    Model {
+        product: "Virtual Audio Cable",
+        capture: "Line 1 (Virtual Audio Cable)",
+        render: &["Line 1 (Virtual Audio Cable)"],
+    },
+    Model {
+        product: "Virtual Audio Cable",
+        capture: "Line 2 (Virtual Audio Cable)",
+        render: &["Line 2 (Virtual Audio Cable)"],
+    },
+    Model {
+        product: "Virtual Audio Cable",
+        capture: "Line 3 (Virtual Audio Cable)",
+        render: &["Line 3 (Virtual Audio Cable)"],
+    },
+    Model {
+        product: "Virtual Audio Cable",
+        capture: "Line 4 (Virtual Audio Cable)",
+        render: &["Line 4 (Virtual Audio Cable)"],
+    },
     // Hi-Fi Cable passes sound only while both halves are set to one sample rate, which is
     // the user's to set and no endpoint reports; last, so a plain cable is taken first.
     Model {
@@ -142,13 +174,21 @@ struct Cable {
 /// The cables in two endpoint lists, in [`MODELS`] order. Pure, so the table is tested
 /// without a cable installed.
 fn recognize(render: &[Endpoint], capture: &[Endpoint]) -> Vec<Cable> {
-    let named = |list: &[Endpoint], name: &str| list.iter().find(|e| e.name.eq_ignore_ascii_case(name)).cloned();
+    let named = |list: &[Endpoint], name: &str| {
+        list.iter()
+            .find(|e| e.name.eq_ignore_ascii_case(name))
+            .cloned()
+    };
     MODELS
         .iter()
         .filter_map(|m| {
             let capture = named(capture, m.capture)?;
             let render: Vec<Endpoint> = m.render.iter().filter_map(|n| named(render, n)).collect();
-            (!render.is_empty()).then_some(Cable { product: m.product, capture, render })
+            (!render.is_empty()).then_some(Cable {
+                product: m.product,
+                capture,
+                render,
+            })
         })
         .collect()
 }
@@ -176,7 +216,10 @@ impl Claim {
     fn take(cable: &Cable) -> Option<Claim> {
         // Global, so daemons in other logon sessions see it too: the endpoints are the
         // machine's. Mutex names may hold any character but a backslash, which ids lack.
-        let name = HSTRING::from(format!("Global\\agent-hardware.cable.{}", cable.capture.id.replace('\\', "_")));
+        let name = HSTRING::from(format!(
+            "Global\\agent-hardware.cable.{}",
+            cable.capture.id.replace('\\', "_")
+        ));
         // SAFETY: creating or opening a named mutex; the last error is read right after.
         // Another user's mutex fails with access denied, which also means taken.
         let handle = unsafe { CreateMutexW(None, false, &name) }.ok()?;
@@ -258,14 +301,24 @@ impl Backend for CableBackend {
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => {
-                return Err(Error::new(ErrorCode::Unsupported, format!("an audio cable cannot make a {}", spec.kind.name())))
+                return Err(Error::new(
+                    ErrorCode::Unsupported,
+                    format!("an audio cable cannot make a {}", spec.kind.name()),
+                ))
             }
         }
         let all = cables();
         if all.is_empty() {
-            return Err(Error::new(ErrorCode::BackendUnavailable, "no virtual audio cable is installed").with_fix(FIX));
+            return Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                "no virtual audio cable is installed",
+            )
+            .with_fix(FIX));
         }
-        let Some((cable, claim)) = all.iter().find_map(|c| Claim::take(c).map(|claim| (c.clone(), claim))) else {
+        let Some((cable, claim)) = all
+            .iter()
+            .find_map(|c| Claim::take(c).map(|claim| (c.clone(), claim)))
+        else {
             return Err(Error::new(
                 ErrorCode::BackendUnavailable,
                 format!("every virtual audio cable here already carries a device ({} of them); one cable carries one microphone or speaker", all.len()),
@@ -343,14 +396,22 @@ impl CableDevice {
                 .map_err(|e| Error::internal(format!("starting the audio thread: {e}")))?
         };
         match opened.recv_timeout(Duration::from_secs(10)) {
-            Ok(Ok(())) => Ok(CableDevice { kind, cable, shared, thread: Mutex::new(Some(thread)), claim: Mutex::new(Some(claim)) }),
+            Ok(Ok(())) => Ok(CableDevice {
+                kind,
+                cable,
+                shared,
+                thread: Mutex::new(Some(thread)),
+                claim: Mutex::new(Some(claim)),
+            }),
             Ok(Err(e)) => {
                 let _ = thread.join();
                 Err(e)
             }
             Err(_) => {
                 shared.stop.store(true, Ordering::Relaxed);
-                Err(Error::internal("the Windows audio service did not open the cable within 10 s"))
+                Err(Error::internal(
+                    "the Windows audio service did not open the cable within 10 s",
+                ))
             }
         }
     }
@@ -371,7 +432,8 @@ fn sample_volume(volume: &wasapi::Volume, last: &mut Option<Instant>, shared: &S
 /// Play the fed sound into the render half while an app records from the capture half, and
 /// silence while none does, so the clip waits for a listener.
 fn run_microphone(cable: &Cable, shared: &Shared, ready: &mpsc::Sender<Result<()>>) -> Result<()> {
-    let render = wasapi::Stream::open(&wasapi::device(&cable.render[0].id)?, 1, BUFFER_MS)?.render()?;
+    let render =
+        wasapi::Stream::open(&wasapi::device(&cable.render[0].id)?, 1, BUFFER_MS)?.render()?;
     let capture = wasapi::device(&cable.capture.id)?;
     let listeners = wasapi::Sessions::open(&capture)?;
     let volume = wasapi::Volume::open(&capture)?;
@@ -423,7 +485,12 @@ fn loud_frame(frame: &[i16]) -> bool {
 
 impl Take<'_> {
     fn new(shared: &Shared) -> Take<'_> {
-        Take { shared, started: None, stopped: None, tail: Vec::new() }
+        Take {
+            shared,
+            started: None,
+            stopped: None,
+            tail: Vec::new(),
+        }
     }
 
     fn push(&self, samples: &[i16]) {
@@ -444,7 +511,11 @@ impl Take<'_> {
     /// app stopped, not something it played.
     fn flush_tail(&mut self) {
         let channels = SPEAKER_CHANNELS as usize;
-        let frames = self.tail.chunks_exact(channels).rposition(loud_frame).map_or(0, |i| i + 1);
+        let frames = self
+            .tail
+            .chunks_exact(channels)
+            .rposition(loud_frame)
+            .map_or(0, |i| i + 1);
         let tail = std::mem::take(&mut self.tail);
         self.push(&tail[..frames * channels]);
     }
@@ -493,7 +564,12 @@ impl Take<'_> {
 /// Record the capture half, keeping only what arrives while an app plays into a render half
 /// (and the end of it the cable delivers after).
 fn run_speaker(cable: &Cable, shared: &Shared, ready: &mpsc::Sender<Result<()>>) -> Result<()> {
-    let capture = wasapi::Stream::open(&wasapi::device(&cable.capture.id)?, SPEAKER_CHANNELS, BUFFER_MS)?.capture()?;
+    let capture = wasapi::Stream::open(
+        &wasapi::device(&cable.capture.id)?,
+        SPEAKER_CHANNELS,
+        BUFFER_MS,
+    )?
+    .capture()?;
     let mut players = Vec::new();
     for e in &cable.render {
         players.push(wasapi::Sessions::open(&wasapi::device(&e.id)?)?);
@@ -544,7 +620,10 @@ fn endpoint_json(e: &Endpoint) -> Value {
 
 impl Device for CableDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, format!("a {} takes no input events", self.kind.name())))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            format!("a {} takes no input events", self.kind.name()),
+        ))
     }
 
     fn details(&self) -> Value {
@@ -633,7 +712,10 @@ mod tests {
     use super::*;
 
     fn endpoint(id: &str, name: &str) -> Endpoint {
-        Endpoint { id: id.into(), name: name.into() }
+        Endpoint {
+            id: id.into(),
+            name: name.into(),
+        }
     }
 
     #[test]
@@ -644,18 +726,33 @@ mod tests {
                 endpoint("r16", "CABLE In 16ch (VB-Audio Virtual Cable)"),
                 endpoint("r1", "CABLE Input (VB-Audio Virtual Cable)"),
             ],
-            &[endpoint("c0", "Microphone (HD Pro Webcam C920)"), endpoint("c1", "CABLE Output (VB-Audio Virtual Cable)")],
+            &[
+                endpoint("c0", "Microphone (HD Pro Webcam C920)"),
+                endpoint("c1", "CABLE Output (VB-Audio Virtual Cable)"),
+            ],
         );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].capture.id, "c1");
         let render: Vec<_> = found[0].render.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(render, ["r1", "r16"], "the plain input first: a microphone plays into it");
+        assert_eq!(
+            render,
+            ["r1", "r16"],
+            "the plain input first: a microphone plays into it"
+        );
     }
 
     #[test]
     fn half_a_cable_is_no_cable() {
-        assert!(recognize(&[endpoint("r1", "CABLE Input (VB-Audio Virtual Cable)")], &[endpoint("c0", "Microphone (C920)")]).is_empty());
-        assert!(recognize(&[], &[endpoint("c1", "CABLE Output (VB-Audio Virtual Cable)")]).is_empty());
+        assert!(recognize(
+            &[endpoint("r1", "CABLE Input (VB-Audio Virtual Cable)")],
+            &[endpoint("c0", "Microphone (C920)")]
+        )
+        .is_empty());
+        assert!(recognize(
+            &[],
+            &[endpoint("c1", "CABLE Output (VB-Audio Virtual Cable)")]
+        )
+        .is_empty());
     }
 
     #[test]
@@ -663,7 +760,10 @@ mod tests {
         // "CABLE Input (VB-Audio Virtual Cable)" is not a Hi-Fi Cable's input, nor the reverse.
         let found = recognize(
             &[endpoint("r1", "Hi-Fi Cable Input (VB-Audio Hi-Fi Cable)")],
-            &[endpoint("c1", "Hi-Fi Cable Output (VB-Audio Hi-Fi Cable)"), endpoint("c2", "CABLE Output (VB-Audio Virtual Cable)")],
+            &[
+                endpoint("c1", "Hi-Fi Cable Output (VB-Audio Hi-Fi Cable)"),
+                endpoint("c2", "CABLE Output (VB-Audio Virtual Cable)"),
+            ],
         );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].product, "Hi-Fi Cable");
@@ -672,8 +772,14 @@ mod tests {
     #[test]
     fn a_mixing_bus_and_unrelated_loopbacks_are_not_cables() {
         assert!(recognize(
-            &[endpoint("r0", "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)"), endpoint("r1", "Speakers (Steam Streaming Speakers)")],
-            &[endpoint("c0", "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)"), endpoint("c1", "Microphone (Steam Streaming Microphone)")],
+            &[
+                endpoint("r0", "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)"),
+                endpoint("r1", "Speakers (Steam Streaming Speakers)")
+            ],
+            &[
+                endpoint("c0", "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)"),
+                endpoint("c1", "Microphone (Steam Streaming Microphone)")
+            ],
         )
         .is_empty());
     }
@@ -694,7 +800,11 @@ mod tests {
         take.stopped = Some(Instant::now() - LATENCY);
         take.packet(false, &[900, 900]);
         let r = shared.lock().tape.stop().unwrap();
-        assert_eq!(r.samples, [500, 500, 0, 0, 600, 600, 0, 700], "from the first loud frame to the last, whole frames");
+        assert_eq!(
+            r.samples,
+            [500, 500, 0, 0, 600, 600, 0, 700],
+            "from the first loud frame to the last, whole frames"
+        );
     }
 
     #[test]

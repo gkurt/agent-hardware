@@ -65,16 +65,21 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_ACCESS_DENIED, ERROR_FILE_EXISTS, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL};
-use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+use windows::Win32::Foundation::{
+    CloseHandle, LocalFree, ERROR_ACCESS_DENIED, ERROR_FILE_EXISTS, GENERIC_READ, GENERIC_WRITE,
+    HANDLE, HLOCAL,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING,
+    CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Memory::{
-    CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION,
-    MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
+    CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ,
+    FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -154,7 +159,11 @@ impl Geometry {
 impl Default for Geometry {
     /// What a source with no frame file offers: core's default camera format.
     fn default() -> Self {
-        Geometry { width: 640, height: 480, fps: 30 }
+        Geometry {
+            width: 640,
+            height: 480,
+            fps: 30,
+        }
     }
 }
 
@@ -179,7 +188,10 @@ fn fresh_ms(fps: u32) -> u64 {
 }
 
 fn wide(path: &Path) -> Vec<u16> {
-    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 /// A security descriptor parsed from SDDL, freed on drop.
@@ -189,8 +201,15 @@ impl Security {
     pub(crate) fn parse(sddl: &str) -> io::Result<Self> {
         let text: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
         let mut sd = PSECURITY_DESCRIPTOR::default();
-        unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(text.as_ptr()), SDDL_REVISION_1, &mut sd, None) }
-            .map_err(io::Error::other)?;
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(text.as_ptr()),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )
+        }
+        .map_err(io::Error::other)?;
         Ok(Self(sd))
     }
 
@@ -199,7 +218,11 @@ impl Security {
     }
 
     pub(crate) fn attributes(&self) -> SECURITY_ATTRIBUTES {
-        SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: self.0 .0, bInheritHandle: false.into() }
+        SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0 .0,
+            bInheritHandle: false.into(),
+        }
     }
 }
 
@@ -228,7 +251,16 @@ impl Mapped {
     /// Map `file` read-write, growing it to `bytes` first if `bytes` is not zero (a mapping
     /// larger than its file extends the file). Takes ownership of `file`.
     fn map(file: HANDLE, bytes: usize) -> io::Result<Self> {
-        let mapping = match unsafe { CreateFileMappingW(file, None, PAGE_READWRITE, (bytes as u64 >> 32) as u32, bytes as u32, PCWSTR::null()) } {
+        let mapping = match unsafe {
+            CreateFileMappingW(
+                file,
+                None,
+                PAGE_READWRITE,
+                (bytes as u64 >> 32) as u32,
+                bytes as u32,
+                PCWSTR::null(),
+            )
+        } {
             Ok(mapping) => mapping,
             Err(e) => {
                 unsafe {
@@ -247,9 +279,20 @@ impl Mapped {
             return Err(error);
         }
         let mut info = MEMORY_BASIC_INFORMATION::default();
-        let got = unsafe { VirtualQuery(Some(address.Value), &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) };
+        let got = unsafe {
+            VirtualQuery(
+                Some(address.Value),
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
         let len = if got == 0 { bytes } else { info.RegionSize };
-        Ok(Self { file, mapping, base: address.Value as *mut u8, len })
+        Ok(Self {
+            file,
+            mapping,
+            base: address.Value as *mut u8,
+            len,
+        })
     }
 
     fn header(&self) -> &Header {
@@ -262,14 +305,18 @@ impl Mapped {
 
     fn slot(&self, frame_bytes: usize, index: usize) -> (&AtomicU32, *mut u8) {
         let at = unsafe { self.base.add(SLOTS_AT + index * slot_stride(frame_bytes)) };
-        (unsafe { &*(at as *const AtomicU32) }, unsafe { at.add(LINE) })
+        (unsafe { &*(at as *const AtomicU32) }, unsafe {
+            at.add(LINE)
+        })
     }
 }
 
 impl Drop for Mapped {
     fn drop(&mut self) {
         unsafe {
-            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.base as *mut _ });
+            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
+                Value: self.base as *mut _,
+            });
             let _ = CloseHandle(self.mapping);
             let _ = CloseHandle(self.file);
         }
@@ -321,8 +368,14 @@ impl Writer {
             Ok(file) => file,
             // A delete-pending file refuses opens with access denied: a dead camera's file a
             // source still maps, which is as taken as a live one.
-            Err(e) if e.code() == ERROR_FILE_EXISTS.to_hresult() || e.code() == ERROR_ACCESS_DENIED.to_hresult() => {
-                return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is taken", path.display())));
+            Err(e)
+                if e.code() == ERROR_FILE_EXISTS.to_hresult()
+                    || e.code() == ERROR_ACCESS_DENIED.to_hresult() =>
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} is taken", path.display()),
+                ));
             }
             Err(e) => return Err(io::Error::other(e)),
         };
@@ -338,7 +391,11 @@ impl Writer {
             (*raw).frame_bytes = frame_bytes as u32;
             (*raw).owner_pid = GetCurrentProcessId();
         }
-        Ok(Self { map, path: path.to_path_buf(), geometry })
+        Ok(Self {
+            map,
+            path: path.to_path_buf(),
+            geometry,
+        })
     }
 
     /// Claim the first free slot in `dir`, `0..slots`, and create its file.
@@ -350,7 +407,10 @@ impl Writer {
                 Err(e) => return Err(e),
             }
         }
-        Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("all {slots} camera slots in {} are taken", dir.display())))
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("all {slots} camera slots in {} are taken", dir.display()),
+        ))
     }
 
     pub fn path(&self) -> &Path {
@@ -388,7 +448,9 @@ impl Writer {
         let now = unsafe { GetTickCount64() };
         let running = f.running.load(Ordering::Acquire) > 0;
         Observed {
-            streaming: running && beat != 0 && now.saturating_sub(beat) <= fresh_ms(self.geometry.fps),
+            streaming: running
+                && beat != 0
+                && now.saturating_sub(beat) <= fresh_ms(self.geometry.fps),
             subtype: Subtype::from_code(f.subtype.load(Ordering::Acquire)),
             source_pid: f.source_pid.load(Ordering::Acquire),
             delivered: f.delivered.load(Ordering::Acquire),
@@ -421,12 +483,21 @@ impl Reader {
         }
         .map_err(io::Error::other)?;
         let map = Mapped::map(file, 0)?;
-        let bad = || io::Error::new(io::ErrorKind::InvalidData, "not an agent-hardware frame file of this version");
+        let bad = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not an agent-hardware frame file of this version",
+            )
+        };
         if map.len < SLOTS_AT {
             return Err(bad());
         }
         let h = map.header();
-        let geometry = Geometry { width: h.width, height: h.height, fps: h.fps };
+        let geometry = Geometry {
+            width: h.width,
+            height: h.height,
+            fps: h.fps,
+        };
         let frame_bytes = geometry.yuy2_bytes();
         if h.magic != MAGIC
             || h.version != VERSION
@@ -472,7 +543,9 @@ impl Reader {
                 continue;
             }
             let published = header.published.load(Ordering::Acquire);
-            unsafe { std::ptr::copy_nonoverlapping(pixels as *const u8, out.as_mut_ptr(), frame_bytes) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(pixels as *const u8, out.as_mut_ptr(), frame_bytes)
+            };
             if seq.load(Ordering::Acquire) == before {
                 return Some(published);
             }
@@ -484,7 +557,8 @@ impl Reader {
     pub fn started(&self, subtype: Subtype) {
         let f = self.map.feedback();
         f.subtype.store(subtype.code(), Ordering::Release);
-        f.source_pid.store(unsafe { GetCurrentProcessId() }, Ordering::Release);
+        f.source_pid
+            .store(unsafe { GetCurrentProcessId() }, Ordering::Release);
         f.running.fetch_add(1, Ordering::AcqRel);
     }
 
@@ -520,7 +594,10 @@ mod tests {
     use super::*;
 
     fn dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("agent-hardware-mfcam-test-{}-{tag}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "agent-hardware-mfcam-test-{}-{tag}",
+            std::process::id()
+        ));
         ensure_dir(&dir).unwrap();
         dir
     }
@@ -531,13 +608,20 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Feedback, source_pid), 24);
         assert_eq!(slot_stride(1), 2 * LINE);
         assert_eq!(slot_stride(64), 2 * LINE);
-        assert_eq!(section_bytes(640 * 480 * 2), 2 * LINE + 3 * (LINE + 640 * 480 * 2));
+        assert_eq!(
+            section_bytes(640 * 480 * 2),
+            2 * LINE + 3 * (LINE + 640 * 480 * 2)
+        );
     }
 
     #[test]
     fn frames_cross_and_feedback_returns() {
         let dir = dir("cross");
-        let g = Geometry { width: 16, height: 4, fps: 30 };
+        let g = Geometry {
+            width: 16,
+            height: 4,
+            fps: 30,
+        };
         let (slot, writer) = Writer::claim(&dir, 4, g).unwrap();
         assert_eq!(slot, 0);
         let reader = Reader::open(writer.path()).unwrap();
@@ -560,35 +644,60 @@ mod tests {
         assert_eq!(seen.delivered, 1);
         reader.stopped();
         reader.stopped();
-        assert!(!writer.observed().streaming, "a stray stop does not underflow");
+        assert!(
+            !writer.observed().streaming,
+            "a stray stop does not underflow"
+        );
     }
 
     #[test]
     fn slots_are_exclusive_and_freed_on_drop() {
         let dir = dir("claim");
-        let g = Geometry { width: 16, height: 2, fps: 5 };
+        let g = Geometry {
+            width: 16,
+            height: 2,
+            fps: 5,
+        };
         let (a, first) = Writer::claim(&dir, 2, g).unwrap();
         let (b, _second) = Writer::claim(&dir, 2, g).unwrap();
         assert_eq!((a, b), (0, 1));
-        assert_eq!(Writer::claim(&dir, 2, g).err().map(|e| e.kind()), Some(io::ErrorKind::AlreadyExists));
+        assert_eq!(
+            Writer::claim(&dir, 2, g).err().map(|e| e.kind()),
+            Some(io::ErrorKind::AlreadyExists)
+        );
         let path = first.path().to_path_buf();
         drop(first);
         assert!(!path.exists(), "delete on close");
         assert!(Reader::open(&path).is_err());
-        assert_eq!(Writer::claim(&dir, 2, g).unwrap().0, 0, "the freed slot is reused");
+        assert_eq!(
+            Writer::claim(&dir, 2, g).unwrap().0,
+            0,
+            "the freed slot is reused"
+        );
     }
 
     #[test]
     fn a_mapped_file_stays_taken_until_its_reader_lets_go() {
         let dir = dir("pending");
-        let g = Geometry { width: 16, height: 2, fps: 5 };
+        let g = Geometry {
+            width: 16,
+            height: 2,
+            fps: 5,
+        };
         let writer = Writer::create(&slot_path(&dir, 0), g).unwrap();
         let reader = Reader::open(writer.path()).unwrap();
         writer.publish(&vec![9u8; g.yuy2_bytes()]);
         drop(writer);
         let mut out = vec![0u8; g.yuy2_bytes()];
-        assert_eq!(reader.read_into(&mut out), Some(1), "the pages outlive the owner");
-        assert!(Writer::create(&slot_path(&dir, 0), g).is_err(), "delete-pending is taken");
+        assert_eq!(
+            reader.read_into(&mut out),
+            Some(1),
+            "the pages outlive the owner"
+        );
+        assert!(
+            Writer::create(&slot_path(&dir, 0), g).is_err(),
+            "delete-pending is taken"
+        );
         drop(reader);
         assert!(Writer::create(&slot_path(&dir, 0), g).is_ok());
     }
@@ -598,7 +707,10 @@ mod tests {
         let dir = dir("foreign");
         let path = dir.join("junk.frames");
         fs::write(&path, vec![0u8; 4096]).unwrap();
-        assert_eq!(Reader::open(&path).err().map(|e| e.kind()), Some(io::ErrorKind::InvalidData));
+        assert_eq!(
+            Reader::open(&path).err().map(|e| e.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
         fs::remove_file(&path).unwrap();
     }
 }

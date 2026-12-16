@@ -121,10 +121,17 @@ impl Subnet {
 
     /// RFC 2544's benchmarking range, 198.18.0.0/15, where the default subnet is taken from:
     /// set aside for testing, so it rarely clashes with a real network.
-    pub const POOL: Subnet = Subnet { base: Ipv4Addr::new(198, 18, 0, 0), prefix: 15 };
+    pub const POOL: Subnet = Subnet {
+        base: Ipv4Addr::new(198, 18, 0, 0),
+        prefix: 15,
+    };
 
     pub fn parse(text: &str) -> Result<Subnet> {
-        let bad = || Error::invalid(format!("'{text}' is not an IPv4 subnet such as 198.18.5.0/24"));
+        let bad = || {
+            Error::invalid(format!(
+                "'{text}' is not an IPv4 subnet such as 198.18.5.0/24"
+            ))
+        };
         let (address, prefix) = text.trim().split_once('/').ok_or_else(bad)?;
         let address: Ipv4Addr = address.parse().map_err(|_| bad())?;
         let prefix: u8 = prefix.parse().map_err(|_| bad())?;
@@ -137,13 +144,18 @@ impl Subnet {
         }
         let subnet = Subnet::new(address, prefix);
         if subnet.base != address {
-            return Err(Error::invalid(format!("{text} has host bits set: the subnet is {subnet}")));
+            return Err(Error::invalid(format!(
+                "{text} has host bits set: the subnet is {subnet}"
+            )));
         }
         Ok(subnet)
     }
 
     pub fn new(address: Ipv4Addr, prefix: u8) -> Subnet {
-        Subnet { base: Ipv4Addr::from(u32::from(address) & mask(prefix)), prefix }
+        Subnet {
+            base: Ipv4Addr::from(u32::from(address) & mask(prefix)),
+            prefix,
+        }
     }
 
     pub fn mask(&self) -> Ipv4Addr {
@@ -177,9 +189,21 @@ impl Subnet {
     /// specific than it, and wins for its own addresses.
     pub fn choose(routes: &[Subnet]) -> Result<Subnet> {
         (0..512u32)
-            .map(|n| Subnet { base: Ipv4Addr::from(u32::from(Self::POOL.base) + (n << 8)), prefix: 24 })
-            .find(|s| !routes.iter().filter(|r| r.prefix > 0).any(|r| r.overlaps(s)))
-            .ok_or_else(|| Error::invalid("every /24 of 198.18.0.0/15 is in use on this computer: give one with --subnet"))
+            .map(|n| Subnet {
+                base: Ipv4Addr::from(u32::from(Self::POOL.base) + (n << 8)),
+                prefix: 24,
+            })
+            .find(|s| {
+                !routes
+                    .iter()
+                    .filter(|r| r.prefix > 0)
+                    .any(|r| r.overlaps(s))
+            })
+            .ok_or_else(|| {
+                Error::invalid(
+                    "every /24 of 198.18.0.0/15 is in use on this computer: give one with --subnet",
+                )
+            })
     }
 }
 
@@ -213,7 +237,11 @@ impl Mac {
     const OURS: [u8; 3] = [0x02, 0x41, 0x48];
 
     pub fn parse(text: &str) -> Result<Mac> {
-        let bad = || Error::invalid(format!("'{text}' is not a MAC address such as 02:41:48:00:00:01"));
+        let bad = || {
+            Error::invalid(format!(
+                "'{text}' is not a MAC address such as 02:41:48:00:00:01"
+            ))
+        };
         let parts: Vec<&str> = text.trim().split([':', '-']).collect();
         if parts.len() != 6 {
             return Err(bad());
@@ -226,7 +254,9 @@ impl Mac {
             *byte = u8::from_str_radix(part, 16).map_err(|_| bad())?;
         }
         if mac[0] & 1 != 0 {
-            return Err(Error::invalid(format!("{text} is a group (multicast) address; an adapter's is unicast")));
+            return Err(Error::invalid(format!(
+                "{text} is a group (multicast) address; an adapter's is unicast"
+            )));
         }
         if mac == [0; 6] {
             return Err(Error::invalid("00:00:00:00:00:00 is no adapter's address"));
@@ -245,7 +275,14 @@ impl Mac {
     /// The host's adapter, from the device's serial.
     pub fn of_adapter(serial: &str) -> Mac {
         let h = fnv(serial.as_bytes()).to_be_bytes();
-        let mut mac = Mac([Self::OURS[0], Self::OURS[1], Self::OURS[2], h[0], h[1], h[2]]);
+        let mut mac = Mac([
+            Self::OURS[0],
+            Self::OURS[1],
+            Self::OURS[2],
+            h[0],
+            h[1],
+            h[2],
+        ]);
         // Never the gateway's, which ends 0x01 after the subnet's two middle octets.
         if mac.0[5] == 0x01 {
             mac.0[5] = 0x02;
@@ -258,7 +295,14 @@ impl Mac {
     /// network rather than one a plug.
     pub fn of_gateway(subnet: &Subnet) -> Mac {
         let o = subnet.base.octets();
-        Mac([Self::OURS[0], Self::OURS[1], Self::OURS[2], o[1], o[2], 0x01])
+        Mac([
+            Self::OURS[0],
+            Self::OURS[1],
+            Self::OURS[2],
+            o[1],
+            o[2],
+            0x01,
+        ])
     }
 
     /// Twelve hex digits, as the iMACAddress string of a USB network function wants (CDC ECM
@@ -282,7 +326,9 @@ impl Serialize for Mac {
 }
 
 fn fnv(bytes: &[u8]) -> u32 {
-    bytes.iter().fold(0x811c_9dc5u32, |h, b| (h ^ *b as u32).wrapping_mul(0x0100_0193))
+    bytes.iter().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ *b as u32).wrapping_mul(0x0100_0193)
+    })
 }
 
 /// A unique local /64 (RFC 4193) from the device's serial: fd, a 40-bit global id, a zero
@@ -290,7 +336,9 @@ fn fnv(bytes: &[u8]) -> u32 {
 pub fn ula_prefix(serial: &str) -> Ipv6Addr {
     let a = fnv(serial.as_bytes()).to_be_bytes();
     let b = fnv(&[serial.as_bytes(), b"/ula"].concat()).to_be_bytes();
-    Ipv6Addr::from([0xFD, a[0], a[1], a[2], a[3], b[0], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    Ipv6Addr::from([
+        0xFD, a[0], a[1], a[2], a[3], b[0], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ])
 }
 
 /// The network flags of `plug` as the CLI sends them, unparsed.
@@ -398,7 +446,10 @@ impl Default for NetworkSpec {
         NetworkSpec {
             route: RouteMode::Link,
             ip: IpMode::Dual,
-            subnet: Subnet { base: Ipv4Addr::new(198, 18, 0, 0), prefix: 24 },
+            subnet: Subnet {
+                base: Ipv4Addr::new(198, 18, 0, 0),
+                prefix: 24,
+            },
             prefix6: ula_prefix(""),
             mac: None,
             seed: None,
@@ -444,7 +495,11 @@ impl FlowTarget {
                 matches!(ip, IpAddr::V4(a) if u32::from(a) & mask(*prefix) == u32::from(*base) & mask(*prefix))
             }
             FlowTarget::Net(IpAddr::V6(base), prefix) => {
-                let m = if *prefix == 0 { 0 } else { u128::MAX << (128 - *prefix as u32) };
+                let m = if *prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - *prefix as u32)
+                };
                 matches!(ip, IpAddr::V6(a) if u128::from(a) & m == u128::from(*base) & m)
             }
         }
@@ -456,7 +511,9 @@ impl fmt::Display for FlowTarget {
         match self {
             FlowTarget::Any => f.write_str("*"),
             FlowTarget::Name(n) => f.write_str(n),
-            FlowTarget::Net(ip, p) if *p == if ip.is_ipv4() { 32 } else { 128 } => write!(f, "{ip}"),
+            FlowTarget::Net(ip, p) if *p == if ip.is_ipv4() { 32 } else { 128 } => {
+                write!(f, "{ip}")
+            }
             FlowTarget::Net(ip, p) => write!(f, "{ip}/{p}"),
         }
     }
@@ -507,7 +564,11 @@ pub struct HttpRoute {
 
 impl HttpRoute {
     pub fn url(&self) -> String {
-        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
         match self.port {
             80 => format!("http://{host}{}", self.path),
             port => format!("http://{host}:{port}{}", self.path),
@@ -527,7 +588,11 @@ impl Serialize for HttpRoute {
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         let mut v = json!({ "url": self.url(), "status": self.status, "content_type": self.content_type, "body_bytes": self.body.len() });
         if !self.headers.is_empty() {
-            v["headers"] = self.headers.iter().map(|(k, val)| format!("{k}: {val}")).collect();
+            v["headers"] = self
+                .headers
+                .iter()
+                .map(|(k, val)| format!("{k}: {val}"))
+                .collect();
         }
         if self.delay_ms > 0 {
             v["delay_ms"] = json!(self.delay_ms);
@@ -551,8 +616,16 @@ pub enum DnsRecord {
     Address(IpAddr),
     Cname(String),
     Txt(String),
-    Mx { preference: u16, exchange: String },
-    Srv { priority: u16, weight: u16, port: u16, target: String },
+    Mx {
+        preference: u16,
+        exchange: String,
+    },
+    Srv {
+        priority: u16,
+        weight: u16,
+        port: u16,
+        target: String,
+    },
 }
 
 /// The record types a `dns` rule can give, by the word that names them.
@@ -589,8 +662,16 @@ impl DnsRecord {
             DnsRecord::Address(ip) => ip.to_string(),
             DnsRecord::Cname(target) => format!("cname {target}"),
             DnsRecord::Txt(text) => format!("txt {text}"),
-            DnsRecord::Mx { preference, exchange } => format!("mx {preference} {exchange}"),
-            DnsRecord::Srv { priority, weight, port, target } => format!("srv {priority} {weight} {port} {target}"),
+            DnsRecord::Mx {
+                preference,
+                exchange,
+            } => format!("mx {preference} {exchange}"),
+            DnsRecord::Srv {
+                priority,
+                weight,
+                port,
+                target,
+            } => format!("srv {priority} {weight} {port} {target}"),
         }
     }
 }
@@ -633,7 +714,15 @@ pub struct NetworkState {
 
 /// What clears, for `network <id> clear`.
 const CLEARABLE: &[&str] = &["hosts", "dns", "flows", "http"];
-const CONDITION_WORDS: &[&str] = &["up", "down", "ready", "latency=<ms>", "jitter=<ms>", "loss=<percent>", "rate=<bits/s>"];
+const CONDITION_WORDS: &[&str] = &[
+    "up",
+    "down",
+    "ready",
+    "latency=<ms>",
+    "jitter=<ms>",
+    "loss=<percent>",
+    "rate=<bits/s>",
+];
 
 impl NetworkState {
     pub fn new(spec: &NetworkSpec) -> NetworkState {
@@ -660,15 +749,23 @@ impl NetworkState {
     /// `latency=200 loss=1`, `ready`), or a rule (`host`, `dns`, `flow`, `http`), or `clear`.
     /// An `http` route's `--body-file` cannot be read here; see [`NetworkState::with_files`].
     pub fn with(&self, words: &[String]) -> Result<NetworkState> {
-        self.with_files(words, &|path| Err(Error::invalid(format!("cannot read {path} here"))))
+        self.with_files(words, &|path| {
+            Err(Error::invalid(format!("cannot read {path} here")))
+        })
     }
 
     /// [`NetworkState::with`], reading an `http` route's `--body-file` with `read`: core
     /// reads no files itself, so it builds for wasm.
-    pub fn with_files(&self, words: &[String], read: &dyn Fn(&str) -> Result<Vec<u8>>) -> Result<NetworkState> {
+    pub fn with_files(
+        &self,
+        words: &[String],
+        read: &dyn Fn(&str) -> Result<Vec<u8>>,
+    ) -> Result<NetworkState> {
         let mut next = self.clone();
         let Some(first) = words.first() else {
-            return Err(Error::invalid("say what to set: a condition (down, latency=200), host, dns, flow, http or clear"));
+            return Err(Error::invalid(
+                "say what to set: a condition (down, latency=200), host, dns, flow, http or clear",
+            ));
         };
         match first.to_ascii_lowercase().as_str() {
             "host" => next.add_host(&words[1..])?,
@@ -676,9 +773,12 @@ impl NetworkState {
             "flow" => next.add_flow(&words[1..])?,
             "http" => next.add_http(&words[1..], read)?,
             "portal" => {
-                let [state] = &words[1..] else { return Err(Error::invalid("network <id> portal open|closed")) };
+                let [state] = &words[1..] else {
+                    return Err(Error::invalid("network <id> portal open|closed"));
+                };
                 if next.portal.is_none() {
-                    return Err(Error::invalid("this network has no captive portal").with_fix("plug it with --portal"));
+                    return Err(Error::invalid("this network has no captive portal")
+                        .with_fix("plug it with --portal"));
                 }
                 next.portal = Some(PortalState::parse(state)?);
                 next.portal_set += 1;
@@ -686,7 +786,8 @@ impl NetworkState {
             "clear" => {
                 let what: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
                 if let Some(bad) = what.iter().find(|w| !CLEARABLE.contains(&w.as_str())) {
-                    return Err(Error::invalid(format!("cannot clear '{bad}'")).with_details(json!({ "valid": CLEARABLE })));
+                    return Err(Error::invalid(format!("cannot clear '{bad}'"))
+                        .with_details(json!({ "valid": CLEARABLE })));
                 }
                 let all = what.is_empty();
                 let has = |w: &str| all || what.iter().any(|x| x == w);
@@ -714,15 +815,23 @@ impl NetworkState {
 
     fn add_host(&mut self, words: &[String]) -> Result<()> {
         let Some(name) = words.first() else {
-            return Err(Error::invalid("name the host: network <id> host <name> [<address>...]"));
+            return Err(Error::invalid(
+                "name the host: network <id> host <name> [<address>...]",
+            ));
         };
         let name = dns_name(name)?;
-        let mut addresses = words[1..].iter().map(|w| self.address(w)).collect::<Result<Vec<_>>>()?;
+        let mut addresses = words[1..]
+            .iter()
+            .map(|w| self.address(w))
+            .collect::<Result<Vec<_>>>()?;
         // A fake host on the gateway's address, the host's leases or the subnet's network or
         // broadcast address would answer ARP for them, and the host would see its own address
         // in use.
         if let Some(ip) = addresses.iter().find(|ip| self.reserved(**ip)) {
-            return Err(Error::invalid(format!("{ip} is the gateway's, the network's, or in the range the host's lease comes from")).with_fix("leave out the address for a free one"));
+            return Err(Error::invalid(format!(
+                "{ip} is the gateway's, the network's, or in the range the host's lease comes from"
+            ))
+            .with_fix("leave out the address for a free one"));
         }
         if addresses.is_empty() {
             addresses = match self.hosts.get(&name) {
@@ -744,20 +853,33 @@ impl NetworkState {
         };
         let name = dns_name(name)?;
         let new = match answers {
-            [] => return Err(Error::invalid("give the answer: addresses, records, or nxdomain, servfail or timeout").with_fix(USAGE)),
+            [] => {
+                return Err(Error::invalid(
+                    "give the answer: addresses, records, or nxdomain, servfail or timeout",
+                )
+                .with_fix(USAGE))
+            }
             [one] if DnsFailure::from_name(one).is_some() => {
-                self.dns.insert(name, DnsAnswer::Failure(DnsFailure::parse(one)?));
+                self.dns
+                    .insert(name, DnsAnswer::Failure(DnsFailure::parse(one)?));
                 return Ok(());
             }
-            [kind, data @ ..] if RECORD_KINDS.contains(&kind.to_ascii_lowercase().as_str()) => records(&kind.to_ascii_lowercase(), data)?,
-            many => many.iter().map(|w| self.address(w).map(DnsRecord::Address)).collect::<Result<_>>()?,
+            [kind, data @ ..] if RECORD_KINDS.contains(&kind.to_ascii_lowercase().as_str()) => {
+                records(&kind.to_ascii_lowercase(), data)?
+            }
+            many => many
+                .iter()
+                .map(|w| self.address(w).map(DnsRecord::Address))
+                .collect::<Result<_>>()?,
         };
         let cname = new.iter().any(|r| matches!(r, DnsRecord::Cname(_)));
         let mut kept = match self.dns.remove(&name) {
             Some(DnsAnswer::Records(r)) => r,
             Some(DnsAnswer::Failure(_)) | None => Vec::new(),
         };
-        kept.retain(|r| !cname && !matches!(r, DnsRecord::Cname(_)) && !new.iter().any(|n| n.kind() == r.kind()));
+        kept.retain(|r| {
+            !cname && !matches!(r, DnsRecord::Cname(_)) && !new.iter().any(|n| n.kind() == r.kind())
+        });
         kept.extend(new);
         self.dns.insert(name, DnsAnswer::Records(kept));
         Ok(())
@@ -774,19 +896,29 @@ impl NetworkState {
                 if action != FlowAction::ResetAfter {
                     return Err(Error::invalid(format!("{action} takes no value")));
                 }
-                let bytes = n.parse::<u64>().map_err(|_| Error::invalid(format!("'{n}' is not a number of bytes")))?;
+                let bytes = n
+                    .parse::<u64>()
+                    .map_err(|_| Error::invalid(format!("'{n}' is not a number of bytes")))?;
                 (action, Some(bytes))
             }
             None => {
                 let action = FlowAction::parse(action)?;
                 if action == FlowAction::ResetAfter {
-                    return Err(Error::invalid("reset-after takes the bytes the host receives first: reset-after=<bytes>"));
+                    return Err(Error::invalid(
+                        "reset-after takes the bytes the host receives first: reset-after=<bytes>",
+                    ));
                 }
                 (action, None)
             }
         };
-        self.flows.retain(|r| !(r.target == target && r.port == port));
-        self.flows.push(FlowRule { target, port, action, bytes });
+        self.flows
+            .retain(|r| !(r.target == target && r.port == port));
+        self.flows.push(FlowRule {
+            target,
+            port,
+            action,
+            bytes,
+        });
         Ok(())
     }
 
@@ -795,26 +927,50 @@ impl NetworkState {
     /// address. A route for the same host, port and path replaces the old one.
     fn add_http(&mut self, words: &[String], read: &dyn Fn(&str) -> Result<Vec<u8>>) -> Result<()> {
         const USAGE: &str = "network <id> http http://<host>[:port]/<path> [--status <n>] [--body <text> | --body-file <file>] [--type <mime>] [--header <name>:<value>] [--delay <ms>]";
-        let Some((url, flags)) = words.split_first() else { return Err(Error::invalid(USAGE)) };
+        let Some((url, flags)) = words.split_first() else {
+            return Err(Error::invalid(USAGE));
+        };
         let (host, port, path) = http_url(url)?;
         let known = match host.parse::<IpAddr>() {
             Ok(ip) => self.hosts.values().flatten().any(|a| *a == ip),
             Err(_) => self.hosts.contains_key(&host),
         };
         if !known {
-            return Err(Error::invalid(format!("{host} is not a fake host of this network")).with_fix(format!("add it first: network <id> host {host}")));
+            return Err(
+                Error::invalid(format!("{host} is not a fake host of this network"))
+                    .with_fix(format!("add it first: network <id> host {host}")),
+            );
         }
-        let mut route = HttpRoute { host, port, path, status: 200, headers: Vec::new(), content_type: String::new(), body: Vec::new(), delay_ms: 0 };
+        let mut route = HttpRoute {
+            host,
+            port,
+            path,
+            status: 200,
+            headers: Vec::new(),
+            content_type: String::new(),
+            body: Vec::new(),
+            delay_ms: 0,
+        };
         let mut content_type = None;
         let mut file_type = None;
         let mut flags = flags.iter();
         while let Some(flag) = flags.next() {
-            let mut value = || flags.next().ok_or_else(|| Error::invalid(format!("{flag} takes a value")).with_fix(USAGE));
+            let mut value = || {
+                flags
+                    .next()
+                    .ok_or_else(|| Error::invalid(format!("{flag} takes a value")).with_fix(USAGE))
+            };
             match flag.as_str() {
                 "--status" => {
                     let v = value()?;
                     // A 1xx is not a final answer: the client would wait for one forever.
-                    route.status = v.parse().ok().filter(|s| (200..=599).contains(s)).ok_or_else(|| Error::invalid(format!("'{v}' is not a final HTTP status (200 to 599)")))?;
+                    route.status = v
+                        .parse()
+                        .ok()
+                        .filter(|s| (200..=599).contains(s))
+                        .ok_or_else(|| {
+                            Error::invalid(format!("'{v}' is not a final HTTP status (200 to 599)"))
+                        })?;
                 }
                 "--body" => route.body = value()?.as_bytes().to_vec(),
                 "--body-file" => {
@@ -831,32 +987,58 @@ impl NetworkState {
                 }
                 "--header" => {
                     let v = value()?;
-                    let (name, val) = v.split_once(':').ok_or_else(|| Error::invalid(format!("'{v}' is not a header: <name>:<value>")))?;
+                    let (name, val) = v.split_once(':').ok_or_else(|| {
+                        Error::invalid(format!("'{v}' is not a header: <name>:<value>"))
+                    })?;
                     let name = name.trim();
-                    let reserved = ["content-length", "content-type", "connection", "transfer-encoding"];
-                    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)) {
+                    let reserved = [
+                        "content-length",
+                        "content-type",
+                        "connection",
+                        "transfer-encoding",
+                    ];
+                    if name.is_empty()
+                        || !name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+                    {
                         return Err(Error::invalid(format!("'{name}' is not a header name")));
                     }
                     if reserved.contains(&name.to_ascii_lowercase().as_str()) {
-                        return Err(Error::invalid(format!("the responder sets {name} itself")).with_fix("give a content type with --type"));
+                        return Err(Error::invalid(format!("the responder sets {name} itself"))
+                            .with_fix("give a content type with --type"));
                     }
                     if val.contains(['\r', '\n']) {
                         return Err(Error::invalid("a header value is one line"));
                     }
-                    route.headers.push((name.to_string(), val.trim().to_string()));
+                    route
+                        .headers
+                        .push((name.to_string(), val.trim().to_string()));
                 }
                 "--delay" => {
                     let v = value()?;
-                    route.delay_ms = v.parse().ok().filter(|d| *d <= 600_000).ok_or_else(|| Error::invalid(format!("'{v}' is not a delay of 0 to 600000 ms")))?;
+                    route.delay_ms = v.parse().ok().filter(|d| *d <= 600_000).ok_or_else(|| {
+                        Error::invalid(format!("'{v}' is not a delay of 0 to 600000 ms"))
+                    })?;
                 }
-                other => return Err(Error::invalid(format!("unknown http flag '{other}'")).with_fix(USAGE)),
+                other => {
+                    return Err(
+                        Error::invalid(format!("unknown http flag '{other}'")).with_fix(USAGE)
+                    )
+                }
             }
         }
         if route.body.len() > MAX_BODY {
-            return Err(Error::invalid(format!("the body is {} bytes; a route serves at most {MAX_BODY}", route.body.len())));
+            return Err(Error::invalid(format!(
+                "the body is {} bytes; a route serves at most {MAX_BODY}",
+                route.body.len()
+            )));
         }
-        route.content_type = content_type.or(file_type.map(String::from)).unwrap_or_else(|| "text/plain; charset=utf-8".into());
-        self.http.retain(|r| !(r.host == route.host && r.port == route.port && r.path == route.path));
+        route.content_type = content_type
+            .or(file_type.map(String::from))
+            .unwrap_or_else(|| "text/plain; charset=utf-8".into());
+        self.http
+            .retain(|r| !(r.host == route.host && r.port == route.port && r.path == route.path));
         self.http.push(route);
         Ok(())
     }
@@ -867,7 +1049,10 @@ impl NetworkState {
         match ip {
             IpAddr::V4(a) => {
                 let leases = (FIRST_LEASE..=LAST_LEASE).any(|n| self.subnet.at(n) == a);
-                a == self.subnet.gateway() || a == self.subnet.base || a == self.subnet.broadcast() || leases
+                a == self.subnet.gateway()
+                    || a == self.subnet.base
+                    || a == self.subnet.broadcast()
+                    || leases
             }
             IpAddr::V6(a) => a == Ipv6Addr::from(u128::from(self.prefix6) + 1) || a == self.prefix6,
         }
@@ -875,10 +1060,16 @@ impl NetworkState {
 
     /// An address the agent gave, of a version this network carries.
     fn address(&self, word: &str) -> Result<IpAddr> {
-        let ip: IpAddr = word.parse().map_err(|_| Error::invalid(format!("'{word}' is not an IP address")))?;
+        let ip: IpAddr = word
+            .parse()
+            .map_err(|_| Error::invalid(format!("'{word}' is not an IP address")))?;
         match ip {
-            IpAddr::V4(_) if !self.ip.v4() => Err(Error::invalid(format!("{word} is IPv4, and this network is IPv6-only (--ip v6)"))),
-            IpAddr::V6(_) if !self.ip.v6() => Err(Error::invalid(format!("{word} is IPv6, and this network is IPv4-only (--ip v4)"))),
+            IpAddr::V4(_) if !self.ip.v4() => Err(Error::invalid(format!(
+                "{word} is IPv4, and this network is IPv6-only (--ip v6)"
+            ))),
+            IpAddr::V6(_) if !self.ip.v6() => Err(Error::invalid(format!(
+                "{word} is IPv6, and this network is IPv4-only (--ip v4)"
+            ))),
             _ => Ok(ip),
         }
     }
@@ -889,12 +1080,21 @@ impl NetworkState {
         let used: Vec<IpAddr> = self.hosts.values().flatten().copied().collect();
         let mut fresh = Vec::new();
         if self.ip.v4() {
-            let free = (FIRST_HOST..FIRST_LEASE).map(|n| IpAddr::V4(self.subnet.at(n))).find(|a| !used.contains(a));
-            fresh.push(free.ok_or_else(|| Error::invalid(format!("the subnet's {} addresses for fake hosts are all taken", FIRST_LEASE - FIRST_HOST)))?);
+            let free = (FIRST_HOST..FIRST_LEASE)
+                .map(|n| IpAddr::V4(self.subnet.at(n)))
+                .find(|a| !used.contains(a));
+            fresh.push(free.ok_or_else(|| {
+                Error::invalid(format!(
+                    "the subnet's {} addresses for fake hosts are all taken",
+                    FIRST_LEASE - FIRST_HOST
+                ))
+            })?);
         }
         if self.ip.v6() {
             let base = u128::from(self.prefix6);
-            let free = (0x10u128..0x1_0000).map(|n| IpAddr::V6(Ipv6Addr::from(base + n))).find(|a| !used.contains(a));
+            let free = (0x10u128..0x1_0000)
+                .map(|n| IpAddr::V6(Ipv6Addr::from(base + n)))
+                .find(|a| !used.contains(a));
             fresh.push(free.expect("a /64 has room"));
         }
         Ok(fresh)
@@ -909,11 +1109,15 @@ fn apply_condition(mut c: Conditions, word: &str) -> Result<Conditions> {
     };
     let off = |v: &str| v == "off" || v == "0";
     let number = |v: Option<&str>, max: f64, unit: &str| -> Result<f64> {
-        let v = v.ok_or_else(|| Error::invalid(format!("{name} takes a value: {name}=<{unit}>")))?;
+        let v =
+            v.ok_or_else(|| Error::invalid(format!("{name} takes a value: {name}=<{unit}>")))?;
         if off(v) {
             return Ok(0.0);
         }
-        let n: f64 = v.trim_end_matches(unit).parse().map_err(|_| Error::invalid(format!("'{v}' is not a number of {unit}")))?;
+        let n: f64 = v
+            .trim_end_matches(unit)
+            .parse()
+            .map_err(|_| Error::invalid(format!("'{v}' is not a number of {unit}")))?;
         if !(0.0..=max).contains(&n) {
             return Err(Error::invalid(format!("{name} is 0 to {max} {unit}")));
         }
@@ -944,7 +1148,11 @@ fn parse_rate(v: &str) -> Result<u64> {
         .iter()
         .find_map(|(unit, scale)| v.strip_suffix(unit).map(|d| (d, *scale)))
         .unwrap_or((v, 1.0));
-    let n: f64 = digits.parse().map_err(|_| Error::invalid(format!("'{v}' is not a rate such as 1mbit, 500kbit or 2gbit")))?;
+    let n: f64 = digits.parse().map_err(|_| {
+        Error::invalid(format!(
+            "'{v}' is not a rate such as 1mbit, 500kbit or 2gbit"
+        ))
+    })?;
     let bits = n * scale;
     // Below 8 kbit/s a full-size frame takes over a second to send; above 10 Gbit/s nothing
     // here could keep up anyway.
@@ -960,16 +1168,27 @@ fn http_url(url: &str) -> Result<(String, u16, String)> {
     if lower.starts_with("https://") {
         return Err(Error::invalid("a fake host answers plain HTTP only: it has no certificate it could honestly present, so port 443 is refused"));
     }
-    let rest = lower.strip_prefix("http://").ok_or_else(|| Error::invalid(format!("'{url}' is not an http:// URL")))?;
+    let rest = lower
+        .strip_prefix("http://")
+        .ok_or_else(|| Error::invalid(format!("'{url}' is not an http:// URL")))?;
     // The authority ends at the path, the query or the fragment (RFC 3986 §3.2).
     let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     // The path keeps the case it was given: paths are case-sensitive.
-    let path = url["http://".len() + at..].split(['?', '#']).next().filter(|p| !p.is_empty()).unwrap_or("/").to_string();
+    let path = url["http://".len() + at..]
+        .split(['?', '#'])
+        .next()
+        .filter(|p| !p.is_empty())
+        .unwrap_or("/")
+        .to_string();
     let authority = &rest[..at];
     let (host, port) = if let Some(inside) = authority.strip_prefix('[') {
-        let (host, after) = inside.split_once(']').ok_or_else(|| Error::invalid(format!("'{url}' has no closing ]")))?;
+        let (host, after) = inside
+            .split_once(']')
+            .ok_or_else(|| Error::invalid(format!("'{url}' has no closing ]")))?;
         if !after.is_empty() && !after.starts_with(':') {
-            return Err(Error::invalid(format!("'{url}' has '{after}' after its address")));
+            return Err(Error::invalid(format!(
+                "'{url}' has '{after}' after its address"
+            )));
         }
         (host.to_string(), after.strip_prefix(':'))
     } else {
@@ -979,7 +1198,11 @@ fn http_url(url: &str) -> Result<(String, u16, String)> {
         }
     };
     let port = match port {
-        Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| Error::invalid(format!("'{p}' is not a port")))?,
+        Some(p) => p
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or_else(|| Error::invalid(format!("'{p}' is not a port")))?,
         None => 80,
     };
     let host = match host.parse::<IpAddr>() {
@@ -991,7 +1214,10 @@ fn http_url(url: &str) -> Result<(String, u16, String)> {
 
 /// A body file's content type, by its extension.
 fn type_of(path: &str) -> &'static str {
-    let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     match ext.as_str() {
         "html" | "htm" => "text/html; charset=utf-8",
         "txt" => "text/plain; charset=utf-8",
@@ -1013,7 +1239,10 @@ fn type_of(path: &str) -> &'static str {
 /// The records of one kind a `dns` rule gives: `cname <name>`, `txt <text>...` (each word a
 /// record), `mx <preference> <name>...` or `srv <priority> <weight> <port> <name>...`.
 fn records(kind: &str, data: &[String]) -> Result<Vec<DnsRecord>> {
-    let number = |w: &String| w.parse::<u16>().map_err(|_| Error::invalid(format!("'{w}' is not a number from 0 to 65535")));
+    let number = |w: &String| {
+        w.parse::<u16>()
+            .map_err(|_| Error::invalid(format!("'{w}' is not a number from 0 to 65535")))
+    };
     let bad = |usage: &str| Error::invalid(format!("dns <name> {usage}"));
     match kind {
         "cname" => match data {
@@ -1024,17 +1253,35 @@ fn records(kind: &str, data: &[String]) -> Result<Vec<DnsRecord>> {
         // sent as several, which is how SPF and DKIM records carry long text.
         "txt" if !data.is_empty() => data
             .iter()
-            .map(|t| if t.len() > 4000 { Err(Error::invalid("a TXT record is at most 4000 bytes here")) } else { Ok(DnsRecord::Txt(t.clone())) })
+            .map(|t| {
+                if t.len() > 4000 {
+                    Err(Error::invalid("a TXT record is at most 4000 bytes here"))
+                } else {
+                    Ok(DnsRecord::Txt(t.clone()))
+                }
+            })
             .collect(),
         "txt" => Err(bad("txt <text>...")),
         "mx" if !data.is_empty() && data.len() % 2 == 0 => data
             .chunks(2)
-            .map(|c| Ok(DnsRecord::Mx { preference: number(&c[0])?, exchange: dns_name(&c[1])? }))
+            .map(|c| {
+                Ok(DnsRecord::Mx {
+                    preference: number(&c[0])?,
+                    exchange: dns_name(&c[1])?,
+                })
+            })
             .collect(),
         "mx" => Err(bad("mx <preference> <name>...")),
         "srv" if !data.is_empty() && data.len() % 4 == 0 => data
             .chunks(4)
-            .map(|c| Ok(DnsRecord::Srv { priority: number(&c[0])?, weight: number(&c[1])?, port: number(&c[2])?, target: dns_name(&c[3])? }))
+            .map(|c| {
+                Ok(DnsRecord::Srv {
+                    priority: number(&c[0])?,
+                    weight: number(&c[1])?,
+                    port: number(&c[2])?,
+                    target: dns_name(&c[3])?,
+                })
+            })
             .collect(),
         "srv" => Err(bad("srv <priority> <weight> <port> <name>...")),
         other => Err(Error::internal(format!("no record kind {other}"))),
@@ -1046,7 +1293,12 @@ fn dns_name(word: &str) -> Result<String> {
     let name = word.trim_end_matches('.').to_ascii_lowercase();
     let ok = !name.is_empty()
         && name.len() <= 253
-        && name.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        && name.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && l.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        });
     if !ok {
         return Err(Error::invalid(format!("'{word}' is not a DNS name")));
     }
@@ -1058,7 +1310,9 @@ fn dns_name(word: &str) -> Result<String> {
 fn flow_target(word: &str) -> Result<(FlowTarget, Option<u16>)> {
     let bad_port = |p: &str| Error::invalid(format!("'{p}' is not a port"));
     let (target, port) = if let Some(rest) = word.strip_prefix('[') {
-        let (inside, after) = rest.split_once(']').ok_or_else(|| Error::invalid(format!("'{word}' has no closing ]")))?;
+        let (inside, after) = rest
+            .split_once(']')
+            .ok_or_else(|| Error::invalid(format!("'{word}' has no closing ]")))?;
         let (cidr, port) = match after.split_once(':') {
             Some((cidr, port)) => (format!("{inside}{cidr}"), Some(port)),
             None => (format!("{inside}{after}"), None),
@@ -1070,7 +1324,14 @@ fn flow_target(word: &str) -> Result<(FlowTarget, Option<u16>)> {
     } else {
         (word.to_string(), None)
     };
-    let port = port.map(|p| p.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| bad_port(p))).transpose()?;
+    let port = port
+        .map(|p| {
+            p.parse::<u16>()
+                .ok()
+                .filter(|p| *p != 0)
+                .ok_or_else(|| bad_port(p))
+        })
+        .transpose()?;
     // `any` too, as the docs say it, so it is not taken for a host of that name.
     if target == "*" || target.eq_ignore_ascii_case("any") {
         return Ok((FlowTarget::Any, port));
@@ -1082,7 +1343,11 @@ fn flow_target(word: &str) -> Result<(FlowTarget, Option<u16>)> {
     if let Ok(ip) = address.parse::<IpAddr>() {
         let max = if ip.is_ipv4() { 32 } else { 128 };
         let prefix = match prefix {
-            Some(p) => p.parse::<u8>().ok().filter(|p| *p <= max).ok_or_else(|| Error::invalid(format!("'/{p}' is not a prefix length")))?,
+            Some(p) => p
+                .parse::<u8>()
+                .ok()
+                .filter(|p| *p <= max)
+                .ok_or_else(|| Error::invalid(format!("'/{p}' is not a prefix length")))?,
             None => max,
         };
         return Ok((FlowTarget::Net(ip, prefix), port));
@@ -1102,77 +1367,178 @@ mod tests {
     }
 
     fn state() -> NetworkState {
-        NetworkState::new(&NetworkSpec { prefix6: "fd12:3456:789a::".parse().unwrap(), ..NetworkSpec::default() })
+        NetworkState::new(&NetworkSpec {
+            prefix6: "fd12:3456:789a::".parse().unwrap(),
+            ..NetworkSpec::default()
+        })
     }
 
     #[test]
     fn subnets_skip_the_hosts_routes() {
-        let routes = [Subnet::parse("198.18.0.0/24").unwrap(), Subnet::new(Ipv4Addr::UNSPECIFIED, 0), Subnet::new(Ipv4Addr::new(10, 0, 0, 0), 8)];
-        assert_eq!(Subnet::choose(&routes).unwrap().to_string(), "198.18.1.0/24");
+        let routes = [
+            Subnet::parse("198.18.0.0/24").unwrap(),
+            Subnet::new(Ipv4Addr::UNSPECIFIED, 0),
+            Subnet::new(Ipv4Addr::new(10, 0, 0, 0), 8),
+        ];
+        assert_eq!(
+            Subnet::choose(&routes).unwrap().to_string(),
+            "198.18.1.0/24"
+        );
         // A /16 route covering the first half of the pool pushes past it.
         let routes = [Subnet::new(Ipv4Addr::new(198, 18, 0, 0), 16)];
-        assert_eq!(Subnet::choose(&routes).unwrap().to_string(), "198.19.0.0/24");
+        assert_eq!(
+            Subnet::choose(&routes).unwrap().to_string(),
+            "198.19.0.0/24"
+        );
         assert!(Subnet::parse("198.18.0.5/24").is_err(), "host bits set");
-        assert!(Subnet::parse("10.1.2.0/25").is_err(), "too small for the leases");
+        assert!(
+            Subnet::parse("10.1.2.0/25").is_err(),
+            "too small for the leases"
+        );
     }
 
     #[test]
     fn macs_read_as_ours() {
         let mac = Mac::of_adapter("AH12345678-net1");
         assert_eq!(&mac.0[..3], &[0x02, 0x41, 0x48]);
-        assert_eq!(Mac::of_gateway(&Subnet::parse("198.18.5.0/24").unwrap()).to_string(), "02:41:48:12:05:01");
+        assert_eq!(
+            Mac::of_gateway(&Subnet::parse("198.18.5.0/24").unwrap()).to_string(),
+            "02:41:48:12:05:01"
+        );
         assert!(Mac::parse("01:00:5e:00:00:01").is_err(), "multicast");
-        assert_eq!(Mac::parse("02-41-48-AA-BB-CC").unwrap().hex(), "024148AABBCC");
+        assert_eq!(
+            Mac::parse("02-41-48-AA-BB-CC").unwrap().hex(),
+            "024148AABBCC"
+        );
     }
 
     #[test]
     fn conditions_combine_and_clear() {
-        let s = state().with(&words("latency=200 jitter=20 loss=1.5% rate=2mbit down")).unwrap();
-        assert_eq!(s.conditions, Conditions { down: true, latency_ms: 200, jitter_ms: 20, loss: 1.5, rate: Some(2_000_000) });
+        let s = state()
+            .with(&words("latency=200 jitter=20 loss=1.5% rate=2mbit down"))
+            .unwrap();
+        assert_eq!(
+            s.conditions,
+            Conditions {
+                down: true,
+                latency_ms: 200,
+                jitter_ms: 20,
+                loss: 1.5,
+                rate: Some(2_000_000)
+            }
+        );
         let s = s.with(&words("up latency=off")).unwrap();
         assert!(!s.conditions.down);
         assert_eq!(s.conditions.latency_ms, 0);
-        assert_eq!(s.with(&words("ready")).unwrap().conditions, Conditions::default());
+        assert_eq!(
+            s.with(&words("ready")).unwrap().conditions,
+            Conditions::default()
+        );
         assert!(state().with(&words("loss=101")).is_err());
         assert!(state().with(&words("bogus")).is_err());
     }
 
     #[test]
     fn hosts_get_the_next_free_addresses() {
-        let s = state().with(&words("host api.example.com")).unwrap().with(&words("host db")).unwrap();
-        assert_eq!(s.hosts["api.example.com"], ["198.18.0.10".parse::<IpAddr>().unwrap(), "fd12:3456:789a::10".parse().unwrap()]);
+        let s = state()
+            .with(&words("host api.example.com"))
+            .unwrap()
+            .with(&words("host db"))
+            .unwrap();
+        assert_eq!(
+            s.hosts["api.example.com"],
+            [
+                "198.18.0.10".parse::<IpAddr>().unwrap(),
+                "fd12:3456:789a::10".parse().unwrap()
+            ]
+        );
         assert_eq!(s.hosts["db"][0], "198.18.0.11".parse::<IpAddr>().unwrap());
         // Re-adding a host keeps its addresses.
-        assert_eq!(s.with(&words("host db")).unwrap().hosts["db"], s.hosts["db"]);
-        let v6 = NetworkState { ip: IpMode::V6, ..state() };
-        assert!(v6.with(&words("host x 1.2.3.4")).is_err(), "IPv4 on an IPv6-only network");
-        for taken in ["198.18.0.1", "198.18.0.0", "198.18.0.255", "198.18.0.100", "fd12:3456:789a::1"] {
-            assert!(state().with(&words(&format!("host x {taken}"))).is_err(), "{taken}");
+        assert_eq!(
+            s.with(&words("host db")).unwrap().hosts["db"],
+            s.hosts["db"]
+        );
+        let v6 = NetworkState {
+            ip: IpMode::V6,
+            ..state()
+        };
+        assert!(
+            v6.with(&words("host x 1.2.3.4")).is_err(),
+            "IPv4 on an IPv6-only network"
+        );
+        for taken in [
+            "198.18.0.1",
+            "198.18.0.0",
+            "198.18.0.255",
+            "198.18.0.100",
+            "fd12:3456:789a::1",
+        ] {
+            assert!(
+                state().with(&words(&format!("host x {taken}"))).is_err(),
+                "{taken}"
+            );
         }
     }
 
     #[test]
     fn http_routes_are_checked() {
         let s = state().with(&words("host api")).unwrap();
-        assert_eq!(http_url("http://api?x=1").unwrap(), ("api".into(), 80, "/".into()));
-        assert_eq!(http_url("http://[fd00::1]:8080/a").unwrap(), ("fd00::1".into(), 8080, "/a".into()));
+        assert_eq!(
+            http_url("http://api?x=1").unwrap(),
+            ("api".into(), 80, "/".into())
+        );
+        assert_eq!(
+            http_url("http://[fd00::1]:8080/a").unwrap(),
+            ("fd00::1".into(), 8080, "/a".into())
+        );
         assert!(http_url("http://[fd00::1]junk/").is_err());
-        assert!(s.with(&words("http http://api/ --status 101")).is_err(), "not a final status");
-        assert!(s.with(&["http".into(), "http://api/".into(), "--type".into(), "a\r\nX: 1".into()]).is_err(), "a type that splits the headers");
+        assert!(
+            s.with(&words("http http://api/ --status 101")).is_err(),
+            "not a final status"
+        );
+        assert!(
+            s.with(&[
+                "http".into(),
+                "http://api/".into(),
+                "--type".into(),
+                "a\r\nX: 1".into()
+            ])
+            .is_err(),
+            "a type that splits the headers"
+        );
         assert!(Mac::parse("00:00:00:00:00:00").is_err());
     }
 
     #[test]
     fn flow_targets_parse() {
-        assert_eq!(flow_target("api.example.com:443").unwrap(), (FlowTarget::Name("api.example.com".into()), Some(443)));
-        assert_eq!(flow_target("10.0.0.0/8").unwrap(), (FlowTarget::Net("10.0.0.0".parse().unwrap(), 8), None));
-        assert_eq!(flow_target("[fd00::]/8:53").unwrap(), (FlowTarget::Net("fd00::".parse().unwrap(), 8), Some(53)));
-        assert_eq!(flow_target("fd00::1").unwrap(), (FlowTarget::Net("fd00::1".parse().unwrap(), 128), None));
+        assert_eq!(
+            flow_target("api.example.com:443").unwrap(),
+            (FlowTarget::Name("api.example.com".into()), Some(443))
+        );
+        assert_eq!(
+            flow_target("10.0.0.0/8").unwrap(),
+            (FlowTarget::Net("10.0.0.0".parse().unwrap(), 8), None)
+        );
+        assert_eq!(
+            flow_target("[fd00::]/8:53").unwrap(),
+            (FlowTarget::Net("fd00::".parse().unwrap(), 8), Some(53))
+        );
+        assert_eq!(
+            flow_target("fd00::1").unwrap(),
+            (FlowTarget::Net("fd00::1".parse().unwrap(), 128), None)
+        );
         assert_eq!(flow_target("*:80").unwrap(), (FlowTarget::Any, Some(80)));
-        assert_eq!(flow_target("any:443").unwrap(), (FlowTarget::Any, Some(443)));
+        assert_eq!(
+            flow_target("any:443").unwrap(),
+            (FlowTarget::Any, Some(443))
+        );
         assert!(flow_target("x:0").is_err());
         // The newest rule for a target and port replaces the old one.
-        let s = state().with(&words("flow x:443 drop")).unwrap().with(&words("flow x:443 refuse")).unwrap();
+        let s = state()
+            .with(&words("flow x:443 drop"))
+            .unwrap()
+            .with(&words("flow x:443 refuse"))
+            .unwrap();
         assert_eq!(s.flows.len(), 1);
         assert_eq!(s.flows[0].action, FlowAction::Refuse);
     }
@@ -1180,35 +1546,74 @@ mod tests {
     #[test]
     fn http_routes_parse() {
         let s = state().with(&words("host api")).unwrap();
-        let s = s.with(&words("http http://api/v1/* --status 503 --body busy --header Retry-After:5 --delay 250")).unwrap();
+        let s = s
+            .with(&words(
+                "http http://api/v1/* --status 503 --body busy --header Retry-After:5 --delay 250",
+            ))
+            .unwrap();
         let r = &s.http[0];
-        assert_eq!((r.host.as_str(), r.port, r.path.as_str(), r.status, r.delay_ms), ("api", 80, "/v1/*", 503, 250));
+        assert_eq!(
+            (
+                r.host.as_str(),
+                r.port,
+                r.path.as_str(),
+                r.status,
+                r.delay_ms
+            ),
+            ("api", 80, "/v1/*", 503, 250)
+        );
         assert_eq!(r.headers, [("Retry-After".to_string(), "5".to_string())]);
         assert_eq!(r.content_type, "text/plain; charset=utf-8");
         assert!(r.matches("/v1/users") && !r.matches("/v2"));
         // By address, on another port, with the path's case kept; a file's type from its name.
         let read = |p: &str| -> Result<Vec<u8>> { Ok(format!("<p>{p}</p>").into_bytes()) };
-        let s = s.with_files(&words("http http://198.18.0.10:8080/Index.HTML?x=1 --body-file page.html"), &read).unwrap();
+        let s = s
+            .with_files(
+                &words("http http://198.18.0.10:8080/Index.HTML?x=1 --body-file page.html"),
+                &read,
+            )
+            .unwrap();
         assert_eq!(s.http[1].url(), "http://198.18.0.10:8080/Index.HTML");
         assert_eq!(s.http[1].content_type, "text/html; charset=utf-8");
         // The same URL replaces the old route.
         let s = s.with(&words("http http://api/v1/* --status 200")).unwrap();
         assert_eq!(s.http.len(), 2);
-        assert!(state().with(&words("http http://nobody/")).is_err(), "not a fake host");
-        assert!(s.with(&words("http https://api/")).is_err(), "no certificate");
-        assert!(s.with(&words("http http://api/ --header Content-Length:3")).is_err());
-        assert!(s.with(&words("http http://api/ --body-file x")).is_err(), "no files here");
+        assert!(
+            state().with(&words("http http://nobody/")).is_err(),
+            "not a fake host"
+        );
+        assert!(
+            s.with(&words("http https://api/")).is_err(),
+            "no certificate"
+        );
+        assert!(s
+            .with(&words("http http://api/ --header Content-Length:3"))
+            .is_err());
+        assert!(
+            s.with(&words("http http://api/ --body-file x")).is_err(),
+            "no files here"
+        );
         assert!(s.with(&words("clear http")).unwrap().http.is_empty());
         let s = s.with(&words("flow api:80 reset-after=1000")).unwrap();
-        assert_eq!((s.flows[0].action, s.flows[0].bytes), (FlowAction::ResetAfter, Some(1000)));
+        assert_eq!(
+            (s.flows[0].action, s.flows[0].bytes),
+            (FlowAction::ResetAfter, Some(1000))
+        );
         assert!(s.with(&words("flow api reset-after")).is_err());
         assert!(s.with(&words("flow api drop=3")).is_err());
     }
 
     #[test]
     fn dns_rules_take_addresses_or_a_failure() {
-        let s = state().with(&words("dns a.example.com nxdomain")).unwrap().with(&words("dns b.example.com 192.0.2.1 2001:db8::1")).unwrap();
-        assert_eq!(s.dns["a.example.com"], DnsAnswer::Failure(DnsFailure::NxDomain));
+        let s = state()
+            .with(&words("dns a.example.com nxdomain"))
+            .unwrap()
+            .with(&words("dns b.example.com 192.0.2.1 2001:db8::1"))
+            .unwrap();
+        assert_eq!(
+            s.dns["a.example.com"],
+            DnsAnswer::Failure(DnsFailure::NxDomain)
+        );
         assert!(matches!(&s.dns["b.example.com"], DnsAnswer::Records(a) if a.len() == 2));
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["dns"]["a.example.com"], "nxdomain");
@@ -1216,16 +1621,61 @@ mod tests {
         assert!(s.with(&words("clear dns")).unwrap().dns.is_empty());
 
         // Each kind of record replaces only its own kind; a CNAME stands alone.
-        let s = s.with(&words("dns b.example.com txt v=spf1 hello")).unwrap().with(&words("dns b.example.com MX 10 mail.example.com 20 b.example.com")).unwrap();
+        let s = s
+            .with(&words("dns b.example.com txt v=spf1 hello"))
+            .unwrap()
+            .with(&words(
+                "dns b.example.com MX 10 mail.example.com 20 b.example.com",
+            ))
+            .unwrap();
         let json = serde_json::to_value(&s).unwrap();
-        assert_eq!(json["dns"]["b.example.com"], json!(["192.0.2.1", "2001:db8::1", "txt v=spf1", "txt hello", "mx 10 mail.example.com", "mx 20 b.example.com"]));
-        let s = s.with(&words("dns b.example.com 192.0.2.7")).unwrap().with(&words("dns _sip._tcp.b.example.com srv 10 5 5060 sip.example.com")).unwrap();
-        assert_eq!(serde_json::to_value(&s).unwrap()["dns"]["b.example.com"][0], "txt v=spf1", "addresses go to the end");
-        assert_eq!(serde_json::to_value(&s).unwrap()["dns"]["_sip._tcp.b.example.com"], json!(["srv 10 5 5060 sip.example.com"]));
-        let s = s.with(&words("dns b.example.com cname c.example.com")).unwrap();
-        assert_eq!(s.dns["b.example.com"], DnsAnswer::Records(vec![DnsRecord::Cname("c.example.com".into())]));
-        assert_eq!(serde_json::to_value(s.with(&words("dns b.example.com 192.0.2.1")).unwrap()).unwrap()["dns"]["b.example.com"], json!(["192.0.2.1"]));
-        for bad in ["dns x mx 10", "dns x mx ten mail", "dns x srv 1 2 3", "dns x cname a b", "dns x cname a..b", "dns x txt"] {
+        assert_eq!(
+            json["dns"]["b.example.com"],
+            json!([
+                "192.0.2.1",
+                "2001:db8::1",
+                "txt v=spf1",
+                "txt hello",
+                "mx 10 mail.example.com",
+                "mx 20 b.example.com"
+            ])
+        );
+        let s = s
+            .with(&words("dns b.example.com 192.0.2.7"))
+            .unwrap()
+            .with(&words(
+                "dns _sip._tcp.b.example.com srv 10 5 5060 sip.example.com",
+            ))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["dns"]["b.example.com"][0],
+            "txt v=spf1",
+            "addresses go to the end"
+        );
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["dns"]["_sip._tcp.b.example.com"],
+            json!(["srv 10 5 5060 sip.example.com"])
+        );
+        let s = s
+            .with(&words("dns b.example.com cname c.example.com"))
+            .unwrap();
+        assert_eq!(
+            s.dns["b.example.com"],
+            DnsAnswer::Records(vec![DnsRecord::Cname("c.example.com".into())])
+        );
+        assert_eq!(
+            serde_json::to_value(s.with(&words("dns b.example.com 192.0.2.1")).unwrap()).unwrap()
+                ["dns"]["b.example.com"],
+            json!(["192.0.2.1"])
+        );
+        for bad in [
+            "dns x mx 10",
+            "dns x mx ten mail",
+            "dns x srv 1 2 3",
+            "dns x cname a b",
+            "dns x cname a..b",
+            "dns x txt",
+        ] {
             assert!(s.with(&words(bad)).is_err(), "{bad}");
         }
     }

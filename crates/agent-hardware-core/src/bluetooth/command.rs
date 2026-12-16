@@ -17,7 +17,10 @@ pub const ATT_ERRORS: &[(&str, u8)] = &[
 
 /// The name of an ATT error code: one of [`ATT_ERRORS`], or its hex.
 pub fn att_error_name(code: u8) -> String {
-    ATT_ERRORS.iter().find(|(_, c)| *c == code).map_or_else(|| format!("0x{code:02x}"), |(n, _)| n.to_string())
+    ATT_ERRORS
+        .iter()
+        .find(|(_, c)| *c == code)
+        .map_or_else(|| format!("0x{code:02x}"), |(n, _)| n.to_string())
 }
 
 /// A characteristic as a command names it: its UUID, or, where several services have one of
@@ -35,12 +38,25 @@ impl CharacteristicName {
     /// `<uuid>`, `<service>/<uuid>`, or either with `#<n>`.
     pub fn parse(s: &str) -> Result<Self> {
         let (name, index) = match s.split_once('#') {
-            Some((name, n)) => (name, Some(n.parse::<u8>().ok().filter(|&n| n >= 1).ok_or_else(|| Error::invalid(format!("'#{n}' in {s} is not a number from 1")))?)),
+            Some((name, n)) => (
+                name,
+                Some(n.parse::<u8>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                    Error::invalid(format!("'#{n}' in {s} is not a number from 1"))
+                })?),
+            ),
             None => (s, None),
         };
         Ok(match name.split_once('/') {
-            Some((service, uuid)) => CharacteristicName { service: Some(Uuid::parse(service)?), uuid: Uuid::parse(uuid)?, index },
-            None => CharacteristicName { service: None, uuid: Uuid::parse(name)?, index },
+            Some((service, uuid)) => CharacteristicName {
+                service: Some(Uuid::parse(service)?),
+                uuid: Uuid::parse(uuid)?,
+                index,
+            },
+            None => CharacteristicName {
+                service: None,
+                uuid: Uuid::parse(name)?,
+                index,
+            },
         })
     }
 }
@@ -61,13 +77,22 @@ impl std::fmt::Display for CharacteristicName {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BleCommand {
     /// Give a characteristic a new value, which the host reads from now on.
-    Set { characteristic: CharacteristicName, value: Vec<u8> },
+    Set {
+        characteristic: CharacteristicName,
+        value: Vec<u8>,
+    },
     /// Send a characteristic's value to the host, as a notification or an indication, as it
     /// subscribed; with a value, set it first.
-    Notify { characteristic: CharacteristicName, value: Option<Vec<u8>> },
+    Notify {
+        characteristic: CharacteristicName,
+        value: Option<Vec<u8>>,
+    },
     /// Answer the host's reads and writes of a characteristic with an ATT error, or (`None`)
     /// stop.
-    Fail { characteristic: CharacteristicName, error: Option<u8> },
+    Fail {
+        characteristic: CharacteristicName,
+        error: Option<u8>,
+    },
     Advertise(bool),
     /// The signal strength scans report, in dBm.
     Rssi(i8),
@@ -99,29 +124,65 @@ impl BleCommand {
         let value = |hex: &str| {
             let v = parse_hex(hex)?;
             if v.len() > 512 {
-                return Err(Error::invalid(format!("a value is at most 512 bytes; {hex} is {}", v.len())));
+                return Err(Error::invalid(format!(
+                    "a value is at most 512 bytes; {hex} is {}",
+                    v.len()
+                )));
             }
             Ok(v)
         };
         let name = CharacteristicName::parse;
         Ok(match words.as_slice() {
-            ["set", uuid, hex @ ..] if !hex.is_empty() => BleCommand::Set { characteristic: name(uuid)?, value: value(&hex.concat())? },
-            ["notify", uuid] => BleCommand::Notify { characteristic: name(uuid)?, value: None },
-            ["notify", uuid, hex @ ..] => BleCommand::Notify { characteristic: name(uuid)?, value: Some(value(&hex.concat())?) },
-            ["fail", uuid, "off"] => BleCommand::Fail { characteristic: name(uuid)?, error: None },
+            ["set", uuid, hex @ ..] if !hex.is_empty() => BleCommand::Set {
+                characteristic: name(uuid)?,
+                value: value(&hex.concat())?,
+            },
+            ["notify", uuid] => BleCommand::Notify {
+                characteristic: name(uuid)?,
+                value: None,
+            },
+            ["notify", uuid, hex @ ..] => BleCommand::Notify {
+                characteristic: name(uuid)?,
+                value: Some(value(&hex.concat())?),
+            },
+            ["fail", uuid, "off"] => BleCommand::Fail {
+                characteristic: name(uuid)?,
+                error: None,
+            },
             ["fail", uuid, error] => {
                 let code = match ATT_ERRORS.iter().find(|(n, _)| n == error) {
                     Some((_, c)) => *c,
                     // An application error (0x80-0x9F), or any other code, in hex.
-                    None => parse_hex(error).ok().and_then(|b| (b.len() == 1 && b[0] != 0).then_some(b[0])).ok_or_else(|| {
-                        Error::invalid(format!("'{error}' is not an ATT error: {}, or a code in hex (0x80)", ATT_ERRORS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")))
-                    })?,
+                    None => parse_hex(error)
+                        .ok()
+                        .and_then(|b| (b.len() == 1 && b[0] != 0).then_some(b[0]))
+                        .ok_or_else(|| {
+                            Error::invalid(format!(
+                                "'{error}' is not an ATT error: {}, or a code in hex (0x80)",
+                                ATT_ERRORS
+                                    .iter()
+                                    .map(|(n, _)| *n)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ))
+                        })?,
                 };
-                BleCommand::Fail { characteristic: name(uuid)?, error: Some(code) }
+                BleCommand::Fail {
+                    characteristic: name(uuid)?,
+                    error: Some(code),
+                }
             }
             ["advertise", w] => BleCommand::Advertise(on_off(w, "on", "off")?),
             ["rssi", dbm] => {
-                let v: i8 = dbm.parse().ok().filter(|v| (-127..=20).contains(v)).ok_or_else(|| Error::invalid(format!("'{dbm}' is not a signal strength from -127 to 20 dBm")))?;
+                let v: i8 = dbm
+                    .parse()
+                    .ok()
+                    .filter(|v| (-127..=20).contains(v))
+                    .ok_or_else(|| {
+                        Error::invalid(format!(
+                            "'{dbm}' is not a signal strength from -127 to 20 dBm"
+                        ))
+                    })?;
                 BleCommand::Rssi(v)
             }
             ["range", w] => BleCommand::Range(on_off(w, "in", "out")?),
@@ -129,11 +190,22 @@ impl BleCommand {
             ["pair"] => BleCommand::Pair,
             ["passkey", digits] => {
                 let ok = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit());
-                BleCommand::Passkey(if ok { digits.parse().expect("six digits") } else { return Err(Error::invalid(format!("'{digits}' is not a passkey: six digits, as 012345"))) })
+                BleCommand::Passkey(if ok {
+                    digits.parse().expect("six digits")
+                } else {
+                    return Err(Error::invalid(format!(
+                        "'{digits}' is not a passkey: six digits, as 012345"
+                    )));
+                })
             }
             ["confirm", w] => BleCommand::Confirm(on_off(w, "yes", "no")?),
             ["forget"] => BleCommand::Forget,
-            _ => return Err(Error::invalid(format!("'{}' is not a ble command: {USAGE}", words.join(" ")))),
+            _ => {
+                return Err(Error::invalid(format!(
+                    "'{}' is not a ble command: {USAGE}",
+                    words.join(" ")
+                )))
+            }
         })
     }
 }
@@ -148,20 +220,85 @@ mod tests {
 
     #[test]
     fn commands_parse() {
-        let hr = CharacteristicName { service: None, uuid: Uuid::from_u16(0x2A37), index: None };
-        assert_eq!(parse("set 2a37 00 48").unwrap(), BleCommand::Set { characteristic: hr, value: vec![0x00, 0x48] });
-        assert_eq!(parse("notify 2a37").unwrap(), BleCommand::Notify { characteristic: hr, value: None });
-        assert_eq!(parse("notify 2a37 0048").unwrap(), BleCommand::Notify { characteristic: hr, value: Some(vec![0x00, 0x48]) });
-        assert_eq!(parse("fail 2a37 insufficient-authentication").unwrap(), BleCommand::Fail { characteristic: hr, error: Some(0x05) });
-        assert_eq!(parse("fail 2a37 80").unwrap(), BleCommand::Fail { characteristic: hr, error: Some(0x80) });
-        assert_eq!(parse("fail 2a37 off").unwrap(), BleCommand::Fail { characteristic: hr, error: None });
-        let in_service = CharacteristicName { service: Some(Uuid::from_u16(0x180D)), uuid: Uuid::from_u16(0x2A37), index: None };
-        assert_eq!(CharacteristicName::parse("1812/2a4d#2").unwrap(), CharacteristicName { service: Some(Uuid::from_u16(0x1812)), uuid: Uuid::from_u16(0x2A4D), index: Some(2) });
-        assert_eq!(CharacteristicName::parse("1812/2a4d#2").unwrap().to_string(), "1812/2a4d#2");
+        let hr = CharacteristicName {
+            service: None,
+            uuid: Uuid::from_u16(0x2A37),
+            index: None,
+        };
+        assert_eq!(
+            parse("set 2a37 00 48").unwrap(),
+            BleCommand::Set {
+                characteristic: hr,
+                value: vec![0x00, 0x48]
+            }
+        );
+        assert_eq!(
+            parse("notify 2a37").unwrap(),
+            BleCommand::Notify {
+                characteristic: hr,
+                value: None
+            }
+        );
+        assert_eq!(
+            parse("notify 2a37 0048").unwrap(),
+            BleCommand::Notify {
+                characteristic: hr,
+                value: Some(vec![0x00, 0x48])
+            }
+        );
+        assert_eq!(
+            parse("fail 2a37 insufficient-authentication").unwrap(),
+            BleCommand::Fail {
+                characteristic: hr,
+                error: Some(0x05)
+            }
+        );
+        assert_eq!(
+            parse("fail 2a37 80").unwrap(),
+            BleCommand::Fail {
+                characteristic: hr,
+                error: Some(0x80)
+            }
+        );
+        assert_eq!(
+            parse("fail 2a37 off").unwrap(),
+            BleCommand::Fail {
+                characteristic: hr,
+                error: None
+            }
+        );
+        let in_service = CharacteristicName {
+            service: Some(Uuid::from_u16(0x180D)),
+            uuid: Uuid::from_u16(0x2A37),
+            index: None,
+        };
+        assert_eq!(
+            CharacteristicName::parse("1812/2a4d#2").unwrap(),
+            CharacteristicName {
+                service: Some(Uuid::from_u16(0x1812)),
+                uuid: Uuid::from_u16(0x2A4D),
+                index: Some(2)
+            }
+        );
+        assert_eq!(
+            CharacteristicName::parse("1812/2a4d#2")
+                .unwrap()
+                .to_string(),
+            "1812/2a4d#2"
+        );
         assert!(CharacteristicName::parse("2a4d#0").is_err());
-        assert_eq!(parse("set 180d/2a37 01").unwrap(), BleCommand::Set { characteristic: in_service, value: vec![1] });
+        assert_eq!(
+            parse("set 180d/2a37 01").unwrap(),
+            BleCommand::Set {
+                characteristic: in_service,
+                value: vec![1]
+            }
+        );
         assert_eq!(in_service.to_string(), "180d/2a37");
-        assert_eq!(parse("advertise off").unwrap(), BleCommand::Advertise(false));
+        assert_eq!(
+            parse("advertise off").unwrap(),
+            BleCommand::Advertise(false)
+        );
         assert_eq!(parse("rssi -70").unwrap(), BleCommand::Rssi(-70));
         assert_eq!(parse("range out").unwrap(), BleCommand::Range(false));
         assert_eq!(parse("disconnect").unwrap(), BleCommand::Disconnect);
@@ -172,7 +309,17 @@ mod tests {
 
     #[test]
     fn bad_words_are_refused() {
-        for words in ["set 2a37", "set 180d/ 01", "set /2a37 01", "fail 2a37 nope", "fail 2a37 00", "rssi -200", "advertise maybe", "range far", "jump"] {
+        for words in [
+            "set 2a37",
+            "set 180d/ 01",
+            "set /2a37 01",
+            "fail 2a37 nope",
+            "fail 2a37 00",
+            "rssi -200",
+            "advertise maybe",
+            "range far",
+            "jump",
+        ] {
             assert!(parse(words).is_err(), "{words}");
         }
         assert_eq!(att_error_name(0x05), "insufficient-authentication");

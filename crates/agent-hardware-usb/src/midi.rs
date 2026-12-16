@@ -16,7 +16,9 @@
 use crate::descriptors::{self, Identity};
 use crate::server::{standard, ControlReply, Function, Setup};
 use crate::uac;
-use agent_hardware_core::{Error, MidiEvent, MidiInbox, MidiMessage, MidiParser, MidiPort, Result, MAX_PORTS};
+use agent_hardware_core::{
+    Error, MidiEvent, MidiInbox, MidiMessage, MidiParser, MidiPort, Result, MAX_PORTS,
+};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
@@ -58,7 +60,12 @@ struct Jacks {
 
 fn jacks(cable: u8) -> Jacks {
     let base = 1 + cable * 4;
-    Jacks { host_in: base, out_socket: base + 1, in_socket: base + 2, host_out: base + 3 }
+    Jacks {
+        host_in: base,
+        out_socket: base + 1,
+        in_socket: base + 2,
+        host_out: base + 3,
+    }
 }
 
 /// A MIDI IN jack (§6.1.2.2), without a string.
@@ -78,7 +85,12 @@ fn endpoint(address: u8, embedded: &[u8]) -> Vec<u8> {
     let mut d = vec![9, descriptors::DT_ENDPOINT, address, 0x02];
     d.extend_from_slice(&MAX_PACKET.to_le_bytes());
     d.extend_from_slice(&[0, 0, 0]);
-    d.extend_from_slice(&[4 + embedded.len() as u8, CS_ENDPOINT, MS_GENERAL, embedded.len() as u8]);
+    d.extend_from_slice(&[
+        4 + embedded.len() as u8,
+        CS_ENDPOINT,
+        MS_GENERAL,
+        embedded.len() as u8,
+    ]);
     d.extend_from_slice(embedded);
     d
 }
@@ -95,14 +107,30 @@ pub fn descriptors(identity: &Identity, ports: u8) -> (Vec<u8>, Vec<u8>) {
         ms.extend_from_slice(&in_jack(EXTERNAL, j.in_socket));
         ms.extend_from_slice(&out_jack(EMBEDDED, j.host_out, j.in_socket));
     }
-    ms.extend(endpoint(OUT_EP, &all.iter().map(|j| j.host_in).collect::<Vec<_>>()));
-    ms.extend(endpoint(0x80 | IN_EP, &all.iter().map(|j| j.host_out).collect::<Vec<_>>()));
+    ms.extend(endpoint(
+        OUT_EP,
+        &all.iter().map(|j| j.host_in).collect::<Vec<_>>(),
+    ));
+    ms.extend(endpoint(
+        0x80 | IN_EP,
+        &all.iter().map(|j| j.host_out).collect::<Vec<_>>(),
+    ));
     // Class-specific MS interface header (§6.1.2.1): MIDIStreaming 1.0, and the total length
     // of the class-specific descriptors, which counts the endpoints' too.
     let total = (7 + ms.len()) as u16;
     let mut body = uac::control_interface(&[MS_INTERFACE as u8], &[]);
     // Interface 1: two endpoints, audio class, MIDIStreaming subclass (§A.3: 0x03).
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, MS_INTERFACE as u8, 0, 2, 0x01, 0x03, 0, 0]);
+    body.extend_from_slice(&[
+        9,
+        descriptors::DT_INTERFACE,
+        MS_INTERFACE as u8,
+        0,
+        2,
+        0x01,
+        0x03,
+        0,
+        0,
+    ]);
     body.extend_from_slice(&[7, CS_INTERFACE, MS_HEADER, 0x00, 0x01]);
     body.extend_from_slice(&total.to_le_bytes());
     body.extend(ms);
@@ -214,7 +242,9 @@ pub struct UsbMidi {
 impl UsbMidi {
     pub fn new(identity: Identity, ports: u8) -> Result<Arc<Self>> {
         if !(1..=MAX_PORTS).contains(&ports) {
-            return Err(Error::invalid(format!("a MIDI device has 1 to {MAX_PORTS} ports")));
+            return Err(Error::invalid(format!(
+                "a MIDI device has 1 to {MAX_PORTS} ports"
+            )));
         }
         let (device_descriptor, configuration) = descriptors(&identity, ports);
         Ok(Arc::new(UsbMidi {
@@ -248,10 +278,25 @@ impl UsbMidi {
     pub fn view(&self) -> MidiView {
         let (received, unread, dropped, recent) = {
             let inbox = self.inbox();
-            (inbox.received(), inbox.len(), inbox.dropped(), inbox.recent().cloned().collect())
+            (
+                inbox.received(),
+                inbox.len(),
+                inbox.dropped(),
+                inbox.recent().cloned().collect(),
+            )
         };
         let p = self.lock();
-        MidiView { configured: p.configured, ports: self.ports, received, unread, dropped, delivered: p.delivered, pending: p.queued, lost: p.lost, recent }
+        MidiView {
+            configured: p.configured,
+            ports: self.ports,
+            received,
+            unread,
+            dropped,
+            delivered: p.delivered,
+            pending: p.queued,
+            lost: p.lost,
+            recent,
+        }
     }
 }
 
@@ -273,7 +318,9 @@ impl MidiPort for UsbMidi {
             // stays whole.
             while p.queued > MAX_PENDING {
                 let oldest = usize::from(p.started > 0);
-                let Some(gone) = p.outbox.remove(oldest) else { break };
+                let Some(gone) = p.outbox.remove(oldest) else {
+                    break;
+                };
                 p.queued -= gone.len();
                 p.lost += 1;
             }
@@ -299,7 +346,9 @@ impl Function for UsbMidi {
                 // so is the rest of one it was reading, which a fresh parser on its side would
                 // take for stray data bytes. Whole messages still queued keep: the agent sent
                 // them for whoever opens the port.
-                p.parsers.iter_mut().for_each(|parser| *parser = MidiParser::default());
+                p.parsers
+                    .iter_mut()
+                    .for_each(|parser| *parser = MidiParser::default());
                 if p.started > 0 {
                     let rest = p.outbox.pop_front().map_or(0, |m| m.len()) - p.started;
                     p.queued -= rest;
@@ -309,8 +358,16 @@ impl Function for UsbMidi {
                 ControlReply::Ack
             }
             // Each interface has only alternate setting 0 (§6.1.1: no MIDI 2.0 setting).
-            (0, 1, SET_INTERFACE) if setup.index <= MS_INTERFACE && setup.value == 0 => ControlReply::Ack,
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            (0, 1, SET_INTERFACE) if setup.index <= MS_INTERFACE && setup.value == 0 => {
+                ControlReply::Ack
+            }
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -348,7 +405,10 @@ impl Function for UsbMidi {
         if ep != IN_EP as u32 {
             return;
         }
-        let back: Vec<[u8; 4]> = data.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+        let back: Vec<[u8; 4]> = data
+            .chunks_exact(4)
+            .map(|c| [c[0], c[1], c[2], c[3]])
+            .collect();
         let mut p = self.lock();
         if p.started > 0 {
             let started = std::mem::take(&mut p.started);
@@ -381,7 +441,9 @@ impl Function for UsbMidi {
             for packet in data.chunks_exact(4) {
                 let (cable, cin) = (packet[0] >> 4, packet[0] & 0x0F);
                 // A cable the device does not have: nothing is wired to it.
-                let Some(parser) = p.parsers.get_mut(cable as usize) else { continue };
+                let Some(parser) = p.parsers.get_mut(cable as usize) else {
+                    continue;
+                };
                 let mut out = Vec::new();
                 for &b in &packet[1..1 + cin_len(cin)] {
                     parser.push(b, &mut out);
@@ -391,7 +453,11 @@ impl Function for UsbMidi {
         }
         let mut inbox = self.inbox();
         for (cable, message) in messages {
-            inbox.push(MidiEvent { ms, port: cable + 1, message });
+            inbox.push(MidiEvent {
+                ms,
+                port: cable + 1,
+                message,
+            });
         }
         true
     }
@@ -406,12 +472,33 @@ mod tests {
     #[test]
     fn discarded_packets_are_sent_again() {
         let dev = UsbMidi::new(identity(), 1).unwrap();
-        let notes: Vec<MidiMessage> = (60..63).map(|note| MidiMessage::NoteOn { channel: 0, note, velocity: 100 }).collect();
-        dev.send(1, &[MidiMessage::SysEx { data: vec![0xF0, 1, 2, 3, 4, 5, 6, 0xF7], truncated: false }]).unwrap();
+        let notes: Vec<MidiMessage> = (60..63)
+            .map(|note| MidiMessage::NoteOn {
+                channel: 0,
+                note,
+                velocity: 100,
+            })
+            .collect();
+        dev.send(
+            1,
+            &[MidiMessage::SysEx {
+                data: vec![0xF0, 1, 2, 3, 4, 5, 6, 0xF7],
+                truncated: false,
+            }],
+        )
+        .unwrap();
         dev.send(1, &notes).unwrap();
         let all = {
             let other = UsbMidi::new(identity(), 1).unwrap();
-            other.send(1, &[MidiMessage::SysEx { data: vec![0xF0, 1, 2, 3, 4, 5, 6, 0xF7], truncated: false }]).unwrap();
+            other
+                .send(
+                    1,
+                    &[MidiMessage::SysEx {
+                        data: vec![0xF0, 1, 2, 3, 4, 5, 6, 0xF7],
+                        truncated: false,
+                    }],
+                )
+                .unwrap();
             other.send(1, &notes).unwrap();
             other.poll_in(IN_EP as u32, 512).unwrap()
         };
@@ -442,7 +529,10 @@ mod tests {
         for ports in [1, 2, 16] {
             let (device, config) = descriptors(&identity(), ports);
             assert_eq!(&device[4..7], &[0, 0, 0], "class per interface");
-            assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, config.len());
+            assert_eq!(
+                u16::from_le_bytes([config[2], config[3]]) as usize,
+                config.len()
+            );
             assert_eq!(config[4], 2, "two interfaces");
             // Walk the descriptors: each length byte must land on the next one exactly.
             let (mut at, mut kinds) = (0, Vec::new());
@@ -454,27 +544,67 @@ mod tests {
             let count = |k: (u8, u8)| kinds.iter().filter(|x| **x == k).count();
             assert_eq!(count((CS_INTERFACE, MIDI_IN_JACK)), 2 * ports as usize);
             assert_eq!(count((CS_INTERFACE, MIDI_OUT_JACK)), 2 * ports as usize);
-            assert_eq!(kinds.iter().filter(|k| k.0 == descriptors::DT_ENDPOINT).count(), 2);
+            assert_eq!(
+                kinds
+                    .iter()
+                    .filter(|k| k.0 == descriptors::DT_ENDPOINT)
+                    .count(),
+                2
+            );
             // wTotalLength of the MS header: from the header to the end, endpoints included.
-            let header = config.windows(3).position(|w| w == [7, CS_INTERFACE, MS_HEADER]).unwrap();
-            assert_eq!(u16::from_le_bytes([config[header + 5], config[header + 6]]) as usize, config.len() - header);
+            let header = config
+                .windows(3)
+                .position(|w| w == [7, CS_INTERFACE, MS_HEADER])
+                .unwrap();
+            assert_eq!(
+                u16::from_le_bytes([config[header + 5], config[header + 6]]) as usize,
+                config.len() - header
+            );
         }
     }
 
     #[test]
     fn messages_become_packets() {
-        let on = MidiMessage::NoteOn { channel: 2, note: 60, velocity: 100 };
+        let on = MidiMessage::NoteOn {
+            channel: 2,
+            note: 60,
+            velocity: 100,
+        };
         assert_eq!(packets(1, &on), vec![[0x19, 0x92, 60, 100]]);
-        assert_eq!(packets(0, &MidiMessage::ProgramChange { channel: 0, program: 5 }), vec![[0x0C, 0xC0, 5, 0]]);
+        assert_eq!(
+            packets(
+                0,
+                &MidiMessage::ProgramChange {
+                    channel: 0,
+                    program: 5
+                }
+            ),
+            vec![[0x0C, 0xC0, 5, 0]]
+        );
         assert_eq!(packets(0, &MidiMessage::Clock), vec![[0x0F, 0xF8, 0, 0]]);
-        assert_eq!(packets(0, &MidiMessage::SongPosition(1)), vec![[0x03, 0xF2, 1, 0]]);
-        let sysex = |n: usize| MidiMessage::SysEx { data: [vec![0xF0], vec![0x11; n], vec![0xF7]].concat(), truncated: false };
+        assert_eq!(
+            packets(0, &MidiMessage::SongPosition(1)),
+            vec![[0x03, 0xF2, 1, 0]]
+        );
+        let sysex = |n: usize| MidiMessage::SysEx {
+            data: [vec![0xF0], vec![0x11; n], vec![0xF7]].concat(),
+            truncated: false,
+        };
         // Two to seven bytes: each way the last packet can end.
         assert_eq!(packets(0, &sysex(0)), vec![[0x06, 0xF0, 0xF7, 0]]);
         assert_eq!(packets(0, &sysex(1)), vec![[0x07, 0xF0, 0x11, 0xF7]]);
-        assert_eq!(packets(0, &sysex(2)), vec![[0x04, 0xF0, 0x11, 0x11], [0x05, 0xF7, 0, 0]]);
-        assert_eq!(packets(0, &sysex(3)), vec![[0x04, 0xF0, 0x11, 0x11], [0x06, 0x11, 0xF7, 0]]);
-        assert_eq!(packets(0, &sysex(4)), vec![[0x04, 0xF0, 0x11, 0x11], [0x07, 0x11, 0x11, 0xF7]]);
+        assert_eq!(
+            packets(0, &sysex(2)),
+            vec![[0x04, 0xF0, 0x11, 0x11], [0x05, 0xF7, 0, 0]]
+        );
+        assert_eq!(
+            packets(0, &sysex(3)),
+            vec![[0x04, 0xF0, 0x11, 0x11], [0x06, 0x11, 0xF7, 0]]
+        );
+        assert_eq!(
+            packets(0, &sysex(4)),
+            vec![[0x04, 0xF0, 0x11, 0x11], [0x07, 0x11, 0x11, 0xF7]]
+        );
         // And back: the packets put together again are the message.
         for n in 0..40 {
             let mut parser = MidiParser::default();
@@ -505,25 +635,78 @@ mod tests {
             [0x59, 0x90, 1, 1],
         ]
         .concat();
-        host.write_all(&cmd_submit(1, false, OUT_EP as u32, data.len() as u32, [0; 8], &data)).await.unwrap();
+        host.write_all(&cmd_submit(
+            1,
+            false,
+            OUT_EP as u32,
+            data.len() as u32,
+            [0; 8],
+            &data,
+        ))
+        .await
+        .unwrap();
         assert_eq!(reply_dir(&mut host, false).await.status, 0);
         let texts: Vec<String> = dev.inbox().unread().iter().map(|e| e.line()).collect();
-        assert_eq!(texts, vec!["note-on C4 100 channel=2 port=2", "clock", "sysex f0 7e 7f 09 f7"]);
+        assert_eq!(
+            texts,
+            vec![
+                "note-on C4 100 channel=2 port=2",
+                "clock",
+                "sysex f0 7e 7f 09 f7"
+            ]
+        );
 
         // Device to host: a transfer takes whole packets, as many as fit.
-        dev.send(1, &[MidiMessage::NoteOn { channel: 0, note: 64, velocity: 90 }, MidiMessage::NoteOff { channel: 0, note: 64, velocity: 64 }]).unwrap();
+        dev.send(
+            1,
+            &[
+                MidiMessage::NoteOn {
+                    channel: 0,
+                    note: 64,
+                    velocity: 90,
+                },
+                MidiMessage::NoteOff {
+                    channel: 0,
+                    note: 64,
+                    velocity: 64,
+                },
+            ],
+        )
+        .unwrap();
         dev.send(2, &[MidiMessage::Start]).unwrap();
         assert!(dev.send(3, &[MidiMessage::Start]).is_err(), "no port 3");
-        host.write_all(&cmd_submit(2, true, IN_EP as u32, 8, [0; 8], &[])).await.unwrap();
-        assert_eq!(reply_dir(&mut host, true).await.data, [0x09, 0x90, 64, 90, 0x08, 0x80, 64, 64]);
-        host.write_all(&cmd_submit(3, true, IN_EP as u32, 64, [0; 8], &[])).await.unwrap();
+        host.write_all(&cmd_submit(2, true, IN_EP as u32, 8, [0; 8], &[]))
+            .await
+            .unwrap();
+        assert_eq!(
+            reply_dir(&mut host, true).await.data,
+            [0x09, 0x90, 64, 90, 0x08, 0x80, 64, 64]
+        );
+        host.write_all(&cmd_submit(3, true, IN_EP as u32, 64, [0; 8], &[]))
+            .await
+            .unwrap();
         assert_eq!(reply_dir(&mut host, true).await.data, [0x1F, 0xFA, 0, 0]);
         let v = dev.view();
-        assert_eq!((v.received, v.unread, v.delivered, v.pending, v.recent.len()), (3, 3, 3, 0, 3));
+        assert_eq!(
+            (v.received, v.unread, v.delivered, v.pending, v.recent.len()),
+            (3, 3, 3, 0, 3)
+        );
     }
 
     fn configure(dev: &UsbMidi) {
-        assert!(matches!(dev.control(Setup { request_type: 0, request: 0x09, value: 1, index: 0, length: 0 }, &[]), ControlReply::Ack));
+        assert!(matches!(
+            dev.control(
+                Setup {
+                    request_type: 0,
+                    request: 0x09,
+                    value: 1,
+                    index: 0,
+                    length: 0
+                },
+                &[]
+            ),
+            ControlReply::Ack
+        ));
     }
 
     #[test]
@@ -533,11 +716,22 @@ mod tests {
         assert_eq!(dev.poll_in(IN_EP as u32, 3), None, "no room for a packet");
 
         // A sysex of 7 packets, read 4 then 3, then a note.
-        let sysex = MidiMessage::SysEx { data: [vec![0xF0], vec![1; 18], vec![0xF7]].concat(), truncated: false };
-        let note = MidiMessage::NoteOn { channel: 0, note: 60, velocity: 1 };
+        let sysex = MidiMessage::SysEx {
+            data: [vec![0xF0], vec![1; 18], vec![0xF7]].concat(),
+            truncated: false,
+        };
+        let note = MidiMessage::NoteOn {
+            channel: 0,
+            note: 60,
+            velocity: 1,
+        };
         dev.send(1, &[sysex.clone(), note.clone()]).unwrap();
         assert_eq!(dev.poll_in(IN_EP as u32, 16).unwrap().len(), 16);
-        assert_eq!(dev.poll_in(IN_EP as u32, 64).unwrap().len(), 16, "the rest of the sysex and the note");
+        assert_eq!(
+            dev.poll_in(IN_EP as u32, 64).unwrap().len(),
+            16,
+            "the rest of the sysex and the note"
+        );
         assert_eq!(dev.view().pending, 0);
 
         // Past MAX_PENDING the oldest whole messages go, never the one being read.
@@ -547,8 +741,17 @@ mod tests {
         let more = MAX_PENDING / per + 1;
         dev.send(1, &vec![sysex.clone(); more]).unwrap();
         let v = dev.view();
-        assert!(v.pending <= MAX_PENDING && v.lost >= 1, "{} pending, {} lost", v.pending, v.lost);
-        assert_eq!(v.pending % per, per - 1, "the sysex being read is whole, and so is each other");
+        assert!(
+            v.pending <= MAX_PENDING && v.lost >= 1,
+            "{} pending, {} lost",
+            v.pending,
+            v.lost
+        );
+        assert_eq!(
+            v.pending % per,
+            per - 1,
+            "the sysex being read is whole, and so is each other"
+        );
 
         // A new configuration drops the rest of the one being read, and resets the parsers.
         configure(&dev);
@@ -558,6 +761,10 @@ mod tests {
         configure(&dev);
         dev.bulk_out(OUT_EP as u32, &[0x09, 0x90, 60, 1]);
         let texts: Vec<String> = dev.inbox().unread().iter().map(|e| e.line()).collect();
-        assert_eq!(texts, vec!["note-on C4 1 channel=1"], "the half sysex did not survive");
+        assert_eq!(
+            texts,
+            vec!["note-on C4 1 channel=1"],
+            "the half sysex did not survive"
+        );
     }
 }

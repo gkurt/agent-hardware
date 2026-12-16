@@ -64,11 +64,25 @@ pub struct Step {
 
 impl Step {
     fn run(name: &'static str, does: String, script: String) -> Self {
-        Step { name, does, run: true, skipped: None, fix: None, script }
+        Step {
+            name,
+            does,
+            run: true,
+            skipped: None,
+            fix: None,
+            script,
+        }
     }
 
     fn skip(name: &'static str, does: &str, why: impl Into<String>, fix: Option<String>) -> Self {
-        Step { name, does: does.into(), run: false, skipped: Some(why.into()), fix, script: String::new() }
+        Step {
+            name,
+            does: does.into(),
+            run: false,
+            skipped: Some(why.into()),
+            fix,
+            script: String::new(),
+        }
     }
 }
 
@@ -76,7 +90,12 @@ impl Step {
 pub fn steps() -> Vec<Step> {
     let idd = idd_driver();
     let display_driver = idd.run || crate::idd::driver_installed();
-    vec![com0com_pair(), mf_camera(), idd, broker_service(display_driver)]
+    vec![
+        com0com_pair(),
+        mf_camera(),
+        idd,
+        broker_service(display_driver),
+    ]
 }
 
 /// A PowerShell single-quoted string of any text.
@@ -88,8 +107,17 @@ fn ps(text: &str) -> String {
 fn broker_service(display_driver: bool) -> Step {
     const DOES: &str = "install the agent-hardware-broker service (LocalSystem, from a copy of agent-hardware.exe under Program Files), which attaches USB devices \
                         and creates displays for this user's daemons, so they need no administrator";
-    let (Some(exe), Some(target), Some(sid)) = (std::env::current_exe().ok(), crate::broker::installed_exe(), sys::user_sid()) else {
-        return Step::skip("broker", DOES, "this executable, Program Files or this user's SID could not be found", None);
+    let (Some(exe), Some(target), Some(sid)) = (
+        std::env::current_exe().ok(),
+        crate::broker::installed_exe(),
+        sys::user_sid(),
+    ) else {
+        return Step::skip(
+            "broker",
+            DOES,
+            "this executable, Program Files or this user's SID could not be found",
+            None,
+        );
     };
     // A service running as SYSTEM is worth having only for something it serves.
     if !crate::broker::registered() && !display_driver && crate::usb::controller().is_err() {
@@ -100,10 +128,17 @@ fn broker_service(display_driver: bool) -> Step {
             Some("install usbip-win2 (`agent-hardware install usbip-win2`) or build the display driver, then rerun setup".into()),
         );
     }
-    let serves = crate::broker::users().iter().any(|u| u.eq_ignore_ascii_case(&sid));
+    let serves = crate::broker::users()
+        .iter()
+        .any(|u| u.eq_ignore_ascii_case(&sid));
     let current = same_file_contents(&exe, &target);
     if crate::broker::registered() && crate::broker::running() && serves && current {
-        return Step::skip("broker", DOES, format!("installed, running and serving this user ({sid})"), None);
+        return Step::skip(
+            "broker",
+            DOES,
+            format!("installed, running and serving this user ({sid})"),
+            None,
+        );
     }
     let mut does = format!("{DOES}; it serves {sid}");
     if crate::broker::running() {
@@ -161,7 +196,9 @@ fn broker_remove_script() -> String {
 
 fn remove_broker_service() -> Step {
     const DOES: &str = "stop and delete the agent-hardware-broker service and its copy of agent-hardware.exe (the devices it holds go with it)";
-    let dir_exists = crate::broker::installed_exe().and_then(|e| e.parent().map(Path::is_dir)).unwrap_or(false);
+    let dir_exists = crate::broker::installed_exe()
+        .and_then(|e| e.parent().map(Path::is_dir))
+        .unwrap_or(false);
     if !crate::broker::registered() && !dir_exists {
         return Step::skip("broker", DOES, "not installed", None);
     }
@@ -170,8 +207,13 @@ fn remove_broker_service() -> Step {
 
 /// The PowerShell that runs the steps marked to run, or `None` when none is.
 pub fn script(steps: &[Step]) -> Option<String> {
-    let parts: Vec<&str> = steps.iter().filter(|s| s.run).map(|s| s.script.as_str()).collect();
-    (!parts.is_empty()).then(|| format!("$ErrorActionPreference = 'Stop'\r\n{}", parts.join("\r\n")))
+    let parts: Vec<&str> = steps
+        .iter()
+        .filter(|s| s.run)
+        .map(|s| s.script.as_str())
+        .collect();
+    (!parts.is_empty())
+        .then(|| format!("$ErrorActionPreference = 'Stop'\r\n{}", parts.join("\r\n")))
 }
 
 /// A single-quoted PowerShell string.
@@ -187,11 +229,15 @@ fn block(script: &str, args: &str) -> String {
 
 /// com0com's `setupc.exe`, where its installer puts it.
 pub fn setupc() -> Option<PathBuf> {
-    [std::env::var_os("ProgramFiles(x86)"), std::env::var_os("ProgramW6432"), std::env::var_os("ProgramFiles")]
-        .into_iter()
-        .flatten()
-        .map(|base| PathBuf::from(base).join("com0com").join("setupc.exe"))
-        .find(|f| f.is_file())
+    [
+        std::env::var_os("ProgramFiles(x86)"),
+        std::env::var_os("ProgramW6432"),
+        std::env::var_os("ProgramFiles"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|base| PathBuf::from(base).join("com0com").join("setupc.exe"))
+    .find(|f| f.is_file())
 }
 
 /// The numbers `n` of the com0com pairs (CNCA<n>/CNCB<n>) wired as setup wires one: no other
@@ -199,9 +245,14 @@ pub fn setupc() -> Option<PathBuf> {
 pub fn wired_pairs() -> Vec<u32> {
     let mut pairs: Vec<u32> = sys::instance_ids("COM0COM")
         .iter()
-        .filter_map(|id| id.to_ascii_uppercase().strip_prefix(r"COM0COM\PORT\CNCA").and_then(|n| n.parse().ok()))
+        .filter_map(|id| {
+            id.to_ascii_uppercase()
+                .strip_prefix(r"COM0COM\PORT\CNCA")
+                .and_then(|n| n.parse().ok())
+        })
         .filter(|n| {
-            crate::com0com::pin_setting(&format!("CNCA{n}"), "dcd").is_some_and(|v| v.eq_ignore_ascii_case("rout1"))
+            crate::com0com::pin_setting(&format!("CNCA{n}"), "dcd")
+                .is_some_and(|v| v.eq_ignore_ascii_case("rout1"))
         })
         .collect();
     pairs.sort_unstable();
@@ -215,12 +266,18 @@ fn wired_pair_exists() -> bool {
 }
 
 fn com0com_pair() -> Step {
-    const DOES: &str = "add a com0com port pair whose modem lines agent-hardware can set one by one";
+    const DOES: &str =
+        "add a com0com port pair whose modem lines agent-hardware can set one by one";
     let Some(setupc) = setupc() else {
         return Step::skip("com0com-pair", DOES, "com0com is not installed", Some("run `agent-hardware install com0com` from an elevated PowerShell, then rerun setup".into()));
     };
     if wired_pair_exists() {
-        return Step::skip("com0com-pair", DOES, "a pair wired for agent-hardware exists", None);
+        return Step::skip(
+            "com0com-pair",
+            DOES,
+            "a pair wired for agent-hardware exists",
+            None,
+        );
     }
     let Some(dir) = setupc.parent() else {
         return Step::skip("com0com-pair", DOES, "setupc.exe has no directory", None);
@@ -238,8 +295,14 @@ fn com0com_pair() -> Step {
 /// The directory of this executable and, for a development build, the repository it was
 /// built in (the nearest ancestor holding a `Cargo.toml` and `drivers`).
 fn exe_dir_and_repo() -> (Option<PathBuf>, Option<PathBuf>) {
-    let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
-    let repo = dir.as_ref().and_then(|d| d.ancestors().find(|a| a.join("Cargo.toml").is_file() && a.join("drivers").is_dir()).map(Path::to_path_buf));
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf));
+    let repo = dir.as_ref().and_then(|d| {
+        d.ancestors()
+            .find(|a| a.join("Cargo.toml").is_file() && a.join("drivers").is_dir())
+            .map(Path::to_path_buf)
+    });
     (dir, repo)
 }
 
@@ -248,7 +311,9 @@ fn exe_dir_and_repo() -> (Option<PathBuf>, Option<PathBuf>) {
 fn mf_dll() -> Option<PathBuf> {
     let (dir, _) = exe_dir_and_repo();
     let dir = dir?;
-    [dir.join(MF_DLL), dir.join("deps").join(MF_DLL)].into_iter().find(|p| p.is_file())
+    [dir.join(MF_DLL), dir.join("deps").join(MF_DLL)]
+        .into_iter()
+        .find(|p| p.is_file())
 }
 
 fn same_file_contents(a: &Path, b: &Path) -> bool {
@@ -258,7 +323,12 @@ fn same_file_contents(a: &Path, b: &Path) -> bool {
 fn mf_camera() -> Step {
     const DOES: &str = "copy the mf camera's source DLL under Program Files and register it for the Frame Server (HKLM)";
     if !crate::mf::windows_11() {
-        return Step::skip("mf-camera", DOES, "Media Foundation virtual cameras need Windows 11", None);
+        return Step::skip(
+            "mf-camera",
+            DOES,
+            "Media Foundation virtual cameras need Windows 11",
+            None,
+        );
     }
     let Some(dll) = mf_dll() else {
         return Step::skip(
@@ -270,32 +340,50 @@ fn mf_camera() -> Step {
     };
     if let Some(registered) = crate::mf::registered_dll() {
         if same_file_contents(&registered, &dll) {
-            return Step::skip("mf-camera", DOES, format!("registered already ({})", registered.display()), None);
+            return Step::skip(
+                "mf-camera",
+                DOES,
+                format!("registered already ({})", registered.display()),
+                None,
+            );
         }
     }
     let script = block(REGISTER_MF, &format!("-Dll {}", quoted(&dll)));
-    Step::run("mf-camera", format!("{DOES}, from {}", dll.display()), script)
+    Step::run(
+        "mf-camera",
+        format!("{DOES}, from {}", dll.display()),
+        script,
+    )
 }
 
 /// The built display driver: `idd\` beside the exe (a release), or `drivers\idd\out` of the
 /// repository this was built in.
 fn idd_build() -> Option<PathBuf> {
     let (dir, repo) = exe_dir_and_repo();
-    [dir.map(|d| d.join("idd")), repo.map(|r| r.join("drivers").join("idd").join("out"))]
-        .into_iter()
-        .flatten()
-        .find(|d| d.join(IDD_DLL).is_file() && d.join(IDD_INF).is_file())
+    [
+        dir.map(|d| d.join("idd")),
+        repo.map(|r| r.join("drivers").join("idd").join("out")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|d| d.join(IDD_DLL).is_file() && d.join(IDD_INF).is_file())
 }
 
 /// Whether the WDK's Inf2Cat and the SDK's signtool are installed, which test-signing the
 /// driver needs (`Windows Kits\10\bin\<version>\<arch>\`).
 fn signing_tools() -> bool {
-    let Some(base) = std::env::var_os("ProgramFiles(x86)") else { return false };
+    let Some(base) = std::env::var_os("ProgramFiles(x86)") else {
+        return false;
+    };
     let bin = PathBuf::from(base).join(r"Windows Kits\10\bin");
     let mut inf2cat = false;
     let mut signtool = false;
     for version in std::fs::read_dir(&bin).into_iter().flatten().flatten() {
-        for arch in std::fs::read_dir(version.path()).into_iter().flatten().flatten() {
+        for arch in std::fs::read_dir(version.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             inf2cat |= arch.path().join("Inf2Cat.exe").is_file();
             signtool |= arch.path().join("signtool.exe").is_file();
         }
@@ -318,7 +406,10 @@ fn idd_driver() -> Step {
         );
     };
     // install.ps1 signs a copy in out\package; a build newer than that copy is not installed.
-    let rebuilt = match (modified(&out.join(IDD_DLL)), modified(&out.join("package").join(IDD_DLL))) {
+    let rebuilt = match (
+        modified(&out.join(IDD_DLL)),
+        modified(&out.join("package").join(IDD_DLL)),
+    ) {
         (Some(built), Some(signed)) => built > signed,
         _ => true,
     };
@@ -334,7 +425,11 @@ fn idd_driver() -> Step {
         );
     }
     let script = block(INSTALL_IDD, &format!("-Out {}", quoted(&out)));
-    Step::run("idd-driver", format!("{DOES}, from {}", out.display()), script)
+    Step::run(
+        "idd-driver",
+        format!("{DOES}, from {}", out.display()),
+        script,
+    )
 }
 
 /// The steps teardown would take on this machine now: setup's, backwards. `pairs` are the
@@ -343,7 +438,12 @@ fn idd_driver() -> Step {
 /// so teardown removes its test certificate even when the driver itself is gone.
 pub fn teardown_steps(pairs: Option<&[u32]>, idd_recorded: bool) -> Vec<Step> {
     // The broker first: the devices it holds go before the drivers under them.
-    vec![remove_broker_service(), remove_com0com_pairs(pairs), unregister_mf_camera(), remove_idd_driver(idd_recorded)]
+    vec![
+        remove_broker_service(),
+        remove_com0com_pairs(pairs),
+        unregister_mf_camera(),
+        remove_idd_driver(idd_recorded),
+    ]
 }
 
 fn remove_com0com_pairs(recorded: Option<&[u32]>) -> Step {
@@ -351,19 +451,33 @@ fn remove_com0com_pairs(recorded: Option<&[u32]>) -> Step {
     let wired = wired_pairs();
     let pairs: Vec<u32> = match recorded {
         // A recorded pair that is gone, or that someone rewired since, is not touched.
-        Some(recorded) => wired.iter().copied().filter(|n| recorded.contains(n)).collect(),
+        Some(recorded) => wired
+            .iter()
+            .copied()
+            .filter(|n| recorded.contains(n))
+            .collect(),
         None => wired,
     };
     if pairs.is_empty() {
         return Step::skip("com0com-pair", DOES, "no pair setup added is here", None);
     }
     let Some(dir) = setupc().and_then(|s| s.parent().map(Path::to_path_buf)) else {
-        return Step::skip("com0com-pair", DOES, "com0com's setupc.exe is not where its installer puts it", Some("remove the pair with com0com's own setup".into()));
+        return Step::skip(
+            "com0com-pair",
+            DOES,
+            "com0com's setupc.exe is not where its installer puts it",
+            Some("remove the pair with com0com's own setup".into()),
+        );
     };
     let names: Vec<String> = pairs.iter().map(|n| format!("CNCA{n}/CNCB{n}")).collect();
-    let mut step = Step::run("com0com-pair", format!("{DOES}: {}", names.join(", ")), remove_pairs_script(&dir, &pairs));
+    let mut step = Step::run(
+        "com0com-pair",
+        format!("{DOES}: {}", names.join(", ")),
+        remove_pairs_script(&dir, &pairs),
+    );
     if recorded.is_none() {
-        step.does.push_str(" (no ledger: every pair wired for agent-hardware)");
+        step.does
+            .push_str(" (no ledger: every pair wired for agent-hardware)");
     }
     step
 }
@@ -374,7 +488,10 @@ fn remove_pairs_script(dir: &Path, pairs: &[u32]) -> String {
         .iter()
         .map(|n| format!("  & '.\\setupc.exe' --silent remove {n}; if ($LASTEXITCODE) {{ throw \"setupc remove {n} failed ($LASTEXITCODE)\" }}\r\n"))
         .collect();
-    format!("Push-Location {}\r\ntry {{\r\n{removes}}}\r\nfinally {{ Pop-Location }}\r\n", quoted(dir))
+    format!(
+        "Push-Location {}\r\ntry {{\r\n{removes}}}\r\nfinally {{ Pop-Location }}\r\n",
+        quoted(dir)
+    )
 }
 
 /// register.ps1 -Unregister, then the directories it leaves when they are empty; a copy the
@@ -387,12 +504,15 @@ fn unregister_mf_script() -> String {
 }
 
 fn unregister_mf_camera() -> Step {
-    const DOES: &str = "unregister the mf camera's source DLL and delete its copies under Program Files";
+    const DOES: &str =
+        "unregister the mf camera's source DLL and delete its copies under Program Files";
     let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
     let copies = program_files
         .as_ref()
         .and_then(|p| std::fs::read_dir(p.join(r"agent-hardware\mfcam")).ok())
-        .is_some_and(|mut d| d.any(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".dll"))));
+        .is_some_and(|mut d| {
+            d.any(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".dll")))
+        });
     if crate::mf::registered_dll().is_none() && !copies {
         return Step::skip("mf-camera", DOES, "not registered", None);
     }
@@ -413,7 +533,8 @@ fn remove_idd_driver(recorded: bool) -> Step {
 }
 
 fn on_path(exe: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
 }
 
 fn winget(id: &str) -> Install {
@@ -426,10 +547,18 @@ fn winget(id: &str) -> Install {
 /// silent. NSIS's uninstaller copies itself away and returns at once unless `_?=` names the
 /// install directory, so `uninstall` passes it, to wait for the removal.
 fn com0com_download() -> Install {
-    let uninstall = setupc().and_then(|s| s.parent().map(Path::to_path_buf)).and_then(|dir| {
-        let exe = dir.join("uninstall.exe");
-        exe.is_file().then(|| vec![exe.display().to_string(), "/S".into(), format!("_?={}", dir.display())])
-    });
+    let uninstall = setupc()
+        .and_then(|s| s.parent().map(Path::to_path_buf))
+        .and_then(|dir| {
+            let exe = dir.join("uninstall.exe");
+            exe.is_file().then(|| {
+                vec![
+                    exe.display().to_string(),
+                    "/S".into(),
+                    format!("_?={}", dir.display()),
+                ]
+            })
+        });
     Install::Download {
         url: "https://downloads.sourceforge.net/project/com0com/com0com/3.0.0.0/com0com-3.0.0.0-i386-and-x64-signed.zip",
         sha256: "6e5d4359865277430d4ae88c73fb7e648a0ed8e81aea5002478179cfcb0bb0e1",
@@ -444,7 +573,11 @@ fn com0com_download() -> Install {
 pub fn requirements() -> Vec<Requirement> {
     let usbip = !sys::instances_with_hardware_id("ROOT", crate::usb::CONTROLLER).is_empty();
     let qemu = on_path("qemu-system-x86_64.exe")
-        || std::env::var_os("ProgramFiles").is_some_and(|b| PathBuf::from(b).join(r"qemu\qemu-system-x86_64.exe").is_file());
+        || std::env::var_os("ProgramFiles").is_some_and(|b| {
+            PathBuf::from(b)
+                .join(r"qemu\qemu-system-x86_64.exe")
+                .is_file()
+        });
     vec![
         Requirement {
             name: "usbip-win2",
@@ -536,13 +669,20 @@ mod tests {
 
     /// PowerShell's own parser on `script`: its syntax errors, without running any of it.
     fn parse_errors(script: &str) -> String {
-        let file = std::env::temp_dir().join(format!("agent-hardware-parse-{}-{}.ps1", std::process::id(), script.len()));
+        let file = std::env::temp_dir().join(format!(
+            "agent-hardware-parse-{}-{}.ps1",
+            std::process::id(),
+            script.len()
+        ));
         std::fs::write(&file, script).unwrap();
         let check = format!(
             "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, [ref]$e); $e | ForEach-Object {{ $_.Message }}",
             file.display()
         );
-        let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &check]).output().unwrap();
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &check])
+            .output()
+            .unwrap();
         let _ = std::fs::remove_file(&file);
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
@@ -550,7 +690,11 @@ mod tests {
     #[test]
     fn teardown_scripts_parse() {
         let steps = [
-            Step::run("com0com-pair", String::new(), remove_pairs_script(Path::new(r"C:\Program Files (x86)\com0com"), &[3, 7])),
+            Step::run(
+                "com0com-pair",
+                String::new(),
+                remove_pairs_script(Path::new(r"C:\Program Files (x86)\com0com"), &[3, 7]),
+            ),
             Step::run("mf-camera", String::new(), unregister_mf_script()),
             Step::run("idd-driver", String::new(), block(INSTALL_IDD, "-Remove")),
             Step::run("broker", String::new(), broker_remove_script()),
@@ -569,7 +713,8 @@ mod tests {
         );
         assert_eq!(parse_errors(&script), "", "{script}");
         assert!(script.contains(r"'S:\it''s here\agent-hardware.exe'"));
-        assert!(script.contains(r#"'"C:\Program Files\agent-hardware\broker\agent-hardware.exe" broker'"#));
+        assert!(script
+            .contains(r#"'"C:\Program Files\agent-hardware\broker\agent-hardware.exe" broker'"#));
     }
 
     #[test]

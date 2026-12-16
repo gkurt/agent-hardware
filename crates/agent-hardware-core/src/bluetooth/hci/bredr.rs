@@ -69,7 +69,14 @@ impl HciController {
     /// Put a Classic peripheral in range: discoverable and connectable.
     pub fn add_classic(&mut self, id: &str, peripheral: ClassicPeripheral) {
         self.remove_peripheral(id);
-        self.classic_air.push(ClassicInRange { id: id.to_string(), peripheral, discoverable: true, in_range: true, inquired: false, found: 0 });
+        self.classic_air.push(ClassicInRange {
+            id: id.to_string(),
+            peripheral,
+            discoverable: true,
+            in_range: true,
+            inquired: false,
+            found: 0,
+        });
     }
 
     /// An inquiry started: every device in range answers it again.
@@ -98,7 +105,11 @@ impl HciController {
         }
         let mode = s.inquiry_mode;
         let mut results = Vec::new();
-        for p in self.classic_air.iter_mut().filter(|p| p.discoverable && p.in_range && !p.inquired) {
+        for p in self
+            .classic_air
+            .iter_mut()
+            .filter(|p| p.discoverable && p.in_range && !p.inquired)
+        {
             p.inquired = true;
             p.found += 1;
             let d = &p.peripheral;
@@ -137,7 +148,12 @@ impl HciController {
     /// A free connection handle, LE or BR/EDR.
     pub(super) fn new_handle(&mut self) -> u16 {
         let mut handle = self.next_handle;
-        let taken = |c: &Self, h: u16| c.links.iter().any(|l| l.handle == h) || c.classic_links.iter().any(|l| l.handle == h || l.sco.as_ref().is_some_and(|s| s.handle == h));
+        let taken = |c: &Self, h: u16| {
+            c.links.iter().any(|l| l.handle == h)
+                || c.classic_links
+                    .iter()
+                    .any(|l| l.handle == h || l.sco.as_ref().is_some_and(|s| s.handle == h))
+        };
         while taken(self, handle) {
             handle = handle % MAX_HANDLE + 1;
         }
@@ -155,7 +171,9 @@ impl HciController {
     }
 
     fn classic_by_address(&self, address: [u8; 6]) -> Option<usize> {
-        self.classic_air.iter().position(|p| p.in_range && p.peripheral.address() == address)
+        self.classic_air
+            .iter()
+            .position(|p| p.in_range && p.peripheral.address() == address)
     }
 
     fn classic_link_by_address(&self, address: [u8; 6]) -> Option<usize> {
@@ -169,7 +187,10 @@ impl HciController {
 
     pub(super) fn peer(&mut self, link: usize) -> Option<&mut ClassicPeripheral> {
         let id = &self.classic_links[link].peer;
-        self.classic_air.iter_mut().find(|p| &p.id == id).map(|p| &mut p.peripheral)
+        self.classic_air
+            .iter_mut()
+            .find(|p| &p.id == id)
+            .map(|p| &mut p.peripheral)
     }
 
     /// End BR/EDR connection `index`, for `reason`.
@@ -195,7 +216,9 @@ impl HciController {
         } else {
             link.rx = data.to_vec();
         }
-        let Some(&[l0, l1, c0, c1]) = link.rx.first_chunk::<4>() else { return };
+        let Some(&[l0, l1, c0, c1]) = link.rx.first_chunk::<4>() else {
+            return;
+        };
         let length = usize::from(u16::from_le_bytes([l0, l1]));
         if link.rx.len() < 4 + length {
             return;
@@ -224,17 +247,34 @@ impl HciController {
 
     /// Bytes for the host's end of a serial port.
     pub fn serial_send(&mut self, id: &str, data: &[u8]) {
-        let handle = self.classic_links.iter().find(|l| l.peer == id).map(|l| l.handle);
-        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else { return };
+        let handle = self
+            .classic_links
+            .iter()
+            .find(|l| l.peer == id)
+            .map(|l| l.handle);
+        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
         let payloads = p.peripheral.serial_send(data);
         if let Some(h) = handle {
             self.send_classic(h, payloads);
         }
     }
 
-    pub fn serial_signal(&mut self, id: &str, lines: crate::ModemLines, events: &[crate::LineEvent]) {
-        let handle = self.classic_links.iter().find(|l| l.peer == id).map(|l| l.handle);
-        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else { return };
+    pub fn serial_signal(
+        &mut self,
+        id: &str,
+        lines: crate::ModemLines,
+        events: &[crate::LineEvent],
+    ) {
+        let handle = self
+            .classic_links
+            .iter()
+            .find(|l| l.peer == id)
+            .map(|l| l.handle);
+        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
         let payloads = p.peripheral.serial_signal(lines, events);
         if let Some(h) = handle {
             self.send_classic(h, payloads);
@@ -242,9 +282,22 @@ impl HciController {
     }
 
     /// A headset button pressed or released on Classic earbuds: what it did.
-    pub fn headset_button(&mut self, id: &str, button: crate::HeadsetButton, down: bool) -> Result<Value> {
-        let handle = self.classic_links.iter().find(|l| l.peer == id).map(|l| l.handle);
-        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else { return Err(Error::invalid(format!("{id} is not in range of this adapter"))) };
+    pub fn headset_button(
+        &mut self,
+        id: &str,
+        button: crate::HeadsetButton,
+        down: bool,
+    ) -> Result<Value> {
+        let handle = self
+            .classic_links
+            .iter()
+            .find(|l| l.peer == id)
+            .map(|l| l.handle);
+        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else {
+            return Err(Error::invalid(format!(
+                "{id} is not in range of this adapter"
+            )));
+        };
         let (done, payloads) = p.peripheral.headset_button(button, down)?;
         if let Some(h) = handle {
             self.send_classic(h, payloads);
@@ -254,8 +307,16 @@ impl HciController {
 
     /// Earbuds' battery changed: they tell the host, if one has them connected.
     pub fn headset_battery(&mut self, id: &str, battery: crate::PeripheralBattery) -> Result<()> {
-        let handle = self.classic_links.iter().find(|l| l.peer == id).map(|l| l.handle);
-        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else { return Err(Error::invalid(format!("{id} is not in range of this adapter"))) };
+        let handle = self
+            .classic_links
+            .iter()
+            .find(|l| l.peer == id)
+            .map(|l| l.handle);
+        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else {
+            return Err(Error::invalid(format!(
+                "{id} is not in range of this adapter"
+            )));
+        };
         let payloads = p.peripheral.set_battery(battery)?;
         if let Some(h) = handle {
             self.send_classic(h, payloads);
@@ -265,8 +326,16 @@ impl HciController {
 
     /// Earbuds moved in or out of the ears: they tell the host, if one has them connected.
     pub fn headset_wear(&mut self, id: &str, wear: crate::Wear) -> Result<()> {
-        let handle = self.classic_links.iter().find(|l| l.peer == id).map(|l| l.handle);
-        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else { return Err(Error::invalid(format!("{id} is not in range of this adapter"))) };
+        let handle = self
+            .classic_links
+            .iter()
+            .find(|l| l.peer == id)
+            .map(|l| l.handle);
+        let Some(p) = self.classic_air.iter_mut().find(|p| p.id == id) else {
+            return Err(Error::invalid(format!(
+                "{id} is not in range of this adapter"
+            )));
+        };
         let payloads = p.peripheral.set_wear(wear)?;
         if let Some(h) = handle {
             self.send_classic(h, payloads);
@@ -293,7 +362,9 @@ impl HciController {
     /// Authentication on link `index` ended with `status`: the host gets Authentication
     /// Complete if it asked, and the peripheral encrypts the link if it asked.
     fn authenticated(&mut self, index: usize, status: u8) {
-        let Some(asker) = self.classic_links[index].authenticating.take() else { return };
+        let Some(asker) = self.classic_links[index].authenticating.take() else {
+            return;
+        };
         let handle = self.classic_links[index].handle;
         let [lo, hi] = handle.to_le_bytes();
         match asker {
@@ -327,14 +398,28 @@ impl HciController {
                     p.paired(link_key);
                 }
                 self.classic_links[index].key = Some(link_key);
-                self.event(EV_SIMPLE_PAIRING_COMPLETE, &[&[SUCCESS][..], &address].concat());
+                self.event(
+                    EV_SIMPLE_PAIRING_COMPLETE,
+                    &[&[SUCCESS][..], &address].concat(),
+                );
                 // Key type: authenticated or unauthenticated combination key from P-192
                 // (§7.7.24); the link has no Secure Connections.
-                self.event(EV_LINK_KEY_NOTIFICATION, &[&address[..], &key, &[if authenticated { 0x05 } else { 0x04 }]].concat());
+                self.event(
+                    EV_LINK_KEY_NOTIFICATION,
+                    &[
+                        &address[..],
+                        &key,
+                        &[if authenticated { 0x05 } else { 0x04 }],
+                    ]
+                    .concat(),
+                );
                 self.authenticated(index, SUCCESS);
             }
             Outcome::Failed(status) => {
-                self.event(EV_SIMPLE_PAIRING_COMPLETE, &[&[status][..], &address].concat());
+                self.event(
+                    EV_SIMPLE_PAIRING_COMPLETE,
+                    &[&[status][..], &address].concat(),
+                );
                 self.authenticated(index, status);
             }
         }
@@ -366,7 +451,21 @@ impl HciController {
                 // A new connection takes the default policy (§7.2.12).
                 let link_policy = self.settings.link_policy;
                 let peer = self.classic_air[i].id.clone();
-                self.classic_links.push(ClassicLink { handle, peer, address: a, rx: Vec::new(), key: None, encrypted: false, authenticating: None, link_policy, flush_timeout: 0, supervision_timeout: DEFAULT_SUPERVISION_TIMEOUT, role: CENTRAL, sniff: false, sco: None });
+                self.classic_links.push(ClassicLink {
+                    handle,
+                    peer,
+                    address: a,
+                    rx: Vec::new(),
+                    key: None,
+                    encrypted: false,
+                    authenticating: None,
+                    link_policy,
+                    flush_timeout: 0,
+                    supervision_timeout: DEFAULT_SUPERVISION_TIMEOUT,
+                    role: CENTRAL,
+                    sniff: false,
+                    sco: None,
+                });
                 self.connection_complete(SUCCESS, handle, a);
                 Reply::Status(SUCCESS)
             }
@@ -390,7 +489,10 @@ impl HciController {
                 match self.classic_by_address(a) {
                     Some(i) => {
                         if self.classic_link_by_address(a).is_none() {
-                            self.event(EV_REMOTE_HOST_FEATURES, &[&p[..6], &[0x01, 0, 0, 0, 0, 0, 0, 0][..]].concat());
+                            self.event(
+                                EV_REMOTE_HOST_FEATURES,
+                                &[&p[..6], &[0x01, 0, 0, 0, 0, 0, 0, 0][..]].concat(),
+                            );
                         }
                         let mut name = self.classic_air[i].peripheral.name().as_bytes().to_vec();
                         name.resize(NAME_LEN, 0);
@@ -410,7 +512,10 @@ impl HciController {
                 if self.classic_link(p).is_none() {
                     return Some(Reply::Status(UNKNOWN_CONNECTION));
                 }
-                self.event(EV_REMOTE_FEATURES, &[&[SUCCESS, p[0], p[1]][..], &FEATURES].concat());
+                self.event(
+                    EV_REMOTE_FEATURES,
+                    &[&[SUCCESS, p[0], p[1]][..], &FEATURES].concat(),
+                );
                 Reply::Status(SUCCESS)
             }
             // Page 0 is the controller's features, page 1 the host's: Secure Simple Pairing
@@ -424,7 +529,14 @@ impl HciController {
                     1 => [0x01, 0, 0, 0, 0, 0, 0, 0],
                     _ => return Some(Reply::Status(INVALID_PARAMETERS)),
                 };
-                self.event(EV_REMOTE_EXTENDED_FEATURES, &[&[SUCCESS, p[0], p[1], p[2], MAX_FEATURES_PAGE][..], &features].concat());
+                self.event(
+                    EV_REMOTE_EXTENDED_FEATURES,
+                    &[
+                        &[SUCCESS, p[0], p[1], p[2], MAX_FEATURES_PAGE][..],
+                        &features,
+                    ]
+                    .concat(),
+                );
                 Reply::Status(SUCCESS)
             }
             READ_CLOCK_OFFSET if sized(2) => {
@@ -449,7 +561,14 @@ impl HciController {
                 None => complete(UNKNOWN_CONNECTION, &p[..2]),
             },
             READ_LINK_SUPERVISION_TIMEOUT if sized(2) => match self.classic_link(p) {
-                Some(i) => complete(SUCCESS, &[&p[..2], &self.classic_links[i].supervision_timeout.to_le_bytes()[..]].concat()),
+                Some(i) => complete(
+                    SUCCESS,
+                    &[
+                        &p[..2],
+                        &self.classic_links[i].supervision_timeout.to_le_bytes()[..],
+                    ]
+                    .concat(),
+                ),
                 None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0, 0]),
             },
             ROLE_DISCOVERY if sized(2) => match self.classic_link(p) {
@@ -457,7 +576,14 @@ impl HciController {
                 None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0]),
             },
             READ_AUTOMATIC_FLUSH_TIMEOUT if sized(2) => match self.classic_link(p) {
-                Some(i) => complete(SUCCESS, &[&p[..2], &self.classic_links[i].flush_timeout.to_le_bytes()[..]].concat()),
+                Some(i) => complete(
+                    SUCCESS,
+                    &[
+                        &p[..2],
+                        &self.classic_links[i].flush_timeout.to_le_bytes()[..],
+                    ]
+                    .concat(),
+                ),
                 None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0, 0]),
             },
             // Data goes at once, so none is ever old enough to flush.
@@ -480,7 +606,9 @@ impl HciController {
             },
             // On BR/EDR it is how far the signal is from the golden receive range, in dB
             // (§7.5.4): 0 is inside it.
-            READ_RSSI if sized(2) && self.classic_link(p).is_some() => complete(SUCCESS, &[p[0], p[1], 0]),
+            READ_RSSI if sized(2) && self.classic_link(p).is_some() => {
+                complete(SUCCESS, &[p[0], p[1], 0])
+            }
             // A handle, flags, a service type, and four flow values (§7.2.6). The link gives any
             // host what it asks for, so the event has the same (§7.7.13).
             QOS_SETUP if sized(20) => {
@@ -493,7 +621,9 @@ impl HciController {
             // The device's address and the host's new role (§7.2.8). The peripheral agrees. The
             // host hears of a switch only if its role changed (§7.7.18).
             SWITCH_ROLE if sized(7) && p[6] <= 1 => {
-                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(Reply::Status(UNKNOWN_CONNECTION)) };
+                let Some(i) = self.classic_link_by_address(address(p)) else {
+                    return Some(Reply::Status(UNKNOWN_CONNECTION));
+                };
                 if self.classic_links[i].role != p[6] {
                     self.classic_links[i].role = p[6];
                     self.event(EV_ROLE_CHANGE, &[&[SUCCESS][..], p].concat());
@@ -503,8 +633,13 @@ impl HciController {
             // A handle, the longest and shortest interval, an attempt and a timeout (§7.2.2).
             // Intervals are even, and the link takes the longest. Data still goes at once.
             SNIFF_MODE if sized(10) => {
-                let Some(i) = self.classic_link(p) else { return Some(Reply::Status(UNKNOWN_CONNECTION)) };
-                let (max, min) = (u16::from_le_bytes([p[2], p[3]]), u16::from_le_bytes([p[4], p[5]]));
+                let Some(i) = self.classic_link(p) else {
+                    return Some(Reply::Status(UNKNOWN_CONNECTION));
+                };
+                let (max, min) = (
+                    u16::from_le_bytes([p[2], p[3]]),
+                    u16::from_le_bytes([p[4], p[5]]),
+                );
                 if min < 2 || min > max || min % 2 == 1 || max % 2 == 1 {
                     return Some(Reply::Status(INVALID_PARAMETERS));
                 }
@@ -516,7 +651,9 @@ impl HciController {
                 Reply::Status(SUCCESS)
             }
             EXIT_SNIFF_MODE if sized(2) => {
-                let Some(i) = self.classic_link(p) else { return Some(Reply::Status(UNKNOWN_CONNECTION)) };
+                let Some(i) = self.classic_link(p) else {
+                    return Some(Reply::Status(UNKNOWN_CONNECTION));
+                };
                 if !std::mem::take(&mut self.classic_links[i].sniff) {
                     return Some(Reply::Status(DISALLOWED));
                 }
@@ -524,7 +661,14 @@ impl HciController {
                 Reply::Status(SUCCESS)
             }
             READ_LINK_POLICY if sized(2) => match self.classic_link(p) {
-                Some(i) => complete(SUCCESS, &[&p[..2], &self.classic_links[i].link_policy.to_le_bytes()[..]].concat()),
+                Some(i) => complete(
+                    SUCCESS,
+                    &[
+                        &p[..2],
+                        &self.classic_links[i].link_policy.to_le_bytes()[..],
+                    ]
+                    .concat(),
+                ),
                 None => complete(UNKNOWN_CONNECTION, &[p[0], p[1], 0, 0]),
             },
             WRITE_LINK_POLICY if sized(4) => match self.classic_link(p) {
@@ -535,7 +679,9 @@ impl HciController {
                 None => complete(UNKNOWN_CONNECTION, &p[..2]),
             },
             AUTHENTICATION_REQUESTED if sized(2) => {
-                let Some(i) = self.classic_link(p) else { return Some(Reply::Status(UNKNOWN_CONNECTION)) };
+                let Some(i) = self.classic_link(p) else {
+                    return Some(Reply::Status(UNKNOWN_CONNECTION));
+                };
                 self.authenticate(i, Asker::Host);
                 Reply::Status(SUCCESS)
             }
@@ -543,7 +689,9 @@ impl HciController {
             // (PIN or Key Missing), or has another (Authentication Failure), as its link
             // manager finds when it answers the challenge.
             LINK_KEY_REQUEST_REPLY if sized(22) => {
-                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(complete(UNKNOWN_CONNECTION, &p[..6])) };
+                let Some(i) = self.classic_link_by_address(address(p)) else {
+                    return Some(complete(UNKNOWN_CONNECTION, &p[..6]));
+                };
                 let key: [u8; 16] = p[6..22].try_into().expect("16");
                 let status = match self.peer(i).and_then(|d| d.bond()) {
                     Some(b) if b.key == key => {
@@ -558,7 +706,9 @@ impl HciController {
             }
             // No key: Secure Simple Pairing starts, with the host's IO capability first.
             LINK_KEY_REQUEST_NEGATIVE_REPLY if sized(6) => {
-                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(complete(UNKNOWN_CONNECTION, &p[..6])) };
+                let Some(i) = self.classic_link_by_address(address(p)) else {
+                    return Some(complete(UNKNOWN_CONNECTION, &p[..6]));
+                };
                 if self.settings.simple_pairing {
                     self.event(EV_IO_CAPABILITY_REQUEST, &p[..6]);
                 } else {
@@ -571,49 +721,83 @@ impl HciController {
             // (§7.1.29). The device answers with its own, and the model they choose says
             // what the host's user is asked.
             IO_CAPABILITY_REQUEST_REPLY if sized(9) => {
-                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(complete(UNKNOWN_CONNECTION, &p[..6])) };
+                let Some(i) = self.classic_link_by_address(address(p)) else {
+                    return Some(complete(UNKNOWN_CONNECTION, &p[..6]));
+                };
                 let random = self.random() as u32;
-                let Some(d) = self.peer(i) else { return Some(complete(UNKNOWN_CONNECTION, &p[..6])) };
+                let Some(d) = self.peer(i) else {
+                    return Some(complete(UNKNOWN_CONNECTION, &p[..6]));
+                };
                 let (io, auth) = d.io_capability();
                 let ask = d.start_pairing(p[6], p[8], random);
-                self.event(EV_IO_CAPABILITY_RESPONSE, &[&p[..6], &[io, 0, auth][..]].concat());
+                self.event(
+                    EV_IO_CAPABILITY_RESPONSE,
+                    &[&p[..6], &[io, 0, auth][..]].concat(),
+                );
                 match ask {
-                    HostAsk::Confirm(n) => self.event(EV_USER_CONFIRMATION_REQUEST, &[&p[..6], &n.to_le_bytes()[..]].concat()),
+                    HostAsk::Confirm(n) => self.event(
+                        EV_USER_CONFIRMATION_REQUEST,
+                        &[&p[..6], &n.to_le_bytes()[..]].concat(),
+                    ),
                     HostAsk::Passkey => self.event(EV_USER_PASSKEY_REQUEST, &p[..6]),
-                    HostAsk::Show(n) => self.event(EV_USER_PASSKEY_NOTIFICATION, &[&p[..6], &n.to_le_bytes()[..]].concat()),
+                    HostAsk::Show(n) => self.event(
+                        EV_USER_PASSKEY_NOTIFICATION,
+                        &[&p[..6], &n.to_le_bytes()[..]].concat(),
+                    ),
                 }
                 complete(SUCCESS, &p[..6])
             }
             IO_CAPABILITY_REQUEST_NEGATIVE_REPLY if sized(7) => {
-                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(complete(UNKNOWN_CONNECTION, &p[..6])) };
+                let Some(i) = self.classic_link_by_address(address(p)) else {
+                    return Some(complete(UNKNOWN_CONNECTION, &p[..6]));
+                };
                 if let Some(d) = self.peer(i) {
                     d.pairing_failed();
                 }
                 self.pairing_outcome(i, Outcome::Failed(p[6]));
                 complete(SUCCESS, &p[..6])
             }
-            USER_CONFIRMATION_REQUEST_REPLY | USER_CONFIRMATION_REQUEST_NEGATIVE_REPLY if sized(6) => {
-                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(complete(UNKNOWN_CONNECTION, &p[..6])) };
-                let outcome = self.peer(i).map(|d| d.host_confirm(opcode == USER_CONFIRMATION_REQUEST_REPLY)).unwrap_or(Outcome::Failed(AUTHENTICATION_FAILURE));
+            USER_CONFIRMATION_REQUEST_REPLY | USER_CONFIRMATION_REQUEST_NEGATIVE_REPLY
+                if sized(6) =>
+            {
+                let Some(i) = self.classic_link_by_address(address(p)) else {
+                    return Some(complete(UNKNOWN_CONNECTION, &p[..6]));
+                };
+                let outcome = self
+                    .peer(i)
+                    .map(|d| d.host_confirm(opcode == USER_CONFIRMATION_REQUEST_REPLY))
+                    .unwrap_or(Outcome::Failed(AUTHENTICATION_FAILURE));
                 self.pairing_outcome(i, outcome);
                 complete(SUCCESS, &p[..6])
             }
             USER_PASSKEY_REQUEST_REPLY if sized(10) => {
-                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(complete(UNKNOWN_CONNECTION, &p[..6])) };
+                let Some(i) = self.classic_link_by_address(address(p)) else {
+                    return Some(complete(UNKNOWN_CONNECTION, &p[..6]));
+                };
                 let passkey = u32::from_le_bytes(p[6..10].try_into().expect("4"));
-                let outcome = self.peer(i).map(|d| d.host_passkey(Some(passkey))).unwrap_or(Outcome::Failed(AUTHENTICATION_FAILURE));
+                let outcome = self
+                    .peer(i)
+                    .map(|d| d.host_passkey(Some(passkey)))
+                    .unwrap_or(Outcome::Failed(AUTHENTICATION_FAILURE));
                 self.pairing_outcome(i, outcome);
                 complete(SUCCESS, &p[..6])
             }
             USER_PASSKEY_REQUEST_NEGATIVE_REPLY if sized(6) => {
-                let Some(i) = self.classic_link_by_address(address(p)) else { return Some(complete(UNKNOWN_CONNECTION, &p[..6])) };
-                let outcome = self.peer(i).map(|d| d.host_passkey(None)).unwrap_or(Outcome::Failed(AUTHENTICATION_FAILURE));
+                let Some(i) = self.classic_link_by_address(address(p)) else {
+                    return Some(complete(UNKNOWN_CONNECTION, &p[..6]));
+                };
+                let outcome = self
+                    .peer(i)
+                    .map(|d| d.host_passkey(None))
+                    .unwrap_or(Outcome::Failed(AUTHENTICATION_FAILURE));
                 self.pairing_outcome(i, outcome);
                 complete(SUCCESS, &p[..6])
             }
             // Encryption needs a key from authentication first (§7.1.16).
             SET_CONNECTION_ENCRYPTION if sized(3) && p[2] <= 1 => {
-                let Some(i) = self.classic_link(p) else { return Some(Reply::Status(UNKNOWN_CONNECTION)) };
+                let Some(i) = self.classic_link(p) else {
+                    return Some(Reply::Status(UNKNOWN_CONNECTION));
+                };
                 if self.classic_links[i].key.is_none() {
                     return Some(Reply::Status(PIN_OR_KEY_MISSING));
                 }
@@ -628,12 +812,22 @@ impl HciController {
     }
 
     /// What `ble <id> <words>` asks of a Classic peripheral; `None` if `id` is not one.
-    pub(super) fn classic_command(&mut self, id: &str, command: &BleCommand) -> Option<Result<Value>> {
+    pub(super) fn classic_command(
+        &mut self,
+        id: &str,
+        command: &BleCommand,
+    ) -> Option<Result<Value>> {
         let i = self.classic_air.iter().position(|p| p.id == id)?;
         let link = self.classic_links.iter().position(|l| l.peer == id);
-        let not_gatt = || Err(Error::invalid(format!("{id} is a Classic device: it has no GATT characteristics to set, notify or fail")));
+        let not_gatt = || {
+            Err(Error::invalid(format!(
+                "{id} is a Classic device: it has no GATT characteristics to set, notify or fail"
+            )))
+        };
         Some(match command {
-            BleCommand::Set { .. } | BleCommand::Notify { .. } | BleCommand::Fail { .. } => not_gatt(),
+            BleCommand::Set { .. } | BleCommand::Notify { .. } | BleCommand::Fail { .. } => {
+                not_gatt()
+            }
             BleCommand::Advertise(on) => {
                 self.classic_air[i].discoverable = *on;
                 Ok(json!({ "discoverable": on }))
@@ -657,26 +851,40 @@ impl HciController {
                 None => Err(Error::invalid(format!("{id} is not connected"))),
             },
             BleCommand::Pair => match link {
-                Some(l) if self.classic_links[l].encrypted => Err(Error::invalid(format!("{id}'s link is already encrypted"))),
-                Some(l) if self.classic_links[l].authenticating.is_some() => Err(Error::invalid(format!("{id} is already pairing: see observed.pairing"))),
+                Some(l) if self.classic_links[l].encrypted => {
+                    Err(Error::invalid(format!("{id}'s link is already encrypted")))
+                }
+                Some(l) if self.classic_links[l].authenticating.is_some() => Err(Error::invalid(
+                    format!("{id} is already pairing: see observed.pairing"),
+                )),
                 Some(l) => {
                     self.authenticate(l, Asker::Peripheral);
                     Ok(json!({ "requested": true }))
                 }
-                None => Err(Error::invalid(format!("{id} is not connected: a host pairs over a connection"))),
+                None => Err(Error::invalid(format!(
+                    "{id} is not connected: a host pairs over a connection"
+                ))),
             },
-            BleCommand::Passkey(passkey) => self.classic_air[i].peripheral.device_passkey(*passkey).map(|outcome| {
-                if let Some(l) = link {
-                    self.pairing_outcome(l, outcome);
-                }
-                json!({ "passkey": format!("{passkey:06}") })
-            }),
-            BleCommand::Confirm(yes) => self.classic_air[i].peripheral.device_confirm(*yes).map(|outcome| {
-                if let Some(l) = link {
-                    self.pairing_outcome(l, outcome);
-                }
-                json!({ "confirmed": yes })
-            }),
+            BleCommand::Passkey(passkey) => self.classic_air[i]
+                .peripheral
+                .device_passkey(*passkey)
+                .map(|outcome| {
+                    if let Some(l) = link {
+                        self.pairing_outcome(l, outcome);
+                    }
+                    json!({ "passkey": format!("{passkey:06}") })
+                }),
+            BleCommand::Confirm(yes) => {
+                self.classic_air[i]
+                    .peripheral
+                    .device_confirm(*yes)
+                    .map(|outcome| {
+                        if let Some(l) = link {
+                            self.pairing_outcome(l, outcome);
+                        }
+                        json!({ "confirmed": yes })
+                    })
+            }
             BleCommand::Forget => Ok(json!({ "forgot": self.classic_air[i].peripheral.forget() })),
         })
     }
@@ -715,7 +923,12 @@ mod tests {
     fn setup(io: Io) -> (HciController, Arc<Mutex<crate::Inbox>>, [u8; 6]) {
         let mut c = HciController::new("agent-hardware Bluetooth", "AH0001-bt1");
         let inbox = Arc::new(Mutex::new(crate::Inbox::default()));
-        let device = ClassicPeripheral::serial_port("agent-hardware Serial", "AH0001-serial1", io, inbox.clone());
+        let device = ClassicPeripheral::serial_port(
+            "agent-hardware Serial",
+            "AH0001-serial1",
+            io,
+            inbox.clone(),
+        );
         let address = device.address();
         c.add_classic("serial1", device);
         command(&mut c, SET_EVENT_MASK, &[0xFF; 8]);
@@ -734,7 +947,9 @@ mod tests {
 
     /// Every event waiting, as (code, parameters).
     fn events(c: &mut HciController) -> Vec<(u8, Vec<u8>)> {
-        std::iter::from_fn(|| c.take_event()).map(|e| (e[0], e[2..].to_vec())).collect()
+        std::iter::from_fn(|| c.take_event())
+            .map(|e| (e[0], e[2..].to_vec()))
+            .collect()
     }
 
     fn codes(e: &[(u8, Vec<u8>)]) -> Vec<u8> {
@@ -744,7 +959,11 @@ mod tests {
     /// Page the device and pair Just Works; the handle.
     fn connect_and_pair(c: &mut HciController, address: [u8; 6]) -> u16 {
         let a = reversed(address);
-        command(c, CREATE_CONNECTION, &[&a[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat());
+        command(
+            c,
+            CREATE_CONNECTION,
+            &[&a[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat(),
+        );
         let e = events(c);
         assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_CONNECTION_COMPLETE]);
         assert_eq!(e[1].1[0], SUCCESS);
@@ -753,18 +972,47 @@ mod tests {
         command(c, AUTHENTICATION_REQUESTED, &[lo, hi]);
         assert_eq!(codes(&events(c)), [EV_COMMAND_STATUS, EV_LINK_KEY_REQUEST]);
         command(c, LINK_KEY_REQUEST_NEGATIVE_REPLY, &a);
-        assert_eq!(codes(&events(c)), [EV_COMMAND_COMPLETE, EV_IO_CAPABILITY_REQUEST]);
+        assert_eq!(
+            codes(&events(c)),
+            [EV_COMMAND_COMPLETE, EV_IO_CAPABILITY_REQUEST]
+        );
         // DisplayYesNo, no OOB data, general bonding without MITM, as BlueZ asks.
-        command(c, IO_CAPABILITY_REQUEST_REPLY, &[&a[..], &[1, 0, 0x04]].concat());
+        command(
+            c,
+            IO_CAPABILITY_REQUEST_REPLY,
+            &[&a[..], &[1, 0, 0x04]].concat(),
+        );
         let e = events(c);
-        assert_eq!(codes(&e), [EV_COMMAND_COMPLETE, EV_IO_CAPABILITY_RESPONSE, EV_USER_CONFIRMATION_REQUEST]);
-        assert_eq!(e[1].1[6..], [3, 0, 0x04], "NoInputNoOutput, general bonding");
+        assert_eq!(
+            codes(&e),
+            [
+                EV_COMMAND_COMPLETE,
+                EV_IO_CAPABILITY_RESPONSE,
+                EV_USER_CONFIRMATION_REQUEST
+            ]
+        );
+        assert_eq!(
+            e[1].1[6..],
+            [3, 0, 0x04],
+            "NoInputNoOutput, general bonding"
+        );
         command(c, USER_CONFIRMATION_REQUEST_REPLY, &a);
         let e = events(c);
-        assert_eq!(codes(&e), [EV_COMMAND_COMPLETE, EV_SIMPLE_PAIRING_COMPLETE, EV_LINK_KEY_NOTIFICATION, EV_AUTHENTICATION_COMPLETE]);
+        assert_eq!(
+            codes(&e),
+            [
+                EV_COMMAND_COMPLETE,
+                EV_SIMPLE_PAIRING_COMPLETE,
+                EV_LINK_KEY_NOTIFICATION,
+                EV_AUTHENTICATION_COMPLETE
+            ]
+        );
         assert_eq!(e[2].1[22], 0x04, "an unauthenticated key");
         command(c, SET_CONNECTION_ENCRYPTION, &[lo, hi, 1]);
-        assert_eq!(events(c)[1], (EV_ENCRYPTION_CHANGE, vec![SUCCESS, lo, hi, 1]));
+        assert_eq!(
+            events(c)[1],
+            (EV_ENCRYPTION_CHANGE, vec![SUCCESS, lo, hi, 1])
+        );
         handle
     }
 
@@ -776,7 +1024,9 @@ mod tests {
         packet.extend(frame);
         c.acl(&packet);
         events(c);
-        std::iter::from_fn(|| c.take_acl()).map(|p| (u16::from_le_bytes([p[6], p[7]]), p[8..].to_vec())).collect()
+        std::iter::from_fn(|| c.take_acl())
+            .map(|p| (u16::from_le_bytes([p[6], p[7]]), p[8..].to_vec()))
+            .collect()
     }
 
     #[test]
@@ -798,7 +1048,11 @@ mod tests {
     #[test]
     fn a_page_to_nobody_times_out() {
         let (mut c, _, _) = setup(Io::NoInputNoOutput);
-        command(&mut c, CREATE_CONNECTION, &[1, 2, 3, 4, 5, 6, 0x18, 0xCC, 1, 0, 0, 0, 1]);
+        command(
+            &mut c,
+            CREATE_CONNECTION,
+            &[1, 2, 3, 4, 5, 6, 0x18, 0xCC, 1, 0, 0, 0, 1],
+        );
         assert_eq!(codes(&events(&mut c)), [EV_COMMAND_STATUS]);
         c.tick(0x2000 * SLOT_US);
         let e = events(&mut c);
@@ -819,11 +1073,26 @@ mod tests {
         l2cap(&mut c, handle, 1, &[0x04, 2, 4, 0, l0, l1, 0, 0]);
         l2cap(&mut c, handle, 1, &[0x05, ours, 6, 0, l0, l1, 0, 0, 0, 0]);
         // SABM on DLCI 0, then DLCI 2 (no PN: no credits), then data.
-        assert_eq!(l2cap(&mut c, handle, local, &[0x03, 0x3F, 0x01, 0x1C])[0].1, [0x03, 0x73, 0x01, 0xD7]);
-        let sabm = [0x0B, 0x3F, 0x01, super::super::super::rfcomm_check(&[0x0B, 0x3F, 0x01])];
+        assert_eq!(
+            l2cap(&mut c, handle, local, &[0x03, 0x3F, 0x01, 0x1C])[0].1,
+            [0x03, 0x73, 0x01, 0xD7]
+        );
+        let sabm = [
+            0x0B,
+            0x3F,
+            0x01,
+            super::super::super::rfcomm_check(&[0x0B, 0x3F, 0x01]),
+        ];
         let out = l2cap(&mut c, handle, local, &sabm);
         assert_eq!(out[0].0, 0x40);
-        let uih = [0x0B, 0xEF, 0x05, b'h', b'i', super::super::super::rfcomm_check(&[0x0B, 0xEF])];
+        let uih = [
+            0x0B,
+            0xEF,
+            0x05,
+            b'h',
+            b'i',
+            super::super::super::rfcomm_check(&[0x0B, 0xEF]),
+        ];
         l2cap(&mut c, handle, local, &uih);
         assert_eq!(inbox.lock().unwrap().unread(), b"hi");
         // And back, on the host's channel.
@@ -831,7 +1100,10 @@ mod tests {
         let p = c.take_acl().expect("data for the host");
         assert_eq!(u16::from_le_bytes([p[6], p[7]]), 0x40);
         assert!(p.ends_with(&[b'o', b'k', super::super::super::rfcomm_check(&[0x09, 0xEF])]));
-        assert_eq!(c.peripheral_observed("serial1").unwrap()["rfcomm"]["connected"], true);
+        assert_eq!(
+            c.peripheral_observed("serial1").unwrap()["rfcomm"]["connected"],
+            true
+        );
     }
 
     #[test]
@@ -840,7 +1112,10 @@ mod tests {
         let [lo, hi] = connect_and_pair(&mut c, address).to_le_bytes();
         let a = reversed(address);
         command(&mut c, SWITCH_ROLE, &[&a[..], &[1]].concat());
-        assert_eq!(events(&mut c)[1], (EV_ROLE_CHANGE, [&[SUCCESS][..], &a, &[1]].concat()));
+        assert_eq!(
+            events(&mut c)[1],
+            (EV_ROLE_CHANGE, [&[SUCCESS][..], &a, &[1]].concat())
+        );
         command(&mut c, ROLE_DISCOVERY, &[lo, hi]);
         assert_eq!(events(&mut c)[0].1[3..], [SUCCESS, lo, hi, 1]);
         // Asking for the role it has changes nothing.
@@ -851,11 +1126,17 @@ mod tests {
         assert_eq!(events(&mut c)[0].1[0], DISALLOWED);
         let sniff = [lo, hi, 0x20, 0x03, 0x90, 0x01, 4, 0, 1, 0];
         command(&mut c, SNIFF_MODE, &sniff);
-        assert_eq!(events(&mut c)[1], (EV_MODE_CHANGE, vec![SUCCESS, lo, hi, SNIFF, 0x20, 0x03]));
+        assert_eq!(
+            events(&mut c)[1],
+            (EV_MODE_CHANGE, vec![SUCCESS, lo, hi, SNIFF, 0x20, 0x03])
+        );
         command(&mut c, SNIFF_MODE, &sniff);
         assert_eq!(events(&mut c)[0].1[0], DISALLOWED);
         command(&mut c, EXIT_SNIFF_MODE, &[lo, hi]);
-        assert_eq!(events(&mut c)[1], (EV_MODE_CHANGE, vec![SUCCESS, lo, hi, ACTIVE, 0, 0]));
+        assert_eq!(
+            events(&mut c)[1],
+            (EV_MODE_CHANGE, vec![SUCCESS, lo, hi, ACTIVE, 0, 0])
+        );
     }
 
     #[test]
@@ -866,14 +1147,29 @@ mod tests {
             command(&mut c, opcode, p);
             events(&mut c)[0].1[3..].to_vec()
         };
-        assert_eq!(result(READ_LINK_SUPERVISION_TIMEOUT, &[lo, hi]), [SUCCESS, lo, hi, 0x00, 0x7D]);
+        assert_eq!(
+            result(READ_LINK_SUPERVISION_TIMEOUT, &[lo, hi]),
+            [SUCCESS, lo, hi, 0x00, 0x7D]
+        );
         result(WRITE_LINK_SUPERVISION_TIMEOUT, &[lo, hi, 0x40, 0x1F]);
-        assert_eq!(result(READ_LINK_SUPERVISION_TIMEOUT, &[lo, hi]), [SUCCESS, lo, hi, 0x40, 0x1F]);
+        assert_eq!(
+            result(READ_LINK_SUPERVISION_TIMEOUT, &[lo, hi]),
+            [SUCCESS, lo, hi, 0x40, 0x1F]
+        );
         result(WRITE_AUTOMATIC_FLUSH_TIMEOUT, &[lo, hi, 0x80, 0]);
-        assert_eq!(result(READ_AUTOMATIC_FLUSH_TIMEOUT, &[lo, hi]), [SUCCESS, lo, hi, 0x80, 0]);
-        assert_eq!(result(READ_LINK_QUALITY, &[lo, hi]), [SUCCESS, lo, hi, 0xFF]);
+        assert_eq!(
+            result(READ_AUTOMATIC_FLUSH_TIMEOUT, &[lo, hi]),
+            [SUCCESS, lo, hi, 0x80, 0]
+        );
+        assert_eq!(
+            result(READ_LINK_QUALITY, &[lo, hi]),
+            [SUCCESS, lo, hi, 0xFF]
+        );
         assert_eq!(result(READ_RSSI, &[lo, hi]), [SUCCESS, lo, hi, 0]);
-        assert_eq!(result(READ_RSSI, &[0xEE, 0x0E]), [UNKNOWN_CONNECTION, 0xEE, 0x0E, 0]);
+        assert_eq!(
+            result(READ_RSSI, &[0xEE, 0x0E]),
+            [UNKNOWN_CONNECTION, 0xEE, 0x0E, 0]
+        );
     }
 
     #[test]
@@ -885,7 +1181,10 @@ mod tests {
         let handle = connect_and_pair(&mut c, address);
         c.send_classic(handle, vec![(1, vec![1]), (1, vec![2])]);
         assert_eq!(c.take_acl().expect("the first")[8..], [1]);
-        assert!(c.take_acl().is_none(), "the host holds one, all it has room for");
+        assert!(
+            c.take_acl().is_none(),
+            "the host holds one, all it has room for"
+        );
         let [lo, hi] = handle.to_le_bytes();
         command(&mut c, HOST_NUMBER_OF_COMPLETED_PACKETS, &[1, lo, hi, 1, 0]);
         assert!(events(&mut c).is_empty(), "it has no event of its own");
@@ -900,7 +1199,11 @@ mod tests {
         assert_eq!(c.take_acl().expect("the third")[8..], [3]);
         // What waits when a connection ends goes with it, and takes no room from the next.
         c.send_classic(handle, vec![(1, vec![4]), (1, vec![5])]);
-        command(&mut c, DISCONNECT, &[handle.to_le_bytes()[0], handle.to_le_bytes()[1], 0x13]);
+        command(
+            &mut c,
+            DISCONNECT,
+            &[handle.to_le_bytes()[0], handle.to_le_bytes()[1], 0x13],
+        );
         events(&mut c);
         assert!(c.take_acl().is_none());
         let handle = connect_and_pair(&mut c, address);
@@ -911,7 +1214,11 @@ mod tests {
     #[test]
     fn the_device_does_not_take_over_a_pairing_under_way() {
         let (mut c, _, address) = setup(Io::NoInputNoOutput);
-        command(&mut c, CREATE_CONNECTION, &[&reversed(address)[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat());
+        command(
+            &mut c,
+            CREATE_CONNECTION,
+            &[&reversed(address)[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat(),
+        );
         let handle = u16::from_le_bytes([events(&mut c)[1].1[1], 0]);
         command(&mut c, AUTHENTICATION_REQUESTED, &handle.to_le_bytes());
         events(&mut c);
@@ -928,13 +1235,21 @@ mod tests {
         command(&mut c, DISCONNECT, &[lo, hi, 0x13]);
         events(&mut c);
         let a = reversed(address);
-        command(&mut c, CREATE_CONNECTION, &[&a[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat());
+        command(
+            &mut c,
+            CREATE_CONNECTION,
+            &[&a[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat(),
+        );
         let handle = u16::from_le_bytes([events(&mut c)[1].1[1], 0]);
         command(&mut c, AUTHENTICATION_REQUESTED, &handle.to_le_bytes());
         events(&mut c);
         command(&mut c, LINK_KEY_REQUEST_REPLY, &[&a[..], &key[..]].concat());
-        assert_eq!(events(&mut c)[1], (EV_AUTHENTICATION_COMPLETE, vec![SUCCESS, handle as u8, 0]));
-        c.peripheral_command("serial1", &BleCommand::Forget).unwrap();
+        assert_eq!(
+            events(&mut c)[1],
+            (EV_AUTHENTICATION_COMPLETE, vec![SUCCESS, handle as u8, 0])
+        );
+        c.peripheral_command("serial1", &BleCommand::Forget)
+            .unwrap();
         command(&mut c, AUTHENTICATION_REQUESTED, &handle.to_le_bytes());
         events(&mut c);
         command(&mut c, LINK_KEY_REQUEST_REPLY, &[&a[..], &key[..]].concat());
@@ -945,21 +1260,41 @@ mod tests {
     fn numeric_comparison_waits_for_the_agent() {
         let (mut c, _, address) = setup(Io::DisplayYesNo);
         let a = reversed(address);
-        command(&mut c, CREATE_CONNECTION, &[&a[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat());
+        command(
+            &mut c,
+            CREATE_CONNECTION,
+            &[&a[..], &[0x18, 0xCC, 1, 0, 0, 0, 1]].concat(),
+        );
         let handle = u16::from_le_bytes([events(&mut c)[1].1[1], 0]);
         command(&mut c, AUTHENTICATION_REQUESTED, &handle.to_le_bytes());
         command(&mut c, LINK_KEY_REQUEST_NEGATIVE_REPLY, &a);
         // MITM asked: numeric comparison.
-        command(&mut c, IO_CAPABILITY_REQUEST_REPLY, &[&a[..], &[1, 0, 0x05]].concat());
+        command(
+            &mut c,
+            IO_CAPABILITY_REQUEST_REPLY,
+            &[&a[..], &[1, 0, 0x05]].concat(),
+        );
         let e = events(&mut c);
         let number = u32::from_le_bytes(e.last().unwrap().1[6..10].try_into().unwrap());
         let o = c.peripheral_observed("serial1").unwrap();
         assert_eq!(o["pairing"]["number"], format!("{number:06}"));
         command(&mut c, USER_CONFIRMATION_REQUEST_REPLY, &a);
-        assert_eq!(codes(&events(&mut c)), [EV_COMMAND_COMPLETE], "waiting for the device's user");
-        c.peripheral_command("serial1", &BleCommand::Confirm(true)).unwrap();
+        assert_eq!(
+            codes(&events(&mut c)),
+            [EV_COMMAND_COMPLETE],
+            "waiting for the device's user"
+        );
+        c.peripheral_command("serial1", &BleCommand::Confirm(true))
+            .unwrap();
         let e = events(&mut c);
-        assert_eq!(codes(&e), [EV_SIMPLE_PAIRING_COMPLETE, EV_LINK_KEY_NOTIFICATION, EV_AUTHENTICATION_COMPLETE]);
+        assert_eq!(
+            codes(&e),
+            [
+                EV_SIMPLE_PAIRING_COMPLETE,
+                EV_LINK_KEY_NOTIFICATION,
+                EV_AUTHENTICATION_COMPLETE
+            ]
+        );
         assert_eq!(e[1].1[22], 0x05, "an authenticated key");
     }
 
@@ -983,7 +1318,10 @@ mod tests {
         let (mut c, _, address) = setup(Io::NoInputNoOutput);
         let handle = connect_and_pair(&mut c, address);
         let e = setup_sco(&mut c, handle);
-        assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_SYNCHRONOUS_CONNECTION_COMPLETE]);
+        assert_eq!(
+            codes(&e),
+            [EV_COMMAND_STATUS, EV_SYNCHRONOUS_CONNECTION_COMPLETE]
+        );
         assert_eq!(e[1].1[0], 0x0D, "limited resources");
     }
 
@@ -991,42 +1329,81 @@ mod tests {
     fn earbuds_carry_a_calls_voice_both_ways() {
         let mut c = HciController::new("agent-hardware Bluetooth", "AH0001-bt1");
         let tape = Arc::new(Mutex::new(crate::Tape::default()));
-        let microphone = Arc::new(Mutex::new(crate::Player::new(crate::Sound::Tone { hz: 1000.0 })));
-        let device = ClassicPeripheral::earbuds("agent-hardware Headset", "AH0001-hs1", Io::NoInputNoOutput, tape.clone(), microphone, Default::default());
+        let microphone = Arc::new(Mutex::new(crate::Player::new(crate::Sound::Tone {
+            hz: 1000.0,
+        })));
+        let device = ClassicPeripheral::earbuds(
+            "agent-hardware Headset",
+            "AH0001-hs1",
+            Io::NoInputNoOutput,
+            tape.clone(),
+            microphone,
+            Default::default(),
+        );
         let address = device.address();
         c.add_classic("hs1", device);
         command(&mut c, SET_EVENT_MASK, &[0xFF; 8]);
         command(&mut c, WRITE_SIMPLE_PAIRING_MODE, &[1]);
         events(&mut c);
         let handle = connect_and_pair(&mut c, address);
-        assert_eq!(setup_sco(&mut c, handle)[1].1[0], 0x0D, "no call without hands-free");
+        assert_eq!(
+            setup_sco(&mut c, handle)[1].1[0],
+            0x0D,
+            "no call without hands-free"
+        );
         c.classic_air[0].peripheral.assume_handsfree();
         let e = setup_sco(&mut c, handle);
-        assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_SYNCHRONOUS_CONNECTION_COMPLETE]);
+        assert_eq!(
+            codes(&e),
+            [EV_COMMAND_STATUS, EV_SYNCHRONOUS_CONNECTION_COMPLETE]
+        );
         let done = &e[1].1;
-        assert_eq!((done[0], &done[3..9], done[9]), (SUCCESS, &reversed(address)[..], 0x02), "an eSCO link");
+        assert_eq!(
+            (done[0], &done[3..9], done[9]),
+            (SUCCESS, &reversed(address)[..], 0x02),
+            "an eSCO link"
+        );
         let sco = u16::from_le_bytes([done[1], done[2]]);
         assert_ne!(sco, handle);
         // 6 ms of microphone: two packets of 24 samples.
         let packets = c.sco_take(6);
         assert_eq!(packets.len(), 2);
-        assert_eq!((u16::from_le_bytes([packets[0][0], packets[0][1]]), packets[0][2], packets[0].len()), (sco, 48, 51));
+        assert_eq!(
+            (
+                u16::from_le_bytes([packets[0][0], packets[0][1]]),
+                packets[0][2],
+                packets[0].len()
+            ),
+            (sco, 48, 51)
+        );
         // The host's voice goes onto the tape at 48 kHz.
         tape.lock().unwrap().start(2);
         let mut packet = sco.to_le_bytes().to_vec();
         packet.push(48);
         packet.extend([0u8; 48]);
         c.sco(&packet);
-        assert_eq!(tape.lock().unwrap().stop().unwrap().samples.len(), 24 * 6 * 2);
+        assert_eq!(
+            tape.lock().unwrap().stop().unwrap().samples.len(),
+            24 * 6 * 2
+        );
         // Ending the ACL link ends the voice link first.
         let [lo, hi] = handle.to_le_bytes();
         command(&mut c, DISCONNECT, &[lo, hi, 0x13]);
         let e = events(&mut c);
-        assert_eq!(codes(&e), [EV_COMMAND_STATUS, EV_DISCONNECTION_COMPLETE, EV_DISCONNECTION_COMPLETE]);
+        assert_eq!(
+            codes(&e),
+            [
+                EV_COMMAND_STATUS,
+                EV_DISCONNECTION_COMPLETE,
+                EV_DISCONNECTION_COMPLETE
+            ]
+        );
         assert_eq!(e[1].1[1..3], sco.to_le_bytes());
         assert!(c.sco_take(6).is_empty());
         // So does a reset, with no event.
-        let voice = |c: &HciController| c.peripheral_observed("hs1").unwrap()["hfp"]["voice"]["connected"].clone();
+        let voice = |c: &HciController| {
+            c.peripheral_observed("hs1").unwrap()["hfp"]["voice"]["connected"].clone()
+        };
         let handle = connect_and_pair(&mut c, address);
         c.classic_air[0].peripheral.assume_handsfree();
         setup_sco(&mut c, handle);

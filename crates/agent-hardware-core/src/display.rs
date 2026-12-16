@@ -17,7 +17,11 @@ pub struct DisplayMode {
 
 impl Default for DisplayMode {
     fn default() -> Self {
-        DisplayMode { width: 1920, height: 1080, refresh: 60 }
+        DisplayMode {
+            width: 1920,
+            height: 1080,
+            refresh: 60,
+        }
     }
 }
 
@@ -29,7 +33,9 @@ impl DisplayMode {
             let (w, h) = size
                 .to_ascii_lowercase()
                 .split_once('x')
-                .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
+                .and_then(|(w, h)| {
+                    Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
+                })
                 .ok_or_else(|| Error::invalid(format!("size '{size}' is not WIDTHxHEIGHT")))?;
             (m.width, m.height) = (w, h);
         }
@@ -38,8 +44,11 @@ impl DisplayMode {
         }
         // 4K is the most an EDID's detailed timing describes (4095 pixels a side), and what a
         // compositor still updates briskly over USB; 640x480 is VGA, the least any OS assumes.
-        if !(640..=3840).contains(&m.width) || !(480..=2160).contains(&m.height) || m.width % 2 != 0 {
-            return Err(Error::invalid("display size must be 640x480 to 3840x2160, with an even width"));
+        if !(640..=3840).contains(&m.width) || !(480..=2160).contains(&m.height) || m.width % 2 != 0
+        {
+            return Err(Error::invalid(
+                "display size must be 640x480 to 3840x2160, with an even width",
+            ));
         }
         if !(24..=120).contains(&m.refresh) {
             return Err(Error::invalid("display refresh must be 24 to 120 Hz"));
@@ -82,10 +91,30 @@ mod tests {
 
     #[test]
     fn modes_parse_with_limits() {
-        assert_eq!(DisplayMode::parse(None, None).unwrap(), DisplayMode { width: 1920, height: 1080, refresh: 60 });
-        assert_eq!(DisplayMode::parse(Some("1280x800"), Some(75)).unwrap().name(), "1280x800@75");
-        for (size, refresh) in [(Some("4096x2160"), None), (Some("800"), None), (Some("1365x768"), None), (None, Some(200))] {
-            assert!(DisplayMode::parse(size, refresh).is_err(), "{size:?} {refresh:?}");
+        assert_eq!(
+            DisplayMode::parse(None, None).unwrap(),
+            DisplayMode {
+                width: 1920,
+                height: 1080,
+                refresh: 60
+            }
+        );
+        assert_eq!(
+            DisplayMode::parse(Some("1280x800"), Some(75))
+                .unwrap()
+                .name(),
+            "1280x800@75"
+        );
+        for (size, refresh) in [
+            (Some("4096x2160"), None),
+            (Some("800"), None),
+            (Some("1365x768"), None),
+            (None, Some(200)),
+        ] {
+            assert!(
+                DisplayMode::parse(size, refresh).is_err(),
+                "{size:?} {refresh:?}"
+            );
         }
     }
 }

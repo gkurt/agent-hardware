@@ -140,13 +140,24 @@ impl View {
 
     /// The header, if the driver finished writing it and it fits the mapping.
     pub fn header(&self) -> Option<Header> {
-        if self.len < SLOTS_AT + 2 * SLOT_HEADER || self.u32_at(MAGIC_AT) != MAGIC || self.u32_at(VERSION_AT) != VERSION {
+        if self.len < SLOTS_AT + 2 * SLOT_HEADER
+            || self.u32_at(MAGIC_AT) != MAGIC
+            || self.u32_at(VERSION_AT) != VERSION
+        {
             return None;
         }
-        let (header_bytes, slot_count, slot_bytes) = (self.u32_at(HEADER_BYTES_AT), self.u32_at(SLOT_COUNT_AT), self.u32_at(SLOT_BYTES_AT));
+        let (header_bytes, slot_count, slot_bytes) = (
+            self.u32_at(HEADER_BYTES_AT),
+            self.u32_at(SLOT_COUNT_AT),
+            self.u32_at(SLOT_BYTES_AT),
+        );
         let (max_width, max_height) = (self.u32_at(MAX_WIDTH_AT), self.u32_at(MAX_HEIGHT_AT));
         let needed = header_bytes as u64 + slot_count as u64 * slot_bytes as u64;
-        if slot_count != 2 || (header_bytes as usize) < SLOTS_AT + 2 * SLOT_HEADER || needed > self.len as u64 || (max_width as u64 * max_height as u64 * 4) > slot_bytes as u64 {
+        if slot_count != 2
+            || (header_bytes as usize) < SLOTS_AT + 2 * SLOT_HEADER
+            || needed > self.len as u64
+            || (max_width as u64 * max_height as u64 * 4) > slot_bytes as u64
+        {
             return None;
         }
         let flags = self.u32_at(FLAGS_AT);
@@ -187,19 +198,34 @@ impl View {
                 std::thread::yield_now();
                 continue;
             }
-            let (width, height, stride) = (self.u32_at(at + WIDTH), self.u32_at(at + HEIGHT), self.u32_at(at + STRIDE));
+            let (width, height, stride) = (
+                self.u32_at(at + WIDTH),
+                self.u32_at(at + HEIGHT),
+                self.u32_at(at + STRIDE),
+            );
             let bytes = stride as u64 * height as u64;
-            if width > header.max_width || height > header.max_height || (stride as u64) < width as u64 * 4 || bytes > header.slot_bytes as u64 {
+            if width > header.max_width
+                || height > header.max_height
+                || (stride as u64) < width as u64 * 4
+                || bytes > header.slot_bytes as u64
+            {
                 // Read mid-write: the sequence check below would reject it anyway.
                 std::thread::yield_now();
                 continue;
             }
             let mut pixels = vec![0u8; bytes as usize];
-            let offset = self.u32_at(HEADER_BYTES_AT) as usize + slot as usize * header.slot_bytes as usize;
+            let offset =
+                self.u32_at(HEADER_BYTES_AT) as usize + slot as usize * header.slot_bytes as usize;
             // SAFETY: `header()` checked that both slots lie inside the mapping, and `bytes` is
             // within one slot. A concurrent write makes the copy torn, never out of bounds, and
             // the sequence check discards a torn copy.
-            unsafe { std::ptr::copy_nonoverlapping(self.base.add(offset), pixels.as_mut_ptr(), pixels.len()) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    self.base.add(offset),
+                    pixels.as_mut_ptr(),
+                    pixels.len(),
+                )
+            };
             let frame = Frame {
                 width,
                 height,
@@ -240,9 +266,11 @@ pub fn bgra_to_rgb(bgra: &[u8], width: u32, height: u32, stride: u32) -> Vec<u8>
 pub fn picture(view: &View, now_qpc: i64, qpc_hz: i64) -> Option<Picture> {
     let header = view.header()?;
     let (width, height) = header.mode?;
-    let frame = view
-        .latest_frame(&header)
-        .filter(|f| (f.width, f.height) == (width, height) && f.update > header.updates_at_modeset && matches!(f.format, FORMAT_BGRA | FORMAT_BGRA_SRGB));
+    let frame = view.latest_frame(&header).filter(|f| {
+        (f.width, f.height) == (width, height)
+            && f.update > header.updates_at_modeset
+            && matches!(f.format, FORMAT_BGRA | FORMAT_BGRA_SRGB)
+    });
     let Some(frame) = frame else {
         return Some(Picture {
             width,
@@ -254,7 +282,8 @@ pub fn picture(view: &View, now_qpc: i64, qpc_hz: i64) -> Option<Picture> {
             on: header.on,
         });
     };
-    let since = (qpc_hz > 0 && now_qpc >= frame.qpc).then(|| Duration::from_secs_f64((now_qpc - frame.qpc) as f64 / qpc_hz as f64));
+    let since = (qpc_hz > 0 && now_qpc >= frame.qpc)
+        .then(|| Duration::from_secs_f64((now_qpc - frame.qpc) as f64 / qpc_hz as f64));
     Some(Picture {
         width,
         height,
@@ -280,8 +309,19 @@ mod tests {
         pub fn new(max_width: u32, max_height: u32) -> Self {
             let slot_bytes = max_width * max_height * 4;
             let len = 4096 + 2 * slot_bytes as usize;
-            let mut s = FakeSection { words: vec![0; len.div_ceil(8)] };
-            for (at, v) in [(VERSION_AT, VERSION), (HEADER_BYTES_AT, 4096), (SLOT_COUNT_AT, 2), (SLOT_BYTES_AT, slot_bytes), (MAX_WIDTH_AT, max_width), (MAX_HEIGHT_AT, max_height), (LATEST_AT, NO_SLOT), (MAGIC_AT, MAGIC)] {
+            let mut s = FakeSection {
+                words: vec![0; len.div_ceil(8)],
+            };
+            for (at, v) in [
+                (VERSION_AT, VERSION),
+                (HEADER_BYTES_AT, 4096),
+                (SLOT_COUNT_AT, 2),
+                (SLOT_BYTES_AT, slot_bytes),
+                (MAX_WIDTH_AT, max_width),
+                (MAX_HEIGHT_AT, max_height),
+                (LATEST_AT, NO_SLOT),
+                (MAGIC_AT, MAGIC),
+            ] {
                 s.put32(at, v);
             }
             s
@@ -289,7 +329,12 @@ mod tests {
 
         fn bytes(&mut self) -> &mut [u8] {
             // SAFETY: a u64 buffer viewed as its bytes.
-            unsafe { std::slice::from_raw_parts_mut(self.words.as_mut_ptr() as *mut u8, self.words.len() * 8) }
+            unsafe {
+                std::slice::from_raw_parts_mut(
+                    self.words.as_mut_ptr() as *mut u8,
+                    self.words.len() * 8,
+                )
+            }
         }
 
         pub fn put32(&mut self, at: usize, v: u32) {
@@ -315,13 +360,25 @@ mod tests {
         }
 
         /// Writes a frame as Publish does: into the slot after the latest, then publishes it.
-        pub fn publish(&mut self, width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4], qpc: i64, rect: [u32; 4]) {
-            let latest = u32::from_le_bytes(self.bytes()[LATEST_AT..LATEST_AT + 4].try_into().unwrap());
+        pub fn publish(
+            &mut self,
+            width: u32,
+            height: u32,
+            pixel: impl Fn(u32, u32) -> [u8; 4],
+            qpc: i64,
+            rect: [u32; 4],
+        ) {
+            let latest =
+                u32::from_le_bytes(self.bytes()[LATEST_AT..LATEST_AT + 4].try_into().unwrap());
             let slot = if latest == 0 { 1 } else { 0 };
             let at = SLOTS_AT + slot * SLOT_HEADER;
             let seq = self.get64(at);
             self.put64(at, seq + 1);
-            let slot_bytes = u32::from_le_bytes(self.bytes()[SLOT_BYTES_AT..SLOT_BYTES_AT + 4].try_into().unwrap()) as usize;
+            let slot_bytes = u32::from_le_bytes(
+                self.bytes()[SLOT_BYTES_AT..SLOT_BYTES_AT + 4]
+                    .try_into()
+                    .unwrap(),
+            ) as usize;
             let base = 4096 + slot * slot_bytes;
             for y in 0..height {
                 for x in 0..width {
@@ -333,7 +390,12 @@ mod tests {
             self.put64(UPDATES_AT, updates);
             let frames = self.get64(FRAMES_AT) + 1;
             self.put64(FRAMES_AT, frames);
-            for (o, v) in [(WIDTH, width), (HEIGHT, height), (STRIDE, width * 4), (FORMAT, FORMAT_BGRA)] {
+            for (o, v) in [
+                (WIDTH, width),
+                (HEIGHT, height),
+                (STRIDE, width * 4),
+                (FORMAT, FORMAT_BGRA),
+            ] {
                 self.put32(at + o, v);
             }
             self.put64(at + UPDATE, updates);
@@ -354,16 +416,27 @@ mod tests {
     #[test]
     fn bgra_rows_become_rgb() {
         // Two rows of two pixels with a padded stride of 12 bytes.
-        let bgra = [1, 2, 3, 255, 4, 5, 6, 255, 9, 9, 9, 9, 10, 20, 30, 0, 40, 50, 60, 0, 9, 9, 9, 9];
-        assert_eq!(bgra_to_rgb(&bgra, 2, 2, 12), [3, 2, 1, 6, 5, 4, 30, 20, 10, 60, 50, 40]);
+        let bgra = [
+            1, 2, 3, 255, 4, 5, 6, 255, 9, 9, 9, 9, 10, 20, 30, 0, 40, 50, 60, 0, 9, 9, 9, 9,
+        ];
+        assert_eq!(
+            bgra_to_rgb(&bgra, 2, 2, 12),
+            [3, 2, 1, 6, 5, 4, 30, 20, 10, 60, 50, 40]
+        );
     }
 
     #[test]
     fn a_header_parses_and_a_bad_one_does_not() {
         let mut s = FakeSection::new(1280, 800);
         let h = s.view().header().unwrap();
-        assert_eq!((h.max_width, h.max_height, h.slot_bytes, h.latest), (1280, 800, 1280 * 800 * 4, NO_SLOT));
-        assert_eq!((h.active, h.on, h.mode, h.refresh_hz()), (false, false, None, None));
+        assert_eq!(
+            (h.max_width, h.max_height, h.slot_bytes, h.latest),
+            (1280, 800, 1280 * 800 * 4, NO_SLOT)
+        );
+        assert_eq!(
+            (h.active, h.on, h.mode, h.refresh_hz()),
+            (false, false, None, None)
+        );
         assert!(picture(&s.view(), 0, 1).is_none(), "no mode, no picture");
 
         s.commit(1280, 720, (71_000_000, 1440 * 823));
@@ -388,12 +461,27 @@ mod tests {
         let mut s = FakeSection::new(1280, 800);
         s.commit(640, 480, (60, 1));
         let p = picture(&s.view(), 0, 1).unwrap();
-        assert_eq!((p.width, p.height, p.updates, p.since_update, p.on), (640, 480, 0, None, true));
+        assert_eq!(
+            (p.width, p.height, p.updates, p.since_update, p.on),
+            (640, 480, 0, None, true)
+        );
         assert!(p.rgb.iter().all(|&b| b == 0), "black until drawn");
 
         // Red, then a blue frame on the other slot: the blue one is the picture.
         s.publish(640, 480, |_, _| [0, 0, 255, 255], 1_000, [0, 0, 640, 480]);
-        s.publish(640, 480, |x, _| if x < 10 { [255, 0, 0, 255] } else { [0, 255, 0, 255] }, 3_000, [0, 0, 10, 480]);
+        s.publish(
+            640,
+            480,
+            |x, _| {
+                if x < 10 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 255, 0, 255]
+                }
+            },
+            3_000,
+            [0, 0, 10, 480],
+        );
         let p = picture(&s.view(), 13_000, 10_000).unwrap();
         assert_eq!(p.updates, 2);
         assert_eq!(p.last_rect, Some([0, 0, 10, 480]));
@@ -432,9 +520,23 @@ mod tests {
     #[test]
     fn layout_matches_section_h() {
         // section.h's static_asserts, restated: the two sides agree on every offset.
-        assert_eq!((FLAGS_AT, MODE_AT, UPDATES_AT_MODESET_AT, LATEST_AT, ADAPTER_LUID_AT, TARGET_ID_AT, SLOTS_AT), (28, 32, 72, 80, 88, 96, 128));
+        assert_eq!(
+            (
+                FLAGS_AT,
+                MODE_AT,
+                UPDATES_AT_MODESET_AT,
+                LATEST_AT,
+                ADAPTER_LUID_AT,
+                TARGET_ID_AT,
+                SLOTS_AT
+            ),
+            (28, 32, 72, 80, 88, 96, 128)
+        );
         assert_eq!(SLOTS_AT + 2 * SLOT_HEADER, 256);
-        assert_eq!((SEQUENCE, WIDTH, STRIDE, FORMAT, UPDATE, QPC, RECT), (0, 8, 16, 20, 24, 32, 40));
+        assert_eq!(
+            (SEQUENCE, WIDTH, STRIDE, FORMAT, UPDATE, QPC, RECT),
+            (0, 8, 16, 20, 24, 32, 40)
+        );
         assert_eq!(&MAGIC.to_le_bytes(), b"AHID");
     }
 }

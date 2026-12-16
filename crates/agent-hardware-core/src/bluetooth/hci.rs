@@ -22,11 +22,11 @@
 //! ([`HciController::take_acl`]).
 
 use super::att::LinkSecurity;
+use super::peripheral::{Peripheral, ADVERTISING_INTERVAL_US};
 use super::smp::{Addresses, Key};
+use super::{address_text, bluetooth_address};
 use super::{att, crypto, l2cap, BleCommand};
 use crate::{Error, Result};
-use super::peripheral::{Peripheral, ADVERTISING_INTERVAL_US};
-use super::{address_text, bluetooth_address};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 
@@ -489,12 +489,23 @@ impl Parameters {
     fn parse(p: &[u8]) -> Option<Self> {
         let at = |i: usize| u16::from_le_bytes([p[i], p[i + 1]]);
         let (min, max, latency, timeout) = (at(0), at(2), at(4), at(6));
-        let ok = (0x0006..=0x0C80).contains(&min) && min <= max && max <= 0x0C80 && latency <= 0x01F3 && (0x000A..=0x0C80).contains(&timeout);
-        ok.then_some(Parameters { interval: min, latency, timeout })
+        let ok = (0x0006..=0x0C80).contains(&min)
+            && min <= max
+            && max <= 0x0C80
+            && latency <= 0x01F3
+            && (0x000A..=0x0C80).contains(&timeout);
+        ok.then_some(Parameters {
+            interval: min,
+            latency,
+            timeout,
+        })
     }
 
     fn bytes(self) -> Vec<u8> {
-        [self.interval, self.latency, self.timeout].iter().flat_map(|v| v.to_le_bytes()).collect()
+        [self.interval, self.latency, self.timeout]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect()
     }
 }
 
@@ -614,7 +625,9 @@ impl HciController {
     /// A controller named `name`, whose public address comes from the device's `serial`.
     pub fn new(name: &str, serial: &str) -> Self {
         let address = bluetooth_address(serial);
-        let seed = address.iter().fold(0x9E37_79B9_7F4A_7C15u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+        let seed = address.iter().fold(0x9E37_79B9_7F4A_7C15u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        });
         HciController {
             address,
             default_name: name.to_string(),
@@ -643,12 +656,18 @@ impl HciController {
     /// One HCI command packet (§5.4.1): its opcode, parameter length and parameters, without
     /// a packet indicator. `now` is the caller's clock in microseconds.
     pub fn command(&mut self, packet: &[u8], now: u64) {
-        let Some((&[lo, hi, len], params)) = packet.split_first_chunk::<3>() else { return };
+        let Some((&[lo, hi, len], params)) = packet.split_first_chunk::<3>() else {
+            return;
+        };
         let opcode = u16::from_le_bytes([lo, hi]);
         self.commands += 1;
         // Events a command causes come after its own Command Complete or Status.
         let before = self.events.len();
-        let reply = if params.len() != len as usize { Reply::Complete(vec![INVALID_PARAMETERS]) } else { self.answer(opcode, params, now) };
+        let reply = if params.len() != len as usize {
+            Reply::Complete(vec![INVALID_PARAMETERS])
+        } else {
+            self.answer(opcode, params, now)
+        };
         let e = match reply {
             Reply::Complete(params) => {
                 let mut e = vec![EV_COMMAND_COMPLETE, (3 + params.len()) as u8, 1];
@@ -671,7 +690,12 @@ impl HciController {
     pub fn tick(&mut self, now: u64) {
         // Keys wait until every event before them is taken, the Encryption Change among them.
         if self.events.is_empty() {
-            let due: Vec<(u16, Vec<Vec<u8>>)> = self.links.iter_mut().filter(|l| !l.keys_due.is_empty()).map(|l| (l.handle, std::mem::take(&mut l.keys_due))).collect();
+            let due: Vec<(u16, Vec<Vec<u8>>)> = self
+                .links
+                .iter_mut()
+                .filter(|l| !l.keys_due.is_empty())
+                .map(|l| (l.handle, std::mem::take(&mut l.keys_due)))
+                .collect();
             for (handle, pdus) in due {
                 for pdu in pdus {
                     self.send_acl(handle, &l2cap::frame(l2cap::SMP, &pdu));
@@ -689,7 +713,9 @@ impl HciController {
         let mut reports = Vec::new();
         let mut connect = None;
         // A connected peripheral does not advertise.
-        for p in self.air.iter_mut().filter(|p| p.due <= now && p.advertise && p.in_range && !links.iter().any(|l| l.peer == p.id)) {
+        for p in self.air.iter_mut().filter(|p| {
+            p.due <= now && p.advertise && p.in_range && !links.iter().any(|l| l.peer == p.id)
+        }) {
             // From now, not from when it was due: a late tick does not make up the reports
             // it missed in a burst.
             p.due = now + ADVERTISING_INTERVAL_US;
@@ -697,22 +723,36 @@ impl HciController {
             // The initiator answers the first advertising it is waiting for with a connection
             // request (Vol 6 Part B §4.4.4).
             if let Some(c) = &s.connecting {
-                let wanted = if c.accept_list { s.accept_list.contains(&(RANDOM_ADDRESS, address)) } else { c.peer.0 & 1 == RANDOM_ADDRESS && c.peer.1 == address };
+                let wanted = if c.accept_list {
+                    s.accept_list.contains(&(RANDOM_ADDRESS, address))
+                } else {
+                    c.peer.0 & 1 == RANDOM_ADDRESS && c.peer.1 == address
+                };
                 if wanted && connect.is_none() {
                     connect = Some(p.id.clone());
                     continue;
                 }
             }
-            if !s.scanning || (s.accept_list_only && !s.accept_list.contains(&(RANDOM_ADDRESS, address))) {
+            if !s.scanning
+                || (s.accept_list_only && !s.accept_list.contains(&(RANDOM_ADDRESS, address)))
+            {
                 continue;
             }
             if !(s.filter_duplicates && p.reported) {
-                reports.push(report(ADV_IND, &p.peripheral, p.peripheral.advertising_data()));
+                reports.push(report(
+                    ADV_IND,
+                    &p.peripheral,
+                    p.peripheral.advertising_data(),
+                ));
                 p.reported = true;
                 p.delivered += 1;
             }
             if s.active_scan && !(s.filter_duplicates && p.responded) {
-                reports.push(report(SCAN_RSP, &p.peripheral, p.peripheral.scan_response()));
+                reports.push(report(
+                    SCAN_RSP,
+                    &p.peripheral,
+                    p.peripheral.scan_response(),
+                ));
                 p.responded = true;
             }
         }
@@ -726,18 +766,38 @@ impl HciController {
 
     /// Make the connection LE Create Connection waits for, to peripheral `id`.
     fn connect(&mut self, id: &str) {
-        let Some(c) = self.settings.connecting.take() else { return };
-        let Some(p) = self.air.iter().find(|p| p.id == id) else { return };
+        let Some(c) = self.settings.connecting.take() else {
+            return;
+        };
+        let Some(p) = self.air.iter().find(|p| p.id == id) else {
+            return;
+        };
         let address = p.peripheral.address();
-        let own = if c.own_type & 1 == 0 { (self.address, 0) } else { (self.settings.random_address.unwrap_or(self.address), 1) };
+        let own = if c.own_type & 1 == 0 {
+            (self.address, 0)
+        } else {
+            (self.settings.random_address.unwrap_or(self.address), 1)
+        };
         let smp_address = |(a, kind): ([u8; 6], u8)| {
             let mut out = [kind; 7];
             out[..6].copy_from_slice(&reversed(a));
             out
         };
-        let addresses = Addresses { initiator: smp_address(own), responder: smp_address((address, RANDOM_ADDRESS)) };
+        let addresses = Addresses {
+            initiator: smp_address(own),
+            responder: smp_address((address, RANDOM_ADDRESS)),
+        };
         let handle = self.new_handle();
-        self.links.push(Link { handle, peer: id.to_string(), parameters: c.parameters, mtu: att::DEFAULT_MTU, rx: Vec::new(), addresses, encryption: None, keys_due: Vec::new() });
+        self.links.push(Link {
+            handle,
+            peer: id.to_string(),
+            parameters: c.parameters,
+            mtu: att::DEFAULT_MTU,
+            rx: Vec::new(),
+            addresses,
+            encryption: None,
+            keys_due: Vec::new(),
+        });
         let mut e = vec![SUCCESS];
         e.extend_from_slice(&handle.to_le_bytes());
         e.extend_from_slice(&[CENTRAL, RANDOM_ADDRESS]);
@@ -753,7 +813,8 @@ impl HciController {
     /// the host never says are free again.
     fn flush(&mut self, handle: u16) {
         self.host_holds.retain(|(h, _)| *h != handle);
-        self.acl_out.retain(|p| u16::from_le_bytes([p[0], p[1]]) & 0x0FFF != handle);
+        self.acl_out
+            .retain(|p| u16::from_le_bytes([p[0], p[1]]) & 0x0FFF != handle);
     }
 
     /// End connection `index`, for `reason`: a pairing under way is abandoned, the peripheral
@@ -778,7 +839,9 @@ impl HciController {
     /// length, then the data. The fragments of an L2CAP frame are joined, and a whole frame
     /// goes to the peripheral, whose answer comes back from [`HciController::take_acl`].
     pub fn acl(&mut self, packet: &[u8]) {
-        let Some((&[a, b, c, d], data)) = packet.split_first_chunk::<4>() else { return };
+        let Some((&[a, b, c, d], data)) = packet.split_first_chunk::<4>() else {
+            return;
+        };
         let head = u16::from_le_bytes([a, b]);
         let handle = head & 0x0FFF;
         if data.len() != u16::from_le_bytes([c, d]) as usize {
@@ -803,15 +866,26 @@ impl HciController {
         } else {
             link.rx = data.to_vec();
         }
-        let Some(&[l0, l1, c0, c1]) = link.rx.first_chunk::<4>() else { return };
+        let Some(&[l0, l1, c0, c1]) = link.rx.first_chunk::<4>() else {
+            return;
+        };
         let length = u16::from_le_bytes([l0, l1]) as usize;
         if link.rx.len() < 4 + length {
             return;
         }
         let frame = std::mem::take(&mut link.rx);
-        let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) else { return };
+        let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) else {
+            return;
+        };
         let (gatt, smp) = p.peripheral.servers();
-        let answers = l2cap::receive(u16::from_le_bytes([c0, c1]), &frame[4..4 + length], gatt, smp, &mut link.mtu, link.addresses);
+        let answers = l2cap::receive(
+            u16::from_le_bytes([c0, c1]),
+            &frame[4..4 + length],
+            gatt,
+            smp,
+            &mut link.mtu,
+            link.addresses,
+        );
         for (cid, payload) in answers {
             self.send_acl(handle, &l2cap::frame(cid, &payload));
         }
@@ -824,7 +898,9 @@ impl HciController {
     fn encrypt(&mut self, index: usize, ediv: u16, rand: [u8; 8], ltk: [u8; 16]) {
         let link = &mut self.links[index];
         let [lo, hi] = link.handle.to_le_bytes();
-        let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) else { return };
+        let Some(p) = self.air.iter_mut().find(|p| p.id == link.peer) else {
+            return;
+        };
         let (gatt, smp) = p.peripheral.servers();
         let Some(key) = smp.key_for(ediv, rand) else {
             self.event(EV_ENCRYPTION_CHANGE, &[PIN_OR_KEY_MISSING, lo, hi, 0]);
@@ -836,7 +912,11 @@ impl HciController {
         }
         let refresh = link.encryption.replace(key).is_some();
         link.keys_due = smp.encrypted(&key);
-        gatt.set_link(LinkSecurity { encrypted: true, authenticated: key.authenticated, bonded: smp.bonded() });
+        gatt.set_link(LinkSecurity {
+            encrypted: true,
+            authenticated: key.authenticated,
+            bonded: smp.bonded(),
+        });
         if refresh {
             self.event(EV_KEY_REFRESH_COMPLETE, &[SUCCESS, lo, hi]);
         } else {
@@ -846,7 +926,9 @@ impl HciController {
 
     /// SMP PDUs from the peripheral, to the host on connection `index`.
     fn send_smp(&mut self, index: Option<usize>, pdus: Vec<Vec<u8>>) {
-        let Some(handle) = index.map(|i| self.links[i].handle) else { return };
+        let Some(handle) = index.map(|i| self.links[i].handle) else {
+            return;
+        };
         for pdu in pdus {
             self.send_acl(handle, &l2cap::frame(l2cap::SMP, &pdu));
         }
@@ -870,7 +952,13 @@ impl HciController {
             return self.acl_out.pop_front();
         }
         // The host's buffers are full: the data waits until it says it has processed some.
-        if self.host_holds.iter().map(|&(_, n)| u32::from(n)).sum::<u32>() >= u32::from(s.host_acl_packets) {
+        if self
+            .host_holds
+            .iter()
+            .map(|&(_, n)| u32::from(n))
+            .sum::<u32>()
+            >= u32::from(s.host_acl_packets)
+        {
             return None;
         }
         let packet = self.acl_out.pop_front()?;
@@ -888,15 +976,27 @@ impl HciController {
             return result;
         }
         let link = self.links.iter().position(|l| l.peer == id);
-        let Some(p) = self.air.iter_mut().find(|p| p.id == id) else { return Err(Error::internal(format!("{id} is not on the air"))) };
+        let Some(p) = self.air.iter_mut().find(|p| p.id == id) else {
+            return Err(Error::internal(format!("{id} is not on the air")));
+        };
         Ok(match command {
-            BleCommand::Set { characteristic, value } => {
+            BleCommand::Set {
+                characteristic,
+                value,
+            } => {
                 p.peripheral.gatt().set(*characteristic, value)?;
                 json!({ "set": characteristic.to_string() })
             }
-            BleCommand::Notify { characteristic, value } => {
+            BleCommand::Notify {
+                characteristic,
+                value,
+            } => {
                 let mtu = link.map(|i| self.links[i].mtu);
-                match p.peripheral.gatt().notification(*characteristic, value.as_deref(), mtu)? {
+                match p
+                    .peripheral
+                    .gatt()
+                    .notification(*characteristic, value.as_deref(), mtu)?
+                {
                     Ok((kind, pdu)) => {
                         let handle = self.links[link.expect("a host to send to")].handle;
                         self.send_acl(handle, &l2cap::frame(l2cap::ATT, &pdu));
@@ -905,7 +1005,10 @@ impl HciController {
                     Err(why) => json!({ "sent": null, "why": why }),
                 }
             }
-            BleCommand::Fail { characteristic, error } => {
+            BleCommand::Fail {
+                characteristic,
+                error,
+            } => {
                 p.peripheral.gatt().fail(*characteristic, *error)?;
                 json!({ "failing": error.map(super::att_error_name) })
             }
@@ -928,13 +1031,17 @@ impl HciController {
                 json!({ "in_range": in_range })
             }
             BleCommand::Disconnect => {
-                let Some(i) = link else { return Err(Error::invalid(format!("{id} is not connected"))) };
+                let Some(i) = link else {
+                    return Err(Error::invalid(format!("{id} is not connected")));
+                };
                 self.disconnect(i, REMOTE_USER_TERMINATED);
                 json!({ "disconnected": true })
             }
             BleCommand::Pair => {
                 if link.is_none() {
-                    return Err(Error::invalid(format!("{id} is not connected: a host pairs over a connection")));
+                    return Err(Error::invalid(format!(
+                        "{id} is not connected: a host pairs over a connection"
+                    )));
                 }
                 let pdu = p.peripheral.smp().security_request();
                 self.send_smp(link, vec![pdu]);
@@ -962,21 +1069,37 @@ impl HciController {
     /// `ble <id> notify` does.
     pub fn peripheral_input(&mut self, id: &str, report: &[u8]) -> Result<Value> {
         let link = self.links.iter().position(|l| l.peer == id);
-        let Some(p) = self.air.iter_mut().find(|p| p.id == id) else { return Err(Error::internal(format!("{id} is not on the air"))) };
-        Ok(match p.peripheral.input_report(report, link.map(|i| self.links[i].mtu))? {
-            Ok((kind, pdu)) => {
-                let handle = self.links[link.expect("a host to send to")].handle;
-                self.send_acl(handle, &l2cap::frame(l2cap::ATT, &pdu));
-                json!({ "sent": kind })
-            }
-            Err(why) => json!({ "sent": null, "why": why }),
-        })
+        let Some(p) = self.air.iter_mut().find(|p| p.id == id) else {
+            return Err(Error::internal(format!("{id} is not on the air")));
+        };
+        Ok(
+            match p
+                .peripheral
+                .input_report(report, link.map(|i| self.links[i].mtu))?
+            {
+                Ok((kind, pdu)) => {
+                    let handle = self.links[link.expect("a host to send to")].handle;
+                    self.send_acl(handle, &l2cap::frame(l2cap::ATT, &pdu));
+                    json!({ "sent": kind })
+                }
+                Err(why) => json!({ "sent": null, "why": why }),
+            },
+        )
     }
 
     /// Put a peripheral in range, advertising from `now`.
     pub fn add_peripheral(&mut self, id: &str, peripheral: Peripheral, now: u64) {
         self.remove_peripheral(id);
-        self.air.push(InRange { id: id.to_string(), peripheral, due: now, reported: false, responded: false, delivered: 0, advertise: true, in_range: true });
+        self.air.push(InRange {
+            id: id.to_string(),
+            peripheral,
+            due: now,
+            reported: false,
+            responded: false,
+            delivered: 0,
+            advertise: true,
+            in_range: true,
+        });
     }
 
     /// Take a peripheral out of range. A connection to it ends as one to a device that went
@@ -1223,10 +1346,13 @@ impl HciController {
                 ok(&[])
             }
             // A count of handles, then each with how many of its packets the host is done with.
-            HOST_NUMBER_OF_COMPLETED_PACKETS if p.first().is_some_and(|&n| sized(1 + 4 * usize::from(n))) => {
+            HOST_NUMBER_OF_COMPLETED_PACKETS
+                if p.first().is_some_and(|&n| sized(1 + 4 * usize::from(n))) =>
+            {
                 for c in p[1..].chunks_exact(4) {
                     let handle = u16::from_le_bytes([c[0], c[1]]) & 0x0FFF;
-                    if let Some((_, held)) = self.host_holds.iter_mut().find(|(h, _)| *h == handle) {
+                    if let Some((_, held)) = self.host_holds.iter_mut().find(|(h, _)| *h == handle)
+                    {
                         *held = held.saturating_sub(u16::from_le_bytes([c[2], c[3]]));
                     }
                 }
@@ -1297,7 +1423,18 @@ impl HciController {
                 0 => ok(&[&[0, MAX_FEATURES_PAGE][..], &FEATURES].concat()),
                 // Page 1 is the host's (Vol 2 Part C §3.3): Secure Simple Pairing (Host
                 // Support), bit 64, and LE Supported (Host), bit 65, as the host wrote them.
-                1 => ok(&[1, MAX_FEATURES_PAGE, s.simple_pairing as u8 | (s.le_host as u8) << 1, 0, 0, 0, 0, 0, 0, 0]),
+                1 => ok(&[
+                    1,
+                    MAX_FEATURES_PAGE,
+                    s.simple_pairing as u8 | (s.le_host as u8) << 1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ]),
                 _ => fail(INVALID_PARAMETERS),
             },
             READ_BUFFER_SIZE if sized(0) => {
@@ -1337,7 +1474,9 @@ impl HciController {
             LE_READ_ADVERTISING_TX_POWER if sized(0) => ok(&[0]),
             // The data's length, then 31 octets (§7.8.7, §7.8.8). No
             // other central is on the air to scan for it.
-            LE_SET_ADVERTISING_DATA | LE_SET_SCAN_RESPONSE_DATA if sized(32) && p[0] <= 31 => ok(&[]),
+            LE_SET_ADVERTISING_DATA | LE_SET_SCAN_RESPONSE_DATA if sized(32) && p[0] <= 31 => {
+                ok(&[])
+            }
             LE_SET_ADVERTISING_ENABLE if sized(1) && p[0] <= 1 => {
                 // Advertising from a random address needs one set first (§7.8.9). The own
                 // address type is octet 5 of the advertising parameters (§7.8.5).
@@ -1399,27 +1538,49 @@ impl HciController {
             LE_READ_SUPPORTED_STATES if sized(0) => ok(&LE_STATES),
             // A key and a block, least significant octet first: the block encrypted with AES-128
             // (§7.8.22).
-            LE_ENCRYPT if sized(32) => ok(&crypto::e(p[..16].try_into().expect("16"), p[16..].try_into().expect("16"))),
+            LE_ENCRYPT if sized(32) => ok(&crypto::e(
+                p[..16].try_into().expect("16"),
+                p[16..].try_into().expect("16"),
+            )),
             // A handle, Rand, EDIV and the LTK (§7.8.24). The Encryption Change or Key Refresh
             // Complete event comes after the Command Status.
             LE_ENABLE_ENCRYPTION if sized(28) => {
-                let Some(i) = self.link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
-                self.encrypt(i, u16::from_le_bytes([p[10], p[11]]), p[2..10].try_into().expect("8"), p[12..].try_into().expect("16"));
+                let Some(i) = self.link(p) else {
+                    return Reply::Status(UNKNOWN_CONNECTION);
+                };
+                self.encrypt(
+                    i,
+                    u16::from_le_bytes([p[10], p[11]]),
+                    p[2..10].try_into().expect("8"),
+                    p[12..].try_into().expect("16"),
+                );
                 Reply::Status(SUCCESS)
             }
             // An LE connection's signal strength in dBm (§7.5.4).
             READ_RSSI if sized(2) => {
-                let Some(i) = self.link(p) else { return Reply::Complete(vec![UNKNOWN_CONNECTION, p[0], p[1], 0]) };
-                let rssi = self.air.iter().find(|a| a.id == self.links[i].peer).map_or(0, |a| a.peripheral.rssi());
+                let Some(i) = self.link(p) else {
+                    return Reply::Complete(vec![UNKNOWN_CONNECTION, p[0], p[1], 0]);
+                };
+                let rssi = self
+                    .air
+                    .iter()
+                    .find(|a| a.id == self.links[i].peer)
+                    .map_or(0, |a| a.peripheral.rssi());
                 ok(&[p[0], p[1], rssi as u8])
             }
             // The size of the key the link is encrypted with, in octets (§7.5.7).
             READ_ENCRYPTION_KEY_SIZE if sized(2) => {
                 if let Some(i) = self.classic_link(p) {
                     // E0 with a full-size key.
-                    return if self.classic_links[i].encrypted { ok(&[p[0], p[1], 16]) } else { Reply::Complete(vec![DISALLOWED, p[0], p[1], 0]) };
+                    return if self.classic_links[i].encrypted {
+                        ok(&[p[0], p[1], 16])
+                    } else {
+                        Reply::Complete(vec![DISALLOWED, p[0], p[1], 0])
+                    };
                 }
-                let Some(i) = self.link(p) else { return Reply::Complete(vec![UNKNOWN_CONNECTION, p[0], p[1], 0]) };
+                let Some(i) = self.link(p) else {
+                    return Reply::Complete(vec![UNKNOWN_CONNECTION, p[0], p[1], 0]);
+                };
                 match self.links[i].encryption {
                     Some(k) => ok(&[p[0], p[1], k.size]),
                     None => Reply::Complete(vec![DISALLOWED, p[0], p[1], 0]),
@@ -1431,18 +1592,33 @@ impl HciController {
                 if s.connecting.is_some() {
                     return Reply::Status(DISALLOWED);
                 }
-                let Some(parameters) = Parameters::parse(&p[13..21]) else { return Reply::Status(INVALID_PARAMETERS) };
+                let Some(parameters) = Parameters::parse(&p[13..21]) else {
+                    return Reply::Status(INVALID_PARAMETERS);
+                };
                 let peer = (p[5], reversed(p[6..12].try_into().expect("6 bytes")));
                 // One connection to a device at a time (§7.8.12). An accept list may name others.
-                if p[4] == 0 && self.links.iter().any(|l| self.air.iter().any(|a| a.id == l.peer && a.peripheral.address() == peer.1)) {
+                if p[4] == 0
+                    && self.links.iter().any(|l| {
+                        self.air
+                            .iter()
+                            .any(|a| a.id == l.peer && a.peripheral.address() == peer.1)
+                    })
+                {
                     return Reply::Status(CONNECTION_ALREADY_EXISTS);
                 }
-                s.connecting = Some(Connecting { accept_list: p[4] == 1, peer, parameters, own_type: p[12] });
+                s.connecting = Some(Connecting {
+                    accept_list: p[4] == 1,
+                    peer,
+                    parameters,
+                    own_type: p[12],
+                });
                 Reply::Status(SUCCESS)
             }
             // Cancelled, the connection completes with Unknown Connection Identifier (§7.8.13).
             LE_CREATE_CONNECTION_CANCEL if sized(0) => {
-                let Some(c) = s.connecting.take() else { return fail(DISALLOWED) };
+                let Some(c) = s.connecting.take() else {
+                    return fail(DISALLOWED);
+                };
                 let mut e = vec![UNKNOWN_CONNECTION, 0, 0, CENTRAL, c.peer.0];
                 e.extend_from_slice(&reversed(c.peer.1));
                 e.extend_from_slice(&[0; 7]);
@@ -1458,7 +1634,9 @@ impl HciController {
                     self.classic_disconnect(i, LOCAL_HOST_TERMINATED);
                     return Reply::Status(SUCCESS);
                 }
-                let Some(i) = self.link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
+                let Some(i) = self.link(p) else {
+                    return Reply::Status(UNKNOWN_CONNECTION);
+                };
                 self.disconnect(i, LOCAL_HOST_TERMINATED);
                 Reply::Status(SUCCESS)
             }
@@ -1474,7 +1652,11 @@ impl HciController {
                 Reply::Status(SUCCESS)
             }
             // The host must leave at least two channels, and bits 37 to 39 are reserved (§7.8.19).
-            LE_SET_HOST_CHANNEL_CLASSIFICATION if sized(5) && p[4] & 0xE0 == 0 && p.iter().map(|b| b.count_ones()).sum::<u32>() >= 2 => {
+            LE_SET_HOST_CHANNEL_CLASSIFICATION
+                if sized(5)
+                    && p[4] & 0xE0 == 0
+                    && p.iter().map(|b| b.count_ones()).sum::<u32>() >= 2 =>
+            {
                 s.le_channels.copy_from_slice(p);
                 ok(&[])
             }
@@ -1492,20 +1674,29 @@ impl HciController {
                 if self.link(p).is_none() {
                     return Reply::Status(UNKNOWN_CONNECTION);
                 }
-                self.le_event(LE_REMOTE_FEATURES_COMPLETE, &[&[SUCCESS, p[0], p[1]][..], &LE_FEATURES].concat());
+                self.le_event(
+                    LE_REMOTE_FEATURES_COMPLETE,
+                    &[&[SUCCESS, p[0], p[1]][..], &LE_FEATURES].concat(),
+                );
                 Reply::Status(SUCCESS)
             }
             // A handle, the new parameters, and CE lengths (§7.8.18). The peripheral takes them.
             LE_CONNECTION_UPDATE if sized(14) => {
-                let Some(i) = self.link(p) else { return Reply::Status(UNKNOWN_CONNECTION) };
-                let Some(parameters) = Parameters::parse(&p[2..10]) else { return Reply::Status(INVALID_PARAMETERS) };
+                let Some(i) = self.link(p) else {
+                    return Reply::Status(UNKNOWN_CONNECTION);
+                };
+                let Some(parameters) = Parameters::parse(&p[2..10]) else {
+                    return Reply::Status(INVALID_PARAMETERS);
+                };
                 self.links[i].parameters = parameters;
                 let mut e = vec![SUCCESS, p[0], p[1]];
                 e.extend(parameters.bytes());
                 self.le_event(LE_CONNECTION_UPDATE_COMPLETE, &e);
                 Reply::Status(SUCCESS)
             }
-            _ if COMMANDS.iter().any(|&(c, _, _)| c == opcode) || opcode == READ_LOCAL_COMMANDS => fail(INVALID_PARAMETERS),
+            _ if COMMANDS.iter().any(|&(c, _, _)| c == opcode) || opcode == READ_LOCAL_COMMANDS => {
+                fail(INVALID_PARAMETERS)
+            }
             _ => {
                 if self.unknown.len() < MAX_UNKNOWN && !self.unknown.contains(&opcode) {
                     self.unknown.push(opcode);
@@ -1541,7 +1732,6 @@ fn reversed(mut a: [u8; 6]) -> [u8; 6] {
     a
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1576,10 +1766,17 @@ mod tests {
         let mut c = controller();
         let mut seen = std::collections::BTreeSet::new();
         for &(opcode, octet, bit) in COMMANDS {
-            assert!(seen.insert((octet, bit)), "two commands at octet {octet} bit {bit}");
+            assert!(
+                seen.insert((octet, bit)),
+                "two commands at octet {octet} bit {bit}"
+            );
             // Too long for any of them: each must know it, and say the parameters are wrong.
             let r = send(&mut c, opcode, &[0xEE; 250]);
-            let status = if r[0] == EV_COMMAND_STATUS { r[2] } else { r[5] };
+            let status = if r[0] == EV_COMMAND_STATUS {
+                r[2]
+            } else {
+                r[5]
+            };
             assert_eq!(status, INVALID_PARAMETERS, "opcode 0x{opcode:04x}");
         }
         assert_eq!(c.observed()["unknown_commands"], json!([]));
@@ -1594,7 +1791,10 @@ mod tests {
         // Reset is octet 5 bit 7, LE Set Scan Enable octet 26 bit 3 (§6.27).
         assert_ne!(r[1 + 5] & 0x80, 0);
         assert_ne!(r[1 + 26] & 0x08, 0);
-        assert_eq!(r[1..].iter().map(|b| b.count_ones()).sum::<u32>() as usize, COMMANDS.len());
+        assert_eq!(
+            r[1..].iter().map(|b| b.count_ones()).sum::<u32>() as usize,
+            COMMANDS.len()
+        );
     }
 
     #[test]
@@ -1608,7 +1808,10 @@ mod tests {
     fn version_and_address() {
         let mut c = controller();
         let v = complete(&mut c, READ_LOCAL_VERSION, &[]);
-        assert_eq!(v, [SUCCESS, VERSION_4_2, 1, 0, VERSION_4_2, 0xFF, 0xFF, 1, 0]);
+        assert_eq!(
+            v,
+            [SUCCESS, VERSION_4_2, 1, 0, VERSION_4_2, 0xFF, 0xFF, 1, 0]
+        );
         let a = complete(&mut c, READ_BD_ADDR, &[]);
         let mut wire = c.address();
         wire.reverse();
@@ -1636,8 +1839,14 @@ mod tests {
         assert_eq!(complete(&mut c, READ_LOCAL_EXTENDED_FEATURES, &[1])[3], 0);
         complete(&mut c, WRITE_SIMPLE_PAIRING_MODE, &[1]);
         complete(&mut c, WRITE_LE_HOST_SUPPORT, &[1, 0]);
-        assert_eq!(complete(&mut c, READ_LOCAL_EXTENDED_FEATURES, &[1])[3], 0b11);
-        assert_eq!(complete(&mut c, READ_LOCAL_EXTENDED_FEATURES, &[0])[3..], FEATURES);
+        assert_eq!(
+            complete(&mut c, READ_LOCAL_EXTENDED_FEATURES, &[1])[3],
+            0b11
+        );
+        assert_eq!(
+            complete(&mut c, READ_LOCAL_EXTENDED_FEATURES, &[0])[3..],
+            FEATURES
+        );
     }
 
     #[test]
@@ -1647,7 +1856,10 @@ mod tests {
         let mut packet = INQUIRY.to_le_bytes().to_vec();
         packet.extend_from_slice(&[5, 0x33, 0x8B, 0x9E, 2, 0]);
         c.command(&packet, 1_000);
-        assert_eq!(c.take_event().unwrap(), [EV_COMMAND_STATUS, 4, SUCCESS, 1, 0x01, 0x04]);
+        assert_eq!(
+            c.take_event().unwrap(),
+            [EV_COMMAND_STATUS, 4, SUCCESS, 1, 0x01, 0x04]
+        );
         c.tick(1_000 + 2 * INQUIRY_UNIT_US - 1);
         assert!(c.take_event().is_none());
         c.tick(1_000 + 2 * INQUIRY_UNIT_US);
@@ -1672,7 +1884,10 @@ mod tests {
     fn scan_parameters_are_refused_while_scanning() {
         let mut c = controller();
         assert_eq!(complete(&mut c, LE_SET_SCAN_ENABLE, &[1, 0]), [SUCCESS]);
-        assert_eq!(complete(&mut c, LE_SET_SCAN_PARAMETERS, &[1, 0x10, 0, 0x10, 0, 0, 0]), [DISALLOWED]);
+        assert_eq!(
+            complete(&mut c, LE_SET_SCAN_PARAMETERS, &[1, 0x10, 0, 0x10, 0, 0, 0]),
+            [DISALLOWED]
+        );
         assert_eq!(c.observed()["le_scanning"], true);
     }
 
@@ -1680,27 +1895,51 @@ mod tests {
     fn the_accept_list_has_room_for_eight() {
         let mut c = controller();
         for i in 0..ACCEPT_LIST_SIZE as u8 {
-            assert_eq!(complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, i, 0, 0, 0, 0, 0]), [SUCCESS]);
+            assert_eq!(
+                complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, i, 0, 0, 0, 0, 0]),
+                [SUCCESS]
+            );
         }
-        assert_eq!(complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, 9, 0, 0, 0, 0, 0]), [MEMORY_EXCEEDED]);
-        assert_eq!(complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, 0, 0, 0, 0, 0, 0]), [SUCCESS], "already there");
+        assert_eq!(
+            complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, 9, 0, 0, 0, 0, 0]),
+            [MEMORY_EXCEEDED]
+        );
+        assert_eq!(
+            complete(&mut c, LE_ADD_TO_ACCEPT_LIST, &[0, 0, 0, 0, 0, 0, 0]),
+            [SUCCESS],
+            "already there"
+        );
     }
 
     /// LE Set Event Mask and Set Event Mask as BlueZ leaves them: LE Meta and the LE
     /// Advertising Report let through.
     fn unmask_le(c: &mut HciController) {
-        complete(c, SET_EVENT_MASK, &(DEFAULT_EVENT_MASK | 1 << 61).to_le_bytes());
+        complete(
+            c,
+            SET_EVENT_MASK,
+            &(DEFAULT_EVENT_MASK | 1 << 61).to_le_bytes(),
+        );
         complete(c, LE_SET_EVENT_MASK, &0x1Fu64.to_le_bytes());
     }
 
     fn heart_rate() -> Peripheral {
         let spec = crate::GattSpec::preset("heart-rate").unwrap();
-        Peripheral::new(&spec, "agent-hardware Heart Rate", "AH0001-ble1", Default::default()).unwrap()
+        Peripheral::new(
+            &spec,
+            "agent-hardware Heart Rate",
+            "AH0001-ble1",
+            Default::default(),
+        )
+        .unwrap()
     }
 
     /// Scan with `active` and `duplicates` filtering, from time 0.
     fn scan(c: &mut HciController, active: bool, duplicates: bool) {
-        complete(c, LE_SET_SCAN_PARAMETERS, &[active as u8, 0x10, 0, 0x10, 0, 0, 0]);
+        complete(
+            c,
+            LE_SET_SCAN_PARAMETERS,
+            &[active as u8, 0x10, 0, 0x10, 0, 0, 0],
+        );
         complete(c, LE_SET_SCAN_ENABLE, &[1, duplicates as u8]);
     }
 
@@ -1721,11 +1960,23 @@ mod tests {
         let mut address = p.address();
         address.reverse();
         // LE Meta, subevent 2, one report, ADV_IND from a random address, the data, RSSI.
-        assert_eq!(&r[0][..5], &[EV_LE_META, (r[0].len() - 2) as u8, LE_ADVERTISING_REPORT, 1, ADV_IND]);
+        assert_eq!(
+            &r[0][..5],
+            &[
+                EV_LE_META,
+                (r[0].len() - 2) as u8,
+                LE_ADVERTISING_REPORT,
+                1,
+                ADV_IND
+            ]
+        );
         assert_eq!(r[0][5], RANDOM_ADDRESS);
         assert_eq!(&r[0][6..12], &address);
         assert_eq!(r[0][12] as usize, p.advertising_data().len());
-        assert_eq!(&r[0][13..13 + p.advertising_data().len()], p.advertising_data());
+        assert_eq!(
+            &r[0][13..13 + p.advertising_data().len()],
+            p.advertising_data()
+        );
         assert_eq!(*r[0].last().unwrap() as i8, p.rssi());
         assert_eq!(r[1][4], SCAN_RSP);
         assert_eq!(c.peripheral_observed("ble1").unwrap()["discovered"], true);
@@ -1738,7 +1989,11 @@ mod tests {
         c.add_peripheral("ble1", heart_rate(), 0);
         scan(&mut c, false, true);
         c.tick(0);
-        assert_eq!(reports(&mut c).len(), 1, "a passive scan asks for no scan response");
+        assert_eq!(
+            reports(&mut c).len(),
+            1,
+            "a passive scan asks for no scan response"
+        );
         c.tick(ADVERTISING_INTERVAL_US);
         assert!(reports(&mut c).is_empty());
         // Scanning again starts over.
@@ -1758,7 +2013,10 @@ mod tests {
         c.tick(ADVERTISING_INTERVAL_US / 2);
         c.tick(ADVERTISING_INTERVAL_US);
         assert_eq!(reports(&mut c).len(), 2);
-        assert_eq!(c.peripheral_observed("ble1").unwrap()["reports_delivered"], 2);
+        assert_eq!(
+            c.peripheral_observed("ble1").unwrap()["reports_delivered"],
+            2
+        );
     }
 
     #[test]
@@ -1817,7 +2075,11 @@ mod tests {
         let e = c.take_event().expect("LE Connection Complete");
         assert_eq!(&e[2..6], &[LE_CONNECTION_COMPLETE, SUCCESS, 1, 0]);
         assert_eq!(&e[6..8], &[CENTRAL, RANDOM_ADDRESS]);
-        assert_eq!(&e[14..20], &[0x18, 0, 0, 0, 0x90, 0x01], "the minimum interval, the latency and the timeout");
+        assert_eq!(
+            &e[14..20],
+            &[0x18, 0, 0, 0, 0x90, 0x01],
+            "the minimum interval, the latency and the timeout"
+        );
         (c, u16::from_le_bytes([e[4], e[5]]))
     }
 
@@ -1836,7 +2098,14 @@ mod tests {
         c.tick(ADVERTISING_INTERVAL_US);
         assert!(reports(&mut c).is_empty());
         let o = c.peripheral_observed("ble1").unwrap();
-        assert_eq!((o["connected"].clone(), o["advertising"].clone(), o["mtu"].clone()), (json!(true), json!(false), json!(23)));
+        assert_eq!(
+            (
+                o["connected"].clone(),
+                o["advertising"].clone(),
+                o["mtu"].clone()
+            ),
+            (json!(true), json!(false), json!(23))
+        );
         assert_eq!(c.observed()["connections"], json!(["ble1"]));
     }
 
@@ -1849,8 +2118,17 @@ mod tests {
         assert!(c.take_acl().is_none(), "half a frame");
         c.acl(&acl(handle, PB_CONTINUING, &frame[3..]));
         // Each packet's buffer comes back free.
-        assert_eq!(reports(&mut c), [vec![EV_COMPLETED_PACKETS, 5, 1, 1, 0, 1, 0], vec![EV_COMPLETED_PACKETS, 5, 1, 1, 0, 1, 0]]);
-        assert_eq!(c.take_acl().unwrap(), acl(handle, PB_FIRST, &l2cap::frame(l2cap::ATT, &[0x03, 247, 0])));
+        assert_eq!(
+            reports(&mut c),
+            [
+                vec![EV_COMPLETED_PACKETS, 5, 1, 1, 0, 1, 0],
+                vec![EV_COMPLETED_PACKETS, 5, 1, 1, 0, 1, 0]
+            ]
+        );
+        assert_eq!(
+            c.take_acl().unwrap(),
+            acl(handle, PB_FIRST, &l2cap::frame(l2cap::ATT, &[0x03, 247, 0]))
+        );
         assert_eq!(c.peripheral_observed("ble1").unwrap()["mtu"], 247);
         // Data for another handle goes nowhere.
         c.acl(&acl(handle + 1, 0b00, &frame));
@@ -1864,7 +2142,20 @@ mod tests {
         packet.extend_from_slice(&[3, handle as u8, 0, 0x13]);
         c.command(&packet, 0);
         let [lo, hi] = handle.to_le_bytes();
-        assert_eq!(reports(&mut c), [vec![EV_COMMAND_STATUS, 4, SUCCESS, 1, 0x06, 0x04], vec![EV_DISCONNECTION_COMPLETE, 4, SUCCESS, lo, hi, LOCAL_HOST_TERMINATED]]);
+        assert_eq!(
+            reports(&mut c),
+            [
+                vec![EV_COMMAND_STATUS, 4, SUCCESS, 1, 0x06, 0x04],
+                vec![
+                    EV_DISCONNECTION_COMPLETE,
+                    4,
+                    SUCCESS,
+                    lo,
+                    hi,
+                    LOCAL_HOST_TERMINATED
+                ]
+            ]
+        );
         scan(&mut c, false, false);
         reports(&mut c);
         c.tick(ADVERTISING_INTERVAL_US);
@@ -1887,9 +2178,16 @@ mod tests {
         create_connection(&mut c, heart_rate().address());
         c.command(&[0x0E, 0x20, 0], 0);
         let e = reports(&mut c);
-        assert_eq!(e[0], [EV_COMMAND_COMPLETE, 4, 1, 0x0E, 0x20, SUCCESS], "Command Complete first");
+        assert_eq!(
+            e[0],
+            [EV_COMMAND_COMPLETE, 4, 1, 0x0E, 0x20, SUCCESS],
+            "Command Complete first"
+        );
         assert_eq!(&e[1][2..4], &[LE_CONNECTION_COMPLETE, UNKNOWN_CONNECTION]);
-        assert_eq!(complete(&mut c, LE_CREATE_CONNECTION_CANCEL, &[]), [DISALLOWED]);
+        assert_eq!(
+            complete(&mut c, LE_CREATE_CONNECTION_CANCEL, &[]),
+            [DISALLOWED]
+        );
     }
 
     #[test]
@@ -1898,27 +2196,62 @@ mod tests {
         let [lo, hi] = handle.to_le_bytes();
         c.command(&[0x1D, 0x04, 2, lo, hi], 0);
         let e = reports(&mut c);
-        assert_eq!(e[1], [EV_REMOTE_VERSION, 8, SUCCESS, lo, hi, VERSION_4_2, 0xFF, 0xFF, 1, 0]);
+        assert_eq!(
+            e[1],
+            [
+                EV_REMOTE_VERSION,
+                8,
+                SUCCESS,
+                lo,
+                hi,
+                VERSION_4_2,
+                0xFF,
+                0xFF,
+                1,
+                0
+            ]
+        );
         c.command(&[0x16, 0x20, 2, lo, hi], 0);
         assert_eq!(reports(&mut c)[1][2], LE_REMOTE_FEATURES_COMPLETE);
     }
 
     fn ble(c: &mut HciController, words: &str) -> Result<Value> {
-        let command = BleCommand::parse(&words.split(' ').map(String::from).collect::<Vec<_>>()).unwrap();
+        let command =
+            BleCommand::parse(&words.split(' ').map(String::from).collect::<Vec<_>>()).unwrap();
         c.peripheral_command("ble1", &command)
     }
 
     #[test]
     fn a_notification_goes_to_a_subscribed_host() {
         let (mut c, handle) = connected();
-        assert_eq!(ble(&mut c, "notify 2a37 0050").unwrap(), json!({ "sent": null, "why": "the host has not subscribed to 2a37" }));
+        assert_eq!(
+            ble(&mut c, "notify 2a37 0050").unwrap(),
+            json!({ "sent": null, "why": "the host has not subscribed to 2a37" })
+        );
         // The host writes the Heart Rate Measurement's configuration (handle 18): notify.
-        c.acl(&acl(handle, 0b00, &l2cap::frame(l2cap::ATT, &[0x12, 18, 0, 1, 0])));
+        c.acl(&acl(
+            handle,
+            0b00,
+            &l2cap::frame(l2cap::ATT, &[0x12, 18, 0, 1, 0]),
+        ));
         reports(&mut c);
         c.take_acl();
-        assert_eq!(ble(&mut c, "notify 2a37 0048").unwrap(), json!({ "sent": "notification" }));
-        assert_eq!(c.take_acl().unwrap(), acl(handle, PB_FIRST, &l2cap::frame(l2cap::ATT, &[0x1B, 17, 0, 0x00, 0x48])));
-        assert!(ble(&mut c, "notify 2a38").is_err(), "Body Sensor Location does not notify");
+        assert_eq!(
+            ble(&mut c, "notify 2a37 0048").unwrap(),
+            json!({ "sent": "notification" })
+        );
+        assert_eq!(
+            c.take_acl().unwrap(),
+            acl(
+                handle,
+                PB_FIRST,
+                &l2cap::frame(l2cap::ATT, &[0x1B, 17, 0, 0x00, 0x48])
+            )
+        );
+        assert!(
+            ble(&mut c, "notify 2a38").is_err(),
+            "Body Sensor Location does not notify"
+        );
     }
 
     #[test]
@@ -1926,7 +2259,17 @@ mod tests {
         let (mut c, handle) = connected();
         ble(&mut c, "disconnect").unwrap();
         let [lo, hi] = handle.to_le_bytes();
-        assert_eq!(c.take_event().unwrap(), [EV_DISCONNECTION_COMPLETE, 4, SUCCESS, lo, hi, REMOTE_USER_TERMINATED]);
+        assert_eq!(
+            c.take_event().unwrap(),
+            [
+                EV_DISCONNECTION_COMPLETE,
+                4,
+                SUCCESS,
+                lo,
+                hi,
+                REMOTE_USER_TERMINATED
+            ]
+        );
         assert!(ble(&mut c, "disconnect").is_err(), "not connected");
     }
 
@@ -1965,7 +2308,10 @@ mod tests {
         c.add_peripheral("ble1", heart_rate(), 0);
         scan(&mut c, false, false);
         c.tick(0);
-        assert!(reports(&mut c).is_empty(), "the default event mask leaves LE Meta out");
+        assert!(
+            reports(&mut c).is_empty(),
+            "the default event mask leaves LE Meta out"
+        );
     }
 
     #[test]
@@ -1985,14 +2331,25 @@ mod tests {
         c.acl(&acl(handle, PB_FIRST, &l2cap::frame(l2cap::SMP, pdu)));
         // Number Of Completed Packets.
         reports(c);
-        std::iter::from_fn(|| c.take_acl()).map(|packet| {
-            assert_eq!(&packet[6..8], &l2cap::SMP.to_le_bytes(), "on the SMP channel");
-            packet[8..].to_vec()
-        })
-        .collect()
+        std::iter::from_fn(|| c.take_acl())
+            .map(|packet| {
+                assert_eq!(
+                    &packet[6..8],
+                    &l2cap::SMP.to_le_bytes(),
+                    "on the SMP channel"
+                );
+                packet[8..].to_vec()
+            })
+            .collect()
     }
 
-    fn enable_encryption(c: &mut HciController, handle: u16, ediv: u16, rand: [u8; 8], ltk: [u8; 16]) -> Vec<Vec<u8>> {
+    fn enable_encryption(
+        c: &mut HciController,
+        handle: u16,
+        ediv: u16,
+        rand: [u8; 8],
+        ltk: [u8; 16],
+    ) -> Vec<Vec<u8>> {
         let mut p = handle.to_le_bytes().to_vec();
         p.extend_from_slice(&rand);
         p.extend_from_slice(&ediv.to_le_bytes());
@@ -2011,23 +2368,39 @@ mod tests {
     fn pair_legacy(c: &mut HciController, handle: u16) -> ([u8; 16], u16, [u8; 8]) {
         let preq = [0x01, 0x03, 0, 0x01, 16, 0, 0x01];
         let pres: [u8; 7] = smp(c, handle, &preq).remove(0).try_into().unwrap();
-        assert_eq!(pres, [0x02, 0x03, 0, 0x09, 16, 0, 0x01], "Just Works, bonding, its LTK to come");
+        assert_eq!(
+            pres,
+            [0x02, 0x03, 0, 0x09, 16, 0, 0x01],
+            "Just Works, bonding, its LTK to come"
+        );
         let ia = reversed(c.address());
         let ra = reversed(heart_rate().address());
-        let confirm = |r: &[u8; 16]| crypto::c1(&[0; 16], r, &preq, &pres, 0, &ia, RANDOM_ADDRESS, &ra);
+        let confirm =
+            |r: &[u8; 16]| crypto::c1(&[0; 16], r, &preq, &pres, 0, &ia, RANDOM_ADDRESS, &ra);
         let mrand = [7u8; 16];
         let sconfirm = smp(c, handle, &[&[0x03][..], &confirm(&mrand)].concat()).remove(0);
-        let srand: [u8; 16] = smp(c, handle, &[&[0x04][..], &mrand].concat()).remove(0)[1..].try_into().unwrap();
+        let srand: [u8; 16] = smp(c, handle, &[&[0x04][..], &mrand].concat()).remove(0)[1..]
+            .try_into()
+            .unwrap();
         assert_eq!(sconfirm[1..], confirm(&srand));
         let stk = crypto::s1(&[0; 16], &srand, &mrand);
         let events = enable_encryption(c, handle, 0, [0; 8], stk);
-        assert_eq!(events, [vec![EV_ENCRYPTION_CHANGE, 4, SUCCESS, handle as u8, 0, 1]]);
+        assert_eq!(
+            events,
+            [vec![EV_ENCRYPTION_CHANGE, 4, SUCCESS, handle as u8, 0, 1]]
+        );
         // The keys follow the event, at the next tick.
         assert!(c.take_acl().is_none());
         c.tick(0);
-        let keys: Vec<Vec<u8>> = std::iter::from_fn(|| c.take_acl()).map(|p| p[8..].to_vec()).collect();
+        let keys: Vec<Vec<u8>> = std::iter::from_fn(|| c.take_acl())
+            .map(|p| p[8..].to_vec())
+            .collect();
         assert_eq!((keys[0][0], keys[1][0]), (0x06, 0x07));
-        (keys[0][1..].try_into().unwrap(), u16::from_le_bytes([keys[1][1], keys[1][2]]), keys[1][3..].try_into().unwrap())
+        (
+            keys[0][1..].try_into().unwrap(),
+            u16::from_le_bytes([keys[1][1], keys[1][2]]),
+            keys[1][3..].try_into().unwrap(),
+        )
     }
 
     #[test]
@@ -2035,32 +2408,82 @@ mod tests {
         let (mut c, handle) = connected();
         let (ltk, ediv, rand) = pair_legacy(&mut c, handle);
         let o = c.peripheral_observed("ble1").unwrap();
-        assert_eq!((o["encrypted"].clone(), o["key_size"].clone(), o["authenticated"].clone()), (json!(true), json!(16), json!(false)));
-        assert_eq!((o["pairing"]["state"].clone(), o["pairing"]["bonded"].clone()), (json!("paired"), json!(true)));
-        assert_eq!(complete(&mut c, READ_ENCRYPTION_KEY_SIZE, &handle.to_le_bytes()), [SUCCESS, handle as u8, 0, 16]);
+        assert_eq!(
+            (
+                o["encrypted"].clone(),
+                o["key_size"].clone(),
+                o["authenticated"].clone()
+            ),
+            (json!(true), json!(16), json!(false))
+        );
+        assert_eq!(
+            (
+                o["pairing"]["state"].clone(),
+                o["pairing"]["bonded"].clone()
+            ),
+            (json!("paired"), json!(true))
+        );
+        assert_eq!(
+            complete(&mut c, READ_ENCRYPTION_KEY_SIZE, &handle.to_le_bytes()),
+            [SUCCESS, handle as u8, 0, 16]
+        );
         // Encrypting again refreshes the key.
-        complete(&mut c, SET_EVENT_MASK, &(DEFAULT_EVENT_MASK | 1 << 61 | 1 << 47).to_le_bytes());
-        assert_eq!(enable_encryption(&mut c, handle, ediv, rand, ltk), [vec![EV_KEY_REFRESH_COMPLETE, 3, SUCCESS, handle as u8, 0]]);
+        complete(
+            &mut c,
+            SET_EVENT_MASK,
+            &(DEFAULT_EVENT_MASK | 1 << 61 | 1 << 47).to_le_bytes(),
+        );
+        assert_eq!(
+            enable_encryption(&mut c, handle, ediv, rand, ltk),
+            [vec![EV_KEY_REFRESH_COMPLETE, 3, SUCCESS, handle as u8, 0]]
+        );
         // On a new connection, the bond's key encrypts it.
-        c.peripheral_command("ble1", &BleCommand::Disconnect).unwrap();
+        c.peripheral_command("ble1", &BleCommand::Disconnect)
+            .unwrap();
         reports(&mut c);
         create_connection(&mut c, heart_rate().address());
         c.tick(ADVERTISING_INTERVAL_US);
         let handle = u16::from_le_bytes(reports(&mut c)[0][4..6].try_into().unwrap());
-        assert_eq!(enable_encryption(&mut c, handle, ediv, rand, ltk), [vec![EV_ENCRYPTION_CHANGE, 4, SUCCESS, handle as u8, 0, 1]]);
+        assert_eq!(
+            enable_encryption(&mut c, handle, ediv, rand, ltk),
+            [vec![EV_ENCRYPTION_CHANGE, 4, SUCCESS, handle as u8, 0, 1]]
+        );
         assert_eq!(c.peripheral_observed("ble1").unwrap()["encrypted"], true);
     }
 
     #[test]
     fn a_key_the_peripheral_lacks_or_does_not_match_fails() {
         let (mut c, handle) = connected();
-        assert_eq!(enable_encryption(&mut c, handle, 1, [1; 8], [1; 16]), [vec![EV_ENCRYPTION_CHANGE, 4, PIN_OR_KEY_MISSING, handle as u8, 0, 0]]);
+        assert_eq!(
+            enable_encryption(&mut c, handle, 1, [1; 8], [1; 16]),
+            [vec![
+                EV_ENCRYPTION_CHANGE,
+                4,
+                PIN_OR_KEY_MISSING,
+                handle as u8,
+                0,
+                0
+            ]]
+        );
         let (_, ediv, rand) = pair_legacy(&mut c, handle);
         let events = enable_encryption(&mut c, handle, ediv, rand, [0; 16]);
-        assert_eq!(events, [vec![EV_DISCONNECTION_COMPLETE, 4, SUCCESS, handle as u8, 0, MIC_FAILURE]]);
+        assert_eq!(
+            events,
+            [vec![
+                EV_DISCONNECTION_COMPLETE,
+                4,
+                SUCCESS,
+                handle as u8,
+                0,
+                MIC_FAILURE
+            ]]
+        );
         // Forgotten, the bond's key is one it lacks.
         c.peripheral_command("ble1", &BleCommand::Forget).unwrap();
-        assert_eq!(c.peripheral_observed("ble1").unwrap()["pairing"]["bonded"], false);
+        assert_eq!(
+            c.peripheral_observed("ble1").unwrap()["pairing"]["bonded"],
+            false
+        );
     }
 
     #[test]
@@ -2068,16 +2491,42 @@ mod tests {
         let (mut c, handle) = connected();
         c.peripheral_command("ble1", &BleCommand::Pair).unwrap();
         let packet = c.take_acl().unwrap();
-        assert_eq!(packet, acl(handle, PB_FIRST, &l2cap::frame(l2cap::SMP, &[0x0B, 0x09])), "Security Request: bonding, SC");
+        assert_eq!(
+            packet,
+            acl(handle, PB_FIRST, &l2cap::frame(l2cap::SMP, &[0x0B, 0x09])),
+            "Security Request: bonding, SC"
+        );
     }
 
     #[test]
     fn le_encrypt_is_aes() {
         // Core 5.4 Vol 6 Part C §1.1's sample: the key and block, least significant octet first.
-        let key: Vec<u8> = (0..16).rev().map(|i| [0x4C, 0x68, 0x38, 0x41, 0x39, 0xF5, 0x74, 0xD8, 0x36, 0xBC, 0xF3, 0x4E, 0x9D, 0xFB, 0x01, 0xBF][i]).collect();
-        let block: Vec<u8> = (0..16).rev().map(|i| [0x02, 0x13, 0x24, 0x35, 0x46, 0x57, 0x68, 0x79, 0xAC, 0xBD, 0xCE, 0xDF, 0xE0, 0xF1, 0x02, 0x13][i]).collect();
+        let key: Vec<u8> = (0..16)
+            .rev()
+            .map(|i| {
+                [
+                    0x4C, 0x68, 0x38, 0x41, 0x39, 0xF5, 0x74, 0xD8, 0x36, 0xBC, 0xF3, 0x4E, 0x9D,
+                    0xFB, 0x01, 0xBF,
+                ][i]
+            })
+            .collect();
+        let block: Vec<u8> = (0..16)
+            .rev()
+            .map(|i| {
+                [
+                    0x02, 0x13, 0x24, 0x35, 0x46, 0x57, 0x68, 0x79, 0xAC, 0xBD, 0xCE, 0xDF, 0xE0,
+                    0xF1, 0x02, 0x13,
+                ][i]
+            })
+            .collect();
         let r = complete(&mut controller(), LE_ENCRYPT, &[key, block].concat());
-        let expected: Vec<u8> = [0x99, 0xAD, 0x1B, 0x52, 0x26, 0xA3, 0x7E, 0x3E, 0x05, 0x8E, 0x3B, 0x8E, 0x27, 0xC2, 0xC6, 0x66].into_iter().rev().collect();
+        let expected: Vec<u8> = [
+            0x99, 0xAD, 0x1B, 0x52, 0x26, 0xA3, 0x7E, 0x3E, 0x05, 0x8E, 0x3B, 0x8E, 0x27, 0xC2,
+            0xC6, 0x66,
+        ]
+        .into_iter()
+        .rev()
+        .collect();
         assert_eq!(r[1..], expected);
     }
 }

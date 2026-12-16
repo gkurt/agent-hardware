@@ -5,9 +5,11 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use windows::core::{GUID, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_Get_Child, CM_Get_DevNode_Registry_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_IDW, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW,
-    CM_Get_Sibling, CM_Locate_DevNodeW, CM_DRP_CLASS, CM_DRP_DEVICEDESC, CM_DRP_FRIENDLYNAME, CM_DRP_SERVICE, CM_GETIDLIST_FILTER_ENUMERATOR,
-    CM_GETIDLIST_FILTER_PRESENT, CM_LOCATE_DEVNODE_NORMAL, CM_PROB, CONFIGRET, CR_SUCCESS, DN_STARTED, CM_DEVNODE_STATUS_FLAGS,
+    CM_Get_Child, CM_Get_DevNode_Registry_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_IDW,
+    CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Get_Sibling, CM_Locate_DevNodeW,
+    CM_DEVNODE_STATUS_FLAGS, CM_DRP_CLASS, CM_DRP_DEVICEDESC, CM_DRP_FRIENDLYNAME, CM_DRP_SERVICE,
+    CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT, CM_LOCATE_DEVNODE_NORMAL, CM_PROB,
+    CONFIGRET, CR_SUCCESS, DN_STARTED,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
@@ -34,7 +36,9 @@ fn version() -> (u32, u32, u32) {
     let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     let major = reg_dword(key, "CurrentMajorVersionNumber").unwrap_or(10);
     let minor = reg_dword(key, "CurrentMinorVersionNumber").unwrap_or(0);
-    let build = reg_string(key, "CurrentBuildNumber").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let build = reg_string(key, "CurrentBuildNumber")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     (major, minor, build)
 }
 
@@ -76,7 +80,14 @@ pub fn critical_battery() -> Option<agent_hardware_core::CriticalPolicy> {
         }
         let read = |setting: &GUID| {
             let mut value = 0u32;
-            (PowerReadDCValueIndex(HKEY::default(), Some(scheme), Some(&BATTERY), Some(setting), &mut value) == 0).then_some(value)
+            (PowerReadDCValueIndex(
+                HKEY::default(),
+                Some(scheme),
+                Some(&BATTERY),
+                Some(setting),
+                &mut value,
+            ) == 0)
+                .then_some(value)
         };
         let (level, action) = (read(&CRITICAL_LEVEL), read(&CRITICAL_ACTION));
         let _ = LocalFree(HLOCAL(scheme.cast()));
@@ -155,7 +166,15 @@ pub fn reg_dword(key: &str, value: &str) -> Option<u32> {
     let mut len = 4u32;
     // SAFETY: the buffers outlive the call and `len` is the size of `data`.
     let r = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_DWORD, None, Some(&mut data as *mut _ as *mut _), Some(&mut len))
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(k.as_ptr()),
+            PCWSTR(v.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut data as *mut _ as *mut _),
+            Some(&mut len),
+        )
     };
     r.is_ok().then_some(data)
 }
@@ -168,7 +187,15 @@ pub fn reg_string(key: &str, value: &str) -> Option<String> {
     let mut len = (buf.len() * 2) as u32;
     // SAFETY: `len` is the byte size of `buf`, which outlives the call.
     let r = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len))
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(k.as_ptr()),
+            PCWSTR(v.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
     };
     r.is_ok().then(|| from_wide(&buf))
 }
@@ -180,14 +207,37 @@ pub fn reg_multi_string(key: &str, value: &str) -> Option<Vec<String>> {
     let mut len = 0u32;
     // SAFETY: a size query, then a read into a buffer of that size, which outlives the call.
     unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_MULTI_SZ, None, None, Some(&mut len)).ok().ok()?;
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(k.as_ptr()),
+            PCWSTR(v.as_ptr()),
+            RRF_RT_REG_MULTI_SZ,
+            None,
+            None,
+            Some(&mut len),
+        )
+        .ok()
+        .ok()?;
         let mut buf = vec![0u16; (len as usize).div_ceil(2) + 1];
         len = (buf.len() * 2) as u32;
-        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_MULTI_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len))
-            .ok()
-            .ok()?;
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(k.as_ptr()),
+            PCWSTR(v.as_ptr()),
+            RRF_RT_REG_MULTI_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
+        .ok()
+        .ok()?;
         buf.truncate(len as usize / 2);
-        Some(buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect())
+        Some(
+            buf.split(|&c| c == 0)
+                .filter(|s| !s.is_empty())
+                .map(String::from_utf16_lossy)
+                .collect(),
+        )
     }
 }
 
@@ -208,7 +258,13 @@ pub fn process_user_sid(process: HANDLE) -> Option<String> {
         let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
         // u64s, so the TOKEN_USER at its start is aligned.
         let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
-        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as *mut c_void), len, &mut len);
+        let got = GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            len,
+            &mut len,
+        );
         let _ = CloseHandle(token);
         got.ok()?;
         let user = &*(buf.as_ptr() as *const TOKEN_USER);
@@ -234,8 +290,11 @@ pub fn instances_with_hardware_id(enumerator: &str, hardware_id: &str) -> Vec<St
     instance_ids(enumerator)
         .into_iter()
         .filter(|id| {
-            reg_multi_string(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "HardwareID")
-                .is_some_and(|ids| ids.iter().any(|h| h.eq_ignore_ascii_case(hardware_id)))
+            reg_multi_string(
+                &format!(r"SYSTEM\CurrentControlSet\Enum\{id}"),
+                "HardwareID",
+            )
+            .is_some_and(|ids| ids.iter().any(|h| h.eq_ignore_ascii_case(hardware_id)))
         })
         .collect()
 }
@@ -244,14 +303,22 @@ pub fn instances_with_hardware_id(enumerator: &str, hardware_id: &str) -> Vec<St
 /// runs an interface, a UART or PCIe one's included; a USB radio that BthUSB has bound but not
 /// started has none, so those are added.
 pub fn bluetooth_radios() -> Vec<String> {
-    const GUID_BTHPORT_DEVICE_INTERFACE: GUID = GUID::from_u128(0x0850302a_b344_4fda_9be9_90576b8d46f0);
+    const GUID_BTHPORT_DEVICE_INTERFACE: GUID =
+        GUID::from_u128(0x0850302a_b344_4fda_9be9_90576b8d46f0);
     let mut radios: Vec<String> = instance_ids("USB")
         .into_iter()
-        .filter(|id| reg_string(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Service").is_some_and(|s| s.eq_ignore_ascii_case("BTHUSB")))
+        .filter(|id| {
+            reg_string(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Service")
+                .is_some_and(|s| s.eq_ignore_ascii_case("BTHUSB"))
+        })
         .collect();
     for path in interfaces(&GUID_BTHPORT_DEVICE_INTERFACE, None) {
         // `\\?\USB#VID_8087&PID_0033#5&...#{guid}`: the instance id, with # for \.
-        let id = path.trim_start_matches(r"\\?\").rsplit_once('#').map_or(path.as_str(), |(id, _)| id).replace('#', r"\");
+        let id = path
+            .trim_start_matches(r"\\?\")
+            .rsplit_once('#')
+            .map_or(path.as_str(), |(id, _)| id)
+            .replace('#', r"\");
         if !radios.iter().any(|r| r.eq_ignore_ascii_case(&id)) {
             radios.push(id);
         }
@@ -267,14 +334,20 @@ pub fn instance_ids(enumerator: &str) -> Vec<String> {
     for _ in 0..4 {
         let mut len = 0u32;
         // SAFETY: `filter` is NUL-terminated and outlives the call.
-        if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, PCWSTR(filter.as_ptr()), flags) } != CR_SUCCESS {
+        if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, PCWSTR(filter.as_ptr()), flags) }
+            != CR_SUCCESS
+        {
             return Vec::new();
         }
         let mut buf = vec![0u16; len as usize + 1];
         // SAFETY: `buf` holds `len` characters as the size query asked for.
         let r = unsafe { CM_Get_Device_ID_ListW(PCWSTR(filter.as_ptr()), &mut buf, flags) };
         if r == CR_SUCCESS {
-            return buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect();
+            return buf
+                .split(|&c| c == 0)
+                .filter(|s| !s.is_empty())
+                .map(String::from_utf16_lossy)
+                .collect();
         }
     }
     Vec::new()
@@ -369,7 +442,16 @@ fn property(dev: u32, which: u32) -> Option<String> {
     let mut buf = vec![0u16; 512];
     let mut len = (buf.len() * 2) as u32;
     // SAFETY: `len` is the byte size of `buf`, which outlives the call.
-    let r = unsafe { CM_Get_DevNode_Registry_PropertyW(dev, which, None, Some(buf.as_mut_ptr() as *mut _), &mut len, 0) };
+    let r = unsafe {
+        CM_Get_DevNode_Registry_PropertyW(
+            dev,
+            which,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            &mut len,
+            0,
+        )
+    };
     let s = from_wide(&buf);
     (r == CR_SUCCESS && !s.is_empty()).then_some(s)
 }
@@ -377,7 +459,10 @@ fn property(dev: u32, which: u32) -> Option<String> {
 /// A device's registry value under `Enum\<instance id>\Device Parameters`: where class
 /// drivers keep per-device settings such as a serial port's `PortName`.
 pub fn device_parameter(instance_id: &str, value: &str) -> Option<String> {
-    reg_string(&format!(r"SYSTEM\CurrentControlSet\Enum\{instance_id}\Device Parameters"), value)
+    reg_string(
+        &format!(r"SYSTEM\CurrentControlSet\Enum\{instance_id}\Device Parameters"),
+        value,
+    )
 }
 
 /// Run a program with no console window and return its exit status and output, the way
@@ -385,7 +470,10 @@ pub fn device_parameter(instance_id: &str, value: &str) -> Option<String> {
 pub fn run(program: &std::path::Path, args: &[&str]) -> std::io::Result<(bool, String)> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).output()?;
+    let out = std::process::Command::new(program)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     Ok((out.status.success(), text))
@@ -395,27 +483,45 @@ pub fn run(program: &std::path::Path, args: &[&str]) -> std::io::Result<(bool, S
 /// (`GUID_DEVINTERFACE_DISK`) and `IOCTL_STORAGE_GET_DEVICE_NUMBER`.
 pub fn disk_number(instance_id: &str) -> Option<u32> {
     const GUID_DEVINTERFACE_DISK: GUID = GUID::from_u128(0x53f56307_b6bf_11d0_94f2_00a0c91efb8b);
-    device_number(&wide(interfaces(&GUID_DEVINTERFACE_DISK, Some(instance_id)).first()?)).map(|(_, n)| n)
+    device_number(&wide(
+        interfaces(&GUID_DEVINTERFACE_DISK, Some(instance_id)).first()?,
+    ))
+    .map(|(_, n)| n)
 }
 
 /// The paths of the device interfaces of `class` that are present: every device's, or one's.
 fn interfaces(class: &GUID, instance_id: Option<&str>) -> Vec<String> {
-    use windows::Win32::Devices::DeviceAndDriverInstallation::{CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW, CM_GET_DEVICE_INTERFACE_LIST_PRESENT};
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW,
+        CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+    };
     let id = instance_id.map(wide);
     let id = id.as_ref().map_or(PCWSTR::null(), |i| PCWSTR(i.as_ptr()));
     let mut len = 0u32;
     // SAFETY: `id` is null or NUL-terminated and outlives both calls; `buf` holds `len` characters.
     let buf = unsafe {
-        if CM_Get_Device_Interface_List_SizeW(&mut len, class, id, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || len <= 1 {
+        if CM_Get_Device_Interface_List_SizeW(
+            &mut len,
+            class,
+            id,
+            CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+        ) != CR_SUCCESS
+            || len <= 1
+        {
             return Vec::new();
         }
         let mut buf = vec![0u16; len as usize];
-        if CM_Get_Device_Interface_ListW(class, id, &mut buf, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
+        if CM_Get_Device_Interface_ListW(class, id, &mut buf, CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
+            != CR_SUCCESS
+        {
             return Vec::new();
         }
         buf
     };
-    buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+    buf.split(|&c| c == 0)
+        .filter(|s| !s.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
 }
 
 /// The drive letters (`E:`) of volumes on disk `number`.
@@ -438,13 +544,24 @@ pub fn drive_letters(number: u32) -> Vec<String> {
 /// `(DeviceType, DeviceNumber)` of a device path, opened with no access rights, which
 /// `IOCTL_STORAGE_GET_DEVICE_NUMBER` does not need.
 fn device_number(path: &[u16]) -> Option<(u32, u32)> {
-    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
     use windows::Win32::System::Ioctl::{IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
     use windows::Win32::System::IO::DeviceIoControl;
     // SAFETY: `path` is NUL-terminated; the output buffer is a STORAGE_DEVICE_NUMBER of the
     // size passed; the handle is closed before returning.
     unsafe {
-        let handle = CreateFileW(PCWSTR(path.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?;
+        let handle = CreateFileW(
+            PCWSTR(path.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+        .ok()?;
         let mut number = STORAGE_DEVICE_NUMBER::default();
         let mut got = 0u32;
         let ok = DeviceIoControl(
@@ -474,7 +591,11 @@ pub fn keyboard_layout() -> Option<u32> {
     // for this thread's layout instead.
     let hkl = unsafe {
         let window = GetForegroundWindow();
-        let thread = if window.is_invalid() { 0 } else { GetWindowThreadProcessId(window, None) };
+        let thread = if window.is_invalid() {
+            0
+        } else {
+            GetWindowThreadProcessId(window, None)
+        };
         GetKeyboardLayout(thread)
     };
     // The handle's bits are the layout id; only its low 32 bits carry them.
@@ -487,19 +608,31 @@ pub fn keyboard_layout() -> Option<u32> {
 /// has no interactive desktop at all (a service). Only the desktop that has the input
 /// takes injected input, and a user's process can open it only when it is their own.
 pub fn input_desktop_blocked() -> Option<String> {
-    use windows::Win32::System::StationsAndDesktops::{CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, UOI_NAME};
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS,
+        DESKTOP_READOBJECTS, UOI_NAME,
+    };
     // SAFETY: the handle is closed below; the name is read into a buffer of the size passed.
     unsafe {
-        let Ok(desk) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) else {
+        let Ok(desk) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
+        else {
             return Some("this process cannot reach the desktop that has the input: the session is locked, the secure desktop is up, or there is no interactive session".into());
         };
         let mut name = [0u16; 64];
-        let read = GetUserObjectInformationW(HANDLE(desk.0), UOI_NAME, Some(name.as_mut_ptr().cast()), (name.len() * 2) as u32, None);
+        let read = GetUserObjectInformationW(
+            HANDLE(desk.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            (name.len() * 2) as u32,
+            None,
+        );
         let _ = CloseDesktop(desk);
         if read.is_err() {
             return None;
         }
-        let name = String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(name.len())]);
+        let name = String::from_utf16_lossy(
+            &name[..name.iter().position(|c| *c == 0).unwrap_or(name.len())],
+        );
         (!name.eq_ignore_ascii_case("Default")).then(|| format!("the input desktop is {name}, not the user's (the session is locked or the secure desktop is up)"))
     }
 }
@@ -514,8 +647,16 @@ mod tests {
         let radios = bluetooth_radios();
         println!("{radios:?}");
         for (i, r) in radios.iter().enumerate() {
-            assert!(instance_ids(r.split('\\').next().unwrap()).iter().any(|id| id.eq_ignore_ascii_case(r)), "{r} is no device");
-            assert!(!radios[..i].iter().any(|o| o.eq_ignore_ascii_case(r)), "{r} twice");
+            assert!(
+                instance_ids(r.split('\\').next().unwrap())
+                    .iter()
+                    .any(|id| id.eq_ignore_ascii_case(r)),
+                "{r} is no device"
+            );
+            assert!(
+                !radios[..i].iter().any(|o| o.eq_ignore_ascii_case(r)),
+                "{r} twice"
+            );
         }
     }
 }

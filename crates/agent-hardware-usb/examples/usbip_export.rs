@@ -5,7 +5,10 @@
 //! `cargo run -p agent-hardware-usb --example usbip_export -- [<kind>] [<addr>]`, by default
 //! a keyboard on 0.0.0.0:3240. A keyboard types "a" once a second once attached.
 
-use agent_hardware_core::{GamepadModel, CardSpec, DeviceKind, DisplayMode, InputEvent, Key, KeySpec, PlugSpec, State, VideoFormat};
+use agent_hardware_core::{
+    CardSpec, DeviceKind, DisplayMode, GamepadModel, InputEvent, Key, KeySpec, PlugSpec, State,
+    VideoFormat,
+};
 use agent_hardware_usb::usbip_net::{self, Export, Handshake};
 use agent_hardware_usb::{serve, UsbFunction};
 use std::time::Duration;
@@ -13,7 +16,8 @@ use std::time::Duration;
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);
-    let kind = DeviceKind::parse(&args.next().unwrap_or_else(|| "keyboard".into())).map_err(|e| std::io::Error::other(e.message))?;
+    let kind = DeviceKind::parse(&args.next().unwrap_or_else(|| "keyboard".into()))
+        .map_err(|e| std::io::Error::other(e.message))?;
     let addr = args.next().unwrap_or_else(|| "0.0.0.0:3240".into());
     let spec = PlugSpec {
         id: "x1".into(),
@@ -37,7 +41,11 @@ async fn main() -> std::io::Result<()> {
     let (func, speed) = UsbFunction::new(&spec).map_err(|e| std::io::Error::other(e.message))?;
     let export = Export::new(1, 2, speed);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    eprintln!("exporting a {} as bus id {} on {addr}", kind.name(), export.busid);
+    eprintln!(
+        "exporting a {} as bus id {} on {addr}",
+        kind.name(),
+        export.busid
+    );
     loop {
         let (mut stream, peer) = listener.accept().await?;
         stream.set_nodelay(true)?;
@@ -58,7 +66,11 @@ async fn main() -> std::io::Result<()> {
                         state.apply(&e).ok();
                         let _ = func.send(&e, &state);
                     }
-                    eprintln!("configured: {}, observed: {}", func.configured(), func.observed());
+                    eprintln!(
+                        "configured: {}, observed: {}",
+                        func.configured(),
+                        func.observed()
+                    );
                 }
             }
             let r = serving.await;

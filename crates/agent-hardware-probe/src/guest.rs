@@ -74,17 +74,27 @@ fn guest_probe(explicit: Option<PathBuf>) -> Result<Vec<u8>, String> {
     let path = match explicit {
         Some(p) => p,
         None if cfg!(windows) => std::env::current_exe().map_err(|e| e.to_string())?,
-        None => return Err(format!("--probe is needed: the guest runs a Windows build of the probe; {BUILD}")),
+        None => {
+            return Err(format!(
+                "--probe is needed: the guest runs a Windows build of the probe; {BUILD}"
+            ))
+        }
     };
     let exe = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !exe.starts_with(b"MZ") {
-        return Err(format!("{} is not a Windows program; {BUILD}", path.display()));
+        return Err(format!(
+            "{} is not a Windows program; {BUILD}",
+            path.display()
+        ));
     }
     // The import table names the DLLs a program loads in plain ASCII, this one in capitals. It is
     // in small letters here, or the search would find itself in this program.
     let runtime = "vcruntime140".to_uppercase();
     if exe.windows(runtime.len()).any(|w| w == runtime.as_bytes()) {
-        return Err(format!("{} needs the Visual C++ runtime, which a new Windows does not have; {BUILD}", path.display()));
+        return Err(format!(
+            "{} needs the Visual C++ runtime, which a new Windows does not have; {BUILD}",
+            path.display()
+        ));
     }
     Ok(exe)
 }
@@ -92,11 +102,24 @@ fn guest_probe(explicit: Option<PathBuf>) -> Result<Vec<u8>, String> {
 /// Start the guest, wait until its user is signed in, and copy the probe into it from `address`.
 fn boot(cli: &Cli, image: &str, address: &str) -> Result<(), String> {
     eprintln!("starting a guest from {image}");
-    cli.ok(&words(&["vm", "start", image, "--os", "windows", "--name", VM, "--cpus", "4"]))?;
-    cli.ok(&words(&["vm", "wait", VM, "--timeout-ms", &BOOT.as_millis().to_string()]))?;
+    cli.ok(&words(&[
+        "vm", "start", image, "--os", "windows", "--name", VM, "--cpus", "4",
+    ]))?;
+    cli.ok(&words(&[
+        "vm",
+        "wait",
+        VM,
+        "--timeout-ms",
+        &BOOT.as_millis().to_string(),
+    ]))?;
     // The agent answers before anyone is signed in, and a browser needs a desktop.
     let start = Instant::now();
-    while exec(cli, "if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { exit 1 }").is_err() {
+    while exec(
+        cli,
+        "if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { exit 1 }",
+    )
+    .is_err()
+    {
         if start.elapsed() > SIGNED_IN {
             return Err(format!("nobody signed in to the guest within {SIGNED_IN:?}; the image must sign its user in by itself, as `vm start`'s answer file sets up"));
         }
@@ -108,7 +131,12 @@ fn boot(cli: &Cli, image: &str, address: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn in_guest(cli: &Cli, image: &str, scenarios: &[Scenario], probe: Vec<u8>) -> Result<Value, String> {
+fn in_guest(
+    cli: &Cli,
+    image: &str,
+    scenarios: &[Scenario],
+    probe: Vec<u8>,
+) -> Result<Value, String> {
     let (reports, reported) = mpsc::channel();
     let address = serve(cli.with_session(SESSION.to_string()), probe, reports)?;
     boot(cli, image, &address)?;
@@ -126,39 +154,70 @@ fn in_guest(cli: &Cli, image: &str, scenarios: &[Scenario], probe: Vec<u8>) -> R
         let report = one(cli, s, &address, &reported);
         // The report of a scenario has its backends, so one result each, or why it ran on none.
         stuck = report.is_err() && !answers(cli);
-        let frozen = if stuck { "; the next scenario gets a new guest" } else { "" };
+        let frozen = if stuck {
+            "; the next scenario gets a new guest"
+        } else {
+            ""
+        };
         let mut runs = match report {
             Ok(r) => {
                 about = json!({ "environment": r["environment"], "browser": if r["browser"].is_null() { about["browser"].clone() } else { r["browser"].clone() } });
                 r["results"].as_array().cloned().unwrap_or_default()
             }
-            Err(e) => vec![json!({ "scenario": s.name, "via": null, "result": "fail", "reason": format!("{e}{frozen}"), "ms": start.elapsed().as_millis() as u64 })],
+            Err(e) => vec![
+                json!({ "scenario": s.name, "via": null, "result": "fail", "reason": format!("{e}{frozen}"), "ms": start.elapsed().as_millis() as u64 }),
+            ],
         };
         for r in &runs {
-            let reason = r["reason"].as_str().map(|r| format!(": {r}")).unwrap_or_default();
-            eprintln!("{} {} ({} ms){reason}", r["result"].as_str().unwrap_or("?").to_uppercase(), s.name, r["ms"].as_u64().unwrap_or(0));
+            let reason = r["reason"]
+                .as_str()
+                .map(|r| format!(": {r}"))
+                .unwrap_or_default();
+            eprintln!(
+                "{} {} ({} ms){reason}",
+                r["result"].as_str().unwrap_or("?").to_uppercase(),
+                s.name,
+                r["ms"].as_u64().unwrap_or(0)
+            );
         }
         results.append(&mut runs);
     }
     let failed = results.iter().filter(|r| r["result"] == "fail").count();
-    Ok(json!({ "ok": failed == 0, "environment": about["environment"], "browser": about["browser"], "results": results }))
+    Ok(
+        json!({ "ok": failed == 0, "environment": about["environment"], "browser": about["browser"], "results": results }),
+    )
 }
 
 /// Run one scenario in a probe of its own: the browser of a probe that has run others does not
 /// always get the focus, and one that hangs takes no other with it.
-fn one(cli: &Cli, s: &Scenario, address: &str, reported: &mpsc::Receiver<Value>) -> Result<Value, String> {
+fn one(
+    cli: &Cli,
+    s: &Scenario,
+    address: &str,
+    reported: &mpsc::Receiver<Value>,
+) -> Result<Value, String> {
     if s.only_network {
         exec(cli, OWN_NETWORK_OFF)?;
     }
     // One that came after its scenario was given up is not this one's.
     while reported.try_recv().is_ok() {}
-    let report = exec(cli, &start_probe(&format!("run --relay {address} --only {}", s.name)))
-        .and_then(|_| wait_for(cli, reported).map_err(|e| format!("{e}{}", screen(cli, &s.name))));
+    let report = exec(
+        cli,
+        &start_probe(&format!("run --relay {address} --only {}", s.name)),
+    )
+    .and_then(|_| wait_for(cli, reported).map_err(|e| format!("{e}{}", screen(cli, &s.name))));
     if report.is_err() {
-        let _ = exec(cli, "Stop-Process -Name probe -Force -ErrorAction SilentlyContinue");
+        let _ = exec(
+            cli,
+            "Stop-Process -Name probe -Force -ErrorAction SilentlyContinue",
+        );
         let _ = cli.envelope(&words(&["unplug", "--all"]));
     }
-    let restored = if s.only_network { exec(cli, OWN_NETWORK_ON).map(|_| ()) } else { Ok(()) };
+    let restored = if s.only_network {
+        exec(cli, OWN_NETWORK_ON).map(|_| ())
+    } else {
+        Ok(())
+    };
     let report = report?;
     restored?;
     match report["error"].as_str() {
@@ -179,7 +238,9 @@ fn wait_for(cli: &Cli, reported: &mpsc::Receiver<Value>) -> Result<Value, String
             return Err("the guest froze or crashed".to_string());
         }
     }
-    Err(format!("the probe in the guest gave no report within {SCENARIO:?}"))
+    Err(format!(
+        "the probe in the guest gave no report within {SCENARIO:?}"
+    ))
 }
 
 fn answers(cli: &Cli) -> bool {
@@ -233,13 +294,35 @@ fn start_probe(arguments: &str) -> String {
 
 /// Run PowerShell in the guest as SYSTEM, and return what it printed.
 fn exec(cli: &Cli, script: &str) -> Result<String, String> {
-    let reply = cli.envelope(&words(&["vm", "exec", VM, "--timeout-ms", "120000", "--", "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]))?;
+    let reply = cli.envelope(&words(&[
+        "vm",
+        "exec",
+        VM,
+        "--timeout-ms",
+        "120000",
+        "--",
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        script,
+    ]))?;
     if reply["ok"] != true {
-        return Err(format!("the guest ran nothing: {}", reply["error"]["message"].as_str().unwrap_or("no reason given")));
+        return Err(format!(
+            "the guest ran nothing: {}",
+            reply["error"]["message"]
+                .as_str()
+                .unwrap_or("no reason given")
+        ));
     }
     let done = &reply["data"];
     if done["exit_code"] != 0 {
-        return Err(format!("in the guest, `{script}` exited with {}: {}{}", done["exit_code"], done["stdout"].as_str().unwrap_or(""), done["stderr"].as_str().unwrap_or("")));
+        return Err(format!(
+            "in the guest, `{script}` exited with {}: {}{}",
+            done["exit_code"],
+            done["stdout"].as_str().unwrap_or(""),
+            done["stderr"].as_str().unwrap_or("")
+        ));
     }
     Ok(done["stdout"].as_str().unwrap_or("").to_string())
 }
@@ -247,7 +330,13 @@ fn exec(cli: &Cli, script: &str) -> Result<String, String> {
 /// Save the guest's screen, and say where: what a probe that does not answer is stuck at.
 fn screen(cli: &Cli, scenario: &str) -> String {
     let path = std::env::temp_dir().join(format!("agent-hardware-probe-{scenario}.png"));
-    match cli.ok(&words(&["vm", "screenshot", VM, "--out", &path.display().to_string()])) {
+    match cli.ok(&words(&[
+        "vm",
+        "screenshot",
+        VM,
+        "--out",
+        &path.display().to_string(),
+    ])) {
         Ok(_) => format!("; its screen is in {}", path.display()),
         Err(e) => format!("; {e}"),
     }
@@ -256,7 +345,8 @@ fn screen(cli: &Cli, scenario: &str) -> String {
 /// Serve the guest's probe until this program ends: `GET probe.exe`, `POST cli` with a command's
 /// words, and `POST report` with a run's report. Returns the address the guest has for it.
 fn serve(cli: Cli, probe: Vec<u8>, reports: mpsc::Sender<Value>) -> Result<String, String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let token = token();
     let address = format!("http://{HOST}:{port}/{token}");
@@ -276,24 +366,47 @@ fn serve(cli: Cli, probe: Vec<u8>, reports: mpsc::Sender<Value>) -> Result<Strin
 /// 128 bits nobody can guess, from the keys std's hash maps take from the OS's random source.
 fn token() -> String {
     use std::hash::{BuildHasher, RandomState};
-    format!("{:016x}{:016x}", RandomState::new().hash_one(0), RandomState::new().hash_one(1))
+    format!(
+        "{:016x}{:016x}",
+        RandomState::new().hash_one(0),
+        RandomState::new().hash_one(1)
+    )
 }
 
-fn answer(stream: TcpStream, cli: &Cli, probe: &[u8], token: &str, reports: &mpsc::Sender<Value>) -> std::io::Result<()> {
+fn answer(
+    stream: TcpStream,
+    cli: &Cli,
+    probe: &[u8],
+    token: &str,
+    reports: &mpsc::Sender<Value>,
+) -> std::io::Result<()> {
     let Some(request) = server::Request::read(&stream)? else {
         return server::respond(&mut &stream, 413, "text/plain", b"too large");
     };
-    let path = request.target.strip_prefix('/').and_then(|p| p.strip_prefix(token)).unwrap_or("");
+    let path = request
+        .target
+        .strip_prefix('/')
+        .and_then(|p| p.strip_prefix(token))
+        .unwrap_or("");
     match (request.method.as_str(), path) {
-        ("GET", "/probe.exe") => server::respond(&mut &stream, 200, "application/octet-stream", probe),
+        ("GET", "/probe.exe") => {
+            server::respond(&mut &stream, 200, "application/octet-stream", probe)
+        }
         ("POST", "/report") => {
             let _ = reports.send(serde_json::from_slice(&request.body)?);
             server::respond(&mut &stream, 200, "application/json", b"{}")
         }
         ("POST", "/cli") => {
             let envelope = on_host(cli, serde_json::from_slice(&request.body)?);
-            let envelope = envelope.unwrap_or_else(|e| json!({ "ok": false, "error": { "code": "INTERNAL", "message": e } }));
-            server::respond(&mut &stream, 200, "application/json", envelope.to_string().as_bytes())
+            let envelope = envelope.unwrap_or_else(
+                |e| json!({ "ok": false, "error": { "code": "INTERNAL", "message": e } }),
+            );
+            server::respond(
+                &mut &stream,
+                200,
+                "application/json",
+                envelope.to_string().as_bytes(),
+            )
         }
         _ => server::respond(&mut &stream, 404, "text/plain", b"not found"),
     }
@@ -308,11 +421,18 @@ fn on_host(cli: &Cli, mut args: Vec<String>) -> Result<Value, String> {
         _ => {}
     }
     let mut envelope = cli.envelope(&args)?;
-    let Some(data) = envelope.get_mut("data") else { return Ok(envelope) };
+    let Some(data) = envelope.get_mut("data") else {
+        return Ok(envelope);
+    };
     match args.first().map_or("", String::as_str) {
         "status" => {
             let mut kinds: Vec<Value> = Vec::new();
-            for kind in data["backends"].as_array().into_iter().flatten().flat_map(|b| b["kinds"].as_array().cloned().unwrap_or_default()) {
+            for kind in data["backends"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|b| b["kinds"].as_array().cloned().unwrap_or_default())
+            {
                 if !kinds.contains(&kind) {
                     kinds.push(kind);
                 }
@@ -351,8 +471,14 @@ pub struct Relay {
 
 impl Relay {
     pub fn parse(url: &str) -> Result<Relay, String> {
-        let (host, token) = url.strip_prefix("http://").and_then(|r| r.split_once('/')).ok_or_else(|| format!("{url:?} is not a relay's address"))?;
-        Ok(Relay { host: host.to_string(), token: token.to_string() })
+        let (host, token) = url
+            .strip_prefix("http://")
+            .and_then(|r| r.split_once('/'))
+            .ok_or_else(|| format!("{url:?} is not a relay's address"))?;
+        Ok(Relay {
+            host: host.to_string(),
+            token: token.to_string(),
+        })
     }
 
     /// Run a command on the host and return its envelope, with what only the guest knows of the
@@ -360,7 +486,9 @@ impl Relay {
     pub fn envelope(&self, args: &[String]) -> Result<Value, String> {
         let mut envelope = self.post("cli", &json!(args))?;
         let wait = (args.first().is_some_and(|a| a == "plug")).then_some(BOUND);
-        let Some(data) = envelope.get_mut("data") else { return Ok(envelope) };
+        let Some(data) = envelope.get_mut("data") else {
+            return Ok(envelope);
+        };
         match data.get_mut("devices").and_then(Value::as_array_mut) {
             Some(devices) => devices.iter_mut().for_each(|d| describe(d, None)),
             None => describe(data, wait),
@@ -378,11 +506,22 @@ impl Relay {
         let mut stream = TcpStream::connect(&self.host).map_err(failed)?;
         let body = body.to_string();
         let head = format!("POST /{}/{what} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", self.token, self.host, body.len());
-        stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(body.as_bytes())).map_err(failed)?;
+        stream
+            .write_all(head.as_bytes())
+            .and_then(|_| stream.write_all(body.as_bytes()))
+            .map_err(failed)?;
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply).map_err(failed)?;
-        let at = reply.windows(4).position(|w| w == b"\r\n\r\n").ok_or("the VM's host sent no answer")?;
-        serde_json::from_slice(&reply[at + 4..]).map_err(|e| format!("the VM's host answered {:?}: {e}", String::from_utf8_lossy(&reply)))
+        let at = reply
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .ok_or("the VM's host sent no answer")?;
+        serde_json::from_slice(&reply[at + 4..]).map_err(|e| {
+            format!(
+                "the VM's host answered {:?}: {e}",
+                String::from_utf8_lossy(&reply)
+            )
+        })
     }
 }
 
@@ -392,7 +531,9 @@ const BOUND: Duration = Duration::from_secs(40);
 
 #[cfg(windows)]
 fn describe(device: &mut Value, wait: Option<Duration>) {
-    let Ok(kind) = serde_json::from_value(device["kind"].clone()) else { return };
+    let Ok(kind) = serde_json::from_value(device["kind"].clone()) else {
+        return;
+    };
     agent_hardware_windows::describe_in_guest(kind, &mut device["os"], wait);
 }
 
@@ -411,15 +552,25 @@ mod tests {
 
     #[test]
     fn plugs_go_into_the_guest() {
-        assert_eq!(plugged(&["plug", "camera", "--via", "usb", "--id", "c"]), "plug camera --id c --vm guest");
+        assert_eq!(
+            plugged(&["plug", "camera", "--via", "usb", "--id", "c"]),
+            "plug camera --id c --vm guest"
+        );
         assert_eq!(plugged(&["plug", "keyboard"]), "plug keyboard --vm guest");
-        assert_eq!(plugged(&["plug", "keyboard", "--via", "bluetooth"]), "plug keyboard --via bluetooth");
-        assert_eq!(plugged(&["plug", "ble", "--gatt", "uart"]), "plug ble --gatt uart");
+        assert_eq!(
+            plugged(&["plug", "keyboard", "--via", "bluetooth"]),
+            "plug keyboard --via bluetooth"
+        );
+        assert_eq!(
+            plugged(&["plug", "ble", "--gatt", "uart"]),
+            "plug ble --gatt uart"
+        );
     }
 
     #[test]
     fn a_probe_that_needs_the_c_runtime_is_refused() {
-        let dir = std::env::temp_dir().join(format!("agent-hardware-probe-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("agent-hardware-probe-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let check = |body: &[u8]| {
             let path = dir.join("probe.exe");
@@ -427,21 +578,36 @@ mod tests {
             guest_probe(Some(path))
         };
         assert!(check(b"MZ static").is_ok());
-        assert!(check(b"MZ .. VCRUNTIME140.dll").unwrap_err().contains("Visual C++ runtime"));
-        assert!(check(b"\x7fELF").unwrap_err().contains("not a Windows program"));
+        assert!(check(b"MZ .. VCRUNTIME140.dll")
+            .unwrap_err()
+            .contains("Visual C++ runtime"));
+        assert!(check(b"\x7fELF")
+            .unwrap_err()
+            .contains("not a Windows program"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn only_the_token_reaches_the_relay() {
         let (reports, reported) = mpsc::channel();
-        let address = serve(Cli::find(Some(PathBuf::from("no-such-cli")), SESSION.into()), b"MZ".to_vec(), reports).unwrap();
+        let address = serve(
+            Cli::find(Some(PathBuf::from("no-such-cli")), SESSION.into()),
+            b"MZ".to_vec(),
+            reports,
+        )
+        .unwrap();
         let relay = Relay::parse(&address.replace(HOST, "127.0.0.1")).unwrap();
         relay.report(&json!({ "ok": true })).unwrap();
         assert_eq!(reported.recv().unwrap(), json!({ "ok": true }));
-        let stranger = Relay { token: "guess".into(), ..relay.clone() };
+        let stranger = Relay {
+            token: "guess".into(),
+            ..relay.clone()
+        };
         assert!(stranger.report(&json!({})).is_err());
         let envelope = relay.envelope(&words(&["list"])).unwrap();
-        assert_eq!(envelope["ok"], false, "a CLI that does not run is an error in the envelope: {envelope}");
+        assert_eq!(
+            envelope["ok"], false,
+            "a CLI that does not run is an error in the envelope: {envelope}"
+        );
     }
 }

@@ -140,10 +140,19 @@ pub trait HostSettings: Send + Sync {
     fn endpoints(&self) -> Result<Vec<AudioEndpoint>>;
 
     /// The endpoint that is the default for `role` now, if any is.
-    fn default_endpoint(&self, direction: AudioDirection, role: AudioRole) -> Result<Option<String>>;
+    fn default_endpoint(
+        &self,
+        direction: AudioDirection,
+        role: AudioRole,
+    ) -> Result<Option<String>>;
 
     /// Make `endpoint` the default for `role`.
-    fn set_default_endpoint(&self, direction: AudioDirection, role: AudioRole, endpoint: &str) -> Result<()>;
+    fn set_default_endpoint(
+        &self,
+        direction: AudioDirection,
+        role: AudioRole,
+        endpoint: &str,
+    ) -> Result<()>;
 
     /// The endpoint a USB device with this serial became, once the OS's sound system lists
     /// it. Backends that make the endpoint themselves say so through
@@ -154,7 +163,10 @@ pub trait HostSettings: Send + Sync {
 
     /// Whether an endpoint is still there to be made the default.
     fn exists(&self, direction: AudioDirection, endpoint: &str) -> bool {
-        self.endpoints().is_ok_and(|all| all.iter().any(|e| e.direction == direction && e.id == endpoint))
+        self.endpoints().is_ok_and(|all| {
+            all.iter()
+                .any(|e| e.direction == direction && e.id == endpoint)
+        })
     }
 
     /// What this machine can change about where displays go.
@@ -165,7 +177,10 @@ pub trait HostSettings: Send + Sync {
     /// Every display the OS has online, with its place and mode; the modes each offers are
     /// listed for those in `with_modes` (ours).
     fn displays(&self, _with_modes: &[String]) -> Result<Vec<HostDisplay>> {
-        Err(Error::new(ErrorCode::Unsupported, "agent-hardware places no displays on this OS yet"))
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            "agent-hardware places no displays on this OS yet",
+        ))
     }
 
     /// The OS's id for the display a USB device with this serial became, found by the serial
@@ -178,17 +193,30 @@ pub trait HostSettings: Send + Sync {
     /// Go through the display API named (`--compositor`) from now on, rather than the one
     /// found by probing, after checking this session has it. Only Linux has several.
     fn choose_compositor(&self, name: &str) -> Result<()> {
-        Err(Error::new(ErrorCode::Unsupported, format!("--compositor {name}: this OS has one display API, {}", self.display_status().via)))
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            format!(
+                "--compositor {name}: this OS has one display API, {}",
+                self.display_status().via
+            ),
+        ))
     }
 
     /// Apply an arrangement in one transaction, for as long as this process runs at most.
     fn arrange(&self, _arrangement: &Arrangement) -> Result<()> {
-        Err(Error::new(ErrorCode::Unsupported, "agent-hardware places no displays on this OS yet"))
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            "agent-hardware places no displays on this OS yet",
+        ))
     }
 }
 
 /// The roles `choice` names on a platform that has `supported`: all of them for `None`.
-pub fn chosen_roles(direction: AudioDirection, choice: Option<AudioRole>, supported: &[AudioRole]) -> Result<Vec<AudioRole>> {
+pub fn chosen_roles(
+    direction: AudioDirection,
+    choice: Option<AudioRole>,
+    supported: &[AudioRole],
+) -> Result<Vec<AudioRole>> {
     match choice {
         None => Ok(supported.to_vec()),
         Some(role) if supported.contains(&role) => Ok(vec![role]),
@@ -241,27 +269,44 @@ pub fn plan_restore(
 ) -> Restore {
     // Already back: putting back one role can put back another with it (Windows sets the
     // multimedia default with the console one).
-    if current.is_some() && current == change.previous.as_deref() && current != Some(change.ours.as_str()) {
+    if current.is_some()
+        && current == change.previous.as_deref()
+        && current != Some(change.ours.as_str())
+    {
         return Restore::Put(change.previous.clone().unwrap_or_default());
     }
     if current != Some(change.ours.as_str()) {
         return Restore::Leave(match current {
-            Some(now) => format!("the default {} is {now} now, set since; it stays", change.role.name()),
+            Some(now) => format!(
+                "the default {} is {now} now, set since; it stays",
+                change.role.name()
+            ),
             None => format!("there is no default {} now; that stays", change.role.name()),
         });
     }
     let mut target = change.previous.clone();
     for _ in 0..MAX_CHAIN {
         let Some(t) = target else {
-            return Restore::Leave(format!("there was no default {} before", change.role.name()));
+            return Restore::Leave(format!(
+                "there was no default {} before",
+                change.role.name()
+            ));
         };
         // Ours is going, so it is never what the default goes back to.
         if t != change.ours && exists(&t) {
             return Restore::Put(t);
         }
-        match history.iter().rev().find(|h| h.direction == change.direction && h.role == change.role && h.ours == t) {
+        match history
+            .iter()
+            .rev()
+            .find(|h| h.direction == change.direction && h.role == change.role && h.ours == t)
+        {
             Some(earlier) => target = earlier.previous.clone(),
-            None => return Restore::Leave(format!("the earlier default {t} is gone; the OS's choice stands")),
+            None => {
+                return Restore::Leave(format!(
+                    "the earlier default {t} is gone; the OS's choice stands"
+                ))
+            }
         }
     }
     Restore::Leave("the defaults this daemon set loop; the OS's choice stands".into())
@@ -283,20 +328,33 @@ mod tests {
     #[test]
     fn puts_back_what_ours_replaced() {
         let c = change("mic1", Some("realtek"));
-        assert_eq!(plan_restore(&c, Some("mic1"), std::slice::from_ref(&c), |e| e == "realtek"), Restore::Put("realtek".into()));
+        assert_eq!(
+            plan_restore(&c, Some("mic1"), std::slice::from_ref(&c), |e| e
+                == "realtek"),
+            Restore::Put("realtek".into())
+        );
     }
 
     #[test]
     fn a_role_already_back_counts_as_put_back() {
         let c = change("mic1", Some("realtek"));
-        assert_eq!(plan_restore(&c, Some("realtek"), std::slice::from_ref(&c), |_| true), Restore::Put("realtek".into()));
+        assert_eq!(
+            plan_restore(&c, Some("realtek"), std::slice::from_ref(&c), |_| true),
+            Restore::Put("realtek".into())
+        );
     }
 
     #[test]
     fn the_user_wins() {
         let c = change("mic1", Some("realtek"));
-        assert!(matches!(plan_restore(&c, Some("headset"), std::slice::from_ref(&c), |_| true), Restore::Leave(_)));
-        assert!(matches!(plan_restore(&c, None, std::slice::from_ref(&c), |_| true), Restore::Leave(_)));
+        assert!(matches!(
+            plan_restore(&c, Some("headset"), std::slice::from_ref(&c), |_| true),
+            Restore::Leave(_)
+        ));
+        assert!(matches!(
+            plan_restore(&c, None, std::slice::from_ref(&c), |_| true),
+            Restore::Leave(_)
+        ));
     }
 
     #[test]
@@ -306,32 +364,67 @@ mod tests {
         let first = change("mic1", Some("realtek"));
         let second = change("mic2", Some("mic1"));
         let history = [first, second.clone()];
-        assert_eq!(plan_restore(&second, Some("mic2"), &history, |e| e == "realtek"), Restore::Put("realtek".into()));
+        assert_eq!(
+            plan_restore(&second, Some("mic2"), &history, |e| e == "realtek"),
+            Restore::Put("realtek".into())
+        );
         // mic1 still plugged: it is the default again.
-        assert_eq!(plan_restore(&second, Some("mic2"), &history, |e| e != "mic2"), Restore::Put("mic1".into()));
+        assert_eq!(
+            plan_restore(&second, Some("mic2"), &history, |e| e != "mic2"),
+            Restore::Put("mic1".into())
+        );
     }
 
     #[test]
     fn someone_elses_endpoint_that_went_leaves_the_os_choice() {
         let c = change("mic1", Some("headset"));
-        assert!(matches!(plan_restore(&c, Some("mic1"), std::slice::from_ref(&c), |_| false), Restore::Leave(_)));
+        assert!(matches!(
+            plan_restore(&c, Some("mic1"), std::slice::from_ref(&c), |_| false),
+            Restore::Leave(_)
+        ));
         let none = change("mic1", None);
-        assert!(matches!(plan_restore(&none, Some("mic1"), std::slice::from_ref(&none), |_| true), Restore::Leave(_)));
+        assert!(matches!(
+            plan_restore(&none, Some("mic1"), std::slice::from_ref(&none), |_| true),
+            Restore::Leave(_)
+        ));
     }
 
     #[test]
     fn a_loop_in_the_history_ends() {
         let a = change("a", Some("b"));
         let b = change("b", Some("a"));
-        assert!(matches!(plan_restore(&a, Some("a"), &[a.clone(), b], |e| e == "a"), Restore::Leave(_)));
+        assert!(matches!(
+            plan_restore(&a, Some("a"), &[a.clone(), b], |e| e == "a"),
+            Restore::Leave(_)
+        ));
     }
 
     #[test]
     fn roles() {
-        let windows = [AudioRole::Console, AudioRole::Multimedia, AudioRole::Communications];
-        assert_eq!(chosen_roles(AudioDirection::Input, None, &windows).unwrap(), windows.to_vec());
-        assert_eq!(chosen_roles(AudioDirection::Input, Some(AudioRole::Communications), &windows).unwrap(), vec![AudioRole::Communications]);
-        let err = chosen_roles(AudioDirection::Output, Some(AudioRole::Communications), &[AudioRole::Console]).unwrap_err();
+        let windows = [
+            AudioRole::Console,
+            AudioRole::Multimedia,
+            AudioRole::Communications,
+        ];
+        assert_eq!(
+            chosen_roles(AudioDirection::Input, None, &windows).unwrap(),
+            windows.to_vec()
+        );
+        assert_eq!(
+            chosen_roles(
+                AudioDirection::Input,
+                Some(AudioRole::Communications),
+                &windows
+            )
+            .unwrap(),
+            vec![AudioRole::Communications]
+        );
+        let err = chosen_roles(
+            AudioDirection::Output,
+            Some(AudioRole::Communications),
+            &[AudioRole::Console],
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::Unsupported);
         assert_eq!(AudioRole::parse_choice("all").unwrap(), None);
         assert!(AudioRole::parse_choice("loud").is_err());

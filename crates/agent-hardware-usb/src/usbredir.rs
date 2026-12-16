@@ -62,8 +62,10 @@ const CAP_CONNECT_DEVICE_VERSION: u32 = 1;
 const CAP_EP_INFO_MAX_PACKET_SIZE: u32 = 4;
 const CAP_64BITS_IDS: u32 = 5;
 const CAP_32BITS_BULK_LENGTH: u32 = 6;
-const OUR_CAPS: u32 =
-    (1 << CAP_CONNECT_DEVICE_VERSION) | (1 << CAP_EP_INFO_MAX_PACKET_SIZE) | (1 << CAP_64BITS_IDS) | (1 << CAP_32BITS_BULK_LENGTH);
+const OUR_CAPS: u32 = (1 << CAP_CONNECT_DEVICE_VERSION)
+    | (1 << CAP_EP_INFO_MAX_PACKET_SIZE)
+    | (1 << CAP_64BITS_IDS)
+    | (1 << CAP_32BITS_BULK_LENGTH);
 
 /// One packet: type, id, and everything after the header (type header and data).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +89,10 @@ pub fn encode(kind: u32, id: u64, body: &[u8], wide: bool) -> Vec<u8> {
     m
 }
 
-pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R, wide: bool) -> std::io::Result<Option<Packet>> {
+pub async fn read_packet<R: AsyncRead + Unpin>(
+    r: &mut R,
+    wide: bool,
+) -> std::io::Result<Option<Packet>> {
     let mut h = [0u8; WIDE_HEADER_LEN];
     let h = &mut h[..if wide { WIDE_HEADER_LEN } else { HEADER_LEN }];
     match r.read_exact(h).await {
@@ -98,12 +103,23 @@ pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R, wide: bool) -> std::io
     let le = |at: usize| u32::from_le_bytes([h[at], h[at + 1], h[at + 2], h[at + 3]]);
     let len = le(4) as usize;
     if len > MAX_PACKET {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("usbredir packet of {len} bytes")));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("usbredir packet of {len} bytes"),
+        ));
     }
     let mut body = vec![0u8; len];
     r.read_exact(&mut body).await?;
-    let id = if wide { le(8) as u64 | (le(12) as u64) << 32 } else { le(8) as u64 };
-    Ok(Some(Packet { kind: le(0), id, body }))
+    let id = if wide {
+        le(8) as u64 | (le(12) as u64) << 32
+    } else {
+        le(8) as u64
+    };
+    Ok(Some(Packet {
+        kind: le(0),
+        id,
+        body,
+    }))
 }
 
 /// The hello packet: a 64-byte version string, then capability words.
@@ -164,7 +180,12 @@ fn layout(configuration: &[u8], alts: &BTreeMap<u8, u8>) -> (Vec<Interface>, Vec
                 let active = alts.get(&number).copied().unwrap_or(0) == alt;
                 current = Some((number, active));
                 if active {
-                    interfaces.push(Interface { number, class: d[5], subclass: d[6], protocol: d[7] });
+                    interfaces.push(Interface {
+                        number,
+                        class: d[5],
+                        subclass: d[6],
+                        protocol: d[7],
+                    });
                 }
             }
             descriptors::DT_ENDPOINT if len >= 7 => {
@@ -229,7 +250,13 @@ fn ep_info(endpoints: &[Endpoint], with_max_packet: bool, max_packet0: u16, wide
 }
 
 fn get_descriptor<F: Function + ?Sized>(device: &F, kind: u8, len: u16) -> Vec<u8> {
-    let setup = Setup { request_type: 0x80, request: 0x06, value: (kind as u16) << 8, index: 0, length: len };
+    let setup = Setup {
+        request_type: 0x80,
+        request: 0x06,
+        value: (kind as u16) << 8,
+        index: 0,
+        length: len,
+    };
     match device.control(setup, &[]) {
         ControlReply::Data(d) => d,
         ControlReply::Ack | ControlReply::Stall => Vec::new(),
@@ -281,16 +308,27 @@ impl<F: Function + ?Sized> Session<F> {
     /// Interface and endpoint info for the current configuration and alternate settings,
     /// sent at connection and after every change, as usbredirhost does.
     fn info(&mut self) -> Vec<u8> {
-        let (interfaces, endpoints) =
-            if self.config == 0 { (Vec::new(), Vec::new()) } else { layout(&self.configuration, &self.alts) };
+        let (interfaces, endpoints) = if self.config == 0 {
+            (Vec::new(), Vec::new())
+        } else {
+            layout(&self.configuration, &self.alts)
+        };
         self.endpoints = endpoints;
-        let mut m = ep_info(&self.endpoints, self.both(CAP_EP_INFO_MAX_PACKET_SIZE), self.max_packet0, self.wide);
+        let mut m = ep_info(
+            &self.endpoints,
+            self.both(CAP_EP_INFO_MAX_PACKET_SIZE),
+            self.max_packet0,
+            self.wide,
+        );
         m.extend(interface_info(&interfaces, self.wide));
         m
     }
 
     fn endpoint(&self, address: u8) -> Option<Endpoint> {
-        self.endpoints.iter().copied().find(|e| e.address == address)
+        self.endpoints
+            .iter()
+            .copied()
+            .find(|e| e.address == address)
     }
 
     fn device_connect(&self, speed: Speed) -> Vec<u8> {
@@ -319,7 +357,13 @@ impl<F: Function + ?Sized> Session<F> {
     }
 
     fn standard(&self, request_type: u8, request: u8, value: u16, index: u16) -> bool {
-        let setup = Setup { request_type, request, value, index, length: 0 };
+        let setup = Setup {
+            request_type,
+            request,
+            value,
+            index,
+            length: 0,
+        };
         !matches!(self.device.control(setup, &[]), ControlReply::Stall)
     }
 
@@ -345,7 +389,13 @@ impl<F: Function + ?Sized> Session<F> {
                     ControlReply::Stall => (STALL, Vec::new()),
                 };
                 // OUT transfers report how much was taken; IN transfers carry the data.
-                let actual = if setup.request_type & 0x80 != 0 { data.len() } else if status == SUCCESS { b.len() - 10 } else { 0 };
+                let actual = if setup.request_type & 0x80 != 0 {
+                    data.len()
+                } else if status == SUCCESS {
+                    b.len() - 10
+                } else {
+                    0
+                };
                 let mut r = b[..10].to_vec();
                 r[3] = status;
                 r[8..10].copy_from_slice(&(actual as u16).to_le_bytes());
@@ -354,7 +404,11 @@ impl<F: Function + ?Sized> Session<F> {
             }
             BULK_PACKET if b.len() >= 8 => {
                 let ep = b[0];
-                let header = if self.both(CAP_32BITS_BULK_LENGTH) && b.len() >= 10 { 10 } else { 8 };
+                let header = if self.both(CAP_32BITS_BULK_LENGTH) && b.len() >= 10 {
+                    10
+                } else {
+                    8
+                };
                 let mut len = u16::from_le_bytes([b[2], b[3]]) as usize;
                 if header == 10 {
                     len |= (u16::from_le_bytes([b[8], b[9]]) as usize) << 16;
@@ -368,15 +422,21 @@ impl<F: Function + ?Sized> Session<F> {
                     }
                 } else {
                     let data = &b[header.min(b.len())..];
-                    let ok = self.device.has_out((ep & 0x0F) as u32) && self.device.bulk_out((ep & 0x0F) as u32, data);
-                    let (status, n) = if ok { (SUCCESS, data.len()) } else { (STALL, 0) };
+                    let ok = self.device.has_out((ep & 0x0F) as u32)
+                        && self.device.bulk_out((ep & 0x0F) as u32, data);
+                    let (status, n) = if ok {
+                        (SUCCESS, data.len())
+                    } else {
+                        (STALL, 0)
+                    };
                     self.enc(BULK_PACKET, p.id, &self.bulk_header(ep, status, n))
                 }
             }
             INTERRUPT_PACKET if b.len() >= 4 => {
                 // Interrupt OUT: a HID output report sent by endpoint instead of SET_REPORT.
                 let ep = b[0];
-                let ok = self.device.has_out((ep & 0x0F) as u32) && self.device.bulk_out((ep & 0x0F) as u32, &b[4..]);
+                let ok = self.device.has_out((ep & 0x0F) as u32)
+                    && self.device.bulk_out((ep & 0x0F) as u32, &b[4..]);
                 let n = if ok { b.len() - 4 } else { 0 };
                 let mut r = vec![ep, if ok { SUCCESS } else { STALL }];
                 r.extend_from_slice(&(n as u16).to_le_bytes());
@@ -404,7 +464,14 @@ impl<F: Function + ?Sized> Session<F> {
             SET_CONFIGURATION => {
                 let config = byte(0);
                 let ok = self.standard(0x00, 0x09, config as u16, 0);
-                let mut m = self.enc(CONFIGURATION_STATUS, p.id, &[if ok { SUCCESS } else { STALL }, if ok { config } else { self.config }]);
+                let mut m = self.enc(
+                    CONFIGURATION_STATUS,
+                    p.id,
+                    &[
+                        if ok { SUCCESS } else { STALL },
+                        if ok { config } else { self.config },
+                    ],
+                );
                 if ok {
                     self.config = config;
                     self.alts.clear();
@@ -421,7 +488,11 @@ impl<F: Function + ?Sized> Session<F> {
                 // A single-setting interface (HID, mass storage) takes alt 0 without a
                 // SET_INTERFACE handler of its own (USB 2.0 §9.4.10).
                 let ok = self.standard(0x01, 0x0B, alt as u16, interface as u16) || alt == 0;
-                let mut m = self.enc(ALT_SETTING_STATUS, p.id, &[if ok { SUCCESS } else { STALL }, interface, alt]);
+                let mut m = self.enc(
+                    ALT_SETTING_STATUS,
+                    p.id,
+                    &[if ok { SUCCESS } else { STALL }, interface, alt],
+                );
                 if ok {
                     self.alts.insert(interface, alt);
                     m.extend(self.info());
@@ -430,15 +501,28 @@ impl<F: Function + ?Sized> Session<F> {
             }
             GET_ALT_SETTING => {
                 let interface = byte(0);
-                self.enc(ALT_SETTING_STATUS, p.id, &[SUCCESS, interface, self.alts.get(&interface).copied().unwrap_or(0)])
+                self.enc(
+                    ALT_SETTING_STATUS,
+                    p.id,
+                    &[
+                        SUCCESS,
+                        interface,
+                        self.alts.get(&interface).copied().unwrap_or(0),
+                    ],
+                )
             }
             START_INTERRUPT_RECEIVING => {
                 let ep = byte(0);
-                let ok = self.endpoint(ep).is_some_and(|e| e.kind == 3) && self.device.has_in((ep & 0x0F) as u32);
+                let ok = self.endpoint(ep).is_some_and(|e| e.kind == 3)
+                    && self.device.has_in((ep & 0x0F) as u32);
                 if ok {
                     self.interrupt_in.insert(ep);
                 }
-                self.enc(INTERRUPT_RECEIVING_STATUS, p.id, &[if ok { SUCCESS } else { INVAL }, ep])
+                self.enc(
+                    INTERRUPT_RECEIVING_STATUS,
+                    p.id,
+                    &[if ok { SUCCESS } else { INVAL }, ep],
+                )
             }
             STOP_INTERRUPT_RECEIVING => {
                 let ep = byte(0);
@@ -450,13 +534,23 @@ impl<F: Function + ?Sized> Session<F> {
                 let known = self.endpoint(ep).filter(|e| e.kind == 1);
                 let ok = match known {
                     Some(e) if ep & 0x80 != 0 && self.device.has_iso_in((ep & 0x0F) as u32) => {
-                        self.iso_in.insert(ep, IsoIn { next: Instant::now(), bytes: e.bytes_per_packet() });
+                        self.iso_in.insert(
+                            ep,
+                            IsoIn {
+                                next: Instant::now(),
+                                bytes: e.bytes_per_packet(),
+                            },
+                        );
                         true
                     }
                     Some(_) => ep & 0x80 == 0 && self.device.has_iso_out((ep & 0x0F) as u32),
                     None => false,
                 };
-                self.enc(ISO_STREAM_STATUS, p.id, &[if ok { SUCCESS } else { INVAL }, ep])
+                self.enc(
+                    ISO_STREAM_STATUS,
+                    p.id,
+                    &[if ok { SUCCESS } else { INVAL }, ep],
+                )
             }
             STOP_ISO_STREAM => {
                 let ep = byte(0);
@@ -492,7 +586,11 @@ impl<F: Function + ?Sized> Session<F> {
             match self.device.poll_in((ep & 0x0F) as u32, self.pending[i].len) {
                 Some(data) => {
                     let q = self.pending.remove(i).expect("index in range");
-                    out.extend(self.enc(BULK_PACKET, q.id, &[self.bulk_header(ep, SUCCESS, data.len()), data].concat()));
+                    out.extend(self.enc(
+                        BULK_PACKET,
+                        q.id,
+                        &[self.bulk_header(ep, SUCCESS, data.len()), data].concat(),
+                    ));
                 }
                 None => {
                     blocked.push(ep);
@@ -520,7 +618,9 @@ impl<F: Function + ?Sized> Session<F> {
         let mut out = Vec::new();
         let streams: Vec<u8> = self.iso_in.keys().copied().collect();
         for ep in streams {
-            let Some(s) = self.iso_in.get_mut(&ep) else { continue };
+            let Some(s) = self.iso_in.get_mut(&ep) else {
+                continue;
+            };
             if s.next + ISO_SLACK < now {
                 s.next = now;
             }
@@ -547,7 +647,10 @@ impl<F: Function + ?Sized> Session<F> {
 }
 
 fn peer_caps(hello: &Packet) -> u32 {
-    hello.body.get(64..68).map_or(0, |c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    hello
+        .body
+        .get(64..68)
+        .map_or(0, |c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
 }
 
 /// Serve `device` over a usbredir `stream` until the guest side closes it.
@@ -581,7 +684,10 @@ where
     });
 
     let configuration = get_descriptor(device.as_ref(), descriptors::DT_CONFIGURATION, 4096);
-    let max_packet0 = get_descriptor(device.as_ref(), descriptors::DT_DEVICE, 18).get(7).copied().unwrap_or(64) as u16;
+    let max_packet0 = get_descriptor(device.as_ref(), descriptors::DT_DEVICE, 18)
+        .get(7)
+        .copied()
+        .unwrap_or(64) as u16;
     let mut ticker = device.tick_interval().map(|period| {
         let mut t = tokio::time::interval(period);
         t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -672,12 +778,20 @@ mod tests {
     }
 
     async fn next(host: &mut DuplexStream) -> Packet {
-        timeout(Duration::from_secs(2), read_packet(host, true)).await.expect("packet in time").unwrap().expect("open")
+        timeout(Duration::from_secs(2), read_packet(host, true))
+            .await
+            .expect("packet in time")
+            .unwrap()
+            .expect("open")
     }
 
     /// Exchange hellos as QEMU does; returns ep_info, interface_info and device_connect.
     async fn connect(host: &mut DuplexStream) -> (Packet, Packet, Packet) {
-        let ours = timeout(Duration::from_secs(2), read_packet(host, false)).await.unwrap().unwrap().unwrap();
+        let ours = timeout(Duration::from_secs(2), read_packet(host, false))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
         assert_eq!(ours.kind, HELLO);
         assert!(String::from_utf8_lossy(&ours.body[..64]).starts_with("agent-hardware"));
         host.write_all(&hello(QEMU_CAPS)).await.unwrap();
@@ -692,20 +806,41 @@ mod tests {
         let (ep, iface, connect) = connect(&mut host).await;
         assert_eq!((ep.kind, ep.body.len()), (EP_INFO, 160));
         // Bulk IN 0x81 is index 17, bulk OUT 0x02 index 2, interrupt IN 0x83 index 19.
-        assert_eq!((ep.body[17], ep.body[2], ep.body[19], ep.body[0]), (2, 2, 3, 0));
+        assert_eq!(
+            (ep.body[17], ep.body[2], ep.body[19], ep.body[0]),
+            (2, 2, 3, 0)
+        );
         assert_eq!(u16::from_le_bytes([ep.body[96 + 34], ep.body[96 + 35]]), 64);
-        assert_eq!((iface.kind, iface.body[0], iface.body[4 + 32], iface.body[4 + 33]), (INTERFACE_INFO, 2, 0x02, 0x0A));
+        assert_eq!(
+            (
+                iface.kind,
+                iface.body[0],
+                iface.body[4 + 32],
+                iface.body[4 + 33]
+            ),
+            (INTERFACE_INFO, 2, 0x02, 0x0A)
+        );
         assert_eq!(connect.kind, DEVICE_CONNECT);
-        assert_eq!(&connect.body[..8], &[1, 0xEF, 0x02, 0x01, 0x09, 0x12, 0x01, 0x00]);
+        assert_eq!(
+            &connect.body[..8],
+            &[1, 0xEF, 0x02, 0x01, 0x09, 0x12, 0x01, 0x00]
+        );
         assert_eq!(connect.body.len(), 10);
 
         // A forwarded GET_DESCRIPTOR.
         let mut c = vec![0x00, 0x06, 0x80, 0, 0x00, 0x01, 0, 0, 18, 0];
-        host.write_all(&encode(CONTROL_PACKET, 7, &c, true)).await.unwrap();
+        host.write_all(&encode(CONTROL_PACKET, 7, &c, true))
+            .await
+            .unwrap();
         let r = next(&mut host).await;
-        assert_eq!((r.kind, r.id, r.body[3], r.body.len()), (CONTROL_PACKET, 7, SUCCESS, 10 + 18));
+        assert_eq!(
+            (r.kind, r.id, r.body[3], r.body.len()),
+            (CONTROL_PACKET, 7, SUCCESS, 10 + 18)
+        );
 
-        host.write_all(&encode(SET_CONFIGURATION, 8, &[1], true)).await.unwrap();
+        host.write_all(&encode(SET_CONFIGURATION, 8, &[1], true))
+            .await
+            .unwrap();
         assert_eq!(next(&mut host).await.body, vec![SUCCESS, 1]);
         assert_eq!(next(&mut host).await.kind, EP_INFO);
         assert_eq!(next(&mut host).await.kind, INTERFACE_INFO);
@@ -714,25 +849,48 @@ mod tests {
         // SET_LINE_CODING with its data, then bytes both ways.
         c = vec![0x00, 0x20, 0x21, 0, 0, 0, 0, 0, 7, 0];
         c.extend_from_slice(&[0x00, 0xC2, 0x01, 0x00, 0, 0, 8]);
-        host.write_all(&encode(CONTROL_PACKET, 9, &c, true)).await.unwrap();
+        host.write_all(&encode(CONTROL_PACKET, 9, &c, true))
+            .await
+            .unwrap();
         let r = next(&mut host).await;
-        assert_eq!((r.body[3], u16::from_le_bytes([r.body[8], r.body[9]])), (SUCCESS, 7));
+        assert_eq!(
+            (r.body[3], u16::from_le_bytes([r.body[8], r.body[9]])),
+            (SUCCESS, 7)
+        );
         assert_eq!(dev.view().line.baud, 115_200);
 
         let mut out = vec![0x02, 0, 4, 0, 0, 0, 0, 0, 0, 0];
         out.extend_from_slice(b"ping");
-        host.write_all(&encode(BULK_PACKET, 10, &out, true)).await.unwrap();
+        host.write_all(&encode(BULK_PACKET, 10, &out, true))
+            .await
+            .unwrap();
         let r = next(&mut host).await;
         assert_eq!((r.id, r.body[1], r.body[2]), (10, SUCCESS, 4));
         assert_eq!(dev.inbox().unread(), b"ping");
 
-        host.write_all(&encode(BULK_PACKET, 11, &[0x81, 0, 64, 0, 0, 0, 0, 0, 0, 0], true)).await.unwrap();
-        host.write_all(&encode(BULK_PACKET, 12, &[0x81, 0, 64, 0, 0, 0, 0, 0, 0, 0], true)).await.unwrap();
+        host.write_all(&encode(
+            BULK_PACKET,
+            11,
+            &[0x81, 0, 64, 0, 0, 0, 0, 0, 0, 0],
+            true,
+        ))
+        .await
+        .unwrap();
+        host.write_all(&encode(
+            BULK_PACKET,
+            12,
+            &[0x81, 0, 64, 0, 0, 0, 0, 0, 0, 0],
+            true,
+        ))
+        .await
+        .unwrap();
         dev.send(b"pong");
         let r = next(&mut host).await;
         assert_eq!((r.id, &r.body[10..]), (11, &b"pong"[..]));
         // The second read is still waiting; cancelling it answers it as cancelled.
-        host.write_all(&encode(CANCEL_DATA_PACKET, 12, &[], true)).await.unwrap();
+        host.write_all(&encode(CANCEL_DATA_PACKET, 12, &[], true))
+            .await
+            .unwrap();
         let r = next(&mut host).await;
         assert_eq!((r.id, r.body[1]), (12, CANCELLED));
     }
@@ -743,17 +901,31 @@ mod tests {
         let (mut host, ours) = tokio::io::duplex(1 << 16);
         tokio::spawn(serve_redir(ours, dev.clone(), Speed::Full));
         connect(&mut host).await;
-        host.write_all(&encode(SET_CONFIGURATION, 1, &[1], true)).await.unwrap();
+        host.write_all(&encode(SET_CONFIGURATION, 1, &[1], true))
+            .await
+            .unwrap();
         for _ in 0..3 {
             next(&mut host).await;
         }
-        host.write_all(&encode(START_INTERRUPT_RECEIVING, 2, &[0x81], true)).await.unwrap();
+        host.write_all(&encode(START_INTERRUPT_RECEIVING, 2, &[0x81], true))
+            .await
+            .unwrap();
         assert_eq!(next(&mut host).await.body, vec![SUCCESS, 0x81]);
 
         let mut state = State::new(DeviceKind::Keyboard);
-        state.apply(&InputEvent::Key { key: Key::A, down: true }).unwrap();
+        state
+            .apply(&InputEvent::Key {
+                key: Key::A,
+                down: true,
+            })
+            .unwrap();
         dev.push_report(crate::hid::report(&state));
-        state.apply(&InputEvent::Key { key: Key::A, down: false }).unwrap();
+        state
+            .apply(&InputEvent::Key {
+                key: Key::A,
+                down: false,
+            })
+            .unwrap();
         dev.push_report(crate::hid::report(&state));
         // Both reports arrive, in order: the press is never lost to a quick release.
         let mut reports = Vec::new();
@@ -765,7 +937,9 @@ mod tests {
         assert_eq!(reports[0][2], 0x04, "usage A");
         assert_eq!(reports[1][2], 0x00, "released");
         // An interrupt endpoint the device lacks is refused.
-        host.write_all(&encode(START_INTERRUPT_RECEIVING, 3, &[0x85], true)).await.unwrap();
+        host.write_all(&encode(START_INTERRUPT_RECEIVING, 3, &[0x85], true))
+            .await
+            .unwrap();
         assert_eq!(next(&mut host).await.body, vec![INVAL, 0x85]);
     }
 }

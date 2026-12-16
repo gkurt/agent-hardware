@@ -120,7 +120,12 @@ pub trait Function: Send + Sync + 'static {
 
 /// Requests every device answers the same way, from its descriptors. Returns `None` for
 /// anything class-specific, which the function handles itself.
-pub fn standard(setup: Setup, identity: &Identity, device: &[u8], configuration: &[u8]) -> Option<ControlReply> {
+pub fn standard(
+    setup: Setup,
+    identity: &Identity,
+    device: &[u8],
+    configuration: &[u8],
+) -> Option<ControlReply> {
     const GET_STATUS: u8 = 0x00;
     const CLEAR_FEATURE: u8 = 0x01;
     const SET_FEATURE: u8 = 0x03;
@@ -137,10 +142,12 @@ pub fn standard(setup: Setup, identity: &Identity, device: &[u8], configuration:
             let [index, kind] = setup.value.to_le_bytes();
             match kind {
                 descriptors::DT_DEVICE => ControlReply::Data(device.to_vec()),
-                descriptors::DT_CONFIGURATION if index == 0 => ControlReply::Data(configuration.to_vec()),
-                descriptors::DT_STRING => {
-                    descriptors::string(identity, index).map(ControlReply::Data).unwrap_or(ControlReply::Stall)
+                descriptors::DT_CONFIGURATION if index == 0 => {
+                    ControlReply::Data(configuration.to_vec())
                 }
+                descriptors::DT_STRING => descriptors::string(identity, index)
+                    .map(ControlReply::Data)
+                    .unwrap_or(ControlReply::Stall),
                 // Device qualifier, BOS, other-speed configuration: not offered.
                 _ => ControlReply::Stall,
             }
@@ -324,23 +331,47 @@ pub(crate) mod testing {
     /// Read one reply as vhci does: a payload follows only for IN transfers.
     pub async fn reply_dir(host: &mut DuplexStream, dir_in: bool) -> Reply {
         let mut h = [0u8; HEADER_LEN];
-        timeout(Duration::from_secs(2), host.read_exact(&mut h)).await.expect("reply in time").unwrap();
+        timeout(Duration::from_secs(2), host.read_exact(&mut h))
+            .await
+            .expect("reply in time")
+            .unwrap();
         let be = |at: usize| u32::from_be_bytes([h[at], h[at + 1], h[at + 2], h[at + 3]]);
         let command = be(0);
-        let actual = if command == RET_SUBMIT && dir_in { be(24) as usize } else { 0 };
+        let actual = if command == RET_SUBMIT && dir_in {
+            be(24) as usize
+        } else {
+            0
+        };
         let mut data = vec![0u8; actual];
-        timeout(Duration::from_secs(2), host.read_exact(&mut data)).await.expect("payload in time").unwrap();
-        Reply { command, seqnum: be(4), status: be(20) as i32, data }
+        timeout(Duration::from_secs(2), host.read_exact(&mut data))
+            .await
+            .expect("payload in time")
+            .unwrap();
+        Reply {
+            command,
+            seqnum: be(4),
+            status: be(20) as i32,
+            data,
+        }
     }
 
     pub async fn control_in(host: &mut DuplexStream, seq: u32, setup: [u8; 8]) -> Reply {
         let len = u16::from_le_bytes([setup[6], setup[7]]) as u32;
-        host.write_all(&cmd_submit(seq, true, 0, len, setup, &[])).await.unwrap();
+        host.write_all(&cmd_submit(seq, true, 0, len, setup, &[]))
+            .await
+            .unwrap();
         reply_dir(host, true).await
     }
 
-    pub async fn control_out(host: &mut DuplexStream, seq: u32, setup: [u8; 8], data: &[u8]) -> Reply {
-        host.write_all(&cmd_submit(seq, false, 0, data.len() as u32, setup, data)).await.unwrap();
+    pub async fn control_out(
+        host: &mut DuplexStream,
+        seq: u32,
+        setup: [u8; 8],
+        data: &[u8],
+    ) -> Reply {
+        host.write_all(&cmd_submit(seq, false, 0, data.len() as u32, setup, data))
+            .await
+            .unwrap();
         reply_dir(host, false).await
     }
 

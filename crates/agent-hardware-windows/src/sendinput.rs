@@ -20,19 +20,24 @@
 
 use crate::sys;
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Key, MouseButton, PlugSpec, Result, State, Via,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, Key, MouseButton,
+    PlugSpec, Result, State, Via,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
-    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
-    MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_CAPITAL, VK_NUMLOCK, VK_PAUSE, VK_SCROLL,
+    GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
+    MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_CAPITAL, VK_NUMLOCK, VK_PAUSE, VK_SCROLL,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetPhysicalCursorPos, WHEEL_DELTA, XBUTTON1, XBUTTON2};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetPhysicalCursorPos, WHEEL_DELTA, XBUTTON1, XBUTTON2,
+};
 
 /// Pause's scan code: E1 1D 45 on the wire, which `MapVirtualKeyEx(VK_PAUSE,
 /// MAPVK_VK_TO_VSC_EX)` gives as 0xE11D. `SendInput` has no flag for the E1 prefix, so Pause
@@ -93,13 +98,23 @@ impl Backend for SendInputBackend {
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => {
-                return Err(Error::new(ErrorCode::Unsupported, format!("SendInput injects keys and mouse input only; plug a {} --via usb", spec.kind.name())))
+                return Err(Error::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "SendInput injects keys and mouse input only; plug a {} --via usb",
+                        spec.kind.name()
+                    ),
+                ))
             }
         }
         if let Some(reason) = sys::input_desktop_blocked() {
-            return Err(Error::new(ErrorCode::BackendUnavailable, reason).with_fix(self.status().fix.unwrap_or_default()));
+            return Err(Error::new(ErrorCode::BackendUnavailable, reason)
+                .with_fix(self.status().fix.unwrap_or_default()));
         }
-        Ok(Box::new(SendInputDevice { kind: spec.kind, inner: Mutex::new(Inner::default()) }))
+        Ok(Box::new(SendInputDevice {
+            kind: spec.kind,
+            inner: Mutex::new(Inner::default()),
+        }))
     }
 }
 
@@ -123,54 +138,157 @@ fn scan_code(key: Key) -> u16 {
     use Key::*;
     match key {
         Escape => 0x01,
-        D1 => 0x02, D2 => 0x03, D3 => 0x04, D4 => 0x05, D5 => 0x06,
-        D6 => 0x07, D7 => 0x08, D8 => 0x09, D9 => 0x0A, D0 => 0x0B,
-        Minus => 0x0C, Equal => 0x0D, Backspace => 0x0E, Tab => 0x0F,
-        Q => 0x10, W => 0x11, E => 0x12, R => 0x13, T => 0x14, Y => 0x15, U => 0x16, I => 0x17,
-        O => 0x18, P => 0x19, LeftBracket => 0x1A, RightBracket => 0x1B, Enter => 0x1C,
+        D1 => 0x02,
+        D2 => 0x03,
+        D3 => 0x04,
+        D4 => 0x05,
+        D5 => 0x06,
+        D6 => 0x07,
+        D7 => 0x08,
+        D8 => 0x09,
+        D9 => 0x0A,
+        D0 => 0x0B,
+        Minus => 0x0C,
+        Equal => 0x0D,
+        Backspace => 0x0E,
+        Tab => 0x0F,
+        Q => 0x10,
+        W => 0x11,
+        E => 0x12,
+        R => 0x13,
+        T => 0x14,
+        Y => 0x15,
+        U => 0x16,
+        I => 0x17,
+        O => 0x18,
+        P => 0x19,
+        LeftBracket => 0x1A,
+        RightBracket => 0x1B,
+        Enter => 0x1C,
         LeftCtrl => 0x1D,
-        A => 0x1E, S => 0x1F, D => 0x20, F => 0x21, G => 0x22, H => 0x23, J => 0x24, K => 0x25,
-        L => 0x26, Semicolon => 0x27, Apostrophe => 0x28, Grave => 0x29,
-        LeftShift => 0x2A, Backslash => 0x2B,
-        Z => 0x2C, X => 0x2D, C => 0x2E, V => 0x2F, B => 0x30, N => 0x31, M => 0x32,
-        Comma => 0x33, Period => 0x34, Slash => 0x35, RightShift => 0x36,
-        LeftAlt => 0x38, Space => 0x39, CapsLock => 0x3A,
-        F1 => 0x3B, F2 => 0x3C, F3 => 0x3D, F4 => 0x3E, F5 => 0x3F,
-        F6 => 0x40, F7 => 0x41, F8 => 0x42, F9 => 0x43, F10 => 0x44,
+        A => 0x1E,
+        S => 0x1F,
+        D => 0x20,
+        F => 0x21,
+        G => 0x22,
+        H => 0x23,
+        J => 0x24,
+        K => 0x25,
+        L => 0x26,
+        Semicolon => 0x27,
+        Apostrophe => 0x28,
+        Grave => 0x29,
+        LeftShift => 0x2A,
+        Backslash => 0x2B,
+        Z => 0x2C,
+        X => 0x2D,
+        C => 0x2E,
+        V => 0x2F,
+        B => 0x30,
+        N => 0x31,
+        M => 0x32,
+        Comma => 0x33,
+        Period => 0x34,
+        Slash => 0x35,
+        RightShift => 0x36,
+        LeftAlt => 0x38,
+        Space => 0x39,
+        CapsLock => 0x3A,
+        F1 => 0x3B,
+        F2 => 0x3C,
+        F3 => 0x3D,
+        F4 => 0x3E,
+        F5 => 0x3F,
+        F6 => 0x40,
+        F7 => 0x41,
+        F8 => 0x42,
+        F9 => 0x43,
+        F10 => 0x44,
         // A plain 45, though Windows flags Num Lock's messages extended (its layouts mark
         // it KBDEXT); Pause is the 45 after E1 1D.
         NumLock => 0x45,
         ScrollLock => 0x46,
         Iso102 => 0x56,
-        F11 => 0x57, F12 => 0x58,
+        F11 => 0x57,
+        F12 => 0x58,
         // Set 1's codes for the keys Windows' HID keyboard driver maps usages 0x68-0x73 to.
-        F13 => 0x64, F14 => 0x65, F15 => 0x66, F16 => 0x67, F17 => 0x68, F18 => 0x69,
-        F19 => 0x6A, F20 => 0x6B, F21 => 0x6C, F22 => 0x6D, F23 => 0x6E, F24 => 0x76,
+        F13 => 0x64,
+        F14 => 0x65,
+        F15 => 0x66,
+        F16 => 0x67,
+        F17 => 0x68,
+        F18 => 0x69,
+        F19 => 0x6A,
+        F20 => 0x6B,
+        F21 => 0x6C,
+        F22 => 0x6D,
+        F23 => 0x6E,
+        F24 => 0x76,
         RightCtrl => 0xE01D,
         PrintScreen => 0xE037,
         RightAlt => 0xE038,
         Pause => PAUSE,
-        Home => 0xE047, Up => 0xE048, PageUp => 0xE049, Left => 0xE04B, Right => 0xE04D,
-        End => 0xE04F, Down => 0xE050, PageDown => 0xE051, Insert => 0xE052, Delete => 0xE053,
-        LeftMeta => 0xE05B, RightMeta => 0xE05C, Menu => 0xE05D,
+        Home => 0xE047,
+        Up => 0xE048,
+        PageUp => 0xE049,
+        Left => 0xE04B,
+        Right => 0xE04D,
+        End => 0xE04F,
+        Down => 0xE050,
+        PageDown => 0xE051,
+        Insert => 0xE052,
+        Delete => 0xE053,
+        LeftMeta => 0xE05B,
+        RightMeta => 0xE05C,
+        Menu => 0xE05D,
     }
 }
 
 fn key_input(key: Key, down: bool) -> INPUT {
     let code = scan_code(key);
-    let up = if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP };
-    let ki = if code == PAUSE {
-        KEYBDINPUT { wVk: VK_PAUSE, wScan: 0x45, dwFlags: up, ..Default::default() }
+    let up = if down {
+        KEYBD_EVENT_FLAGS(0)
     } else {
-        let extended = if code & 0xFF00 == 0xE000 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
-        KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: code & 0xFF, dwFlags: KEYEVENTF_SCANCODE | extended | up, ..Default::default() }
+        KEYEVENTF_KEYUP
     };
-    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }
+    let ki = if code == PAUSE {
+        KEYBDINPUT {
+            wVk: VK_PAUSE,
+            wScan: 0x45,
+            dwFlags: up,
+            ..Default::default()
+        }
+    } else {
+        let extended = if code & 0xFF00 == 0xE000 {
+            KEYEVENTF_EXTENDEDKEY
+        } else {
+            KEYBD_EVENT_FLAGS(0)
+        };
+        KEYBDINPUT {
+            wVk: VIRTUAL_KEY(0),
+            wScan: code & 0xFF,
+            dwFlags: KEYEVENTF_SCANCODE | extended | up,
+            ..Default::default()
+        }
+    };
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki },
+    }
 }
 
 fn mouse_input(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
-    let mi = MOUSEINPUT { dx, dy, mouseData: data as u32, dwFlags: flags, ..Default::default() };
-    INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }
+    let mi = MOUSEINPUT {
+        dx,
+        dy,
+        mouseData: data as u32,
+        dwFlags: flags,
+        ..Default::default()
+    };
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 { mi },
+    }
 }
 
 fn button_input(button: MouseButton, down: bool) -> INPUT {
@@ -205,7 +323,12 @@ fn inputs(event: &InputEvent) -> Option<Vec<INPUT>> {
         InputEvent::Key { key, down } => vec![key_input(key, down)],
         InputEvent::MouseButton { button, down } => vec![button_input(button, down)],
         InputEvent::MouseMove { dx, dy } => vec![mouse_input(MOUSEEVENTF_MOVE, dx, dy, 0)],
-        InputEvent::MouseMoveTo { at } => vec![mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, normalized(at[0]), normalized(at[1]), 0)],
+        InputEvent::MouseMoveTo { at } => vec![mouse_input(
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+            normalized(at[0]),
+            normalized(at[1]),
+            0,
+        )],
         // A positive WHEEL turns the wheel away from the user (scrolls up) and a positive
         // HWHEEL tilts it right; agents' +dy is down and +dx right.
         InputEvent::MouseWheel { dx, dy } => {
@@ -224,9 +347,7 @@ fn inputs(event: &InputEvent) -> Option<Vec<INPUT>> {
         | InputEvent::HeadsetButton { .. }
         | InputEvent::Touch { .. }
         | InputEvent::Pen(_)
-        | InputEvent::Motion(_) => {
-            return None
-        }
+        | InputEvent::Motion(_) => return None,
     })
 }
 
@@ -241,7 +362,13 @@ impl SendInputDevice {
             let err = windows::core::Error::from_win32();
             // SendInput fails (ERROR_ACCESS_DENIED) when the input desktop is not this
             // process's: a locked session or the secure desktop.
-            let reason = sys::input_desktop_blocked().unwrap_or_else(|| format!("SendInput injected {sent} of {} inputs: {}", batch.len(), err.message()));
+            let reason = sys::input_desktop_blocked().unwrap_or_else(|| {
+                format!(
+                    "SendInput injected {sent} of {} inputs: {}",
+                    batch.len(),
+                    err.message()
+                )
+            });
             return Err(Error::new(ErrorCode::PermissionDenied, reason));
         }
         inner.injected += batch.len() as u64;
@@ -259,7 +386,10 @@ impl Device for SendInputDevice {
     fn send(&self, event: &InputEvent, state: &State) -> Result<()> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let Some(batch) = inputs(event) else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("a {} cannot send that", self.kind.name())));
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                format!("a {} cannot send that", self.kind.name()),
+            ));
         };
         self.inject(&batch, &mut inner)?;
         match state {
@@ -280,7 +410,9 @@ impl Device for SendInputDevice {
             DeviceKind::Mouse => {
                 let mut at = POINT::default();
                 // SAFETY: writes one POINT.
-                let cursor = unsafe { GetPhysicalCursorPos(&mut at) }.ok().map(|_| [at.x, at.y]);
+                let cursor = unsafe { GetPhysicalCursorPos(&mut at) }
+                    .ok()
+                    .map(|_| [at.x, at.y]);
                 json!({ "injected": inner.injected, "cursor": cursor })
             }
             _ => json!({
@@ -295,8 +427,16 @@ impl Device for SendInputDevice {
         // A real device that goes away releases what it held; injected input has no such
         // end, so let go of it here, or Windows would think a key or button stays down.
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        let mut batch: Vec<INPUT> = std::mem::take(&mut inner.keys).into_iter().rev().map(|k| key_input(k, false)).collect();
-        batch.extend(std::mem::take(&mut inner.buttons).into_iter().map(|b| button_input(b, false)));
+        let mut batch: Vec<INPUT> = std::mem::take(&mut inner.keys)
+            .into_iter()
+            .rev()
+            .map(|k| key_input(k, false))
+            .collect();
+        batch.extend(
+            std::mem::take(&mut inner.buttons)
+                .into_iter()
+                .map(|b| button_input(b, false)),
+        );
         let _ = self.inject(&batch, &mut inner);
         Ok(())
     }
@@ -306,9 +446,11 @@ impl Device for SendInputDevice {
 mod tests {
     use super::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyboardLayout, MapVirtualKeyExW, MAPVK_VSC_TO_VK_EX, VK_DELETE, VK_DOWN, VK_END, VK_F1, VK_F11, VK_F12, VK_HOME, VK_INSERT, VK_LCONTROL,
-        VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SNAPSHOT, VK_UP, VK_APPS,
-        VK_ESCAPE, VK_RETURN, VK_BACK, VK_TAB, VK_SPACE, VK_F10, VK_F13, VK_F16, VK_F20, VK_F24,
+        GetKeyboardLayout, MapVirtualKeyExW, MAPVK_VSC_TO_VK_EX, VK_APPS, VK_BACK, VK_DELETE,
+        VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_F12, VK_F13, VK_F16, VK_F20, VK_F24,
+        VK_HOME, VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_NEXT, VK_PRIOR,
+        VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SNAPSHOT, VK_SPACE,
+        VK_TAB, VK_UP,
     };
 
     #[test]
@@ -317,7 +459,10 @@ mod tests {
         for key in Key::ALL {
             let code = scan_code(*key);
             assert!(code & 0xFF != 0, "{key} has no scan code");
-            assert!(matches!(code >> 8, 0 | 0xE0 | 0xE1), "{key}: {code:#x} has no set 1 prefix");
+            assert!(
+                matches!(code >> 8, 0 | 0xE0 | 0xE1),
+                "{key}: {code:#x} has no set 1 prefix"
+            );
             if let Some(other) = seen.insert(code, *key) {
                 panic!("{key} and {other} share scan code {code:#x}");
             }
@@ -329,20 +474,50 @@ mod tests {
     #[test]
     fn windows_reads_the_layout_independent_keys_back() {
         let keys = [
-            (Key::Escape, VK_ESCAPE), (Key::Enter, VK_RETURN), (Key::Backspace, VK_BACK), (Key::Tab, VK_TAB), (Key::Space, VK_SPACE),
-            (Key::CapsLock, VK_CAPITAL), (Key::F1, VK_F1), (Key::F10, VK_F10), (Key::F11, VK_F11), (Key::F12, VK_F12),
-            (Key::F13, VK_F13), (Key::F16, VK_F16), (Key::F20, VK_F20), (Key::F24, VK_F24),
-            (Key::PrintScreen, VK_SNAPSHOT), (Key::ScrollLock, VK_SCROLL), (Key::Pause, VK_PAUSE), (Key::NumLock, VK_NUMLOCK),
-            (Key::Insert, VK_INSERT), (Key::Home, VK_HOME), (Key::PageUp, VK_PRIOR), (Key::Delete, VK_DELETE), (Key::End, VK_END),
-            (Key::PageDown, VK_NEXT), (Key::Right, VK_RIGHT), (Key::Left, VK_LEFT), (Key::Down, VK_DOWN), (Key::Up, VK_UP),
-            (Key::Menu, VK_APPS), (Key::LeftCtrl, VK_LCONTROL), (Key::LeftShift, VK_LSHIFT), (Key::LeftAlt, VK_LMENU), (Key::LeftMeta, VK_LWIN),
-            (Key::RightCtrl, VK_RCONTROL), (Key::RightShift, VK_RSHIFT), (Key::RightAlt, VK_RMENU), (Key::RightMeta, VK_RWIN),
+            (Key::Escape, VK_ESCAPE),
+            (Key::Enter, VK_RETURN),
+            (Key::Backspace, VK_BACK),
+            (Key::Tab, VK_TAB),
+            (Key::Space, VK_SPACE),
+            (Key::CapsLock, VK_CAPITAL),
+            (Key::F1, VK_F1),
+            (Key::F10, VK_F10),
+            (Key::F11, VK_F11),
+            (Key::F12, VK_F12),
+            (Key::F13, VK_F13),
+            (Key::F16, VK_F16),
+            (Key::F20, VK_F20),
+            (Key::F24, VK_F24),
+            (Key::PrintScreen, VK_SNAPSHOT),
+            (Key::ScrollLock, VK_SCROLL),
+            (Key::Pause, VK_PAUSE),
+            (Key::NumLock, VK_NUMLOCK),
+            (Key::Insert, VK_INSERT),
+            (Key::Home, VK_HOME),
+            (Key::PageUp, VK_PRIOR),
+            (Key::Delete, VK_DELETE),
+            (Key::End, VK_END),
+            (Key::PageDown, VK_NEXT),
+            (Key::Right, VK_RIGHT),
+            (Key::Left, VK_LEFT),
+            (Key::Down, VK_DOWN),
+            (Key::Up, VK_UP),
+            (Key::Menu, VK_APPS),
+            (Key::LeftCtrl, VK_LCONTROL),
+            (Key::LeftShift, VK_LSHIFT),
+            (Key::LeftAlt, VK_LMENU),
+            (Key::LeftMeta, VK_LWIN),
+            (Key::RightCtrl, VK_RCONTROL),
+            (Key::RightShift, VK_RSHIFT),
+            (Key::RightAlt, VK_RMENU),
+            (Key::RightMeta, VK_RWIN),
         ];
         // SAFETY: no preconditions; reads this thread's layout.
         let layout = unsafe { GetKeyboardLayout(0) };
         for (key, vk) in keys {
             // SAFETY: a lookup in a loaded layout.
-            let got = unsafe { MapVirtualKeyExW(scan_code(key) as u32, MAPVK_VSC_TO_VK_EX, layout) };
+            let got =
+                unsafe { MapVirtualKeyExW(scan_code(key) as u32, MAPVK_VSC_TO_VK_EX, layout) };
             assert_eq!(got, vk.0 as u32, "{key} ({:#x})", scan_code(key));
         }
     }
@@ -352,7 +527,10 @@ mod tests {
         let ki = |i: INPUT| unsafe { i.Anonymous.ki };
         let up = ki(key_input(Key::RightAlt, false));
         assert_eq!((up.wVk, up.wScan), (VIRTUAL_KEY(0), 0x38));
-        assert_eq!(up.dwFlags, KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP);
+        assert_eq!(
+            up.dwFlags,
+            KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
+        );
         let a = ki(key_input(Key::A, true));
         assert_eq!((a.wScan, a.dwFlags), (0x1E, KEYEVENTF_SCANCODE));
         let pause = ki(key_input(Key::Pause, true));
@@ -361,19 +539,46 @@ mod tests {
 
     #[test]
     fn mouse_events_map_to_mouse_input() {
-        let mi = |e: InputEvent| inputs(&e).unwrap().into_iter().map(|i| unsafe { i.Anonymous.mi }).collect::<Vec<_>>();
+        let mi = |e: InputEvent| {
+            inputs(&e)
+                .unwrap()
+                .into_iter()
+                .map(|i| unsafe { i.Anonymous.mi })
+                .collect::<Vec<_>>()
+        };
         let motion = mi(InputEvent::MouseMove { dx: 120, dy: -40 });
-        assert_eq!((motion[0].dx, motion[0].dy, motion[0].dwFlags), (120, -40, MOUSEEVENTF_MOVE));
+        assert_eq!(
+            (motion[0].dx, motion[0].dy, motion[0].dwFlags),
+            (120, -40, MOUSEEVENTF_MOVE)
+        );
         // Agents' +dy scrolls down: a negative WHEEL.
         let down = mi(InputEvent::MouseWheel { dx: 0, dy: 3 });
         assert_eq!(down.len(), 1);
-        assert_eq!((down[0].dwFlags, down[0].mouseData as i32), (MOUSEEVENTF_WHEEL, -360));
+        assert_eq!(
+            (down[0].dwFlags, down[0].mouseData as i32),
+            (MOUSEEVENTF_WHEEL, -360)
+        );
         let left = mi(InputEvent::MouseWheel { dx: -2, dy: 0 });
-        assert_eq!((left[0].dwFlags, left[0].mouseData as i32), (MOUSEEVENTF_HWHEEL, -240));
+        assert_eq!(
+            (left[0].dwFlags, left[0].mouseData as i32),
+            (MOUSEEVENTF_HWHEEL, -240)
+        );
         let to = mi(InputEvent::MouseMoveTo { at: [0.0, 1.0] });
-        assert_eq!((to[0].dx, to[0].dy, to[0].dwFlags), (0, 65535, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE));
-        let back = mi(InputEvent::MouseButton { button: MouseButton::Back, down: true });
-        assert_eq!((back[0].dwFlags, back[0].mouseData), (MOUSEEVENTF_XDOWN, XBUTTON1 as u32));
-        assert!(inputs(&InputEvent::Touch { points: [None; agent_hardware_core::MAX_TOUCHES] }).is_none());
+        assert_eq!(
+            (to[0].dx, to[0].dy, to[0].dwFlags),
+            (0, 65535, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
+        );
+        let back = mi(InputEvent::MouseButton {
+            button: MouseButton::Back,
+            down: true,
+        });
+        assert_eq!(
+            (back[0].dwFlags, back[0].mouseData),
+            (MOUSEEVENTF_XDOWN, XBUTTON1 as u32)
+        );
+        assert!(inputs(&InputEvent::Touch {
+            points: [None; agent_hardware_core::MAX_TOUCHES]
+        })
+        .is_none());
     }
 }

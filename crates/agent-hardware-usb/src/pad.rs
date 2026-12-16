@@ -49,7 +49,11 @@ pub fn sensor_frame(motion: &Motion) -> ([f32; 3], [f32; 3]) {
 
 /// `a` and `b`, 12 bits each, in three bytes, as Nintendo's controllers pack their sticks.
 pub fn pack_12_bits(a: u16, b: u16) -> [u8; 3] {
-    [a as u8, ((a >> 8) as u8 & 0x0F) | ((b as u8 & 0x0F) << 4), (b >> 4) as u8]
+    [
+        a as u8,
+        ((a >> 8) as u8 & 0x0F) | ((b as u8 & 0x0F) << 4),
+        (b >> 4) as u8,
+    ]
 }
 
 /// A streaming pad's state, and the states still waiting for their turn in the stream. Each
@@ -65,7 +69,10 @@ impl<T: Clone> Changes<T> {
     const MAX: usize = 32;
 
     pub fn new(now: T) -> Self {
-        Changes { now, waiting: VecDeque::new() }
+        Changes {
+            now,
+            waiting: VecDeque::new(),
+        }
     }
 
     pub fn now(&self) -> &T {
@@ -100,7 +107,10 @@ mod tests {
 
     #[test]
     fn a_pad_face_up_feels_gravity_up_its_y() {
-        let (accel, gyro) = controller_frame(&Motion { accel: [0.0, 0.0, -G], gyro: [10.0, 20.0, 30.0] });
+        let (accel, gyro) = controller_frame(&Motion {
+            accel: [0.0, 0.0, -G],
+            gyro: [10.0, 20.0, 30.0],
+        });
         assert_eq!(accel, [0.0, 1.0, 0.0]);
         assert_eq!(gyro, [10.0, 30.0, -20.0]);
     }

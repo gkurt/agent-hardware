@@ -81,7 +81,9 @@ impl Subtype {
 /// bytes and `out` exactly `subtype.frame_bytes(width, height)`; anything else is a caller
 /// bug and leaves `out` untouched.
 pub fn write(subtype: Subtype, yuy2: &[u8], width: u32, height: u32, out: &mut [u8]) {
-    if yuy2.len() != Subtype::Yuy2.frame_bytes(width, height) || out.len() != subtype.frame_bytes(width, height) {
+    if yuy2.len() != Subtype::Yuy2.frame_bytes(width, height)
+        || out.len() != subtype.frame_bytes(width, height)
+    {
         return;
     }
     match subtype {
@@ -95,15 +97,25 @@ pub fn write(subtype: Subtype, yuy2: &[u8], width: u32, height: u32, out: &mut [
 /// which keeps a flat color exact).
 fn yuy2_to_nv12(yuy2: &[u8], width: usize, height: usize, out: &mut [u8]) {
     let (luma, chroma) = out.split_at_mut(width * height);
-    for (row, dst) in yuy2.chunks_exact(width * 2).zip(luma.chunks_exact_mut(width)) {
+    for (row, dst) in yuy2
+        .chunks_exact(width * 2)
+        .zip(luma.chunks_exact_mut(width))
+    {
         for (pair, y) in row.chunks_exact(4).zip(dst.chunks_exact_mut(2)) {
             y[0] = pair[0];
             y[1] = pair[2];
         }
     }
-    for (rows, dst) in yuy2.chunks_exact(width * 4).zip(chroma.chunks_exact_mut(width)) {
+    for (rows, dst) in yuy2
+        .chunks_exact(width * 4)
+        .zip(chroma.chunks_exact_mut(width))
+    {
         let (top, bottom) = rows.split_at(width * 2);
-        for ((a, b), uv) in top.chunks_exact(4).zip(bottom.chunks_exact(4)).zip(dst.chunks_exact_mut(2)) {
+        for ((a, b), uv) in top
+            .chunks_exact(4)
+            .zip(bottom.chunks_exact(4))
+            .zip(dst.chunks_exact_mut(2))
+        {
             uv[0] = (a[1] as u16 + b[1] as u16).div_ceil(2) as u8;
             uv[1] = (a[3] as u16 + b[3] as u16).div_ceil(2) as u8;
         }
@@ -144,9 +156,17 @@ mod tests {
         ];
         let mut out = [0u8; 12];
         write(Subtype::Nv12, &yuy2, 4, 2, &mut out);
-        assert_eq!(&out[..8], &[10, 11, 12, 13, 20, 21, 22, 23], "luma copied in order");
+        assert_eq!(
+            &out[..8],
+            &[10, 11, 12, 13, 20, 21, 22, 23],
+            "luma copied in order"
+        );
         // (100+102+1)/2 = 101, (200+203+1)/2 = 202, (50+51+1)/2 = 51, (60+61+1)/2 = 61.
-        assert_eq!(&out[8..], &[101, 202, 51, 61], "chroma averaged over the row pair");
+        assert_eq!(
+            &out[8..],
+            &[101, 202, 51, 61],
+            "chroma averaged over the row pair"
+        );
     }
 
     #[test]

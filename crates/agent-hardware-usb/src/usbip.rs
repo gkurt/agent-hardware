@@ -107,9 +107,15 @@ pub async fn read_command<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Op
                 r.read_exact(&mut raw).await?;
                 iso = raw
                     .chunks_exact(ISO_DESCRIPTOR_LEN)
-                    .map(|d| IsoPacket { offset: be32(d, 0), length: be32(d, 4) })
+                    .map(|d| IsoPacket {
+                        offset: be32(d, 0),
+                        length: be32(d, 4),
+                    })
                     .collect();
-                if iso.iter().any(|p| p.offset.saturating_add(p.length) > transfer_buffer_length) {
+                if iso
+                    .iter()
+                    .any(|p| p.offset.saturating_add(p.length) > transfer_buffer_length)
+                {
                     return Err(bad("iso packet outside its transfer buffer".into()));
                 }
             }
@@ -129,7 +135,10 @@ pub async fn read_command<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Op
                 iso,
             })))
         }
-        CMD_UNLINK => Ok(Some(Command::Unlink { seqnum, unlink_seqnum: be32(&h, 20) })),
+        CMD_UNLINK => Ok(Some(Command::Unlink {
+            seqnum,
+            unlink_seqnum: be32(&h, 20),
+        })),
         other => Err(bad(format!("unknown USB/IP command {other:#x}"))),
     }
 }
@@ -145,7 +154,13 @@ fn header(command: u32, seqnum: u32) -> Vec<u8> {
 /// `RET_SUBMIT` for `submit`, carrying `data` back for IN transfers.
 pub fn ret_submit(submit: &Submit, status: i32, data: &[u8]) -> Vec<u8> {
     let mut m = header(RET_SUBMIT, submit.seqnum);
-    let actual = if submit.dir_in { data.len() } else if status == 0 { submit.transfer_buffer_length as usize } else { 0 };
+    let actual = if submit.dir_in {
+        data.len()
+    } else if status == 0 {
+        submit.transfer_buffer_length as usize
+    } else {
+        0
+    };
     m.extend_from_slice(&status.to_be_bytes());
     m.extend_from_slice(&(actual as u32).to_be_bytes());
     m.extend_from_slice(&0u32.to_be_bytes()); // start_frame
@@ -206,9 +221,27 @@ pub fn ret_unlink(seqnum: u32, status: i32) -> Vec<u8> {
 }
 
 /// Encode a `CMD_SUBMIT` — what the host side sends. Used by tests and by host-side tooling.
-pub fn cmd_submit(seqnum: u32, dir_in: bool, ep: u32, length: u32, setup: [u8; 8], data: &[u8]) -> Vec<u8> {
+pub fn cmd_submit(
+    seqnum: u32,
+    dir_in: bool,
+    ep: u32,
+    length: u32,
+    setup: [u8; 8],
+    data: &[u8],
+) -> Vec<u8> {
     let mut m = Vec::with_capacity(HEADER_LEN + data.len());
-    for v in [CMD_SUBMIT, seqnum, 0x0001_0002, dir_in as u32, ep, 0, length, 0, 0, 0] {
+    for v in [
+        CMD_SUBMIT,
+        seqnum,
+        0x0001_0002,
+        dir_in as u32,
+        ep,
+        0,
+        length,
+        0,
+        0,
+        0,
+    ] {
         m.extend_from_slice(&v.to_be_bytes());
     }
     m.extend_from_slice(&setup);
@@ -222,7 +255,18 @@ pub fn cmd_submit(seqnum: u32, dir_in: bool, ep: u32, length: u32, setup: [u8; 8
 pub fn cmd_submit_iso_in(seqnum: u32, ep: u32, lengths: &[u32]) -> Vec<u8> {
     let total: u32 = lengths.iter().sum();
     let mut m = Vec::new();
-    for v in [CMD_SUBMIT, seqnum, 0x0001_0002, 1, ep, 0, total, 0, lengths.len() as u32, 1] {
+    for v in [
+        CMD_SUBMIT,
+        seqnum,
+        0x0001_0002,
+        1,
+        ep,
+        0,
+        total,
+        0,
+        lengths.len() as u32,
+        1,
+    ] {
         m.extend_from_slice(&v.to_be_bytes());
     }
     m.extend_from_slice(&[0u8; 8]);
@@ -241,7 +285,18 @@ pub fn cmd_submit_iso_in(seqnum: u32, ep: u32, lengths: &[u32]) -> Vec<u8> {
 pub fn cmd_submit_iso_out(seqnum: u32, ep: u32, packets: &[&[u8]]) -> Vec<u8> {
     let total: u32 = packets.iter().map(|p| p.len() as u32).sum();
     let mut m = Vec::new();
-    for v in [CMD_SUBMIT, seqnum, 0x0001_0002, 0, ep, 0, total, 0, packets.len() as u32, 1] {
+    for v in [
+        CMD_SUBMIT,
+        seqnum,
+        0x0001_0002,
+        0,
+        ep,
+        0,
+        total,
+        0,
+        packets.len() as u32,
+        1,
+    ] {
         m.extend_from_slice(&v.to_be_bytes());
     }
     m.extend_from_slice(&[0u8; 8]);
@@ -277,38 +332,90 @@ mod tests {
         let bytes = cmd_submit(7, false, 0, 1, setup, &[0x02]);
         assert_eq!(bytes.len(), HEADER_LEN + 1);
         let cmd = read_command(&mut &bytes[..]).await.unwrap().unwrap();
-        let Command::Submit(s) = cmd else { panic!("not a submit") };
-        assert_eq!((s.seqnum, s.dir_in, s.ep, s.setup, s.data.clone()), (7, false, 0, setup, vec![0x02]));
+        let Command::Submit(s) = cmd else {
+            panic!("not a submit")
+        };
+        assert_eq!(
+            (s.seqnum, s.dir_in, s.ep, s.setup, s.data.clone()),
+            (7, false, 0, setup, vec![0x02])
+        );
         let ret = ret_submit(&s, 0, &[]);
         assert_eq!(ret.len(), HEADER_LEN);
         assert_eq!(be32(&ret, 0), RET_SUBMIT);
-        assert_eq!(be32(&ret, 24), 1, "OUT transfer reports its full length as done");
+        assert_eq!(
+            be32(&ret, 24),
+            1,
+            "OUT transfer reports its full length as done"
+        );
     }
 
     #[tokio::test]
     async fn iso_round_trip() {
         let bytes = cmd_submit_iso_in(3, 1, &[96, 96, 96]);
         assert_eq!(bytes.len(), HEADER_LEN + 3 * ISO_DESCRIPTOR_LEN);
-        let Command::Submit(s) = read_command(&mut &bytes[..]).await.unwrap().unwrap() else { panic!("not a submit") };
-        assert_eq!(s.iso, vec![IsoPacket { offset: 0, length: 96 }, IsoPacket { offset: 96, length: 96 }, IsoPacket { offset: 192, length: 96 }]);
+        let Command::Submit(s) = read_command(&mut &bytes[..]).await.unwrap().unwrap() else {
+            panic!("not a submit")
+        };
+        assert_eq!(
+            s.iso,
+            vec![
+                IsoPacket {
+                    offset: 0,
+                    length: 96
+                },
+                IsoPacket {
+                    offset: 96,
+                    length: 96
+                },
+                IsoPacket {
+                    offset: 192,
+                    length: 96
+                }
+            ]
+        );
 
         // Packed data (96 + 0 + 40 bytes), then descriptors keeping the requested offsets.
         let ret = ret_submit_iso(&s, 0, &[vec![1; 100], vec![], vec![2; 40]]);
         assert_eq!(ret.len(), HEADER_LEN + 136 + 3 * ISO_DESCRIPTOR_LEN);
-        assert_eq!((be32(&ret, 24), be32(&ret, 32)), (136, 3), "actual_length and number_of_packets");
+        assert_eq!(
+            (be32(&ret, 24), be32(&ret, 32)),
+            (136, 3),
+            "actual_length and number_of_packets"
+        );
         assert_eq!(&ret[HEADER_LEN + 95..HEADER_LEN + 97], &[1, 2]);
         let d = HEADER_LEN + 136 + 2 * ISO_DESCRIPTOR_LEN;
-        assert_eq!((be32(&ret, d), be32(&ret, d + 4), be32(&ret, d + 8)), (192, 96, 40));
-        assert_eq!(be32(&ret, HEADER_LEN + 136 + 8), 96, "a long packet is cut to its length");
+        assert_eq!(
+            (be32(&ret, d), be32(&ret, d + 4), be32(&ret, d + 8)),
+            (192, 96, 40)
+        );
+        assert_eq!(
+            be32(&ret, HEADER_LEN + 136 + 8),
+            96,
+            "a long packet is cut to its length"
+        );
     }
 
     #[tokio::test]
     async fn iso_out_round_trip() {
         let bytes = cmd_submit_iso_out(5, 1, &[&[1; 192], &[2; 188]]);
         assert_eq!(bytes.len(), HEADER_LEN + 380 + 2 * ISO_DESCRIPTOR_LEN);
-        let Command::Submit(s) = read_command(&mut &bytes[..]).await.unwrap().unwrap() else { panic!("not a submit") };
+        let Command::Submit(s) = read_command(&mut &bytes[..]).await.unwrap().unwrap() else {
+            panic!("not a submit")
+        };
         assert!(!s.dir_in && s.is_iso());
-        assert_eq!(s.iso, vec![IsoPacket { offset: 0, length: 192 }, IsoPacket { offset: 192, length: 188 }]);
+        assert_eq!(
+            s.iso,
+            vec![
+                IsoPacket {
+                    offset: 0,
+                    length: 192
+                },
+                IsoPacket {
+                    offset: 192,
+                    length: 188
+                }
+            ]
+        );
         assert_eq!((s.data[191], s.data[192]), (1, 2));
 
         // No data comes back; every packet reports its whole length done.
@@ -322,7 +429,13 @@ mod tests {
     async fn unlink_and_eof() {
         let bytes = cmd_unlink(9, 4);
         assert_eq!(bytes.len(), HEADER_LEN);
-        assert_eq!(read_command(&mut &bytes[..]).await.unwrap(), Some(Command::Unlink { seqnum: 9, unlink_seqnum: 4 }));
+        assert_eq!(
+            read_command(&mut &bytes[..]).await.unwrap(),
+            Some(Command::Unlink {
+                seqnum: 9,
+                unlink_seqnum: 4
+            })
+        );
         assert_eq!(read_command(&mut &[][..]).await.unwrap(), None);
         assert_eq!(ret_unlink(9, STATUS_UNLINKED).len(), HEADER_LEN);
     }

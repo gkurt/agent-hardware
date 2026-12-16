@@ -91,7 +91,15 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     // Union: interface 0 controls interface 1.
     body.extend_from_slice(&[5, CS_INTERFACE, 0x06, 0, 1]);
     // Notification endpoint: interrupt IN, 16 bytes, every 16 ms.
-    body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, 0x80 | NOTIFY_EP, 0x03, 16, 0, 16]);
+    body.extend_from_slice(&[
+        7,
+        descriptors::DT_ENDPOINT,
+        0x80 | NOTIFY_EP,
+        0x03,
+        16,
+        0,
+        16,
+    ]);
     // Data interface: two bulk endpoints.
     body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 1, 0, 2, 0x0A, 0x00, 0x00, 0]);
     for address in [0x80 | DATA_IN_EP, DATA_OUT_EP] {
@@ -290,7 +298,8 @@ impl SerialPort for CdcAcm {
 impl Function for CdcAcm {
     fn control(&self, setup: Setup, data: &[u8]) -> ControlReply {
         const SET_CONFIGURATION: u8 = 0x09;
-        let class_to_comm = setup.kind() == 1 && setup.recipient() == 1 && setup.index == COMM_INTERFACE;
+        let class_to_comm =
+            setup.kind() == 1 && setup.recipient() == 1 && setup.index == COMM_INTERFACE;
         match setup.request {
             SET_CONFIGURATION if setup.kind() == 0 && setup.recipient() == 0 => {
                 self.lock().configured = setup.value == 1;
@@ -318,7 +327,13 @@ impl Function for CdcAcm {
                 }
                 ControlReply::Ack
             }
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -403,7 +418,10 @@ mod tests {
     fn descriptor_layout() {
         let (device, config) = descriptors(&identity());
         assert_eq!(&device[4..7], &[0xEF, 0x02, 0x01]);
-        assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, config.len());
+        assert_eq!(
+            u16::from_le_bytes([config[2], config[3]]) as usize,
+            config.len()
+        );
         assert_eq!(config[4], 2, "two interfaces");
         // Walk the descriptors: each length byte must land on the next one exactly.
         let mut at = 0;
@@ -413,7 +431,10 @@ mod tests {
             at += config[at] as usize;
         }
         assert_eq!(at, config.len());
-        assert_eq!(kinds, vec![0x02, 0x0B, 0x04, 0x24, 0x24, 0x24, 0x24, 0x05, 0x04, 0x05, 0x05]);
+        assert_eq!(
+            kinds,
+            vec![0x02, 0x0B, 0x04, 0x24, 0x24, 0x24, 0x24, 0x05, 0x04, 0x05, 0x05]
+        );
     }
 
     #[tokio::test]
@@ -425,30 +446,58 @@ mod tests {
         // 115200 8E2, as a host program would set before opening the port.
         let mut line = 115_200u32.to_le_bytes().to_vec();
         line.extend_from_slice(&[2, 2, 8]);
-        let r = control_out(&mut host, 1, [0x21, SET_LINE_CODING, 0, 0, 0, 0, 7, 0], &line).await;
+        let r = control_out(
+            &mut host,
+            1,
+            [0x21, SET_LINE_CODING, 0, 0, 0, 0, 7, 0],
+            &line,
+        )
+        .await;
         assert_eq!(r.status, 0);
         let r = control_in(&mut host, 2, [0xA1, GET_LINE_CODING, 0, 0, 0, 0, 7, 0]).await;
         assert_eq!(r.data, line);
-        let r = control_out(&mut host, 3, [0x21, SET_CONTROL_LINE_STATE, 3, 0, 0, 0, 0, 0], &[]).await;
+        let r = control_out(
+            &mut host,
+            3,
+            [0x21, SET_CONTROL_LINE_STATE, 3, 0, 0, 0, 0, 0],
+            &[],
+        )
+        .await;
         assert_eq!(r.status, 0);
         let v = dev.view();
         assert_eq!(v.line.summary(), "115200 8E2");
         assert!(v.dtr && v.rts);
 
         // Host to device.
-        host.write_all(&cmd_submit(4, false, DATA_OUT_EP as u32, 4, [0; 8], b"AT\r\n")).await.unwrap();
+        host.write_all(&cmd_submit(
+            4,
+            false,
+            DATA_OUT_EP as u32,
+            4,
+            [0; 8],
+            b"AT\r\n",
+        ))
+        .await
+        .unwrap();
         assert_eq!(reply_dir(&mut host, false).await.status, 0);
         assert_eq!(dev.inbox().unread(), b"AT\r\n");
 
         // Device to host: a read waits until the agent sends, then gets at most its length.
-        host.write_all(&cmd_submit(5, true, DATA_IN_EP as u32, 64, [0; 8], &[])).await.unwrap();
+        host.write_all(&cmd_submit(5, true, DATA_IN_EP as u32, 64, [0; 8], &[]))
+            .await
+            .unwrap();
         dev.send(&[b'x'; 100]);
         let r = reply_dir(&mut host, true).await;
         assert_eq!((r.seqnum, r.data.len()), (5, 64));
-        host.write_all(&cmd_submit(6, true, DATA_IN_EP as u32, 64, [0; 8], &[])).await.unwrap();
+        host.write_all(&cmd_submit(6, true, DATA_IN_EP as u32, 64, [0; 8], &[]))
+            .await
+            .unwrap();
         assert_eq!(reply_dir(&mut host, true).await.data.len(), 36);
         let v = dev.view();
-        assert_eq!((v.received, v.unread, v.delivered, v.pending), (4, 4, 100, 0));
+        assert_eq!(
+            (v.received, v.unread, v.delivered, v.pending),
+            (4, 4, 100, 0)
+        );
     }
 
     #[tokio::test]
@@ -458,23 +507,58 @@ mod tests {
         tokio::spawn(serve(ours, dev.clone()));
 
         // Carrier and DSR up, then a break: three notifications, the break's bit set once.
-        dev.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[LineEvent::Break]).unwrap();
+        dev.signal(
+            ModemLines {
+                dcd: true,
+                dsr: true,
+                ri: false,
+            },
+            &[LineEvent::Break],
+        )
+        .unwrap();
         assert_eq!(dev.view().notices_pending, 3);
         let mut states = Vec::new();
         for seq in 1..=3 {
-            host.write_all(&cmd_submit(seq, true, NOTIFY_EP as u32, 16, [0; 8], &[])).await.unwrap();
+            host.write_all(&cmd_submit(seq, true, NOTIFY_EP as u32, 16, [0; 8], &[]))
+                .await
+                .unwrap();
             let r = reply_dir(&mut host, true).await;
-            assert_eq!(&r.data[..8], &[0xA1, 0x20, 0, 0, 0, 0, 2, 0], "SERIAL_STATE to interface 0");
+            assert_eq!(
+                &r.data[..8],
+                &[0xA1, 0x20, 0, 0, 0, 0, 2, 0],
+                "SERIAL_STATE to interface 0"
+            );
             states.push(u16::from_le_bytes([r.data[8], r.data[9]]));
         }
         assert_eq!(states, vec![0b011, 0b111, 0b011]);
 
         // Setting the same lines again says nothing; dropping carrier does.
-        dev.signal(ModemLines { dcd: true, dsr: true, ri: false }, &[]).unwrap();
+        dev.signal(
+            ModemLines {
+                dcd: true,
+                dsr: true,
+                ri: false,
+            },
+            &[],
+        )
+        .unwrap();
         assert_eq!(dev.view().notices_pending, 0);
-        dev.signal(ModemLines { dcd: false, dsr: true, ri: true }, &[]).unwrap();
-        host.write_all(&cmd_submit(4, true, NOTIFY_EP as u32, 16, [0; 8], &[])).await.unwrap();
+        dev.signal(
+            ModemLines {
+                dcd: false,
+                dsr: true,
+                ri: true,
+            },
+            &[],
+        )
+        .unwrap();
+        host.write_all(&cmd_submit(4, true, NOTIFY_EP as u32, 16, [0; 8], &[]))
+            .await
+            .unwrap();
         let r = reply_dir(&mut host, true).await;
-        assert_eq!(u16::from_le_bytes([r.data[8], r.data[9]]), STATE_DSR | STATE_RING);
+        assert_eq!(
+            u16::from_le_bytes([r.data[8], r.data[9]]),
+            STATE_DSR | STATE_RING
+        );
     }
 }

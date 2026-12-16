@@ -27,7 +27,13 @@ pub struct Identity {
 /// An 18-byte USB 2.0 device descriptor. Class 0 declares the class per interface; a
 /// composite device with an interface association uses 0xEF/0x02/0x01. `bcdUSB` 0x0200 keeps
 /// hosts from asking for a BOS descriptor.
-pub fn device(id: &Identity, max_packet_size0: u8, class: u8, subclass: u8, protocol: u8) -> Vec<u8> {
+pub fn device(
+    id: &Identity,
+    max_packet_size0: u8,
+    class: u8,
+    subclass: u8,
+    protocol: u8,
+) -> Vec<u8> {
     let mut d = vec![18, DT_DEVICE];
     d.extend_from_slice(&0x0200u16.to_le_bytes());
     d.extend_from_slice(&[class, subclass, protocol, max_packet_size0]);
@@ -60,7 +66,17 @@ pub fn hid_configuration(hid: &HidInterface) -> Vec<u8> {
     let mut body = Vec::with_capacity(32);
     // Interface 0, alt 0, its endpoints, class HID.
     let endpoints = 1 + hid.out_endpoint.is_some() as u8;
-    body.extend_from_slice(&[9, DT_INTERFACE, 0, 0, endpoints, 0x03, hid.subclass, hid.protocol, 0]);
+    body.extend_from_slice(&[
+        9,
+        DT_INTERFACE,
+        0,
+        0,
+        endpoints,
+        0x03,
+        hid.subclass,
+        hid.protocol,
+        0,
+    ]);
     body.extend_from_slice(&hid_descriptor(hid.report_descriptor_len));
     body.extend_from_slice(&[7, DT_ENDPOINT, 0x80 | hid.endpoint, 0x03]);
     body.extend_from_slice(&hid.max_packet.to_le_bytes());
@@ -82,7 +98,17 @@ pub fn hid_configuration(hid: &HidInterface) -> Vec<u8> {
 /// The 9-byte HID class descriptor naming one report descriptor.
 pub fn hid_descriptor(report_descriptor_len: u16) -> [u8; 9] {
     let len = report_descriptor_len.to_le_bytes();
-    [9, DT_HID, 0x11, 0x01, 0x00, 1, DT_HID_REPORT, len[0], len[1]]
+    [
+        9,
+        DT_HID,
+        0x11,
+        0x01,
+        0x00,
+        1,
+        DT_HID_REPORT,
+        len[0],
+        len[1],
+    ]
 }
 
 /// String descriptor `index`: 0 is the language list (US English), the rest UTF-16LE text.

@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 
 pub const PSM_AAP: u16 = 0x1001;
 /// The service a host knows AirPods by, 74ec2172-0bad-4d01-8f77-997b2be0722a.
-pub const SERVICE: [u8; 16] = [0x74, 0xEC, 0x21, 0x72, 0x0B, 0xAD, 0x4D, 0x01, 0x8F, 0x77, 0x99, 0x7B, 0x2B, 0xE0, 0x72, 0x2A];
+pub const SERVICE: [u8; 16] = [
+    0x74, 0xEC, 0x21, 0x72, 0x0B, 0xAD, 0x4D, 0x01, 0x8F, 0x77, 0x99, 0x7B, 0x2B, 0xE0, 0x72, 0x2A,
+];
 
 /// What the host's handshake begins with, and what the answer does. Real AirPods answer at
 /// greater length; the rest has no known meaning, and hosts look only at these octets.
@@ -58,7 +60,16 @@ pub struct Aap {
 
 impl Aap {
     pub fn new(name: &str, serial: &str, wear: Wear, battery: Option<PeripheralBattery>) -> Self {
-        Aap { name: name.to_string(), serial: serial.to_string(), wear, battery, handshaken: false, notifying: false, sent: 0, unanswered: Vec::new() }
+        Aap {
+            name: name.to_string(),
+            serial: serial.to_string(),
+            wear,
+            battery,
+            handshaken: false,
+            notifying: false,
+            sent: 0,
+            unanswered: Vec::new(),
+        }
     }
 
     /// A message from the host: the answers.
@@ -68,12 +79,21 @@ impl Aap {
             return vec![HANDSHAKE_ACK.to_vec(), self.information()];
         }
         // AirPods answer nothing before the handshake.
-        let Some(&opcode) = m.strip_prefix(&HEADER).and_then(<[u8]>::first).filter(|_| self.handshaken) else { return Vec::new() };
+        let Some(&opcode) = m
+            .strip_prefix(&HEADER)
+            .and_then(<[u8]>::first)
+            .filter(|_| self.handshaken)
+        else {
+            return Vec::new();
+        };
         match opcode {
             SET_FEATURES => vec![message(FEATURES_ACK, &[])],
             REQUEST_NOTIFICATIONS => {
                 self.notifying = true;
-                self.battery_message().into_iter().chain([self.ear_message()]).collect()
+                self.battery_message()
+                    .into_iter()
+                    .chain([self.ear_message()])
+                    .collect()
             }
             KEYS_REQUEST => vec![self.keys(m.get(HEADER.len() + 2).copied().unwrap_or(0))],
             other => {
@@ -93,13 +113,21 @@ impl Aap {
         }
         // The battery message lists the primary first, which is how a host knows which
         // earbud each octet of the ear message is about.
-        let order = if was.primary == wear.primary { None } else { self.battery_message() };
+        let order = if was.primary == wear.primary {
+            None
+        } else {
+            self.battery_message()
+        };
         order.into_iter().chain([self.ear_message()]).collect()
     }
 
     pub fn set_battery(&mut self, battery: PeripheralBattery) -> Vec<Vec<u8>> {
         self.battery = Some(battery);
-        if self.notifying { self.battery_message().into_iter().collect() } else { Vec::new() }
+        if self.notifying {
+            self.battery_message().into_iter().collect()
+        } else {
+            Vec::new()
+        }
     }
 
     /// The host closed the channel.
@@ -116,12 +144,27 @@ impl Aap {
         let (left, right) = (format!("{}-L", self.serial), format!("{}-R", self.serial));
         // Name, model number, maker, serial number, firmware version twice, hardware revision,
         // the firmware updater's id, the left and right earbuds' serial numbers, and a version.
-        let strings = [&self.name, "agent-hardware", "agent-hardware", &self.serial, "1.0.0", "1.0.0", "1.0.0", "agent-hardware", &left, &right, "1"];
+        let strings = [
+            &self.name,
+            "agent-hardware",
+            "agent-hardware",
+            &self.serial,
+            "1.0.0",
+            "1.0.0",
+            "1.0.0",
+            "agent-hardware",
+            &left,
+            &right,
+            "1",
+        ];
         let mut body = vec![4, 0];
         for s in strings {
             body.extend(s.bytes().chain([0]));
         }
-        message(INFORMATION, &[&[2], &(body.len() as u16).to_le_bytes()[..], &body].concat())
+        message(
+            INFORMATION,
+            &[&[2], &(body.len() as u16).to_le_bytes()[..], &body].concat(),
+        )
     }
 
     /// The keys of `wanted`'s bits: their count, then each one's type, its length and itself.
@@ -142,11 +185,14 @@ impl Aap {
 
     fn ear_message(&mut self) -> Vec<u8> {
         self.sent += 1;
-        message(EAR_DETECTION, &self.wear.ordered().map(|(_, state)| match state {
-            EarState::In => 0,
-            EarState::Out => 1,
-            EarState::Case => 2,
-        }))
+        message(
+            EAR_DETECTION,
+            &self.wear.ordered().map(|(_, state)| match state {
+                EarState::In => 0,
+                EarState::Out => 1,
+                EarState::Case => 2,
+            }),
+        )
     }
 
     /// Both earbuds' charge: the pair has one battery here, so each has the same. The case has
@@ -190,26 +236,60 @@ mod tests {
         let mut a = Aap::new("Buds", "AH1", Wear::default(), None);
         assert!(a.receive(&NOTIFY).is_empty(), "no handshake yet");
         assert_eq!(a.receive(&HELLO)[0], [1, 0, 4, 0]);
-        assert!(a.set_wear(Wear::default().with(None, EarState::Out)).is_empty(), "not asked for");
-        assert_eq!(a.receive(&[4, 0, 4, 0, 0x4D, 0, 0xD7, 0, 0, 0, 0, 0, 0, 0]), [[4, 0, 4, 0, 0x2B, 0]]);
+        assert!(
+            a.set_wear(Wear::default().with(None, EarState::Out))
+                .is_empty(),
+            "not asked for"
+        );
+        assert_eq!(
+            a.receive(&[4, 0, 4, 0, 0x4D, 0, 0xD7, 0, 0, 0, 0, 0, 0, 0]),
+            [[4, 0, 4, 0, 0x2B, 0]]
+        );
         assert_eq!(a.receive(&NOTIFY), [[4, 0, 4, 0, 6, 0, 1, 1]]);
         assert_eq!(a.set_wear(Wear::default()), [[4, 0, 4, 0, 6, 0, 0, 0]]);
         assert!(a.set_wear(Wear::default()).is_empty(), "nothing changed");
-        assert!(a.receive(&[4, 0, 4, 0, 0x09, 0, 0x0D, 2, 0, 0, 0]).is_empty());
-        assert_eq!(a.observed(), json!({ "handshaken": true, "notifying": true, "sent": 2, "unanswered": ["09"] }));
+        assert!(a
+            .receive(&[4, 0, 4, 0, 0x09, 0, 0x0D, 2, 0, 0, 0])
+            .is_empty());
+        assert_eq!(
+            a.observed(),
+            json!({ "handshaken": true, "notifying": true, "sent": 2, "unanswered": ["09"] })
+        );
         a.closed();
-        assert!(a.set_wear(Wear::default().with(None, EarState::Case)).is_empty());
+        assert!(a
+            .set_wear(Wear::default().with(None, EarState::Case))
+            .is_empty());
     }
 
     #[test]
     fn a_new_primary_is_named_by_the_battery_message() {
-        let battery = PeripheralBattery { level: 80, plugged: false, charging: false };
+        let battery = PeripheralBattery {
+            level: 80,
+            plugged: false,
+            charging: false,
+        };
         let mut a = Aap::new("Buds", "AH1", Wear::default(), Some(battery));
         a.receive(&HELLO);
-        assert_eq!(a.receive(&NOTIFY)[0], [4, 0, 4, 0, 4, 0, 3, 4, 1, 80, 2, 1, 2, 1, 80, 2, 1, 8, 1, 0, 4, 1]);
+        assert_eq!(
+            a.receive(&NOTIFY)[0],
+            [4, 0, 4, 0, 4, 0, 3, 4, 1, 80, 2, 1, 2, 1, 80, 2, 1, 8, 1, 0, 4, 1]
+        );
         let out = a.set_wear(Wear::default().with(Some(EarSide::Left), EarState::Case));
-        assert_eq!(out, [vec![4, 0, 4, 0, 4, 0, 3, 2, 1, 80, 2, 1, 4, 1, 80, 2, 1, 8, 1, 0, 4, 1], vec![4, 0, 4, 0, 6, 0, 0, 2]]);
-        assert_eq!(a.set_battery(PeripheralBattery { level: 40, plugged: true, charging: true })[0][7..12], [2, 1, 40, 1, 1]);
+        assert_eq!(
+            out,
+            [
+                vec![4, 0, 4, 0, 4, 0, 3, 2, 1, 80, 2, 1, 4, 1, 80, 2, 1, 8, 1, 0, 4, 1],
+                vec![4, 0, 4, 0, 6, 0, 0, 2]
+            ]
+        );
+        assert_eq!(
+            a.set_battery(PeripheralBattery {
+                level: 40,
+                plugged: true,
+                charging: true
+            })[0][7..12],
+            [2, 1, 40, 1, 1]
+        );
     }
 
     #[test]
@@ -217,15 +297,36 @@ mod tests {
         let mut a = Aap::new("Buds", "AH1", Wear::default(), None);
         let info = a.receive(&HELLO)[1].clone();
         assert_eq!(info[..7], [4, 0, 4, 0, 0x1D, 0, 2]);
-        assert_eq!(u16::from_le_bytes([info[7], info[8]]) as usize, info.len() - 9);
-        let strings: Vec<&str> = std::str::from_utf8(&info[11..]).unwrap().split_terminator('\0').collect();
-        assert_eq!((strings.len(), strings[0], strings[3], strings[8], strings[9]), (11, "Buds", "AH1", "AH1-L", "AH1-R"));
+        assert_eq!(
+            u16::from_le_bytes([info[7], info[8]]) as usize,
+            info.len() - 9
+        );
+        let strings: Vec<&str> = std::str::from_utf8(&info[11..])
+            .unwrap()
+            .split_terminator('\0')
+            .collect();
+        assert_eq!(
+            (
+                strings.len(),
+                strings[0],
+                strings[3],
+                strings[8],
+                strings[9]
+            ),
+            (11, "Buds", "AH1", "AH1-L", "AH1-R")
+        );
         assert!(strings.iter().all(|s| !s.is_empty()));
 
         let both = a.receive(&[4, 0, 4, 0, 0x30, 0, 5, 0]).remove(0);
-        assert_eq!((&both[..11], both.len()), (&[4, 0, 4, 0, 0x31, 0, 2, 1, 0, 16, 0][..], 7 + 2 * 20));
+        assert_eq!(
+            (&both[..11], both.len()),
+            (&[4, 0, 4, 0, 0x31, 0, 2, 1, 0, 16, 0][..], 7 + 2 * 20)
+        );
         assert_eq!(both[27..31], [4, 0, 16, 0]);
         assert_ne!(both[11..27], both[31..]);
-        assert_eq!(a.receive(&[4, 0, 4, 0, 0x30, 0, 1, 0])[0][6..], [&[1][..], &both[7..27]].concat());
+        assert_eq!(
+            a.receive(&[4, 0, 4, 0, 0x30, 0, 1, 0])[0][6..],
+            [&[1][..], &both[7..27]].concat()
+        );
     }
 }

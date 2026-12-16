@@ -113,7 +113,14 @@ impl XboxBluetoothPad {
         };
         identity.bcd_device = version;
         // The pads report every 8 ms or so over Bluetooth.
-        let pad = Arc::new(XboxBluetoothPad { model, shell: HidShell::with_out(identity, descriptor, 8, version), inner: Mutex::new(Inner { rumble: None, guide: false }) });
+        let pad = Arc::new(XboxBluetoothPad {
+            model,
+            shell: HidShell::with_out(identity, descriptor, 8, version),
+            inner: Mutex::new(Inner {
+                rumble: None,
+                guide: false,
+            }),
+        });
         pad.push(rest);
         Some(pad)
     }
@@ -125,18 +132,42 @@ impl XboxBluetoothPad {
     /// Input report 1 for `state`.
     fn report(&self, state: &State) -> Vec<u8> {
         let elite = self.model == GamepadModel::XboxElite2;
-        let mut r = vec![0u8; if elite { ELITE2_INPUT_LEN } else { SERIES_INPUT_LEN }];
+        let mut r = vec![
+            0u8;
+            if elite {
+                ELITE2_INPUT_LEN
+            } else {
+                SERIES_INPUT_LEN
+            }
+        ];
         r[0] = INPUT_REPORT;
-        let State::Gamepad { held, left_stick, right_stick, left_trigger, right_trigger, .. } = state else {
+        let State::Gamepad {
+            held,
+            left_stick,
+            right_stick,
+            left_trigger,
+            right_trigger,
+            ..
+        } = state
+        else {
             return r;
         };
         // State's sticks are +y up; the pad's are +y down.
-        for (i, v) in [left_stick[0], -left_stick[1], right_stick[0], -right_stick[1]].iter().enumerate() {
+        for (i, v) in [
+            left_stick[0],
+            -left_stick[1],
+            right_stick[0],
+            -right_stick[1],
+        ]
+        .iter()
+        .enumerate()
+        {
             let raw = ((v.clamp(-1.0, 1.0) + 1.0) * 32767.5).round() as u16;
             r[1 + i * 2..3 + i * 2].copy_from_slice(&raw.to_le_bytes());
         }
         for (at, v) in [(9, left_trigger), (11, right_trigger)] {
-            r[at..at + 2].copy_from_slice(&((v.clamp(0.0, 1.0) * 1023.0).round() as u16).to_le_bytes());
+            r[at..at + 2]
+                .copy_from_slice(&((v.clamp(0.0, 1.0) * 1023.0).round() as u16).to_le_bytes());
         }
         // The descriptor's hat runs 1 to 8 with 0 for none; agent-hardware's 0 to 7 with 8.
         r[13] = (crate::hid::hat(held) + 1) % 9;
@@ -155,11 +186,19 @@ impl XboxBluetoothPad {
 
     /// Take output report 3: rumble.
     fn output(&self, data: &[u8]) {
-        let [RUMBLE_REPORT, enable, lt, rt, left, right, ..] = *data else { return };
+        let [RUMBLE_REPORT, enable, lt, rt, left, right, ..] = *data else {
+            return;
+        };
         if data.len() < RUMBLE_LEN {
             return;
         }
-        let on = |bit: u8, v: u8| if enable & (1 << bit) != 0 { v.min(100) } else { 0 };
+        let on = |bit: u8, v: u8| {
+            if enable & (1 << bit) != 0 {
+                v.min(100)
+            } else {
+                0
+            }
+        };
         self.lock().rumble = Some([on(1, left), on(0, right), on(3, lt), on(2, rt)]);
     }
 }
@@ -202,8 +241,19 @@ fn buttons(held: &BTreeSet<GamepadButton>) -> (u16, u8) {
             }
             // On the hat or in a byte of its own; the rest are not on these pads (core refuses
             // them for these models).
-            GamepadButton::DpadUp | GamepadButton::DpadDown | GamepadButton::DpadLeft | GamepadButton::DpadRight | GamepadButton::Share => continue,
-            GamepadButton::MicMute | GamepadButton::Touchpad | GamepadButton::Fn1 | GamepadButton::Fn2 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => continue,
+            GamepadButton::DpadUp
+            | GamepadButton::DpadDown
+            | GamepadButton::DpadLeft
+            | GamepadButton::DpadRight
+            | GamepadButton::Share => continue,
+            GamepadButton::MicMute
+            | GamepadButton::Touchpad
+            | GamepadButton::Fn1
+            | GamepadButton::Fn2
+            | GamepadButton::C
+            | GamepadButton::QuickAccess
+            | GamepadButton::LeftPad
+            | GamepadButton::RightPad => continue,
         };
         b |= 1 << bit;
     }
@@ -258,7 +308,11 @@ impl Controller for XboxBluetoothPad {
 impl Function for XboxBluetoothPad {
     fn control(&self, setup: Setup, data: &[u8]) -> ControlReply {
         self.shell.control(setup, data, |request| match request {
-            ReportRequest::Set { kind: ReportKind::Output, data, .. } => {
+            ReportRequest::Set {
+                kind: ReportKind::Output,
+                data,
+                ..
+            } => {
                 self.output(data);
                 ControlReply::Ack
             }
@@ -398,8 +452,18 @@ mod tests {
 
     fn pad(model: GamepadModel) -> (Arc<XboxBluetoothPad>, State) {
         let state = State::gamepad(model, false).unwrap();
-        let identity = Identity { vendor_id: 0x045e, product_id: 0x0b13, bcd_device: 0x0100, manufacturer: "agent-hardware".into(), product: "Xbox".into(), serial: "AH-xb".into() };
-        (XboxBluetoothPad::new(model, identity, &state).unwrap(), state)
+        let identity = Identity {
+            vendor_id: 0x045e,
+            product_id: 0x0b13,
+            bcd_device: 0x0100,
+            manufacturer: "agent-hardware".into(),
+            product: "Xbox".into(),
+            serial: "AH-xb".into(),
+        };
+        (
+            XboxBluetoothPad::new(model, identity, &state).unwrap(),
+            state,
+        )
     }
 
     fn next(p: &XboxBluetoothPad) -> Vec<u8> {
@@ -408,13 +472,23 @@ mod tests {
 
     #[test]
     fn the_descriptors_are_the_pads_and_declare_the_reports_sdl_reads() {
-        assert_eq!((SERIES_DESCRIPTOR.len(), ELITE2_DESCRIPTOR.len()), (283, 1037));
-        for (d, input) in [(&SERIES_DESCRIPTOR[..], SERIES_INPUT_LEN), (&ELITE2_DESCRIPTOR[..], ELITE2_INPUT_LEN)] {
+        assert_eq!(
+            (SERIES_DESCRIPTOR.len(), ELITE2_DESCRIPTOR.len()),
+            (283, 1037)
+        );
+        for (d, input) in [
+            (&SERIES_DESCRIPTOR[..], SERIES_INPUT_LEN),
+            (&ELITE2_DESCRIPTOR[..], ELITE2_INPUT_LEN),
+        ] {
             let bits = crate::hid::tests::report_bits(d);
             assert_eq!(bits[&(0x80, INPUT_REPORT)], (input as u32 - 1) * 8);
             assert_eq!(bits[&(0x90, RUMBLE_REPORT)], (RUMBLE_LEN as u32 - 1) * 8);
         }
-        assert_eq!(crate::hid::tests::report_bits(&ELITE2_DESCRIPTOR)[&(0x80, GUIDE_REPORT)], 8, "one byte, AC Home in bit 0");
+        assert_eq!(
+            crate::hid::tests::report_bits(&ELITE2_DESCRIPTOR)[&(0x80, GUIDE_REPORT)],
+            8,
+            "one byte, AC Home in bit 0"
+        );
     }
 
     #[test]
@@ -422,7 +496,10 @@ mod tests {
         let (p, _) = pad(GamepadModel::XboxSeries);
         let r = next(&p);
         assert_eq!(r.len(), SERIES_INPUT_LEN);
-        assert_eq!(r[..13], [1, 0x00, 0x80, 0x00, 0x80, 0x00, 0x80, 0x00, 0x80, 0, 0, 0, 0]);
+        assert_eq!(
+            r[..13],
+            [1, 0x00, 0x80, 0x00, 0x80, 0x00, 0x80, 0x00, 0x80, 0, 0, 0, 0]
+        );
         assert_eq!(r[13..], [0, 0, 0, 0]);
         assert_eq!(p.identity().bcd_device, SERIES_VERSION);
     }
@@ -432,30 +509,78 @@ mod tests {
         let (p, mut s) = pad(GamepadModel::XboxSeries);
         next(&p);
         for e in [
-            InputEvent::PadButton { button: GamepadButton::A, down: true },
-            InputEvent::PadButton { button: GamepadButton::Y, down: true },
-            InputEvent::PadButton { button: GamepadButton::RightBumper, down: true },
-            InputEvent::PadButton { button: GamepadButton::Back, down: true },
-            InputEvent::PadButton { button: GamepadButton::Guide, down: true },
-            InputEvent::PadButton { button: GamepadButton::RightStick, down: true },
-            InputEvent::PadButton { button: GamepadButton::Share, down: true },
-            InputEvent::PadButton { button: GamepadButton::DpadDown, down: true },
-            InputEvent::PadButton { button: GamepadButton::DpadLeft, down: true },
-            InputEvent::Stick { stick: Stick::Left, x: 1.0, y: 1.0 },
-            InputEvent::Stick { stick: Stick::Right, x: -1.0, y: -1.0 },
-            InputEvent::Trigger { trigger: Trigger::Left, value: 1.0 },
-            InputEvent::Trigger { trigger: Trigger::Right, value: 0.5 },
+            InputEvent::PadButton {
+                button: GamepadButton::A,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::Y,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::RightBumper,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::Back,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::Guide,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::RightStick,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::Share,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::DpadDown,
+                down: true,
+            },
+            InputEvent::PadButton {
+                button: GamepadButton::DpadLeft,
+                down: true,
+            },
+            InputEvent::Stick {
+                stick: Stick::Left,
+                x: 1.0,
+                y: 1.0,
+            },
+            InputEvent::Stick {
+                stick: Stick::Right,
+                x: -1.0,
+                y: -1.0,
+            },
+            InputEvent::Trigger {
+                trigger: Trigger::Left,
+                value: 1.0,
+            },
+            InputEvent::Trigger {
+                trigger: Trigger::Right,
+                value: 0.5,
+            },
         ] {
             s.apply(&e).unwrap();
         }
         p.push(&s);
         let r = next(&p);
         let word = |i: usize| u16::from_le_bytes([r[i], r[i + 1]]);
-        assert_eq!((word(1), word(3), word(5), word(7)), (65535, 0, 0, 65535), "left stick right and up, right stick left and down: +y down");
+        assert_eq!(
+            (word(1), word(3), word(5), word(7)),
+            (65535, 0, 0, 65535),
+            "left stick right and up, right stick left and down: +y down"
+        );
         assert_eq!((word(9), word(11)), (1023, 512));
         assert_eq!(r[13], 6, "down-left");
         // A (bit 0), Y (4), RB (7); View (10), Xbox (12), right stick (14).
-        assert_eq!(u16::from_le_bytes([r[14], r[15]]), 0x0001 | 0x0010 | 0x0080 | 0x0400 | 0x1000 | 0x4000);
+        assert_eq!(
+            u16::from_le_bytes([r[14], r[15]]),
+            0x0001 | 0x0010 | 0x0080 | 0x0400 | 0x1000 | 0x4000
+        );
         assert_eq!(r[16], 1, "share");
     }
 
@@ -478,12 +603,21 @@ mod tests {
             (GamepadButton::RightStick, 15, 0x40),
             (GamepadButton::Share, 16, 0x01),
         ] {
-            s.apply(&InputEvent::PadButton { button, down: true }).unwrap();
+            s.apply(&InputEvent::PadButton { button, down: true })
+                .unwrap();
             p.push(&s);
             let r = next(&p);
             assert_eq!(r[byte], bit, "{button:?}");
-            assert_eq!(r[14..17].iter().map(|b| b.count_ones()).sum::<u32>(), 1, "{button:?} alone");
-            s.apply(&InputEvent::PadButton { button, down: false }).unwrap();
+            assert_eq!(
+                r[14..17].iter().map(|b| b.count_ones()).sum::<u32>(),
+                1,
+                "{button:?} alone"
+            );
+            s.apply(&InputEvent::PadButton {
+                button,
+                down: false,
+            })
+            .unwrap();
         }
     }
 
@@ -491,34 +625,68 @@ mod tests {
     fn an_elite_2_reports_paddles_where_macos_and_sdl_read_them() {
         let (p, mut s) = pad(GamepadModel::XboxElite2);
         assert_eq!(next(&p).len(), ELITE2_INPUT_LEN);
-        for (button, bit) in [(GamepadButton::Paddle1, 0x01), (GamepadButton::Paddle2, 0x02), (GamepadButton::Paddle3, 0x04), (GamepadButton::Paddle4, 0x08)] {
-            s.apply(&InputEvent::PadButton { button, down: true }).unwrap();
+        for (button, bit) in [
+            (GamepadButton::Paddle1, 0x01),
+            (GamepadButton::Paddle2, 0x02),
+            (GamepadButton::Paddle3, 0x04),
+            (GamepadButton::Paddle4, 0x08),
+        ] {
+            s.apply(&InputEvent::PadButton { button, down: true })
+                .unwrap();
             p.push(&s);
             let r = next(&p);
-            assert_eq!((r[17], r[19]), (bit, 0), "{button:?}, in profile 0, which passes the paddles on");
-            s.apply(&InputEvent::PadButton { button, down: false }).unwrap();
+            assert_eq!(
+                (r[17], r[19]),
+                (bit, 0),
+                "{button:?}, in profile 0, which passes the paddles on"
+            );
+            s.apply(&InputEvent::PadButton {
+                button,
+                down: false,
+            })
+            .unwrap();
         }
         // View is AC Back in byte 16, not button 11.
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Back, down: true }).unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::Back,
+            down: true,
+        })
+        .unwrap();
         p.push(&s);
         let r = next(&p);
         assert_eq!((r[14], r[15], r[16]), (0, 0, 1));
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Back, down: false }).unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::Back,
+            down: false,
+        })
+        .unwrap();
     }
 
     #[test]
     fn an_elite_2_sends_its_xbox_button_in_a_report_of_its_own() {
         let (p, mut s) = pad(GamepadModel::XboxElite2);
         next(&p);
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Guide, down: true }).unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::Guide,
+            down: true,
+        })
+        .unwrap();
         p.push(&s);
         assert_eq!(next(&p), [GUIDE_REPORT, 1]);
         assert_eq!(next(&p)[15], 0, "not in report 1");
         // Another change sends no report 2 while the button stays down.
-        s.apply(&InputEvent::PadButton { button: GamepadButton::A, down: true }).unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::A,
+            down: true,
+        })
+        .unwrap();
         p.push(&s);
         assert_eq!(next(&p)[0], INPUT_REPORT);
-        s.apply(&InputEvent::PadButton { button: GamepadButton::Guide, down: false }).unwrap();
+        s.apply(&InputEvent::PadButton {
+            button: GamepadButton::Guide,
+            down: false,
+        })
+        .unwrap();
         p.push(&s);
         assert_eq!(next(&p), [GUIDE_REPORT, 0]);
     }
@@ -528,20 +696,53 @@ mod tests {
         let (p, _) = pad(GamepadModel::XboxSeries);
         assert!(p.observed()["rumble"].is_null());
         // SDL's packet: all four motors, left trigger 10, right trigger 20, grips 100 and 50.
-        let set = |data: &[u8]| p.control(Setup { request_type: 0x21, request: 0x09, value: 0x0200 | u16::from(RUMBLE_REPORT), index: 0, length: data.len() as u16 }, data);
-        assert!(matches!(set(&[0x03, 0x0F, 10, 20, 100, 50, 0xFF, 0x00, 0xEB]), ControlReply::Ack));
-        assert_eq!(p.observed()["rumble"], json!({ "left": 1.0, "right": 0.5, "left_trigger": 0.1, "right_trigger": 0.2 }));
+        let set = |data: &[u8]| {
+            p.control(
+                Setup {
+                    request_type: 0x21,
+                    request: 0x09,
+                    value: 0x0200 | u16::from(RUMBLE_REPORT),
+                    index: 0,
+                    length: data.len() as u16,
+                },
+                data,
+            )
+        };
+        assert!(matches!(
+            set(&[0x03, 0x0F, 10, 20, 100, 50, 0xFF, 0x00, 0xEB]),
+            ControlReply::Ack
+        ));
+        assert_eq!(
+            p.observed()["rumble"],
+            json!({ "left": 1.0, "right": 0.5, "left_trigger": 0.1, "right_trigger": 0.2 })
+        );
         // Linux's hid-microsoft enables the grips only.
         assert!(p.bulk_out(2, &[0x03, 0x03, 10, 20, 30, 40, 0xFF, 0x00, 0xEB]));
-        assert_eq!(p.observed()["rumble"], json!({ "left": 0.3, "right": 0.4, "left_trigger": 0.0, "right_trigger": 0.0 }));
+        assert_eq!(
+            p.observed()["rumble"],
+            json!({ "left": 0.3, "right": 0.4, "left_trigger": 0.0, "right_trigger": 0.0 })
+        );
     }
 
     #[test]
     fn only_the_newer_xbox_pads_have_a_bluetooth_form() {
         for model in GamepadModel::ALL {
-            let identity = Identity { vendor_id: 0, product_id: 0, bcd_device: 0, manufacturer: String::new(), product: String::new(), serial: String::new() };
-            let Ok(rest) = State::gamepad(*model, false) else { continue };
-            assert_eq!(XboxBluetoothPad::new(*model, identity, &rest).is_some(), ids(*model).is_some(), "{model:?}");
+            let identity = Identity {
+                vendor_id: 0,
+                product_id: 0,
+                bcd_device: 0,
+                manufacturer: String::new(),
+                product: String::new(),
+                serial: String::new(),
+            };
+            let Ok(rest) = State::gamepad(*model, false) else {
+                continue;
+            };
+            assert_eq!(
+                XboxBluetoothPad::new(*model, identity, &rest).is_some(),
+                ids(*model).is_some(),
+                "{model:?}"
+            );
         }
         assert_eq!(ids(GamepadModel::XboxSeries), Some((0x045e, 0x0b13)));
         assert_eq!(ids(GamepadModel::XboxElite2), Some((0x045e, 0x0b05)));

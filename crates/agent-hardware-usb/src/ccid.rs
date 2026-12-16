@@ -77,8 +77,8 @@ fn ccid_descriptor() -> Vec<u8> {
     d.extend_from_slice(&254u32.to_le_bytes()); // dwMaxIFSD
     d.extend_from_slice(&0u32.to_le_bytes()); // dwSynchProtocols
     d.extend_from_slice(&0u32.to_le_bytes()); // dwMechanical
-    // dwFeatures: automatic configuration from the ATR, activation, voltage, clock, baud
-    // rate, parameter negotiation and PPS (0xFE), and short APDU level exchange.
+                                              // dwFeatures: automatic configuration from the ATR, activation, voltage, clock, baud
+                                              // rate, parameter negotiation and PPS (0xFE), and short APDU level exchange.
     d.extend_from_slice(&0x0002_00FEu32.to_le_bytes());
     d.extend_from_slice(&MAX_MESSAGE.to_le_bytes()); // dwMaxCCIDMessageLength
     d.push(0xFF); // bClassGetResponse: echo the command's class
@@ -95,8 +95,24 @@ fn configuration() -> Vec<u8> {
     let mut body = vec![9, descriptors::DT_INTERFACE, 0, 0, 3, 0x0B, 0, 0, 0];
     body.extend(ccid_descriptor());
     body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, BULK_OUT_EP, 0x02, 64, 0, 0]);
-    body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, 0x80 | BULK_IN_EP, 0x02, 64, 0, 0]);
-    body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, 0x80 | NOTIFY_EP, 0x03, 8, 0, 16]);
+    body.extend_from_slice(&[
+        7,
+        descriptors::DT_ENDPOINT,
+        0x80 | BULK_IN_EP,
+        0x02,
+        64,
+        0,
+        0,
+    ]);
+    body.extend_from_slice(&[
+        7,
+        descriptors::DT_ENDPOINT,
+        0x80 | NOTIFY_EP,
+        0x03,
+        8,
+        0,
+        16,
+    ]);
     let total = (9 + body.len()) as u16;
     let mut c = vec![9, descriptors::DT_CONFIGURATION];
     c.extend_from_slice(&total.to_le_bytes());
@@ -131,7 +147,13 @@ impl Reader {
     fn reply(&self, kind: u8, seq: u8, failed: Option<u8>, specific: u8, data: &[u8]) -> Vec<u8> {
         let mut r = vec![kind];
         r.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        r.extend_from_slice(&[0, seq, self.icc() | failed.map_or(0, |_| FAILED), failed.unwrap_or(0), specific]);
+        r.extend_from_slice(&[
+            0,
+            seq,
+            self.icc() | failed.map_or(0, |_| FAILED),
+            failed.unwrap_or(0),
+            specific,
+        ]);
         r.extend_from_slice(data);
         r
     }
@@ -186,7 +208,9 @@ impl Reader {
                 rate.extend_from_slice(&DATA_RATE_BPS.to_le_bytes());
                 self.reply(DATA_RATE, seq, None, 0, &rate)
             }
-            ESCAPE | SECURE | T0_APDU | MECHANICAL => self.reply(response_type, seq, Some(CMD_NOT_SUPPORTED), 0, &[]),
+            ESCAPE | SECURE | T0_APDU | MECHANICAL => {
+                self.reply(response_type, seq, Some(CMD_NOT_SUPPORTED), 0, &[])
+            }
             _ => self.reply(SLOT_STATUS, seq, Some(CMD_NOT_SUPPORTED), 0, &[]),
         }
     }
@@ -257,7 +281,8 @@ impl CardReader {
     /// count stands still once it has finished with the card.
     pub fn settled(&self) -> Option<u64> {
         let r = self.lock();
-        (r.partial.is_empty() && r.responses.is_empty() && r.notices.is_empty()).then_some(r.messages)
+        (r.partial.is_empty() && r.responses.is_empty() && r.notices.is_empty())
+            .then_some(r.messages)
     }
 
     pub fn view(&self) -> Value {
@@ -288,7 +313,13 @@ impl Function for CardReader {
             // every command completes at once. Clock and data rate lists: none to give
             // (bNumClockSupported and bNumDataRatesSupported are 0).
             (1, 1, CCID_ABORT) => ControlReply::Ack,
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -337,7 +368,8 @@ impl Function for CardReader {
             r.partial.extend_from_slice(data);
             // A message may span transfers; answer each as soon as it is whole.
             while r.partial.len() >= 10 {
-                let len = u32::from_le_bytes([r.partial[1], r.partial[2], r.partial[3], r.partial[4]]);
+                let len =
+                    u32::from_le_bytes([r.partial[1], r.partial[2], r.partial[3], r.partial[4]]);
                 if len > MAX_MESSAGE {
                     // Out of step with the host: drop what we have rather than wait forever.
                     r.partial.clear();
@@ -413,7 +445,10 @@ mod tests {
             kinds.push(c[at + 1]);
             at += c[at] as usize;
         }
-        assert_eq!((at, kinds), (c.len(), vec![0x02, 0x04, 0x21, 0x05, 0x05, 0x05]));
+        assert_eq!(
+            (at, kinds),
+            (c.len(), vec![0x02, 0x04, 0x21, 0x05, 0x05, 0x05])
+        );
     }
 
     #[test]
@@ -425,9 +460,14 @@ mod tests {
         assert!(r.poll_in(1, 512).is_none());
         r.bulk_out(2, &on[4..]);
         let reply = r.poll_in(1, 512).unwrap();
-        assert_eq!((reply[0], reply[6], reply[7], &reply[10..]), (DATA_BLOCK, 1, 0, atr().as_slice()));
+        assert_eq!(
+            (reply[0], reply[6], reply[7], &reply[10..]),
+            (DATA_BLOCK, 1, 0, atr().as_slice())
+        );
 
-        let select = [0x00, 0xA4, 0x04, 0x00, 0x05, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00];
+        let select = [
+            0x00, 0xA4, 0x04, 0x00, 0x05, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00,
+        ];
         r.bulk_out(2, &message(XFR_BLOCK, 2, &select));
         let reply = r.poll_in(1, 512).unwrap();
         assert_eq!(&reply[reply.len() - 2..], &[0x90, 0x00]);
@@ -445,7 +485,11 @@ mod tests {
         assert_eq!(r.poll_in(3, 8).unwrap(), vec![NOTIFY_SLOT_CHANGE, 0b10]);
         r.bulk_out(2, &message(XFR_BLOCK, 4, &select));
         let reply = r.poll_in(1, 512).unwrap();
-        assert_eq!((reply[7] & 0x03, reply[7] & FAILED, reply[8]), (2, FAILED, ICC_MUTE), "no card");
+        assert_eq!(
+            (reply[7] & 0x03, reply[7] & FAILED, reply[8]),
+            (2, FAILED, ICC_MUTE),
+            "no card"
+        );
         r.insert(true);
         assert_eq!(r.poll_in(3, 8).unwrap(), vec![NOTIFY_SLOT_CHANGE, 0b11]);
         assert_eq!(r.view()["powered"], false);

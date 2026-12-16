@@ -37,7 +37,13 @@ impl Activate {
         let mut store = None;
         unsafe { MFCreateAttributes(&mut store, 4)? };
         let store = store.ok_or(windows::core::Error::from(E_POINTER))?;
-        Ok(Activate { slot, store, source: Mutex::new(None), _alive: Alive::new() }.into())
+        Ok(Activate {
+            slot,
+            store,
+            source: Mutex::new(None),
+            _alive: Alive::new(),
+        }
+        .into())
     }
 
     fn source(&self) -> MutexGuard<'_, Option<IMFMediaSource>> {
@@ -89,7 +95,11 @@ impl IMFAttributes_Impl for Activate_Impl {
     fn CompareItem(&self, key: *const GUID, value: *const PROPVARIANT) -> Result<BOOL> {
         unsafe { self.store.CompareItem(key, value) }
     }
-    fn Compare(&self, theirs: Option<&IMFAttributes>, matchtype: MF_ATTRIBUTES_MATCH_TYPE) -> Result<BOOL> {
+    fn Compare(
+        &self,
+        theirs: Option<&IMFAttributes>,
+        matchtype: MF_ATTRIBUTES_MATCH_TYPE,
+    ) -> Result<BOOL> {
         unsafe { self.store.Compare(theirs, matchtype) }
     }
     fn GetUINT32(&self, key: *const GUID) -> Result<u32> {
@@ -108,22 +118,59 @@ impl IMFAttributes_Impl for Activate_Impl {
         unsafe { self.store.GetStringLength(key) }
     }
     fn GetString(&self, key: *const GUID, value: PWSTR, size: u32, length: *mut u32) -> Result<()> {
-        unsafe { (Interface::vtable(&self.store).GetString)(Interface::as_raw(&self.store), key, value, size, length).ok() }
+        unsafe {
+            (Interface::vtable(&self.store).GetString)(
+                Interface::as_raw(&self.store),
+                key,
+                value,
+                size,
+                length,
+            )
+            .ok()
+        }
     }
-    fn GetAllocatedString(&self, key: *const GUID, value: *mut PWSTR, length: *mut u32) -> Result<()> {
+    fn GetAllocatedString(
+        &self,
+        key: *const GUID,
+        value: *mut PWSTR,
+        length: *mut u32,
+    ) -> Result<()> {
         unsafe { self.store.GetAllocatedString(key, value, length) }
     }
     fn GetBlobSize(&self, key: *const GUID) -> Result<u32> {
         unsafe { self.store.GetBlobSize(key) }
     }
-    fn GetBlob(&self, key: *const GUID, buf: *mut u8, size: u32, blob_size: *mut u32) -> Result<()> {
-        unsafe { (Interface::vtable(&self.store).GetBlob)(Interface::as_raw(&self.store), key, buf, size, blob_size).ok() }
+    fn GetBlob(
+        &self,
+        key: *const GUID,
+        buf: *mut u8,
+        size: u32,
+        blob_size: *mut u32,
+    ) -> Result<()> {
+        unsafe {
+            (Interface::vtable(&self.store).GetBlob)(
+                Interface::as_raw(&self.store),
+                key,
+                buf,
+                size,
+                blob_size,
+            )
+            .ok()
+        }
     }
     fn GetAllocatedBlob(&self, key: *const GUID, buf: *mut *mut u8, size: *mut u32) -> Result<()> {
         unsafe { self.store.GetAllocatedBlob(key, buf, size) }
     }
     fn GetUnknown(&self, key: *const GUID, riid: *const GUID, ppv: *mut *mut c_void) -> Result<()> {
-        unsafe { (Interface::vtable(&self.store).GetUnknown)(Interface::as_raw(&self.store), key, riid, ppv).ok() }
+        unsafe {
+            (Interface::vtable(&self.store).GetUnknown)(
+                Interface::as_raw(&self.store),
+                key,
+                riid,
+                ppv,
+            )
+            .ok()
+        }
     }
     fn SetItem(&self, key: *const GUID, value: *const PROPVARIANT) -> Result<()> {
         unsafe { self.store.SetItem(key, value) }
@@ -150,7 +197,10 @@ impl IMFAttributes_Impl for Activate_Impl {
         unsafe { self.store.SetString(key, *value) }
     }
     fn SetBlob(&self, key: *const GUID, buf: *const u8, size: u32) -> Result<()> {
-        unsafe { (Interface::vtable(&self.store).SetBlob)(Interface::as_raw(&self.store), key, buf, size).ok() }
+        unsafe {
+            (Interface::vtable(&self.store).SetBlob)(Interface::as_raw(&self.store), key, buf, size)
+                .ok()
+        }
     }
     fn SetUnknown(&self, key: *const GUID, unknown: Option<&IUnknown>) -> Result<()> {
         unsafe { self.store.SetUnknown(key, unknown) }
@@ -165,7 +215,10 @@ impl IMFAttributes_Impl for Activate_Impl {
         unsafe { self.store.GetCount() }
     }
     fn GetItemByIndex(&self, index: u32, key: *mut GUID, value: *mut PROPVARIANT) -> Result<()> {
-        unsafe { self.store.GetItemByIndex(index, key, (!value.is_null()).then_some(value)) }
+        unsafe {
+            self.store
+                .GetItemByIndex(index, key, (!value.is_null()).then_some(value))
+        }
     }
     fn CopyAllItems(&self, dest: Option<&IMFAttributes>) -> Result<()> {
         unsafe { self.store.CopyAllItems(dest) }

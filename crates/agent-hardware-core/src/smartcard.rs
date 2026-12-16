@@ -22,7 +22,9 @@ impl CardAlgorithm {
         match s.to_ascii_lowercase().as_str() {
             "p256" | "p-256" | "ecc" => Ok(CardAlgorithm::P256),
             "rsa2048" | "rsa-2048" | "rsa" => Ok(CardAlgorithm::Rsa2048),
-            other => Err(Error::invalid(format!("unknown card algorithm {other:?}: use p256 or rsa2048"))),
+            other => Err(Error::invalid(format!(
+                "unknown card algorithm {other:?}: use p256 or rsa2048"
+            ))),
         }
     }
 
@@ -51,7 +53,12 @@ pub struct CardSpec {
 
 impl Default for CardSpec {
     fn default() -> Self {
-        CardSpec { pin: DEFAULT_CARD_PIN.to_string(), identity: None, algorithm: CardAlgorithm::default(), subject: "agent-hardware".into() }
+        CardSpec {
+            pin: DEFAULT_CARD_PIN.to_string(),
+            identity: None,
+            algorithm: CardAlgorithm::default(),
+            subject: "agent-hardware".into(),
+        }
     }
 }
 
@@ -67,7 +74,9 @@ pub fn check_card_pin(pin: &str) -> Result<()> {
 /// The DER inside the first PEM block whose label is one of `labels` (RFC 7468), or the input
 /// itself if it is not PEM (already DER).
 pub fn pem_or_der(input: &[u8], labels: &[&str]) -> Result<Vec<u8>> {
-    let Ok(text) = std::str::from_utf8(input) else { return Ok(input.to_vec()) };
+    let Ok(text) = std::str::from_utf8(input) else {
+        return Ok(input.to_vec());
+    };
     if !text.contains("-----BEGIN ") {
         return Ok(input.to_vec());
     }
@@ -76,11 +85,17 @@ pub fn pem_or_der(input: &[u8], labels: &[&str]) -> Result<Vec<u8>> {
         let end = format!("-----END {label}-----");
         if let Some(start) = text.find(&begin) {
             let body = &text[start + begin.len()..];
-            let stop = body.find(&end).ok_or_else(|| Error::invalid(format!("the {label} block has no END line")))?;
-            return base64(&body[..stop]).ok_or_else(|| Error::invalid(format!("the {label} block is not valid base64")));
+            let stop = body
+                .find(&end)
+                .ok_or_else(|| Error::invalid(format!("the {label} block has no END line")))?;
+            return base64(&body[..stop])
+                .ok_or_else(|| Error::invalid(format!("the {label} block is not valid base64")));
         }
     }
-    Err(Error::invalid(format!("no {} block in the PEM file", labels.join(" or "))))
+    Err(Error::invalid(format!(
+        "no {} block in the PEM file",
+        labels.join(" or ")
+    )))
 }
 
 /// Decode standard base64, ignoring whitespace.
@@ -118,9 +133,15 @@ mod tests {
         assert!(check_card_pin("12345a").is_err());
         let pem = b"junk\n-----BEGIN CERTIFICATE-----\nAAEC\nAw==\n-----END CERTIFICATE-----\n";
         assert_eq!(pem_or_der(pem, &["CERTIFICATE"]).unwrap(), vec![0, 1, 2, 3]);
-        assert_eq!(pem_or_der(&[0x30, 0x00], &["CERTIFICATE"]).unwrap(), vec![0x30, 0x00]);
+        assert_eq!(
+            pem_or_der(&[0x30, 0x00], &["CERTIFICATE"]).unwrap(),
+            vec![0x30, 0x00]
+        );
         assert!(pem_or_der(pem, &["PRIVATE KEY"]).is_err());
-        assert_eq!(CardAlgorithm::parse("RSA2048").unwrap(), CardAlgorithm::Rsa2048);
+        assert_eq!(
+            CardAlgorithm::parse("RSA2048").unwrap(),
+            CardAlgorithm::Rsa2048
+        );
         assert!(CardAlgorithm::parse("rsa4096").is_err());
     }
 }

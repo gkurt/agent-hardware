@@ -41,7 +41,8 @@
 
 use crate::sysext::{self, Extension};
 use agent_hardware_core::{
-    Backend, BackendStatus, Capture, Device, DeviceKind, Error, ErrorCode, InputEvent, Lan, Mac, NetEvent, NetworkPort, PlugSpec, Result, State, Uplink, Via,
+    Backend, BackendStatus, Capture, Device, DeviceKind, Error, ErrorCode, InputEvent, Lan, Mac,
+    NetEvent, NetworkPort, PlugSpec, Result, State, Uplink, Via,
 };
 use serde_json::{json, Value};
 use std::ffi::{c_char, c_void, CStr};
@@ -97,7 +98,8 @@ const NOT_ACTIVE: &str = "agent-hardware's Ethernet driver is not active: macOS 
 const FIX_ACTIVATE: &str = "run `sudo /Applications/AgentHardware.app/Contents/MacOS/agent-hardware setup`, and allow the driver in System \
      Settings > General > Login Items & Extensions > Driver Extensions";
 const NOT_RUNNING: &str = "agent-hardware's Ethernet driver is activated, but macOS has not started it (no AgentHardwareEthernetDriver service)";
-const FIX_RUNNING: &str = "restart the Mac, or run setup again from a newer build of AgentHardware.app";
+const FIX_RUNNING: &str =
+    "restart the Mac, or run setup again from a newer build of AgentHardware.app";
 const REPLACED: &str = "an earlier build of agent-hardware's Ethernet driver still runs: macOS stops a driver in use only at the next restart, \
      so until then the earlier one serves, with what it was built with";
 const FIX_REPLACED: &str = "restart the Mac";
@@ -112,10 +114,29 @@ extern "C" {
     fn IOServiceNameMatching(name: *const c_char) -> *const c_void;
     /// Consumes `matching`.
     fn IOServiceGetMatchingService(main: u32, matching: *const c_void) -> IoObject;
-    fn IOServiceOpen(service: IoObject, owning_task: u32, kind: u32, connect: *mut IoConnect) -> i32;
+    fn IOServiceOpen(
+        service: IoObject,
+        owning_task: u32,
+        kind: u32,
+        connect: *mut IoConnect,
+    ) -> i32;
     fn IOServiceClose(connect: IoConnect) -> i32;
-    fn IOConnectCallScalarMethod(connect: IoConnect, selector: u32, input: *const u64, input_count: u32, output: *mut u64, output_count: *mut u32) -> i32;
-    fn IOConnectMapMemory64(connect: IoConnect, kind: u32, task: u32, address: *mut u64, size: *mut u64, options: u32) -> i32;
+    fn IOConnectCallScalarMethod(
+        connect: IoConnect,
+        selector: u32,
+        input: *const u64,
+        input_count: u32,
+        output: *mut u64,
+        output_count: *mut u32,
+    ) -> i32;
+    fn IOConnectMapMemory64(
+        connect: IoConnect,
+        kind: u32,
+        task: u32,
+        address: *mut u64,
+        size: *mut u64,
+        options: u32,
+    ) -> i32;
     fn IOConnectUnmapMemory64(connect: IoConnect, kind: u32, task: u32, address: u64) -> i32;
     fn IOObjectRelease(object: IoObject) -> i32;
 }
@@ -139,13 +160,15 @@ fn task() -> u32 {
 /// The driver's service, if macOS runs it.
 fn service() -> Option<IoObject> {
     // SAFETY: a matching dictionary from a NUL-terminated name, consumed by the lookup.
-    let service = unsafe { IOServiceGetMatchingService(0, IOServiceNameMatching(SERVICE.as_ptr())) };
+    let service =
+        unsafe { IOServiceGetMatchingService(0, IOServiceNameMatching(SERVICE.as_ptr())) };
     (service != 0).then_some(service)
 }
 
 /// Whether the Ethernet driver this app carries is running, for `requirements()`.
 pub(crate) fn available() -> bool {
-    sysext::embedded(Extension::Ethernet).is_some_and(|id| sysext::active(&id)) && service().inspect(|&s| release(s)).is_some()
+    sysext::embedded(Extension::Ethernet).is_some_and(|id| sysext::active(&id))
+        && service().inspect(|&s| release(s)).is_some()
 }
 
 fn release(object: IoObject) {
@@ -231,13 +254,16 @@ impl Rings {
             slot.cast::<u32>().write_unaligned(frame.len() as u32);
             std::ptr::copy_nonoverlapping(frame.as_ptr(), slot.add(4), frame.len());
         }
-        self.index(OFF_RX_HEAD).store(head.wrapping_add(1), Ordering::Release);
+        self.index(OFF_RX_HEAD)
+            .store(head.wrapping_add(1), Ordering::Release);
         true
     }
 
     /// Frames in the rx ring the driver has not handed to the host yet.
     fn rx_waiting(&self) -> u32 {
-        self.index(OFF_RX_HEAD).load(Ordering::Relaxed).wrapping_sub(self.index(OFF_RX_TAIL).load(Ordering::Acquire))
+        self.index(OFF_RX_HEAD)
+            .load(Ordering::Relaxed)
+            .wrapping_sub(self.index(OFF_RX_TAIL).load(Ordering::Acquire))
     }
 }
 
@@ -257,7 +283,9 @@ struct Connection {
 impl Connection {
     fn open() -> Result<Connection> {
         let Some(service) = service() else {
-            return Err(Error::new(ErrorCode::BackendUnavailable, NOT_RUNNING).with_fix(FIX_RUNNING));
+            return Err(
+                Error::new(ErrorCode::BackendUnavailable, NOT_RUNNING).with_fix(FIX_RUNNING)
+            );
         };
         let mut connect = 0;
         // SAFETY: the service found above, opened for this task, then released.
@@ -271,16 +299,33 @@ impl Connection {
             .with_fix(FIX_BUILD));
         }
         if kr != 0 {
-            return Err(Error::new(ErrorCode::BackendUnavailable, format!("opening agent-hardware's Ethernet driver failed (IOServiceOpen: 0x{kr:08x})")));
+            return Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                format!(
+                    "opening agent-hardware's Ethernet driver failed (IOServiceOpen: 0x{kr:08x})"
+                ),
+            ));
         }
         let (mut address, mut size) = (0u64, 0u64);
         // SAFETY: the user client's memory of type 0, mapped anywhere in this task.
-        let kr = unsafe { IOConnectMapMemory64(connect, 0, task(), &mut address, &mut size, MAP_ANYWHERE) };
-        let connection = Connection { connect, rings: Rings { base: address as *mut u8 }, address, mapped: RwLock::new(kr == 0) };
+        let kr = unsafe {
+            IOConnectMapMemory64(connect, 0, task(), &mut address, &mut size, MAP_ANYWHERE)
+        };
+        let connection = Connection {
+            connect,
+            rings: Rings {
+                base: address as *mut u8,
+            },
+            address,
+            mapped: RwLock::new(kr == 0),
+        };
         if kr != 0 {
             // SAFETY: closed once; the mapping failed, so there is none to undo.
             unsafe { IOServiceClose(connect) };
-            return Err(Error::new(ErrorCode::BackendUnavailable, format!("mapping the Ethernet driver's rings failed (0x{kr:08x})")));
+            return Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                format!("mapping the Ethernet driver's rings failed (0x{kr:08x})"),
+            ));
         }
         if !connection.rings(|r| r.valid(size)).unwrap_or(false) {
             return Err(Error::new(ErrorCode::BackendUnavailable, "agent-hardware's Ethernet driver shares rings of another layout: it is from another build").with_fix(FIX_RUNNING));
@@ -297,7 +342,16 @@ impl Connection {
     fn call(&self, selector: u32, input: &[u64]) -> i32 {
         let mut none = 0u32;
         // SAFETY: scalar inputs only, and no outputs.
-        unsafe { IOConnectCallScalarMethod(self.connect, selector, input.as_ptr(), input.len() as u32, std::ptr::null_mut(), &mut none) }
+        unsafe {
+            IOConnectCallScalarMethod(
+                self.connect,
+                selector,
+                input.as_ptr(),
+                input.len() as u32,
+                std::ptr::null_mut(),
+                &mut none,
+            )
+        }
     }
 
     /// Have the driver make the adapter, with `mac`.
@@ -305,7 +359,10 @@ impl Connection {
         let mac = mac.0.iter().fold(0u64, |acc, b| (acc << 8) | u64::from(*b));
         match self.call(SELECT_CREATE, &[mac]) {
             0 => Ok(()),
-            kr => Err(Error::new(ErrorCode::BackendUnavailable, format!("agent-hardware's Ethernet driver could not make the adapter (0x{kr:08x})"))),
+            kr => Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                format!("agent-hardware's Ethernet driver could not make the adapter (0x{kr:08x})"),
+            )),
         }
     }
 
@@ -368,7 +425,9 @@ fn tick(shared: &Shared) {
     while !shared.stop.load(Ordering::Acquire) {
         std::thread::sleep(Duration::from_millis(1));
         // The rings are unmapped only after this thread is joined, so this holds until then.
-        let Some(sent) = shared.connection.rings(Rings::take_tx) else { return };
+        let Some(sent) = shared.connection.rings(Rings::take_tx) else {
+            return;
+        };
         let (frames, now_link) = {
             let now = shared.now();
             let mut lan = shared.lan();
@@ -422,7 +481,9 @@ fn interface_of(mac: Mac) -> Option<(String, Vec<IpAddr>)> {
 
 /// Held while a plug picks its MAC address and until its interface is there, so that two
 /// daemons (two sessions, or two users) never take the same slot ([`Mac::of_slot`]).
-struct SlotLock(#[allow(dead_code, reason = "held for its descriptor's lock, released on drop")] std::fs::File);
+struct SlotLock(
+    #[allow(dead_code, reason = "held for its descriptor's lock, released on drop")] std::fs::File,
+);
 
 impl SlotLock {
     fn take() -> Result<SlotLock> {
@@ -443,7 +504,10 @@ impl SlotLock {
             .map_err(|e| Error::from_io(&format!("opening {path}"), &e))?;
         // SAFETY: a descriptor the file owns, for as long as it does.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(Error::from_io(&format!("locking {path}"), &std::io::Error::last_os_error()));
+            return Err(Error::from_io(
+                &format!("locking {path}"),
+                &std::io::Error::last_os_error(),
+            ));
         }
         Ok(SlotLock(file))
     }
@@ -463,12 +527,24 @@ fn addresses_of(name: &str) -> Vec<IpAddr> {
         while !at.is_null() {
             let entry = &*at;
             at = entry.ifa_next;
-            if entry.ifa_addr.is_null() || CStr::from_ptr(entry.ifa_name).to_string_lossy() != name {
+            if entry.ifa_addr.is_null() || CStr::from_ptr(entry.ifa_name).to_string_lossy() != name
+            {
                 continue;
             }
             match i32::from((*entry.ifa_addr).sa_family) {
-                libc::AF_INET => addresses.push(IpAddr::from(u32::from_be((*entry.ifa_addr.cast::<libc::sockaddr_in>()).sin_addr.s_addr).to_be_bytes())),
-                libc::AF_INET6 => addresses.push(IpAddr::from((*entry.ifa_addr.cast::<libc::sockaddr_in6>()).sin6_addr.s6_addr)),
+                libc::AF_INET => addresses.push(IpAddr::from(
+                    u32::from_be(
+                        (*entry.ifa_addr.cast::<libc::sockaddr_in>())
+                            .sin_addr
+                            .s_addr,
+                    )
+                    .to_be_bytes(),
+                )),
+                libc::AF_INET6 => addresses.push(IpAddr::from(
+                    (*entry.ifa_addr.cast::<libc::sockaddr_in6>())
+                        .sin6_addr
+                        .s6_addr,
+                )),
                 _ => {}
             }
         }
@@ -491,9 +567,13 @@ impl Backend for DextBackend {
     fn status(&self) -> BackendStatus {
         let (available, reason, fix) = match sysext::embedded(Extension::Ethernet) {
             None => (false, Some(NOT_BUILT), Some(FIX_BUILD)),
-            Some(_) if !sysext::provisioned(Extension::Ethernet) => (false, Some(UNSIGNED), Some(FIX_BUILD)),
+            Some(_) if !sysext::provisioned(Extension::Ethernet) => {
+                (false, Some(UNSIGNED), Some(FIX_BUILD))
+            }
             Some(id) if !sysext::active(&id) => (false, Some(NOT_ACTIVE), Some(FIX_ACTIVATE)),
-            Some(id) if sysext::replaced_until_restart(&id) => (false, Some(REPLACED), Some(FIX_REPLACED)),
+            Some(id) if sysext::replaced_until_restart(&id) => {
+                (false, Some(REPLACED), Some(FIX_REPLACED))
+            }
             Some(_) => match service() {
                 None => (false, Some(NOT_RUNNING), Some(FIX_RUNNING)),
                 Some(s) => {
@@ -502,7 +582,13 @@ impl Backend for DextBackend {
                 }
             },
         };
-        BackendStatus { via: Via::Dext, available, kinds: self.kinds().to_vec(), reason: reason.map(String::from), fix: fix.map(String::from) }
+        BackendStatus {
+            via: Via::Dext,
+            available,
+            kinds: self.kinds().to_vec(),
+            reason: reason.map(String::from),
+            fix: fix.map(String::from),
+        }
     }
 
     fn caveat(&self, _kind: DeviceKind) -> Option<String> {
@@ -552,9 +638,18 @@ impl Backend for DextBackend {
         });
         let thread = {
             let shared = shared.clone();
-            std::thread::Builder::new().name(format!("dext {} tick", spec.id)).spawn(move || tick(&shared)).map_err(|e| Error::from_io("starting the adapter's thread", &e))?
+            std::thread::Builder::new()
+                .name(format!("dext {} tick", spec.id))
+                .spawn(move || tick(&shared))
+                .map_err(|e| Error::from_io("starting the adapter's thread", &e))?
         };
-        let device = DextDevice { shared, extension: id, mac, thread: Mutex::new(Some(thread)), stopped: AtomicBool::new(false) };
+        let device = DextDevice {
+            shared,
+            extension: id,
+            mac,
+            thread: Mutex::new(Some(thread)),
+            stopped: AtomicBool::new(false),
+        };
         // Dropped on failure, which stops the thread and closes the connection.
         let deadline = Instant::now() + APPEAR_WAIT;
         while interface_of(mac).is_none() {
@@ -609,11 +704,15 @@ impl DextDevice {
 
 impl Device for DextDevice {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "a network adapter takes no input events"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "a network adapter takes no input events",
+        ))
     }
 
     fn details(&self) -> Value {
-        let (interface, addresses) = interface_of(self.mac).map_or((None, Vec::new()), |(n, a)| (Some(n), a));
+        let (interface, addresses) =
+            interface_of(self.mac).map_or((None, Vec::new()), |(n, a)| (Some(n), a));
         json!({
             "interface": interface,
             "mac": self.mac,
@@ -646,7 +745,10 @@ impl Device for DextDevice {
 
     fn report(&self, state: &State) -> Result<()> {
         let State::Network(network) = state else {
-            return Err(Error::new(ErrorCode::WrongKind, format!("a network adapter has no {} state", state.kind().name())));
+            return Err(Error::new(
+                ErrorCode::WrongKind,
+                format!("a network adapter has no {} state", state.kind().name()),
+            ));
         };
         // The tick passes the link on to the driver within a millisecond.
         self.shared.lan().set(network);
@@ -661,7 +763,10 @@ impl Device for DextDevice {
 
 impl NetworkPort for DextDevice {
     fn start_recording(&self) {
-        let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
+        let wall = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as u64;
         let now = self.shared.now();
         self.shared.lan().start_recording(now, wall);
     }
@@ -703,7 +808,9 @@ mod tests {
             base.add(OFF_MAGIC).cast::<u32>().write(MAGIC);
             base.add(OFF_VERSION).cast::<u32>().write(VERSION);
             base.add(OFF_SLOTS).cast::<u32>().write(SLOTS);
-            base.add(OFF_SLOT_SIZE).cast::<u32>().write(SLOT_SIZE as u32);
+            base.add(OFF_SLOT_SIZE)
+                .cast::<u32>()
+                .write(SLOT_SIZE as u32);
         }
         m
     }
@@ -717,7 +824,9 @@ mod tests {
             slot.cast::<u32>().write_unaligned(frame.len() as u32);
             std::ptr::copy_nonoverlapping(frame.as_ptr(), slot.add(4), frame.len());
         }
-        rings.index(OFF_TX_HEAD).store(head.wrapping_add(1), Ordering::Release);
+        rings
+            .index(OFF_TX_HEAD)
+            .store(head.wrapping_add(1), Ordering::Release);
     }
 
     /// What the driver's drainRx does: take the next frame for the host.
@@ -728,17 +837,27 @@ mod tests {
         }
         let slot = rings.slot(OFF_RX_SLOTS, tail);
         // SAFETY: a slot the daemon published.
-        let frame = unsafe { std::slice::from_raw_parts(slot.add(4), slot.cast::<u32>().read_unaligned() as usize).to_vec() };
-        rings.index(OFF_RX_TAIL).store(tail.wrapping_add(1), Ordering::Release);
+        let frame = unsafe {
+            std::slice::from_raw_parts(slot.add(4), slot.cast::<u32>().read_unaligned() as usize)
+                .to_vec()
+        };
+        rings
+            .index(OFF_RX_TAIL)
+            .store(tail.wrapping_add(1), Ordering::Release);
         Some(frame)
     }
 
     #[test]
     fn frames_cross_the_rings_both_ways() {
         let mut m = memory();
-        let rings = Rings { base: m.as_mut_ptr().cast() };
+        let rings = Rings {
+            base: m.as_mut_ptr().cast(),
+        };
         assert!(rings.valid(MEMORY_SIZE as u64));
-        assert!(!rings.valid(MEMORY_SIZE as u64 - 1), "a mapping too small for the rings");
+        assert!(
+            !rings.valid(MEMORY_SIZE as u64 - 1),
+            "a mapping too small for the rings"
+        );
         driver_sends(&rings, b"first");
         driver_sends(&rings, b"second");
         assert_eq!(rings.take_tx(), vec![b"first".to_vec(), b"second".to_vec()]);
@@ -747,14 +866,19 @@ mod tests {
         assert_eq!(rings.rx_waiting(), 1);
         assert_eq!(driver_receives(&rings).as_deref(), Some(&b"reply"[..]));
         assert_eq!(rings.rx_waiting(), 0);
-        assert!(!rings.put_rx(&[0u8; FRAME_MAX + 1]), "a frame longer than a slot");
+        assert!(
+            !rings.put_rx(&[0u8; FRAME_MAX + 1]),
+            "a frame longer than a slot"
+        );
         assert!(!rings.put_rx(&[]));
     }
 
     #[test]
     fn a_full_ring_refuses_and_the_indices_wrap() {
         let mut m = memory();
-        let rings = Rings { base: m.as_mut_ptr().cast() };
+        let rings = Rings {
+            base: m.as_mut_ptr().cast(),
+        };
         // Indices near 2^32, so they wrap while the ring fills.
         for off in [OFF_RX_HEAD, OFF_RX_TAIL, OFF_TX_HEAD, OFF_TX_TAIL] {
             rings.index(off).store(u32::MAX - 3, Ordering::Relaxed);
@@ -770,9 +894,18 @@ mod tests {
         }
         assert_eq!(rings.take_tx().len(), 10);
         // Indices that are not the driver's are dropped, not read past the ring.
-        rings.index(OFF_TX_HEAD).store(rings.index(OFF_TX_TAIL).load(Ordering::Relaxed).wrapping_add(SLOTS + 1), Ordering::Relaxed);
+        rings.index(OFF_TX_HEAD).store(
+            rings
+                .index(OFF_TX_TAIL)
+                .load(Ordering::Relaxed)
+                .wrapping_add(SLOTS + 1),
+            Ordering::Relaxed,
+        );
         assert!(rings.take_tx().is_empty());
-        assert_eq!(rings.index(OFF_TX_TAIL).load(Ordering::Relaxed), rings.index(OFF_TX_HEAD).load(Ordering::Relaxed));
+        assert_eq!(
+            rings.index(OFF_TX_TAIL).load(Ordering::Relaxed),
+            rings.index(OFF_TX_HEAD).load(Ordering::Relaxed)
+        );
     }
 
     #[test]
@@ -780,4 +913,3 @@ mod tests {
         assert!(interface_of(Mac([0x02, 0x41, 0x48, 0xfe, 0xfe, 0xfe])).is_none());
     }
 }
-

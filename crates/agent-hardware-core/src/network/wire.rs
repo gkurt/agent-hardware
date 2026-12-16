@@ -77,7 +77,9 @@ pub fn checksum(initial: u32, data: &[u8]) -> u16 {
 }
 
 fn sum_words(data: &[u8]) -> u32 {
-    data.chunks(2).map(|c| u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)]) as u32).sum()
+    data.chunks(2)
+        .map(|c| u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)]) as u32)
+        .sum()
 }
 
 /// The pseudo-header sum of TCP, UDP and ICMPv6 over IPv4 (RFC 768) or IPv6 (RFC 8200 §8.1).
@@ -296,7 +298,8 @@ pub fn tcp_reset(seg: &Tcp) -> Option<Vec<u8>> {
     let (seq, ack, flags) = if seg.flags & TCP_ACK != 0 {
         (seg.ack, 0, TCP_RST)
     } else {
-        let counted = seg.len as u32 + (seg.flags & TCP_SYN != 0) as u32 + (seg.flags & TCP_FIN != 0) as u32;
+        let counted =
+            seg.len as u32 + (seg.flags & TCP_SYN != 0) as u32 + (seg.flags & TCP_FIN != 0) as u32;
         (0, seg.seq.wrapping_add(counted), TCP_RST | TCP_ACK)
     };
     let mut t = Vec::with_capacity(20);
@@ -341,7 +344,24 @@ pub fn error_quote(raw: &[u8], v6: bool) -> Vec<u8> {
 
 /// The modified EUI-64 link-local address of `mac` (RFC 4291 appendix A).
 pub fn link_local(mac: [u8; 6]) -> Ipv6Addr {
-    Ipv6Addr::from([0xFE, 0x80, 0, 0, 0, 0, 0, 0, mac[0] ^ 0x02, mac[1], mac[2], 0xFF, 0xFE, mac[3], mac[4], mac[5]])
+    Ipv6Addr::from([
+        0xFE,
+        0x80,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        mac[0] ^ 0x02,
+        mac[1],
+        mac[2],
+        0xFF,
+        0xFE,
+        mac[3],
+        mac[4],
+        mac[5],
+    ])
 }
 
 #[cfg(test)]
@@ -352,7 +372,10 @@ mod tests {
     // its complement.
     #[test]
     fn checksum_matches_rfc_1071() {
-        assert_eq!(checksum(0, &[0x00, 0x01, 0xF2, 0x03, 0xF4, 0xF5, 0xF6, 0xF7]), !0xDDF2);
+        assert_eq!(
+            checksum(0, &[0x00, 0x01, 0xF2, 0x03, 0xF4, 0xF5, 0xF6, 0xF7]),
+            !0xDDF2
+        );
     }
 
     // A packet with its checksum in place sums to zero.
@@ -363,33 +386,72 @@ mod tests {
         let p = ip_packet(src, dst, PROTO_UDP, &udp(53, 40000, b"answer"));
         assert_eq!(checksum(0, &p[..20]), 0);
         let parsed = parse_ipv4(&p).unwrap();
-        assert_eq!(checksum(pseudo_sum(&src, &dst, PROTO_UDP, parsed.payload.len()), parsed.payload), 0);
+        assert_eq!(
+            checksum(
+                pseudo_sum(&src, &dst, PROTO_UDP, parsed.payload.len()),
+                parsed.payload
+            ),
+            0
+        );
 
         let src = Ip::V6(link_local([2, 0x41, 0x48, 0x12, 0, 1]));
         let dst = Ip::V6("ff02::1".parse().unwrap());
-        let p = ip_packet(src, dst, PROTO_ICMPV6, &icmpv6(134, 0, &[64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        let p = ip_packet(
+            src,
+            dst,
+            PROTO_ICMPV6,
+            &icmpv6(134, 0, &[64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        );
         let parsed = parse_ipv6(&p).unwrap();
-        assert_eq!(checksum(pseudo_sum(&src, &dst, PROTO_ICMPV6, parsed.payload.len()), parsed.payload), 0);
+        assert_eq!(
+            checksum(
+                pseudo_sum(&src, &dst, PROTO_ICMPV6, parsed.payload.len()),
+                parsed.payload
+            ),
+            0
+        );
         assert_eq!(p[7], 255, "neighbour discovery needs hop limit 255");
     }
 
     #[test]
     fn resets_follow_rfc_9293() {
-        let syn = Tcp { src_port: 40000, dst_port: 443, seq: 1000, ack: 0, flags: TCP_SYN, len: 0 };
+        let syn = Tcp {
+            src_port: 40000,
+            dst_port: 443,
+            seq: 1000,
+            ack: 0,
+            flags: TCP_SYN,
+            len: 0,
+        };
         let rst = tcp_reset(&syn).unwrap();
         assert_eq!(&rst[0..4], &[0x01, 0xBB, 0x9C, 0x40], "ports swapped");
-        assert_eq!(u32::from_be_bytes(rst[8..12].try_into().unwrap()), 1001, "acknowledges the SYN");
+        assert_eq!(
+            u32::from_be_bytes(rst[8..12].try_into().unwrap()),
+            1001,
+            "acknowledges the SYN"
+        );
         assert_eq!(rst[13], TCP_RST | TCP_ACK);
-        let ack = Tcp { flags: TCP_ACK, ack: 77, ..syn };
+        let ack = Tcp {
+            flags: TCP_ACK,
+            ack: 77,
+            ..syn
+        };
         let rst = tcp_reset(&ack).unwrap();
         assert_eq!(u32::from_be_bytes(rst[4..8].try_into().unwrap()), 77);
         assert_eq!(rst[13], TCP_RST);
-        assert!(tcp_reset(&Tcp { flags: TCP_RST, ..ack }).is_none());
+        assert!(tcp_reset(&Tcp {
+            flags: TCP_RST,
+            ..ack
+        })
+        .is_none());
     }
 
     #[test]
     fn link_local_is_eui_64() {
-        assert_eq!(link_local([0x02, 0x41, 0x48, 0x12, 0x00, 0x01]), "fe80::41:48ff:fe12:1".parse::<Ipv6Addr>().unwrap());
+        assert_eq!(
+            link_local([0x02, 0x41, 0x48, 0x12, 0x00, 0x01]),
+            "fe80::41:48ff:fe12:1".parse::<Ipv6Addr>().unwrap()
+        );
     }
 
     // The hop-by-hop header an MLD report carries is walked to reach ICMPv6.

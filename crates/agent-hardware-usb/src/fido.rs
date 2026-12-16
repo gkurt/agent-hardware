@@ -15,8 +15,8 @@ use agent_hardware_core::{PresenceMode, SecurityKey};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
-use web_time::{Duration, Instant};
 use tokio::sync::Notify;
+use web_time::{Duration, Instant};
 
 const IN_EP: u8 = 1;
 const OUT_EP: u8 = 2;
@@ -63,8 +63,8 @@ pub static REPORT_DESCRIPTOR: [u8; 34] = [
     0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x40, // 0..255, 8 bits, 64 of them
     0x81, 0x02, //   Input (Data, Variable, Absolute)
     0x09, 0x21, //   Usage (Output Report Data)
-    0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x40,
-    0x91, 0x02, //   Output (Data, Variable, Absolute)
+    0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x40, 0x91,
+    0x02, //   Output (Data, Variable, Absolute)
     0xC0, // End Collection
 ];
 
@@ -166,7 +166,11 @@ impl FidoKey {
 
     /// What the host and the key have done, for `get`.
     pub fn view(&self) -> Value {
-        let mut v = self.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut v = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let inner = self.lock();
         v["configured"] = json!(inner.configured);
         v["presence"] = json!(self.presence);
@@ -262,7 +266,13 @@ impl FidoKey {
             inner.assembling = None;
             self.dispatch(&mut inner, cid, cmd, data);
         } else {
-            inner.assembling = Some(Assembly { cid, cmd, total, data, seq: 0 });
+            inner.assembling = Some(Assembly {
+                cid,
+                cmd,
+                total,
+                data,
+                seq: 0,
+            });
         }
     }
 
@@ -311,7 +321,11 @@ impl FidoKey {
         inner.decision = None;
         let result = loop {
             if let Some(approved) = inner.decision.take() {
-                break if approved { Ok(()) } else { Err(ctap::ERR_OPERATION_DENIED) };
+                break if approved {
+                    Ok(())
+                } else {
+                    Err(ctap::ERR_OPERATION_DENIED)
+                };
             }
             if inner.cancel {
                 break Err(ctap::ERR_KEEPALIVE_CANCEL);
@@ -321,7 +335,11 @@ impl FidoKey {
                 break Err(ctap::ERR_USER_ACTION_TIMEOUT);
             }
             self.send(&mut inner, cid, KEEPALIVE, &[STATUS_UPNEEDED]);
-            inner = self.changed.wait_timeout(inner, KEEPALIVE_EVERY.min(deadline - now)).unwrap_or_else(|e| e.into_inner()).0;
+            inner = self
+                .changed
+                .wait_timeout(inner, KEEPALIVE_EVERY.min(deadline - now))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         };
         inner.pending = None;
         result
@@ -381,12 +399,20 @@ impl Function for FidoKey {
             }
             (0, 1, GET_DESCRIPTOR) => match setup.value.to_le_bytes()[1] {
                 descriptors::DT_HID_REPORT => ControlReply::Data(REPORT_DESCRIPTOR.to_vec()),
-                descriptors::DT_HID => ControlReply::Data(descriptors::hid_descriptor(REPORT_DESCRIPTOR.len() as u16).to_vec()),
+                descriptors::DT_HID => ControlReply::Data(
+                    descriptors::hid_descriptor(REPORT_DESCRIPTOR.len() as u16).to_vec(),
+                ),
                 _ => ControlReply::Stall,
             },
             // Messages go by the interrupt endpoints only; reports by control are not used.
             (1, 1, HID_SET_IDLE | HID_SET_REPORT) => ControlReply::Ack,
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -495,7 +521,16 @@ mod tests {
     fn channel(key: &FidoKey) -> u32 {
         write(key, BROADCAST, INIT, &[1, 2, 3, 4, 5, 6, 7, 8]);
         let (cid, cmd, data) = read(key, false);
-        assert_eq!((cid, cmd, &data[..8], data[12], data[16]), (BROADCAST, INIT, &[1, 2, 3, 4, 5, 6, 7, 8][..], 2, CAPABILITIES));
+        assert_eq!(
+            (cid, cmd, &data[..8], data[12], data[16]),
+            (
+                BROADCAST,
+                INIT,
+                &[1, 2, 3, 4, 5, 6, 7, 8][..],
+                2,
+                CAPABILITIES
+            )
+        );
         u32::from_be_bytes([data[8], data[9], data[10], data[11]])
     }
 
@@ -504,14 +539,21 @@ mod tests {
         let c = configuration();
         assert_eq!(u16::from_le_bytes([c[2], c[3]]) as usize, c.len());
         assert_eq!(c.len(), 9 + 9 + 9 + 7 + 7);
-        assert_eq!(&c[18 + 7..18 + 9], &(REPORT_DESCRIPTOR.len() as u16).to_le_bytes());
+        assert_eq!(
+            &c[18 + 7..18 + 9],
+            &(REPORT_DESCRIPTOR.len() as u16).to_le_bytes()
+        );
     }
 
     #[test]
     fn channels_ping_and_cbor() {
         let key = FidoKey::new(identity(), PresenceMode::Auto, None);
         let cid = channel(&key);
-        assert_ne!(cid, channel(&key), "each INIT on the broadcast channel gets a new channel");
+        assert_ne!(
+            cid,
+            channel(&key),
+            "each INIT on the broadcast channel gets a new channel"
+        );
 
         // A ping long enough to need continuation packets comes back whole.
         let payload: Vec<u8> = (0..300u32).map(|i| i as u8).collect();
@@ -527,7 +569,10 @@ mod tests {
         write(&key, cid, 0x03, &[0; 10]);
         assert_eq!(read(&key, false), (cid, ERROR, vec![ERR_INVALID_CMD]));
         write(&key, BROADCAST, PING, &[1]);
-        assert_eq!(read(&key, false), (BROADCAST, ERROR, vec![ERR_INVALID_CHANNEL]));
+        assert_eq!(
+            read(&key, false),
+            (BROADCAST, ERROR, vec![ERR_INVALID_CHANNEL])
+        );
 
         // Out-of-order continuation.
         let mut ps = packets(cid, PING, &[7; 100]);
@@ -548,9 +593,21 @@ mod tests {
         let t = |s: &str| C::Text(s.into());
         let params = C::Map(vec![
             (C::Integer(1.into()), C::Bytes(vec![0; 32])),
-            (C::Integer(2.into()), C::Map(vec![(t("id"), t("example.com"))])),
-            (C::Integer(3.into()), C::Map(vec![(t("id"), C::Bytes(vec![1])), (t("name"), t("alice"))])),
-            (C::Integer(4.into()), C::Array(vec![C::Map(vec![(t("alg"), C::Integer((-7).into())), (t("type"), t("public-key"))])])),
+            (
+                C::Integer(2.into()),
+                C::Map(vec![(t("id"), t("example.com"))]),
+            ),
+            (
+                C::Integer(3.into()),
+                C::Map(vec![(t("id"), C::Bytes(vec![1])), (t("name"), t("alice"))]),
+            ),
+            (
+                C::Integer(4.into()),
+                C::Array(vec![C::Map(vec![
+                    (t("alg"), C::Integer((-7).into())),
+                    (t("type"), t("public-key")),
+                ])]),
+            ),
         ]);
         let mut m = vec![0x01];
         ciborium::into_writer(&params, &mut m).unwrap();

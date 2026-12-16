@@ -110,16 +110,28 @@ fn bundle_in(exe: &Path, which: Extension) -> Option<PathBuf> {
     let dir = contents.join("Library/SystemExtensions");
     let suffix = format!(".{}", which.name());
     // A system extension's bundle is named after its bundle id.
-    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
-        p.extension().is_some_and(|e| e == which.bundle_extension()) && p.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(&suffix))
-    })
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.extension().is_some_and(|e| e == which.bundle_extension())
+                && p.file_stem()
+                    .is_some_and(|s| s.to_string_lossy().ends_with(&suffix))
+        })
 }
 
 /// Whether this build signed the extension `which` with its provisioning profile, which
 /// `build-app.sh` embeds in it. Only a profile grants an extension its entitlements: an ad hoc
 /// build carries it without them, and macOS never activates it, so `setup` cannot help.
 pub fn provisioned(which: Extension) -> bool {
-    let Some(bundle) = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).and_then(|e| bundle_in(&e, which)) else { return false };
+    let Some(bundle) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.canonicalize().ok())
+        .and_then(|e| bundle_in(&e, which))
+    else {
+        return false;
+    };
     // A driver's bundle is flat; a system extension's has Contents.
     let profile = match which {
         Extension::Ethernet => bundle.join("embedded.provisionprofile"),
@@ -131,33 +143,47 @@ pub fn provisioned(which: Extension) -> bool {
 /// Whether macOS has the extension `id` activated and enabled, as `systemextensionsctl list`
 /// says: a line with its bundle id and `[activated enabled]`.
 pub(crate) fn active(id: &str) -> bool {
-    let Ok(out) = std::process::Command::new("/usr/bin/systemextensionsctl").arg("list").output() else { return false };
+    let Ok(out) = std::process::Command::new("/usr/bin/systemextensionsctl")
+        .arg("list")
+        .output()
+    else {
+        return false;
+    };
     listed_active(&String::from_utf8_lossy(&out.stdout), id)
 }
 
 fn listed_active(list: &str, id: &str) -> bool {
     let named = format!("\t{id} (");
-    list.lines().any(|l| l.contains(&named) && l.contains("[activated enabled]"))
+    list.lines()
+        .any(|l| l.contains(&named) && l.contains("[activated enabled]"))
 }
 
 /// Whether an earlier version of the extension `id` is still running, replaced but not yet
 /// stopped: macOS stops a driver that is in use only at the next restart ("terminating for
 /// upgrade via delegate"), and until then the earlier one serves.
 pub(crate) fn replaced_until_restart(id: &str) -> bool {
-    let Ok(out) = std::process::Command::new("/usr/bin/systemextensionsctl").arg("list").output() else { return false };
+    let Ok(out) = std::process::Command::new("/usr/bin/systemextensionsctl")
+        .arg("list")
+        .output()
+    else {
+        return false;
+    };
     listed_replaced(&String::from_utf8_lossy(&out.stdout), id)
 }
 
 fn listed_replaced(list: &str, id: &str) -> bool {
     let named = format!("\t{id} (");
-    list.lines().any(|l| l.contains(&named) && l.contains("[terminating for upgrade"))
+    list.lines()
+        .any(|l| l.contains(&named) && l.contains("[terminating for upgrade"))
 }
 
 /// The app bundle this executable is in, for messages.
 pub fn app_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let app = exe.parent()?.parent()?.parent()?;
-    app.extension().is_some_and(|e| e == "app").then(|| app.to_path_buf())
+    app.extension()
+        .is_some_and(|e| e == "app")
+        .then(|| app.to_path_buf())
 }
 
 /// Where macOS activates system extensions from.
@@ -184,7 +210,11 @@ impl Installed {
 /// copy is made beside the old one and swapped in by rename, so the old one stays whole until
 /// the new one is.
 pub fn install_app(from: &Path, applications: &Path) -> Result<Installed, String> {
-    let name = from.file_name().ok_or_else(|| format!("{} has no name", from.display()))?.to_string_lossy().into_owned();
+    let name = from
+        .file_name()
+        .ok_or_else(|| format!("{} has no name", from.display()))?
+        .to_string_lossy()
+        .into_owned();
     let app = applications.join(&name);
     if app.canonicalize().ok().as_deref() == Some(from) {
         return Ok(Installed { app, copied: false });
@@ -193,12 +223,20 @@ pub fn install_app(from: &Path, applications: &Path) -> Result<Installed, String
     let staging = applications.join(format!(".{name}.new-{pid}"));
     let old = applications.join(format!(".{name}.old-{pid}"));
     let _ = std::fs::remove_dir_all(&staging);
-    let copied = std::process::Command::new("/usr/bin/ditto").arg(from).arg(&staging).output();
+    let copied = std::process::Command::new("/usr/bin/ditto")
+        .arg(from)
+        .arg(&staging)
+        .output();
     match copied {
         Ok(o) if o.status.success() => {}
         Ok(o) => {
             let _ = std::fs::remove_dir_all(&staging);
-            return Err(format!("copying {} to {}: {}", from.display(), applications.display(), String::from_utf8_lossy(&o.stderr).trim()));
+            return Err(format!(
+                "copying {} to {}: {}",
+                from.display(),
+                applications.display(),
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
         }
         Err(e) => return Err(format!("running ditto: {e}")),
     }
@@ -223,7 +261,13 @@ pub fn install_app(from: &Path, applications: &Path) -> Result<Installed, String
 /// The app's bundle id, `dev.agent-hardware.cli`, from the extensions this build carries
 /// (each is the app's id + `.` + its name).
 pub fn app_id() -> Option<String> {
-    Extension::ALL.into_iter().find_map(|which| Some(embedded(which)?.strip_suffix(&format!(".{}", which.name()))?.to_string()))
+    Extension::ALL.into_iter().find_map(|which| {
+        Some(
+            embedded(which)?
+                .strip_suffix(&format!(".{}", which.name()))?
+                .to_string(),
+        )
+    })
 }
 
 /// The app bundle in `applications` that setup installed, of the app `app_id`, and the id of
@@ -231,7 +275,12 @@ pub fn app_id() -> Option<String> {
 /// be another build than the one running (a development build's Ethernet driver, torn down
 /// from a release, which has none), so it is the copy's extensions that are asked about.
 /// Another app of the same name is not ours.
-pub fn installed_app(applications: &Path, name: &str, which: Extension, app_id: &str) -> Option<(Installed, String)> {
+pub fn installed_app(
+    applications: &Path,
+    name: &str,
+    which: Extension,
+    app_id: &str,
+) -> Option<(Installed, String)> {
     let app = applications.join(name);
     let id = embedded_in(&app.join("Contents/MacOS/agent-hardware"), which)?;
     let ours = id.strip_suffix(&format!(".{}", which.name())) == Some(app_id);
@@ -282,13 +331,22 @@ define_class!(
 
 impl Delegate {
     fn new(done: mpsc::Sender<Outcome>, removing: bool) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(Ivars { done: Mutex::new(Some(done)), removing });
+        let this = Self::alloc().set_ivars(Ivars {
+            done: Mutex::new(Some(done)),
+            removing,
+        });
         // SAFETY: NSObject's init on a freshly allocated object.
         unsafe { msg_send![super(this), init] }
     }
 
     fn finish(&self, outcome: Outcome) {
-        if let Some(done) = self.ivars().done.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(done) = self
+            .ivars()
+            .done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
             let _ = done.send(outcome);
         }
     }
@@ -321,17 +379,23 @@ fn request(identifier: &str, removing: bool) -> Outcome {
     // SAFETY: the framework's own error domain, a constant NSString; reading it links the
     // framework the classes below are looked up in.
     let _ = unsafe { OSSystemExtensionErrorDomain };
-    let (Some(request_class), Some(manager_class)) = (AnyClass::get(c"OSSystemExtensionRequest"), AnyClass::get(c"OSSystemExtensionManager")) else {
+    let (Some(request_class), Some(manager_class)) = (
+        AnyClass::get(c"OSSystemExtensionRequest"),
+        AnyClass::get(c"OSSystemExtensionManager"),
+    ) else {
         return Outcome::Failed("this macOS has no SystemExtensions framework".into());
     };
-    let Ok(id) = CString::new(identifier) else { return Outcome::Failed("an extension id with a NUL".into()) };
+    let Ok(id) = CString::new(identifier) else {
+        return Outcome::Failed("an extension id with a NUL".into());
+    };
     let (tx, rx) = mpsc::channel();
     // SAFETY: the documented class methods with an NSString and a serial dispatch queue that
     // lives as long as the process (it is never released: this process ends with the
     // request). The request holds its delegate weakly, so both are kept until it answers.
     unsafe {
         let queue = dispatch_queue_create(c"agent-hardware.sysext".as_ptr(), std::ptr::null());
-        let identifier: Retained<AnyObject> = msg_send![class!(NSString), stringWithUTF8String: id.as_ptr()];
+        let identifier: Retained<AnyObject> =
+            msg_send![class!(NSString), stringWithUTF8String: id.as_ptr()];
         let request: Retained<AnyObject> = if removing {
             msg_send![request_class, deactivationRequestForExtension: &*identifier, queue: queue.cast::<AnyObject>()]
         } else {
@@ -344,7 +408,12 @@ fn request(identifier: &str, removing: bool) -> Outcome {
             return Outcome::Failed("no system extension manager".into());
         }
         let _: () = msg_send![&*manager, submitRequest: &*request];
-        let outcome = rx.recv_timeout(ANSWER_TIMEOUT).unwrap_or_else(|_| Outcome::Failed(format!("macOS did not answer within {}s", ANSWER_TIMEOUT.as_secs())));
+        let outcome = rx.recv_timeout(ANSWER_TIMEOUT).unwrap_or_else(|_| {
+            Outcome::Failed(format!(
+                "macOS did not answer within {}s",
+                ANSWER_TIMEOUT.as_secs()
+            ))
+        });
         drop(delegate);
         drop(request);
         outcome
@@ -354,9 +423,14 @@ fn request(identifier: &str, removing: bool) -> Outcome {
 /// The helper's main: `activate` or `deactivate` the embedded extension `which`, printing the
 /// outcome.
 pub fn helper_main(action: &str, which: &str) -> i32 {
-    let Some(which) = Extension::parse(which) else { return 2 };
+    let Some(which) = Extension::parse(which) else {
+        return 2;
+    };
     let outcome = match (action, embedded(which)) {
-        (_, None) => Outcome::Failed(format!("this agent-hardware is not in an app bundle that carries the {} extension", which.name())),
+        (_, None) => Outcome::Failed(format!(
+            "this agent-hardware is not in an app bundle that carries the {} extension",
+            which.name()
+        )),
         ("activate", Some(id)) => request(&id, false),
         ("deactivate", Some(id)) => request(&id, true),
         _ => return 2,
@@ -364,17 +438,29 @@ pub fn helper_main(action: &str, which: &str) -> i32 {
     println!("{}", serde_json::to_string(&outcome).unwrap_or_default());
     match outcome {
         Outcome::Failed(_) => 1,
-        Outcome::Activated | Outcome::Deactivated | Outcome::NeedsApproval | Outcome::NeedsReboot => 0,
+        Outcome::Activated
+        | Outcome::Deactivated
+        | Outcome::NeedsApproval
+        | Outcome::NeedsReboot => 0,
     }
 }
 
 /// Run the helper in the app executable `exe` as `user` (the one who ran sudo), and read its
 /// outcome.
 pub fn run_as(exe: &Path, user: &str, action: &str, which: Extension) -> Outcome {
-    let out = std::process::Command::new("/usr/bin/sudo").args(["-u", user, "--"]).arg(exe).args([HELPER_ARG, action, which.name()]).output();
+    let out = std::process::Command::new("/usr/bin/sudo")
+        .args(["-u", user, "--"])
+        .arg(exe)
+        .args([HELPER_ARG, action, which.name()])
+        .output();
     match out {
         Ok(o) => serde_json::from_slice(String::from_utf8_lossy(&o.stdout).trim().as_bytes())
-            .unwrap_or_else(|_| Outcome::Failed(format!("the activation helper said nothing ({})", String::from_utf8_lossy(&o.stderr).trim()))),
+            .unwrap_or_else(|_| {
+                Outcome::Failed(format!(
+                    "the activation helper said nothing ({})",
+                    String::from_utf8_lossy(&o.stderr).trim()
+                ))
+            }),
         Err(e) => Outcome::Failed(format!("running the activation helper: {e}")),
     }
 }
@@ -388,16 +474,46 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ah-sysext-{}", std::process::id()));
         let app = dir.join("AgentHardware.app/Contents");
         std::fs::create_dir_all(app.join("MacOS")).unwrap();
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera), None);
-        std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.camera.systemextension")).unwrap();
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera).as_deref(), Some("dev.example.cli.camera"));
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Tunnel), None, "an app built without the network extension");
-        std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.tunnel.systemextension")).unwrap();
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Tunnel).as_deref(), Some("dev.example.cli.tunnel"));
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera).as_deref(), Some("dev.example.cli.camera"));
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Ethernet), None);
-        std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.ethernet.dext")).unwrap();
-        assert_eq!(embedded_in(&app.join("MacOS/agent-hardware"), Extension::Ethernet).as_deref(), Some("dev.example.cli.ethernet"), "a driver's bundle is a .dext");
+        assert_eq!(
+            embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera),
+            None
+        );
+        std::fs::create_dir_all(
+            app.join("Library/SystemExtensions/dev.example.cli.camera.systemextension"),
+        )
+        .unwrap();
+        assert_eq!(
+            embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera).as_deref(),
+            Some("dev.example.cli.camera")
+        );
+        assert_eq!(
+            embedded_in(&app.join("MacOS/agent-hardware"), Extension::Tunnel),
+            None,
+            "an app built without the network extension"
+        );
+        std::fs::create_dir_all(
+            app.join("Library/SystemExtensions/dev.example.cli.tunnel.systemextension"),
+        )
+        .unwrap();
+        assert_eq!(
+            embedded_in(&app.join("MacOS/agent-hardware"), Extension::Tunnel).as_deref(),
+            Some("dev.example.cli.tunnel")
+        );
+        assert_eq!(
+            embedded_in(&app.join("MacOS/agent-hardware"), Extension::Camera).as_deref(),
+            Some("dev.example.cli.camera")
+        );
+        assert_eq!(
+            embedded_in(&app.join("MacOS/agent-hardware"), Extension::Ethernet),
+            None
+        );
+        std::fs::create_dir_all(app.join("Library/SystemExtensions/dev.example.cli.ethernet.dext"))
+            .unwrap();
+        assert_eq!(
+            embedded_in(&app.join("MacOS/agent-hardware"), Extension::Ethernet).as_deref(),
+            Some("dev.example.cli.ethernet"),
+            "a driver's bundle is a .dext"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -410,12 +526,24 @@ mod tests {
             *\t*\tST4R95KA9H\tdev.agent-hardware.cli.ethernet (0.4.2/20261214010000)\tagent-hardware Ethernet\t[activated enabled]\n";
         assert!(listed_active(list, "dev.agent-hardware.cli.tunnel"));
         assert!(listed_active(list, "dev.agent-hardware.cli.ethernet"));
-        assert!(!listed_active(list, "dev.other.tunnel"), "waiting for the user's approval");
-        assert!(!listed_active(list, "dev.agent-hardware.cli"), "a prefix of an id is not the id");
+        assert!(
+            !listed_active(list, "dev.other.tunnel"),
+            "waiting for the user's approval"
+        );
+        assert!(
+            !listed_active(list, "dev.agent-hardware.cli"),
+            "a prefix of an id is not the id"
+        );
         assert!(!listed_replaced(list, "dev.agent-hardware.cli.ethernet"));
         let upgrading = format!("{list}\t\tST4R95KA9H\tdev.agent-hardware.cli.ethernet (0.4.2/2612.14.1d212)\tagent-hardware Ethernet\t[terminating for upgrade via delegate]\n");
-        assert!(listed_replaced(&upgrading, "dev.agent-hardware.cli.ethernet"), "the earlier build runs until a restart");
-        assert!(listed_active(&upgrading, "dev.agent-hardware.cli.ethernet"), "and the new one is active beside it");
+        assert!(
+            listed_replaced(&upgrading, "dev.agent-hardware.cli.ethernet"),
+            "the earlier build runs until a restart"
+        );
+        assert!(
+            listed_active(&upgrading, "dev.agent-hardware.cli.ethernet"),
+            "and the new one is active beside it"
+        );
     }
 
     #[test]
@@ -429,30 +557,85 @@ mod tests {
         std::fs::write(build.join("MacOS/agent-hardware"), "new").unwrap();
         let applications = dir.join("Applications");
         std::fs::create_dir_all(applications.join("AgentHardware.app/Contents/MacOS")).unwrap();
-        std::fs::write(applications.join("AgentHardware.app/Contents/MacOS/stale"), "old").unwrap();
+        std::fs::write(
+            applications.join("AgentHardware.app/Contents/MacOS/stale"),
+            "old",
+        )
+        .unwrap();
 
         let from = dir.join("build/AgentHardware.app").canonicalize().unwrap();
         let installed = install_app(&from, &applications).unwrap();
         assert!(installed.copied);
-        assert_eq!(std::fs::read_to_string(installed.executable()).unwrap(), "new");
-        assert!(!installed.app.join("Contents/MacOS/stale").exists(), "the earlier copy is replaced, not merged into");
-        let left: Vec<_> = std::fs::read_dir(&applications).unwrap().flatten().map(|e| e.file_name()).collect();
-        assert_eq!(left, ["AgentHardware.app"], "no staging or old copy is left behind");
+        assert_eq!(
+            std::fs::read_to_string(installed.executable()).unwrap(),
+            "new"
+        );
+        assert!(
+            !installed.app.join("Contents/MacOS/stale").exists(),
+            "the earlier copy is replaced, not merged into"
+        );
+        let left: Vec<_> = std::fs::read_dir(&applications)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            left,
+            ["AgentHardware.app"],
+            "no staging or old copy is left behind"
+        );
 
         // Run from the copy, it is not copied onto itself.
         let again = install_app(&installed.app.canonicalize().unwrap(), &applications).unwrap();
         assert!(!again.copied);
-        let (copy, id) = installed_app(&applications, "AgentHardware.app", Extension::Camera, "dev.example.cli").unwrap();
-        assert_eq!((copy.app, id.as_str()), (applications.join("AgentHardware.app"), "dev.example.cli.camera"));
-        assert!(installed_app(&applications, "AgentHardware.app", Extension::Camera, "dev.other").is_none(), "another app of that name");
-        assert!(installed_app(&applications, "AgentHardware.app", Extension::Tunnel, "dev.example.cli").is_none(), "an extension the copy lacks");
+        let (copy, id) = installed_app(
+            &applications,
+            "AgentHardware.app",
+            Extension::Camera,
+            "dev.example.cli",
+        )
+        .unwrap();
+        assert_eq!(
+            (copy.app, id.as_str()),
+            (
+                applications.join("AgentHardware.app"),
+                "dev.example.cli.camera"
+            )
+        );
+        assert!(
+            installed_app(
+                &applications,
+                "AgentHardware.app",
+                Extension::Camera,
+                "dev.other"
+            )
+            .is_none(),
+            "another app of that name"
+        );
+        assert!(
+            installed_app(
+                &applications,
+                "AgentHardware.app",
+                Extension::Tunnel,
+                "dev.example.cli"
+            )
+            .is_none(),
+            "an extension the copy lacks"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn outcomes_cross_as_json() {
-        for o in [Outcome::Activated, Outcome::NeedsApproval, Outcome::Failed("no".into())] {
-            assert_eq!(serde_json::from_str::<Outcome>(&serde_json::to_string(&o).unwrap()).unwrap(), o);
+        for o in [
+            Outcome::Activated,
+            Outcome::NeedsApproval,
+            Outcome::Failed("no".into()),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Outcome>(&serde_json::to_string(&o).unwrap()).unwrap(),
+                o
+            );
         }
     }
 }

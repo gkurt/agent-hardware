@@ -28,12 +28,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Frame, InputEvent, Pattern, PlugSpec, Result, State, Via, VideoFormat, VideoSink,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Frame, InputEvent, Pattern,
+    PlugSpec, Result, State, Via, VideoFormat, VideoSink,
 };
 use agent_hardware_vcam::channel::Writer;
 use agent_hardware_vcam::format::Geometry;
-use agent_hardware_vcam::registry::{self, Registration};
 use agent_hardware_vcam::install;
+use agent_hardware_vcam::registry::{self, Registration};
 use serde_json::{json, Value};
 use windows::core::GUID;
 
@@ -66,7 +67,13 @@ impl Backend for DshowBackend {
             Ok(_) => (true, None, None),
             Err(looked) => (false, Some(missing(&looked)), Some(FIX.to_string())),
         };
-        BackendStatus { via: Via::Dshow, available, kinds: self.kinds().to_vec(), reason, fix }
+        BackendStatus {
+            via: Via::Dshow,
+            available,
+            kinds: self.kinds().to_vec(),
+            reason,
+            fix,
+        }
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
@@ -93,7 +100,10 @@ impl Backend for DshowBackend {
             | DeviceKind::Scanner
             | DeviceKind::Network
             | DeviceKind::Bluetooth
-            | DeviceKind::Ble => Err(Error::new(ErrorCode::Unsupported, format!("a DirectShow source cannot be a {}", spec.kind.name()))),
+            | DeviceKind::Ble => Err(Error::new(
+                ErrorCode::Unsupported,
+                format!("a DirectShow source cannot be a {}", spec.kind.name()),
+            )),
         }
     }
 }
@@ -103,12 +113,19 @@ const FIX: &str = "put agent_hardware_vcam.dll beside agent-hardware.exe (releas
 
 fn missing(looked: &[PathBuf]) -> String {
     let places: Vec<String> = looked.iter().map(|p| p.display().to_string()).collect();
-    format!("the camera filter {} was not found (looked in {})", install::DLL_NAME, places.join(", "))
+    format!(
+        "the camera filter {} was not found (looked in {})",
+        install::DLL_NAME,
+        places.join(", ")
+    )
 }
 
 /// Delete installed DLL copies that no registration names.
 fn sweep_copies() {
-    let keep: Vec<PathBuf> = registry::ours().into_iter().filter_map(|(_, r)| r.map(|r| r.dll)).collect();
+    let keep: Vec<PathBuf> = registry::ours()
+        .into_iter()
+        .filter_map(|(_, r)| r.map(|r| r.dll))
+        .collect();
     install::sweep(&keep);
 }
 
@@ -146,21 +163,39 @@ impl DshowCamera {
         let clsid = agent_hardware_vcam::clsid_for(&spec.serial);
         if registry::config(&clsid).is_some() {
             // The sweep left it, so its owner lives: another daemon holds this serial.
-            return Err(Error::new(ErrorCode::Internal, format!("camera {} is already registered by a running daemon", registry::braced(&clsid))));
+            return Err(Error::new(
+                ErrorCode::Internal,
+                format!(
+                    "camera {} is already registered by a running daemon",
+                    registry::braced(&clsid)
+                ),
+            ));
         }
-        let shipped = install::shipped().map_err(|looked| Error::new(ErrorCode::BackendUnavailable, missing(&looked)).with_fix(FIX))?;
-        let dll = install::install(&shipped).map_err(|e| Error::from_io("install the camera filter", &e))?;
+        let shipped = install::shipped().map_err(|looked| {
+            Error::new(ErrorCode::BackendUnavailable, missing(&looked)).with_fix(FIX)
+        })?;
+        let dll = install::install(&shipped)
+            .map_err(|e| Error::from_io("install the camera filter", &e))?;
 
         let pid = std::process::id();
-        let owner_started = registry::process_started(pid).ok_or_else(|| Error::internal("cannot read this process's start time"))?;
+        let owner_started = registry::process_started(pid)
+            .ok_or_else(|| Error::internal("cannot read this process's start time"))?;
         let f = spec.video;
-        let geometry = Geometry { width: f.width as u32, height: f.height as u32, fps: f.fps as u32 };
+        let geometry = Geometry {
+            width: f.width as u32,
+            height: f.height as u32,
+            fps: f.fps as u32,
+        };
         let section = registry::section_name(&clsid, pid, PLUGS.fetch_add(1, Ordering::Relaxed));
         let writer = Writer::create(&section, geometry.width, geometry.height, geometry.fps)
             .map_err(|e| Error::internal(format!("create the camera's frame section: {e}")))?;
         let writer = Arc::new(writer);
 
-        let shared = Arc::new(Shared { format: f, source: Mutex::new(Source::Pattern(Pattern::Bars)), stop: AtomicBool::new(false) });
+        let shared = Arc::new(Shared {
+            format: f,
+            source: Mutex::new(Source::Pattern(Pattern::Bars)),
+            stop: AtomicBool::new(false),
+        });
         let thread = {
             let (shared, writer) = (shared.clone(), writer.clone());
             std::thread::Builder::new()
@@ -177,9 +212,17 @@ impl DshowCamera {
             owner_pid: pid,
             owner_started,
         };
-        let camera = DshowCamera { clsid, registration, shared, writer, thread: Mutex::new(Some(thread)), unplugged: AtomicBool::new(false) };
+        let camera = DshowCamera {
+            clsid,
+            registration,
+            shared,
+            writer,
+            thread: Mutex::new(Some(thread)),
+            unplugged: AtomicBool::new(false),
+        };
         // Registered last: an app that lists the camera finds frames already flowing.
-        registry::register(&camera.registration).map_err(|e| Error::internal(format!("register the camera under HKCU: {e}")))?;
+        registry::register(&camera.registration)
+            .map_err(|e| Error::internal(format!("register the camera under HKCU: {e}")))?;
         Ok(camera)
     }
 
@@ -221,7 +264,9 @@ fn publish(shared: &Shared, writer: &Writer) {
         };
         writer.publish(&frame);
         n += 1;
-        if let Some(nap) = Duration::from_nanos(n * 1_000_000_000 / fps).checked_sub(started.elapsed()) {
+        if let Some(nap) =
+            Duration::from_nanos(n * 1_000_000_000 / fps).checked_sub(started.elapsed())
+        {
             std::thread::sleep(nap);
         }
     }
@@ -244,7 +289,10 @@ impl VideoSink for DshowCamera {
 
 impl Device for DshowCamera {
     fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::WrongKind, "this device takes no input events"))
+        Err(Error::new(
+            ErrorCode::WrongKind,
+            "this device takes no input events",
+        ))
     }
 
     fn details(&self) -> Value {
@@ -260,7 +308,9 @@ impl Device for DshowCamera {
     fn observed(&self) -> Value {
         let viewers = self.writer.viewers();
         let g = self.registration.geometry;
-        let format = |s: Option<agent_hardware_vcam::format::Subtype>| s.map(|s| format!("{} {}x{}@{}", s.name(), g.width, g.height, g.fps));
+        let format = |s: Option<agent_hardware_vcam::format::Subtype>| {
+            s.map(|s| format!("{} {}x{}@{}", s.name(), g.width, g.height, g.fps))
+        };
         json!({
             "streaming": !viewers.is_empty(),
             "viewers": viewers.iter().map(|v| json!({ "pid": v.pid, "format": format(v.subtype) })).collect::<Vec<_>>(),

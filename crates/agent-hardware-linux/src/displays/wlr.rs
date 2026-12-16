@@ -23,18 +23,34 @@ use wayland_protocols_wlr::output_management::v1::client::{
 };
 
 fn failed(e: impl std::fmt::Display) -> Error {
-    Error::new(ErrorCode::BackendUnavailable, format!("wlr-output-management: {e}"))
+    Error::new(
+        ErrorCode::BackendUnavailable,
+        format!("wlr-output-management: {e}"),
+    )
 }
 
 /// The interfaces of every global the session's Wayland compositor advertises.
 pub(super) fn globals() -> std::result::Result<Vec<String>, String> {
     struct Probe;
     impl Dispatch<WlRegistry, GlobalListContents> for Probe {
-        fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+        fn event(
+            _: &mut Self,
+            _: &WlRegistry,
+            _: <WlRegistry as Proxy>::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
     }
     let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
     let (globals, _queue) = registry_queue_init::<Probe>(&conn).map_err(|e| e.to_string())?;
-    Ok(globals.contents().clone_list().into_iter().map(|g| g.interface).collect())
+    Ok(globals
+        .contents()
+        .clone_list()
+        .into_iter()
+        .map(|g| g.interface)
+        .collect())
 }
 
 #[derive(Debug, Default)]
@@ -77,11 +93,26 @@ impl State {
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for State {
-    fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: <WlRegistry as Proxy>::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ZwlrOutputManagerV1, ()> for State {
-    fn event(state: &mut Self, _: &ZwlrOutputManagerV1, event: zwlr_output_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &ZwlrOutputManagerV1,
+        event: zwlr_output_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match event {
             zwlr_output_manager_v1::Event::Head { head } => state.heads.push(Head {
                 proxy: head,
@@ -118,20 +149,35 @@ fn transform_number(t: WEnum<Transform>) -> u32 {
 }
 
 impl Dispatch<ZwlrOutputHeadV1, ()> for State {
-    fn event(state: &mut Self, proxy: &ZwlrOutputHeadV1, event: zwlr_output_head_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrOutputHeadV1,
+        event: zwlr_output_head_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let zwlr_output_head_v1::Event::Mode { mode } = &event {
             state.modes.insert(mode.id(), ModeInfo::default());
         }
-        let Some(head) = state.head(proxy) else { return };
+        let Some(head) = state.head(proxy) else {
+            return;
+        };
         match event {
             zwlr_output_head_v1::Event::Name { name } => head.name = name,
-            zwlr_output_head_v1::Event::Description { description } => head.description = description,
+            zwlr_output_head_v1::Event::Description { description } => {
+                head.description = description
+            }
             zwlr_output_head_v1::Event::Make { make } => head.make = make,
             zwlr_output_head_v1::Event::Model { model } => head.model = model,
-            zwlr_output_head_v1::Event::SerialNumber { serial_number } => head.serial = serial_number,
+            zwlr_output_head_v1::Event::SerialNumber { serial_number } => {
+                head.serial = serial_number
+            }
             zwlr_output_head_v1::Event::Enabled { enabled } => head.enabled = enabled != 0,
             zwlr_output_head_v1::Event::Position { x, y } => head.position = [x, y],
-            zwlr_output_head_v1::Event::Transform { transform } => head.transform = transform_number(transform),
+            zwlr_output_head_v1::Event::Transform { transform } => {
+                head.transform = transform_number(transform)
+            }
             zwlr_output_head_v1::Event::Scale { scale } => head.scale = scale,
             zwlr_output_head_v1::Event::Mode { mode } => head.modes.push(mode),
             zwlr_output_head_v1::Event::CurrentMode { mode } => head.current = Some(mode.id()),
@@ -146,13 +192,22 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for State {
 }
 
 impl Dispatch<ZwlrOutputModeV1, ()> for State {
-    fn event(state: &mut Self, proxy: &ZwlrOutputModeV1, event: zwlr_output_mode_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrOutputModeV1,
+        event: zwlr_output_mode_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match event {
             zwlr_output_mode_v1::Event::Size { width, height } => {
                 let m = state.modes.entry(proxy.id()).or_default();
                 (m.width, m.height) = (width, height);
             }
-            zwlr_output_mode_v1::Event::Refresh { refresh } => state.modes.entry(proxy.id()).or_default().refresh = refresh,
+            zwlr_output_mode_v1::Event::Refresh { refresh } => {
+                state.modes.entry(proxy.id()).or_default().refresh = refresh
+            }
             zwlr_output_mode_v1::Event::Finished => {
                 state.modes.remove(&proxy.id());
                 for h in &mut state.heads {
@@ -165,10 +220,19 @@ impl Dispatch<ZwlrOutputModeV1, ()> for State {
 }
 
 impl Dispatch<ZwlrOutputConfigurationV1, ()> for State {
-    fn event(state: &mut Self, _: &ZwlrOutputConfigurationV1, event: zwlr_output_configuration_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &ZwlrOutputConfigurationV1,
+        event: zwlr_output_configuration_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         state.result = match event {
             zwlr_output_configuration_v1::Event::Succeeded => Some(Ok(())),
-            zwlr_output_configuration_v1::Event::Failed => Some(Err("the compositor refused the arrangement")),
+            zwlr_output_configuration_v1::Event::Failed => {
+                Some(Err("the compositor refused the arrangement"))
+            }
             zwlr_output_configuration_v1::Event::Cancelled => Some(Err("cancelled")),
             _ => state.result,
         };
@@ -176,7 +240,15 @@ impl Dispatch<ZwlrOutputConfigurationV1, ()> for State {
 }
 
 impl Dispatch<ZwlrOutputConfigurationHeadV1, ()> for State {
-    fn event(_: &mut Self, _: &ZwlrOutputConfigurationHeadV1, _: <ZwlrOutputConfigurationHeadV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ZwlrOutputConfigurationHeadV1,
+        _: <ZwlrOutputConfigurationHeadV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 struct Session {
@@ -199,17 +271,28 @@ fn open() -> Result<Session> {
     if state.finished {
         return Err(failed("the compositor stopped the output manager"));
     }
-    Ok(Session { queue, manager, state })
+    Ok(Session {
+        queue,
+        manager,
+        state,
+    })
 }
 
 /// The model of a session's enabled heads, each with its mode handles, in the same order.
 fn model(state: &State) -> (Vec<Output>, Vec<(usize, Vec<ZwlrOutputModeV1>)>) {
     let (mut outputs, mut handles) = (Vec::new(), Vec::new());
-    for (i, h) in state.heads.iter().enumerate().filter(|(_, h)| h.enabled && !h.gone) {
+    for (i, h) in state
+        .heads
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.enabled && !h.gone)
+    {
         let mut modes = Vec::new();
         let mut proxies = Vec::new();
         for m in &h.modes {
-            let Some(info) = state.modes.get(&m.id()) else { continue };
+            let Some(info) = state.modes.get(&m.id()) else {
+                continue;
+            };
             modes.push(super::Mode {
                 width: info.width.max(0) as u32,
                 height: info.height.max(0) as u32,
@@ -218,15 +301,29 @@ fn model(state: &State) -> (Vec<Output>, Vec<(usize, Vec<ZwlrOutputModeV1>)>) {
             });
             proxies.push(m.clone());
         }
-        let name = [h.make.as_str(), h.model.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+        let name = [h.make.as_str(), h.model.as_str()]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
         outputs.push(Output {
             id: h.name.clone(),
-            name: if !name.is_empty() { name } else if !h.description.is_empty() { h.description.clone() } else { h.name.clone() },
+            name: if !name.is_empty() {
+                name
+            } else if !h.description.is_empty() {
+                h.description.clone()
+            } else {
+                h.name.clone()
+            },
             position: h.position,
             transform: h.transform,
             scale: h.scale,
             logical: true,
-            current: h.current.as_ref().and_then(|c| proxies.iter().position(|m| m.id() == *c)),
+            current: h
+                .current
+                .as_ref()
+                .and_then(|c| proxies.iter().position(|m| m.id() == *c)),
             modes,
             primary: false,
             mirrors: None,
@@ -255,13 +352,18 @@ fn apply(arrangement: &Arrangement) -> Result<()> {
     let (outputs, handles) = model(&s.state);
     let targets = super::targets(&outputs, arrangement, false)?;
     let qh = s.queue.handle();
-    let config = s.manager.create_configuration(s.state.serial.unwrap_or_default(), &qh, ());
+    let config = s
+        .manager
+        .create_configuration(s.state.serial.unwrap_or_default(), &qh, ());
     for (i, head) in s.state.heads.iter().enumerate().filter(|(_, h)| !h.gone) {
         let Some(at) = handles.iter().position(|(h, _)| *h == i) else {
             config.disable_head(&head.proxy);
             continue;
         };
-        let t: &Target = targets.iter().find(|t| t.output == at).ok_or_else(|| Error::internal("every enabled head has a target"))?;
+        let t: &Target = targets
+            .iter()
+            .find(|t| t.output == at)
+            .ok_or_else(|| Error::internal("every enabled head has a target"))?;
         let ch = config.enable_head(&head.proxy, &qh, ());
         // Without one (a custom mode the compositor did not list) the head keeps its mode:
         // wlroots starts a configuration head from the head's current state.
@@ -269,7 +371,10 @@ fn apply(arrangement: &Arrangement) -> Result<()> {
             ch.set_mode(mode);
         }
         ch.set_position(t.position[0], t.position[1]);
-        ch.set_transform(Transform::try_from(t.transform).map_err(|()| Error::internal(format!("no transform {}", t.transform)))?);
+        ch.set_transform(
+            Transform::try_from(t.transform)
+                .map_err(|()| Error::internal(format!("no transform {}", t.transform)))?,
+        );
         ch.set_scale(t.scale);
     }
     config.apply();

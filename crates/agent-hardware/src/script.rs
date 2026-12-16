@@ -11,12 +11,20 @@ use std::time::{Duration, Instant};
 const MAX_WAIT_MS: u64 = 600_000;
 
 /// `wait <ms>`, or `wait <device> --until <condition>`, looking at `get` every `interval_ms`.
-pub fn wait(session: &str, target: &str, until: Option<&str>, timeout_ms: u64, interval_ms: u64) -> Envelope {
+pub fn wait(
+    session: &str,
+    target: &str,
+    until: Option<&str>,
+    timeout_ms: u64,
+    interval_ms: u64,
+) -> Envelope {
     let started = Instant::now();
     let envelope = |data: Value| Envelope::ok("wait", data);
     let fail = |e: Error| Envelope::err("wait", e);
     if timeout_ms > MAX_WAIT_MS {
-        return fail(Error::invalid(format!("--timeout-ms is at most {MAX_WAIT_MS}")));
+        return fail(Error::invalid(format!(
+            "--timeout-ms is at most {MAX_WAIT_MS}"
+        )));
     }
     let Some(until) = until else {
         return match target.parse::<u64>() {
@@ -34,21 +42,39 @@ pub fn wait(session: &str, target: &str, until: Option<&str>, timeout_ms: u64, i
         Err(e) => return fail(e),
     };
     let last = loop {
-        let got = client::send(session, &Request::Get { device: target.to_string() });
+        let got = client::send(
+            session,
+            &Request::Get {
+                device: target.to_string(),
+            },
+        );
         let Some(data) = got.data.filter(|_| got.ok) else {
-            return fail(got.error.unwrap_or_else(|| Error::internal("get returned nothing")));
+            return fail(
+                got.error
+                    .unwrap_or_else(|| Error::internal("get returned nothing")),
+            );
         };
         let value = condition.lookup(&data).cloned().unwrap_or(Value::Null);
         if condition.holds(&value) {
-            return envelope(json!({ "device": target, "until": until, "value": value, "waited_ms": started.elapsed().as_millis() as u64 }));
+            return envelope(
+                json!({ "device": target, "until": until, "value": value, "waited_ms": started.elapsed().as_millis() as u64 }),
+            );
         }
         if started.elapsed() >= Duration::from_millis(timeout_ms) {
             break value;
         }
         std::thread::sleep(Duration::from_millis(interval_ms.clamp(10, 10_000)));
     };
-    fail(Error::new(ErrorCode::Timeout, format!("{target}'s {} never became {until} in {timeout_ms} ms", condition.path.join(".")))
-        .with_details(json!({ "value": last })))
+    fail(
+        Error::new(
+            ErrorCode::Timeout,
+            format!(
+                "{target}'s {} never became {until} in {timeout_ms} ms",
+                condition.path.join(".")
+            ),
+        )
+        .with_details(json!({ "value": last })),
+    )
 }
 
 /// `path`, `path=value` or `path!=value`, over what `get` returns.
@@ -113,21 +139,31 @@ impl Condition {
 
 /// Run each command of a JSON array, in order; with `bail`, stop at the first failure.
 pub fn batch(session: &str, json: &str, bail: bool) -> Envelope {
-    let commands: Vec<Vec<String>> = match serde_json::from_str(json) {
-        Ok(c) => c,
-        Err(e) => {
-            return Envelope::err("batch", Error::invalid(format!("batch takes a JSON array of commands, each an array of words: {e}"))
-                .with_details(json!({ "example": [["press", "kbd1", "ctrl+l"], ["type", "kbd1", "hello"]] })))
-        }
-    };
+    let commands: Vec<Vec<String>> =
+        match serde_json::from_str(json) {
+            Ok(c) => c,
+            Err(e) => return Envelope::err(
+                "batch",
+                Error::invalid(format!(
+                    "batch takes a JSON array of commands, each an array of words: {e}"
+                ))
+                .with_details(
+                    json!({ "example": [["press", "kbd1", "ctrl+l"], ["type", "kbd1", "hello"]] }),
+                ),
+            ),
+        };
     let mut results = Vec::new();
     let mut failed = None;
     for (i, words) in commands.iter().enumerate() {
         let envelope = match crate::parse_words(words) {
-            Ok(Command::Batch { .. } | Command::Mcp | Command::Daemon) => {
-                Envelope::err("batch", Error::invalid("a batch holds device commands, not batch, mcp or daemon"))
-            }
-            Ok(Command::Type { stdin: true, .. }) => Envelope::err("type", Error::invalid("type --stdin has no stdin in a batch: give the text")),
+            Ok(Command::Batch { .. } | Command::Mcp | Command::Daemon) => Envelope::err(
+                "batch",
+                Error::invalid("a batch holds device commands, not batch, mcp or daemon"),
+            ),
+            Ok(Command::Type { stdin: true, .. }) => Envelope::err(
+                "type",
+                Error::invalid("type --stdin has no stdin in a batch: give the text"),
+            ),
             Ok(command) => crate::execute(&command, session, None),
             Err(e) => Envelope::err(words.first().map(String::as_str).unwrap_or("batch"), e),
         };
@@ -144,10 +180,20 @@ pub fn batch(session: &str, json: &str, bail: bool) -> Envelope {
     match failed {
         None => Envelope::ok("batch", data),
         Some((i, error)) => {
-            let first = error.unwrap_or_else(|| Error::internal("a command failed without an error"));
+            let first =
+                error.unwrap_or_else(|| Error::internal("a command failed without an error"));
             let mut envelope = Envelope::err(
                 "batch",
-                Error::new(first.code, format!("command {} of {} failed: {}", i + 1, commands.len(), first.message)).with_details(json!({ "index": i })),
+                Error::new(
+                    first.code,
+                    format!(
+                        "command {} of {} failed: {}",
+                        i + 1,
+                        commands.len(),
+                        first.message
+                    ),
+                )
+                .with_details(json!({ "index": i })),
             );
             envelope.data = Some(data);
             envelope
@@ -166,9 +212,23 @@ mod tests {
             let c = Condition::parse(text).unwrap();
             c.holds(&c.lookup(&got).cloned().unwrap_or(Value::Null))
         };
-        assert!(holds("observed.mode=1280x800@60") && holds("observed.on") && holds("observed.on=true") && holds("observed.leds.1"));
-        assert!(!holds("observed.updates") && !holds("os.bound") && !holds("observed.missing") && !holds("observed.leds.0"));
-        assert!(holds("observed.mode!=1024x768@60") && holds("observed.updates=0") && !holds("observed.on!=true"));
+        assert!(
+            holds("observed.mode=1280x800@60")
+                && holds("observed.on")
+                && holds("observed.on=true")
+                && holds("observed.leds.1")
+        );
+        assert!(
+            !holds("observed.updates")
+                && !holds("os.bound")
+                && !holds("observed.missing")
+                && !holds("observed.leds.0")
+        );
+        assert!(
+            holds("observed.mode!=1024x768@60")
+                && holds("observed.updates=0")
+                && !holds("observed.on!=true")
+        );
         assert!(Condition::parse("observed..mode").is_err() && Condition::parse("=x").is_err());
     }
 }

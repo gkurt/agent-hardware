@@ -8,7 +8,9 @@ use super::gatt::Uuid;
 
 /// The Bluetooth Base UUID's last 96 bits (§2.5.1): a 16-bit UUID `xxxx` is
 /// `0000xxxx-0000-1000-8000-00805F9B34FB`.
-const BASE_UUID: [u8; 12] = [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB];
+const BASE_UUID: [u8; 12] = [
+    0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB,
+];
 
 /// PDU IDs (§4.2).
 const ERROR_RESPONSE: u8 = 0x01;
@@ -152,8 +154,14 @@ fn decode(data: &[u8]) -> Option<(u8, &[u8], &[u8])> {
         _ if kind == 0 => (0, rest),
         0..=4 => (1usize << index, rest),
         5 => (usize::from(*rest.first()?), &rest[1..]),
-        6 => (usize::from(u16::from_be_bytes(rest.get(..2)?.try_into().ok()?)), &rest[2..]),
-        _ => (u32::from_be_bytes(rest.get(..4)?.try_into().ok()?) as usize, &rest[4..]),
+        6 => (
+            usize::from(u16::from_be_bytes(rest.get(..2)?.try_into().ok()?)),
+            &rest[2..],
+        ),
+        _ => (
+            u32::from_be_bytes(rest.get(..4)?.try_into().ok()?) as usize,
+            &rest[4..],
+        ),
     };
     (rest.len() >= len).then(|| (kind, &rest[..len], &rest[len..]))
 }
@@ -208,7 +216,10 @@ fn attribute_ids(data: &[u8]) -> Parsed<'_, Vec<(u16, u16)>> {
                 let id = u16::from_be_bytes([v[0], v[1]]);
                 Some((id, id))
             }
-            (1, 4) => Some((u16::from_be_bytes([v[0], v[1]]), u16::from_be_bytes([v[2], v[3]]))),
+            (1, 4) => Some((
+                u16::from_be_bytes([v[0], v[1]]),
+                u16::from_be_bytes([v[2], v[3]]),
+            )),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -234,11 +245,23 @@ impl Record {
         use Element::*;
         Record::new(vec![
             (SERVICE_CLASSES, Sequence(vec![Uuid16(SERIAL_PORT)])),
-            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID)]), Sequence(vec![Uuid16(RFCOMM_UUID), U8(channel)])])),
+            (
+                PROTOCOLS,
+                Sequence(vec![
+                    Sequence(vec![Uuid16(L2CAP_UUID)]),
+                    Sequence(vec![Uuid16(RFCOMM_UUID), U8(channel)]),
+                ]),
+            ),
             (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
             // English, UTF-8 (MIBenum 106), attributes from 0x0100 (§5.1.8).
-            (LANGUAGES, Sequence(vec![U16(0x656E), U16(0x006A), U16(0x0100)])),
-            (PROFILES, Sequence(vec![Sequence(vec![Uuid16(SERIAL_PORT), U16(0x0102)])])),
+            (
+                LANGUAGES,
+                Sequence(vec![U16(0x656E), U16(0x006A), U16(0x0100)]),
+            ),
+            (
+                PROFILES,
+                Sequence(vec![Sequence(vec![Uuid16(SERIAL_PORT), U16(0x0102)])]),
+            ),
             (SERVICE_NAME, Text(name.to_string())),
         ])
     }
@@ -249,9 +272,18 @@ impl Record {
         use Element::*;
         Record::new(vec![
             (SERVICE_CLASSES, Sequence(vec![Uuid16(AUDIO_SINK)])),
-            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID), U16(PSM_AVDTP)]), Sequence(vec![Uuid16(AVDTP_UUID), U16(0x0103)])])),
+            (
+                PROTOCOLS,
+                Sequence(vec![
+                    Sequence(vec![Uuid16(L2CAP_UUID), U16(PSM_AVDTP)]),
+                    Sequence(vec![Uuid16(AVDTP_UUID), U16(0x0103)]),
+                ]),
+            ),
             (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
-            (PROFILES, Sequence(vec![Sequence(vec![Uuid16(ADVANCED_AUDIO), U16(0x0104)])])),
+            (
+                PROFILES,
+                Sequence(vec![Sequence(vec![Uuid16(ADVANCED_AUDIO), U16(0x0104)])]),
+            ),
             (SERVICE_NAME, Text(name.to_string())),
             (SUPPORTED_FEATURES, U16(0x0001)),
         ])
@@ -262,12 +294,28 @@ impl Record {
     /// bit 1). Both over AVCTP 1.4, AVRCP 1.5: absolute volume, no browsing.
     pub fn av_remote(target: bool) -> Self {
         use Element::*;
-        let (classes, features) = if target { (vec![Uuid16(AV_REMOTE_TARGET)], 0x0002) } else { (vec![Uuid16(AV_REMOTE), Uuid16(AV_REMOTE_CONTROLLER)], 0x0001) };
+        let (classes, features) = if target {
+            (vec![Uuid16(AV_REMOTE_TARGET)], 0x0002)
+        } else {
+            (
+                vec![Uuid16(AV_REMOTE), Uuid16(AV_REMOTE_CONTROLLER)],
+                0x0001,
+            )
+        };
         Record::new(vec![
             (SERVICE_CLASSES, Sequence(classes)),
-            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID), U16(PSM_AVCTP)]), Sequence(vec![Uuid16(AVCTP_UUID), U16(0x0104)])])),
+            (
+                PROTOCOLS,
+                Sequence(vec![
+                    Sequence(vec![Uuid16(L2CAP_UUID), U16(PSM_AVCTP)]),
+                    Sequence(vec![Uuid16(AVCTP_UUID), U16(0x0104)]),
+                ]),
+            ),
             (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
-            (PROFILES, Sequence(vec![Sequence(vec![Uuid16(AV_REMOTE), U16(0x0105)])])),
+            (
+                PROFILES,
+                Sequence(vec![Sequence(vec![Uuid16(AV_REMOTE), U16(0x0105)])]),
+            ),
             (SUPPORTED_FEATURES, U16(features)),
         ])
     }
@@ -277,10 +325,22 @@ impl Record {
     pub fn handsfree(channel: u8, features: u16) -> Self {
         use Element::*;
         Record::new(vec![
-            (SERVICE_CLASSES, Sequence(vec![Uuid16(HANDSFREE), Uuid16(GENERIC_AUDIO)])),
-            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID)]), Sequence(vec![Uuid16(RFCOMM_UUID), U8(channel)])])),
+            (
+                SERVICE_CLASSES,
+                Sequence(vec![Uuid16(HANDSFREE), Uuid16(GENERIC_AUDIO)]),
+            ),
+            (
+                PROTOCOLS,
+                Sequence(vec![
+                    Sequence(vec![Uuid16(L2CAP_UUID)]),
+                    Sequence(vec![Uuid16(RFCOMM_UUID), U8(channel)]),
+                ]),
+            ),
             (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
-            (PROFILES, Sequence(vec![Sequence(vec![Uuid16(HANDSFREE), U16(0x0108)])])),
+            (
+                PROFILES,
+                Sequence(vec![Sequence(vec![Uuid16(HANDSFREE), U16(0x0108)])]),
+            ),
             (SERVICE_NAME, Text("Hands-Free unit".to_string())),
             (SUPPORTED_FEATURES, U16(features)),
         ])
@@ -291,21 +351,51 @@ impl Record {
         use Element::*;
         Record::new(vec![
             (SERVICE_CLASSES, Sequence(vec![Uuid128(class)])),
-            (PROTOCOLS, Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID), U16(psm)])])),
+            (
+                PROTOCOLS,
+                Sequence(vec![Sequence(vec![Uuid16(L2CAP_UUID), U16(psm)])]),
+            ),
             (BROWSE_GROUPS, Sequence(vec![Uuid16(PUBLIC_BROWSE_ROOT)])),
         ])
     }
 
     /// A vendor's service class, if it is one.
     pub fn vendor_class(&self) -> Option<Uuid> {
-        let Some((_, Element::Sequence(items))) = self.attributes.iter().find(|(id, _)| *id == SERVICE_CLASSES) else { return None };
-        items.iter().find_map(|e| if let Element::Uuid128(u) = e { Some(Uuid::from_be_bytes(*u)) } else { None })
+        let Some((_, Element::Sequence(items))) = self
+            .attributes
+            .iter()
+            .find(|(id, _)| *id == SERVICE_CLASSES)
+        else {
+            return None;
+        };
+        items.iter().find_map(|e| {
+            if let Element::Uuid128(u) = e {
+                Some(Uuid::from_be_bytes(*u))
+            } else {
+                None
+            }
+        })
     }
 
     /// The 16-bit service class UUIDs it lists, for a device's EIR.
     pub fn classes(&self) -> Vec<u16> {
-        let Some((_, Element::Sequence(items))) = self.attributes.iter().find(|(id, _)| *id == SERVICE_CLASSES) else { return Vec::new() };
-        items.iter().filter_map(|e| if let Element::Uuid16(u) = e { Some(*u) } else { None }).collect()
+        let Some((_, Element::Sequence(items))) = self
+            .attributes
+            .iter()
+            .find(|(id, _)| *id == SERVICE_CLASSES)
+        else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter_map(|e| {
+                if let Element::Uuid16(u) = e {
+                    Some(*u)
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 }
 
@@ -319,7 +409,10 @@ pub struct SdpServer {
 
 impl SdpServer {
     pub fn new(records: Vec<Record>) -> Self {
-        SdpServer { records, requests: 0 }
+        SdpServer {
+            records,
+            requests: 0,
+        }
     }
 
     pub fn records(&self) -> &[Record] {
@@ -329,7 +422,9 @@ impl SdpServer {
     /// One request PDU from a client, at most `mtu` octets of answer: its response PDU.
     pub fn receive(&mut self, pdu: &[u8], mtu: u16) -> Vec<u8> {
         self.requests += 1;
-        let Some(&[id, t0, t1, l0, l1]) = pdu.first_chunk::<5>() else { return error([0, 0], INVALID_SYNTAX) };
+        let Some(&[id, t0, t1, l0, l1]) = pdu.first_chunk::<5>() else {
+            return error([0, 0], INVALID_SYNTAX);
+        };
         let transaction = [t0, t1];
         let params = &pdu[5..];
         if params.len() != usize::from(u16::from_be_bytes([l0, l1])) {
@@ -385,11 +480,21 @@ impl SdpServer {
     fn service_attribute(&self, p: &[u8], mtu: u16) -> Result<(u8, Vec<u8>), u16> {
         let (&[h0, h1, h2, h3, m0, m1], rest) = p.split_first_chunk::<6>().ok_or(INVALID_SYNTAX)?;
         let handle = u32::from_be_bytes([h0, h1, h2, h3]);
-        let index = handle.checked_sub(FIRST_HANDLE).map(|i| i as usize).filter(|&i| i < self.records.len()).ok_or(INVALID_RECORD_HANDLE)?;
+        let index = handle
+            .checked_sub(FIRST_HANDLE)
+            .map(|i| i as usize)
+            .filter(|&i| i < self.records.len())
+            .ok_or(INVALID_RECORD_HANDLE)?;
         let (ranges, rest) = attribute_ids(rest).ok_or(INVALID_SYNTAX)?;
         let mut list = Vec::new();
         self.attribute_list(index, &ranges).encode(&mut list);
-        partial(SERVICE_ATTRIBUTE_RESPONSE, &list, u16::from_be_bytes([m0, m1]), mtu, rest)
+        partial(
+            SERVICE_ATTRIBUTE_RESPONSE,
+            &list,
+            u16::from_be_bytes([m0, m1]),
+            mtu,
+            rest,
+        )
     }
 
     /// ServiceSearchAttributeRequest (§4.7): the attributes of every matching record, as a
@@ -398,10 +503,20 @@ impl SdpServer {
         let (uuids, rest) = pattern(p).ok_or(INVALID_SYNTAX)?;
         let (&[m0, m1], rest) = rest.split_first_chunk::<2>().ok_or(INVALID_SYNTAX)?;
         let (ranges, rest) = attribute_ids(rest).ok_or(INVALID_SYNTAX)?;
-        let lists = self.matching(&uuids).into_iter().map(|h| self.attribute_list((h - FIRST_HANDLE) as usize, &ranges)).collect();
+        let lists = self
+            .matching(&uuids)
+            .into_iter()
+            .map(|h| self.attribute_list((h - FIRST_HANDLE) as usize, &ranges))
+            .collect();
         let mut out = Vec::new();
         Element::Sequence(lists).encode(&mut out);
-        partial(SERVICE_SEARCH_ATTRIBUTE_RESPONSE, &out, u16::from_be_bytes([m0, m1]), mtu, rest)
+        partial(
+            SERVICE_SEARCH_ATTRIBUTE_RESPONSE,
+            &out,
+            u16::from_be_bytes([m0, m1]),
+            mtu,
+            rest,
+        )
     }
 
     /// A record's attributes in `ranges`, as an attribute list: a sequence of ID and value
@@ -421,7 +536,13 @@ impl SdpServer {
 /// A response whose attribute data may take several PDUs: the part from the continuation's
 /// offset, at most `max` octets and what fits `mtu`, then its byte count and the next
 /// continuation (§4.6.2).
-fn partial(response: u8, data: &[u8], max: u16, mtu: u16, rest: &[u8]) -> Result<(u8, Vec<u8>), u16> {
+fn partial(
+    response: u8,
+    data: &[u8],
+    max: u16,
+    mtu: u16,
+    rest: &[u8],
+) -> Result<(u8, Vec<u8>), u16> {
     if max < 7 {
         return Err(INVALID_SYNTAX);
     }
@@ -430,7 +551,9 @@ fn partial(response: u8, data: &[u8], max: u16, mtu: u16, rest: &[u8]) -> Result
         return Err(INVALID_CONTINUATION);
     }
     // Header 5, byte count 2, continuation 3 at most.
-    let room = usize::from(max).min(usize::from(mtu).saturating_sub(10)).max(1);
+    let room = usize::from(max)
+        .min(usize::from(mtu).saturating_sub(10))
+        .max(1);
     let part = &data[from..data.len().min(from + room)];
     let mut body = (part.len() as u16).to_be_bytes().to_vec();
     body.extend_from_slice(part);
@@ -493,12 +616,48 @@ mod tests {
     fn a_search_finds_the_serial_port_by_its_class_or_its_protocol() {
         let mut s = server();
         // Pattern {0x1101}, at most 10 records, no continuation.
-        let r = s.receive(&request(SERVICE_SEARCH_REQUEST, &[0x35, 0x03, 0x19, 0x11, 0x01, 0x00, 0x0A, 0x00]), 672);
-        assert_eq!(r, [SERVICE_SEARCH_RESPONSE, 0x12, 0x34, 0x00, 0x09, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00]);
+        let r = s.receive(
+            &request(
+                SERVICE_SEARCH_REQUEST,
+                &[0x35, 0x03, 0x19, 0x11, 0x01, 0x00, 0x0A, 0x00],
+            ),
+            672,
+        );
+        assert_eq!(
+            r,
+            [
+                SERVICE_SEARCH_RESPONSE,
+                0x12,
+                0x34,
+                0x00,
+                0x09,
+                0x00,
+                0x01,
+                0x00,
+                0x01,
+                0x00,
+                0x01,
+                0x00,
+                0x00,
+                0x00
+            ]
+        );
         // L2CAP is in its protocol list; A2DP's class is not anywhere.
-        let r = s.receive(&request(SERVICE_SEARCH_REQUEST, &[0x35, 0x03, 0x19, 0x01, 0x00, 0x00, 0x0A, 0x00]), 672);
+        let r = s.receive(
+            &request(
+                SERVICE_SEARCH_REQUEST,
+                &[0x35, 0x03, 0x19, 0x01, 0x00, 0x00, 0x0A, 0x00],
+            ),
+            672,
+        );
         assert_eq!(&r[5..9], [0, 1, 0, 1]);
-        let r = s.receive(&request(SERVICE_SEARCH_REQUEST, &[0x35, 0x03, 0x19, 0x11, 0x0B, 0x00, 0x0A, 0x00]), 672);
+        let r = s.receive(
+            &request(
+                SERVICE_SEARCH_REQUEST,
+                &[0x35, 0x03, 0x19, 0x11, 0x0B, 0x00, 0x0A, 0x00],
+            ),
+            672,
+        );
         assert_eq!(&r[5..9], [0, 0, 0, 0]);
     }
 
@@ -506,13 +665,25 @@ mod tests {
     fn a_search_attribute_request_gives_the_protocol_list() {
         let mut s = server();
         // Pattern {RFCOMM}, 0xFFFF octets, the whole ID range.
-        let r = s.receive(&request(SERVICE_SEARCH_ATTRIBUTE_REQUEST, &[0x35, 0x03, 0x19, 0x00, 0x03, 0xFF, 0xFF, 0x35, 0x05, 0x0A, 0x00, 0x00, 0xFF, 0xFF, 0x00]), 672);
+        let r = s.receive(
+            &request(
+                SERVICE_SEARCH_ATTRIBUTE_REQUEST,
+                &[
+                    0x35, 0x03, 0x19, 0x00, 0x03, 0xFF, 0xFF, 0x35, 0x05, 0x0A, 0x00, 0x00, 0xFF,
+                    0xFF, 0x00,
+                ],
+            ),
+            672,
+        );
         assert_eq!(r[0], SERVICE_SEARCH_ATTRIBUTE_RESPONSE);
         let count = usize::from(u16::from_be_bytes([r[5], r[6]]));
         let lists = &r[7..7 + count];
         assert_eq!(r[7 + count], 0, "no continuation");
         // ProtocolDescriptorList: {{L2CAP}, {RFCOMM, 1}}.
-        let protocols = [0x09, 0x00, 0x04, 0x35, 0x0C, 0x35, 0x03, 0x19, 0x01, 0x00, 0x35, 0x05, 0x19, 0x00, 0x03, 0x08, 0x01];
+        let protocols = [
+            0x09, 0x00, 0x04, 0x35, 0x0C, 0x35, 0x03, 0x19, 0x01, 0x00, 0x35, 0x05, 0x19, 0x00,
+            0x03, 0x08, 0x01,
+        ];
         assert!(lists.windows(protocols.len()).any(|w| w == protocols));
         assert!(lists.windows(11).any(|w| w == b"Serial Port"));
     }
@@ -521,7 +692,9 @@ mod tests {
     fn a_long_answer_continues_across_requests() {
         let mut s = server();
         let ask = |cont: &[u8]| {
-            let mut body = vec![0x35, 0x03, 0x19, 0x11, 0x01, 0x00, 0x10, 0x35, 0x05, 0x0A, 0x00, 0x00, 0xFF, 0xFF];
+            let mut body = vec![
+                0x35, 0x03, 0x19, 0x11, 0x01, 0x00, 0x10, 0x35, 0x05, 0x0A, 0x00, 0x00, 0xFF, 0xFF,
+            ];
             body.extend_from_slice(cont);
             request(SERVICE_SEARCH_ATTRIBUTE_REQUEST, &body)
         };
@@ -545,9 +718,21 @@ mod tests {
     #[test]
     fn a_bad_handle_or_syntax_is_an_error_response() {
         let mut s = server();
-        let r = s.receive(&request(SERVICE_ATTRIBUTE_REQUEST, &[0, 0, 0, 9, 0xFF, 0xFF, 0x35, 0x03, 0x09, 0x00, 0x01, 0x00]), 672);
+        let r = s.receive(
+            &request(
+                SERVICE_ATTRIBUTE_REQUEST,
+                &[0, 0, 0, 9, 0xFF, 0xFF, 0x35, 0x03, 0x09, 0x00, 0x01, 0x00],
+            ),
+            672,
+        );
         assert_eq!(r, [ERROR_RESPONSE, 0x12, 0x34, 0, 2, 0, 2]);
-        let r = s.receive(&request(SERVICE_SEARCH_REQUEST, &[0x19, 0x11, 0x01, 0x00, 0x0A, 0x00]), 672);
+        let r = s.receive(
+            &request(
+                SERVICE_SEARCH_REQUEST,
+                &[0x19, 0x11, 0x01, 0x00, 0x0A, 0x00],
+            ),
+            672,
+        );
         assert_eq!(&r[5..], [0, 3]);
     }
 }

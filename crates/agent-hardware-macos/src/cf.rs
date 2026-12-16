@@ -40,10 +40,21 @@ extern "C" {
     fn CFDataGetTypeID() -> CFTypeID;
     fn CFNumberGetTypeID() -> CFTypeID;
     fn CFDictionaryGetTypeID() -> CFTypeID;
-    fn CFStringCreateWithBytes(alloc: CFAllocatorRef, bytes: *const u8, len: CFIndex, encoding: u32, external: Boolean) -> CFStringRef;
+    fn CFStringCreateWithBytes(
+        alloc: CFAllocatorRef,
+        bytes: *const u8,
+        len: CFIndex,
+        encoding: u32,
+        external: Boolean,
+    ) -> CFStringRef;
     fn CFStringGetLength(s: CFStringRef) -> CFIndex;
     fn CFStringGetMaximumSizeForEncoding(len: CFIndex, encoding: u32) -> CFIndex;
-    fn CFStringGetCString(s: CFStringRef, buf: *mut c_char, size: CFIndex, encoding: u32) -> Boolean;
+    fn CFStringGetCString(
+        s: CFStringRef,
+        buf: *mut c_char,
+        size: CFIndex,
+        encoding: u32,
+    ) -> Boolean;
     fn CFDataCreate(alloc: CFAllocatorRef, bytes: *const u8, len: CFIndex) -> CFDataRef;
     fn CFDataGetLength(d: CFDataRef) -> CFIndex;
     fn CFDataGetBytePtr(d: CFDataRef) -> *const u8;
@@ -97,30 +108,53 @@ impl Owned {
 
     pub fn string(s: &str) -> Owned {
         // SAFETY: bytes of the length given; CFStringCreateWithBytes copies them.
-        unsafe { Owned::from_create(CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as CFIndex, kCFStringEncodingUTF8, 0)) }
-            .expect("CFStringCreateWithBytes failed on UTF-8")
+        unsafe {
+            Owned::from_create(CFStringCreateWithBytes(
+                std::ptr::null(),
+                s.as_ptr(),
+                s.len() as CFIndex,
+                kCFStringEncodingUTF8,
+                0,
+            ))
+        }
+        .expect("CFStringCreateWithBytes failed on UTF-8")
     }
 
     pub fn data(bytes: &[u8]) -> Owned {
         // SAFETY: bytes of the length given; CFDataCreate copies them.
-        unsafe { Owned::from_create(CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as CFIndex)) }.expect("CFDataCreate failed")
+        unsafe {
+            Owned::from_create(CFDataCreate(
+                std::ptr::null(),
+                bytes.as_ptr(),
+                bytes.len() as CFIndex,
+            ))
+        }
+        .expect("CFDataCreate failed")
     }
 
     pub fn int(n: i64) -> Owned {
         // SAFETY: a pointer to an i64, of the type named; CFNumberCreate copies it.
-        unsafe { Owned::from_create(CFNumberCreate(std::ptr::null(), kCFNumberSInt64Type, (&n as *const i64).cast())) }
-            .expect("CFNumberCreate failed")
+        unsafe {
+            Owned::from_create(CFNumberCreate(
+                std::ptr::null(),
+                kCFNumberSInt64Type,
+                (&n as *const i64).cast(),
+            ))
+        }
+        .expect("CFNumberCreate failed")
     }
 
     pub fn boolean(b: bool) -> Owned {
         // SAFETY: the two CFBoolean constants live forever; from_get retains one.
-        unsafe { Owned::from_get(if b { kCFBooleanTrue } else { kCFBooleanFalse }) }.expect("kCFBoolean constants are never null")
+        unsafe { Owned::from_get(if b { kCFBooleanTrue } else { kCFBooleanFalse }) }
+            .expect("kCFBoolean constants are never null")
     }
 
     /// A dictionary of string keys.
     pub fn dictionary(pairs: &[(&str, &Owned)]) -> Owned {
         let keys: Vec<Owned> = pairs.iter().map(|(k, _)| Owned::string(k)).collect();
-        let pairs: Vec<(&Owned, &Owned)> = keys.iter().zip(pairs).map(|(k, (_, v))| (k, *v)).collect();
+        let pairs: Vec<(&Owned, &Owned)> =
+            keys.iter().zip(pairs).map(|(k, (_, v))| (k, *v)).collect();
         Owned::dictionary_of(&pairs)
     }
 
@@ -156,7 +190,9 @@ impl Owned {
         }
         // SAFETY: a CFString; the buffer is as long as UTF-8 can need, NUL included.
         unsafe {
-            let size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(self.0), kCFStringEncodingUTF8) + 1;
+            let size =
+                CFStringGetMaximumSizeForEncoding(CFStringGetLength(self.0), kCFStringEncodingUTF8)
+                    + 1;
             let mut buf = vec![0 as c_char; size as usize];
             (CFStringGetCString(self.0, buf.as_mut_ptr(), size, kCFStringEncodingUTF8) != 0)
                 .then(|| CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned())
@@ -173,14 +209,21 @@ impl Owned {
         unsafe {
             let len = CFDataGetLength(self.0) as usize;
             let ptr = CFDataGetBytePtr(self.0);
-            Some(if len == 0 || ptr.is_null() { Vec::new() } else { std::slice::from_raw_parts(ptr, len).to_vec() })
+            Some(if len == 0 || ptr.is_null() {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(ptr, len).to_vec()
+            })
         }
     }
 
     /// The value, if this is a CFBoolean.
     pub fn to_bool(&self) -> Option<bool> {
         // SAFETY: type ids have no preconditions; a CFBoolean has a value.
-        unsafe { self.is(CFBooleanGetTypeID()).then(|| CFBooleanGetValue(self.0) != 0) }
+        unsafe {
+            self.is(CFBooleanGetTypeID())
+                .then(|| CFBooleanGetValue(self.0) != 0)
+        }
     }
 
     /// The number, if this is a CFNumber.
@@ -234,7 +277,10 @@ extern "C" {
 pub fn hid_event_service_open(serial: &str) -> bool {
     let matching = Owned::dictionary(&[
         ("IOProviderClass", &Owned::string("IOHIDEventService")),
-        ("IOPropertyMatch", &Owned::dictionary(&[("SerialNumber", &Owned::string(serial))])),
+        (
+            "IOPropertyMatch",
+            &Owned::dictionary(&[("SerialNumber", &Owned::string(serial))]),
+        ),
     ]);
     // SAFETY: IOServiceGetMatchingService consumes one reference to the matching dictionary,
     // given up here; the service found is +1 and released; the property copy is +1.
@@ -246,9 +292,18 @@ pub fn hid_event_service_open(serial: &str) -> bool {
             return false;
         }
         let k = Owned::string("HIDEventServiceProperties");
-        let found = IORegistryEntrySearchCFProperty(service, c"IOService".as_ptr(), k.as_ptr(), std::ptr::null(), 0);
+        let found = IORegistryEntrySearchCFProperty(
+            service,
+            c"IOService".as_ptr(),
+            k.as_ptr(),
+            std::ptr::null(),
+            0,
+        );
         IOObjectRelease(service);
-        Owned::from_create(found).and_then(|p| p.get("DeviceOpenedByEventSystem")).and_then(|v| v.to_bool().or(v.to_f64().map(|n| n != 0.0))).unwrap_or(false)
+        Owned::from_create(found)
+            .and_then(|p| p.get("DeviceOpenedByEventSystem"))
+            .and_then(|v| v.to_bool().or(v.to_f64().map(|n| n != 0.0)))
+            .unwrap_or(false)
     }
 }
 
@@ -259,7 +314,10 @@ pub fn hid_event_service_open(serial: &str) -> bool {
 pub fn user_ethernet(mac: &[u8; 6]) -> Option<Option<String>> {
     let matching = Owned::dictionary(&[
         ("IOProviderClass", &Owned::string("IOUserNetworkEthernet")),
-        ("IOPropertyMatch", &Owned::dictionary(&[("IOMACAddress", &Owned::data(mac))])),
+        (
+            "IOPropertyMatch",
+            &Owned::dictionary(&[("IOMACAddress", &Owned::data(mac))]),
+        ),
     ]);
     // SAFETY: IOServiceGetMatchingService consumes one reference to the matching dictionary,
     // given up here; the service found is +1 and released; the property copy is +1.
@@ -271,7 +329,13 @@ pub fn user_ethernet(mac: &[u8; 6]) -> Option<Option<String>> {
             return None;
         }
         let k = Owned::string("IOInterfaceName");
-        let found = IORegistryEntrySearchCFProperty(service, c"IOService".as_ptr(), k.as_ptr(), std::ptr::null(), 0);
+        let found = IORegistryEntrySearchCFProperty(
+            service,
+            c"IOService".as_ptr(),
+            k.as_ptr(),
+            std::ptr::null(),
+            0,
+        );
         IOObjectRelease(service);
         Some(Owned::from_create(found).and_then(|n| n.to_string()))
     }
@@ -302,5 +366,34 @@ pub fn disk_property(bsd_name: &str, key: &str) -> Option<Owned> {
         );
         IOObjectRelease(service);
         Owned::from_create(found)
+    }
+}
+
+#[link(name = "Security", kind = "framework")]
+extern "C" {
+    fn SecTaskCreateFromSelf(allocator: *const c_void) -> CFTypeRef;
+    fn SecTaskCopyValueForEntitlement(
+        task: CFTypeRef,
+        entitlement: CFTypeRef,
+        error: *mut CFTypeRef,
+    ) -> CFTypeRef;
+}
+
+/// Whether this process is signed with the boolean entitlement `name`.
+pub fn entitled(name: &str) -> bool {
+    // SAFETY: both copies are owned and released by `Owned`; a NULL error out-parameter is
+    // allowed.
+    unsafe {
+        let Some(task) = Owned::from_create(SecTaskCreateFromSelf(std::ptr::null())) else {
+            return false;
+        };
+        let name = Owned::string(name);
+        Owned::from_create(SecTaskCopyValueForEntitlement(
+            task.as_ptr(),
+            name.as_ptr(),
+            std::ptr::null_mut(),
+        ))
+        .and_then(|v| v.to_bool())
+        .unwrap_or(false)
     }
 }

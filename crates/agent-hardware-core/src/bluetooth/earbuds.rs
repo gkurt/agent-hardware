@@ -55,7 +55,13 @@ pub struct Earbuds {
 impl Earbuds {
     /// Earbuds named `name`, whose speaker plays onto `tape` and whose microphone hears
     /// `microphone`.
-    pub fn new(name: &str, serial: &str, tape: Arc<Mutex<Tape>>, microphone: Arc<Mutex<Player>>, spec: EarbudsSpec) -> Self {
+    pub fn new(
+        name: &str,
+        serial: &str,
+        tape: Arc<Mutex<Tape>>,
+        microphone: Arc<Mutex<Player>>,
+        spec: EarbudsSpec,
+    ) -> Self {
         Earbuds {
             avdtp: Avdtp::new(tape.clone()),
             avrcp: Avrcp::default(),
@@ -72,15 +78,33 @@ impl Earbuds {
     }
 
     pub fn records(name: &str, spec: &EarbudsSpec) -> Vec<Record> {
-        let mut records = vec![Record::audio_sink(name), Record::av_remote(false), Record::av_remote(true), Record::handsfree(HFP_CHANNEL, hfp::SDP_FEATURES)];
-        records.extend(spec.wear.map(|_| Record::vendor(aap::SERVICE, aap::PSM_AAP)));
+        let mut records = vec![
+            Record::audio_sink(name),
+            Record::av_remote(false),
+            Record::av_remote(true),
+            Record::handsfree(HFP_CHANNEL, hfp::SDP_FEATURES),
+        ];
+        records.extend(
+            spec.wear
+                .map(|_| Record::vendor(aap::SERVICE, aap::PSM_AAP)),
+        );
         records
     }
 
     /// A button pressed (`down`) or released: what it did, and the payloads for the host.
     /// `avctp` says whether the remote control channel is open.
-    pub fn button(&mut self, button: HeadsetButton, down: bool, avctp: bool) -> Result<(Value, Out)> {
-        let rfcomm = |frames: Vec<Vec<u8>>| frames.into_iter().map(|f| (Kind::Rfcomm, f)).collect::<Out>();
+    pub fn button(
+        &mut self,
+        button: HeadsetButton,
+        down: bool,
+        avctp: bool,
+    ) -> Result<(Value, Out)> {
+        let rfcomm = |frames: Vec<Vec<u8>>| {
+            frames
+                .into_iter()
+                .map(|f| (Kind::Rfcomm, f))
+                .collect::<Out>()
+        };
         let volume = matches!(button, HeadsetButton::VolumeUp | HeadsetButton::VolumeDown);
         let up = button == HeadsetButton::VolumeUp;
         match button {
@@ -89,9 +113,18 @@ impl Earbuds {
                 return Ok((done, rfcomm(frames)));
             }
             // During a call the volume buttons set the call's speaker gain (HFP §4.29.2).
-            HeadsetButton::VolumeUp | HeadsetButton::VolumeDown if self.voice && self.hfp.connected() => {
-                let frames = if down { self.hfp.step_volume(up) } else { Vec::new() };
-                return Ok((json!({ "speaker_gain": self.hfp.observed()["speaker_gain"] }), rfcomm(frames)));
+            HeadsetButton::VolumeUp | HeadsetButton::VolumeDown
+                if self.voice && self.hfp.connected() =>
+            {
+                let frames = if down {
+                    self.hfp.step_volume(up)
+                } else {
+                    Vec::new()
+                };
+                return Ok((
+                    json!({ "speaker_gain": self.hfp.observed()["speaker_gain"] }),
+                    rfcomm(frames),
+                ));
             }
             HeadsetButton::VolumeUp | HeadsetButton::VolumeDown | HeadsetButton::PlayPause => {}
         }
@@ -100,13 +133,30 @@ impl Earbuds {
         }
         // With absolute volume the earbuds keep the volume, and tell the host it changed.
         if volume && self.avrcp.absolute_volume() {
-            let packets = if down { self.avrcp.step_volume(up).into_iter().map(|p| (Kind::Avctp, p)).collect() } else { Vec::new() };
-            return Ok((json!({ "volume": self.avrcp.observed()["volume"] }), packets));
+            let packets = if down {
+                self.avrcp
+                    .step_volume(up)
+                    .into_iter()
+                    .map(|p| (Kind::Avctp, p))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            return Ok((
+                json!({ "volume": self.avrcp.observed()["volume"] }),
+                packets,
+            ));
         }
         let op = match button {
             // Play when nothing plays, pause when something does, as earbuds with one button
             // do: the stream's state says which.
-            _ if volume => if up { avrcp::VOLUME_UP } else { avrcp::VOLUME_DOWN },
+            _ if volume => {
+                if up {
+                    avrcp::VOLUME_UP
+                } else {
+                    avrcp::VOLUME_DOWN
+                }
+            }
             _ => match (down, self.held) {
                 (false, Some(op)) => op,
                 _ if self.avdtp.streaming() => avrcp::PAUSE,
@@ -122,19 +172,36 @@ impl Earbuds {
             avrcp::VOLUME_UP => "volume-up",
             _ => "volume-down",
         };
-        Ok((json!({ "sent": name }), vec![(Kind::Avctp, self.avrcp.pass_through(op, down))]))
+        Ok((
+            json!({ "sent": name }),
+            vec![(Kind::Avctp, self.avrcp.pass_through(op, down))],
+        ))
     }
 
     /// The battery changed: what goes to the host.
     pub fn set_battery(&mut self, battery: PeripheralBattery) -> Out {
-        let aap = self.aap.as_mut().map(|a| a.set_battery(battery)).unwrap_or_default();
-        self.hfp.set_battery(battery).into_iter().map(|f| (Kind::Rfcomm, f)).chain(aap.into_iter().map(|m| (Kind::Aap, m))).collect()
+        let aap = self
+            .aap
+            .as_mut()
+            .map(|a| a.set_battery(battery))
+            .unwrap_or_default();
+        self.hfp
+            .set_battery(battery)
+            .into_iter()
+            .map(|f| (Kind::Rfcomm, f))
+            .chain(aap.into_iter().map(|m| (Kind::Aap, m)))
+            .collect()
     }
 
     /// The earbuds moved in or out of the ears: what goes to the host.
     pub fn set_wear(&mut self, wear: Wear) -> Result<Out> {
-        let Some(a) = &mut self.aap else { return Err(Error::internal("these earbuds have no ear detection")) };
-        Ok(a.set_wear(wear).into_iter().map(|m| (Kind::Aap, m)).collect())
+        let Some(a) = &mut self.aap else {
+            return Err(Error::internal("these earbuds have no ear detection"));
+        };
+        Ok(a.set_wear(wear)
+            .into_iter()
+            .map(|m| (Kind::Aap, m))
+            .collect())
     }
 
     /// A call's voice link opened, or closed.
@@ -147,12 +214,18 @@ impl Earbuds {
     /// hears goes on, as a muted microphone's surroundings do.
     pub fn voice_in(&mut self, n: usize) -> Vec<i16> {
         let mut heard = vec![0i16; n * DECIMATION];
-        self.microphone.lock().unwrap_or_else(|e| e.into_inner()).fill(&mut heard);
+        self.microphone
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .fill(&mut heard);
         self.voice_in += n as u64;
         if self.hfp.muted() {
             return vec![0; n];
         }
-        heard.chunks(DECIMATION).map(|c| (c.iter().map(|s| i32::from(*s)).sum::<i32>() / DECIMATION as i32) as i16).collect()
+        heard
+            .chunks(DECIMATION)
+            .map(|c| (c.iter().map(|s| i32::from(*s)).sum::<i32>() / DECIMATION as i32) as i16)
+            .collect()
     }
 
     /// Call audio from the host, at 8 kHz: onto the tape, at 48 kHz in both ears.
@@ -160,13 +233,18 @@ impl Earbuds {
         let mut pcm = Vec::with_capacity(samples.len() * DECIMATION * 2);
         for &s in samples {
             for k in 1..=DECIMATION as i32 {
-                let v = (i32::from(self.last) + (i32::from(s) - i32::from(self.last)) * k / DECIMATION as i32) as i16;
+                let v = (i32::from(self.last)
+                    + (i32::from(s) - i32::from(self.last)) * k / DECIMATION as i32)
+                    as i16;
                 pcm.extend([v, v]);
             }
             self.last = s;
         }
         self.voice_out += samples.len() as u64;
-        self.tape.lock().unwrap_or_else(|e| e.into_inner()).push(&pcm);
+        self.tape
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(&pcm);
     }
 
     pub fn observed(&self) -> Value {
@@ -189,14 +267,23 @@ mod tests {
     fn call_audio_is_resampled_both_ways() {
         let tape = Arc::new(Mutex::new(Tape::default()));
         let microphone = Arc::new(Mutex::new(Player::new(Sound::Tone { hz: 1000.0 })));
-        let mut e = Earbuds::new("Earbuds", "AH0001-hs1", tape.clone(), microphone, EarbudsSpec::default());
+        let mut e = Earbuds::new(
+            "Earbuds",
+            "AH0001-hs1",
+            tape.clone(),
+            microphone,
+            EarbudsSpec::default(),
+        );
         e.set_voice(true);
         // A 1 kHz tone at 8 kHz is eight samples a cycle; averaged from 48 kHz it keeps its
         // shape, a little quieter.
         let heard = e.voice_in(16);
         let peak = heard.iter().map(|s| s.abs()).max().unwrap();
         assert!(peak > 6000 && peak < 8200, "peak {peak}");
-        assert!(heard[..8].iter().map(|s| i32::from(*s)).sum::<i32>().abs() < 200, "a whole cycle sums to about nothing");
+        assert!(
+            heard[..8].iter().map(|s| i32::from(*s)).sum::<i32>().abs() < 200,
+            "a whole cycle sums to about nothing"
+        );
         tape.lock().unwrap().start(2);
         e.voice_out(&[600, 1200]);
         let r = tape.lock().unwrap().stop().unwrap();

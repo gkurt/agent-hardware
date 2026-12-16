@@ -75,7 +75,12 @@ impl Io {
             "yes-no" => Io::DisplayYesNo,
             "keyboard" => Io::KeyboardOnly,
             "keyboard-display" => Io::KeyboardDisplay,
-            _ => return Err(Error::invalid(format!("'{s}' is not an input and output for pairing: {}", Io::NAMES.join(", ")))),
+            _ => {
+                return Err(Error::invalid(format!(
+                    "'{s}' is not an input and output for pairing: {}",
+                    Io::NAMES.join(", ")
+                )))
+            }
         })
     }
 
@@ -101,7 +106,15 @@ impl Io {
     }
 
     fn from_code(code: u8) -> Option<Self> {
-        [Io::DisplayOnly, Io::DisplayYesNo, Io::KeyboardOnly, Io::NoInputNoOutput, Io::KeyboardDisplay].into_iter().find(|io| io.code() == code)
+        [
+            Io::DisplayOnly,
+            Io::DisplayYesNo,
+            Io::KeyboardOnly,
+            Io::NoInputNoOutput,
+            Io::KeyboardDisplay,
+        ]
+        .into_iter()
+        .find(|io| io.code() == code)
     }
 }
 
@@ -115,7 +128,10 @@ pub struct PairingConfig {
 
 impl Default for PairingConfig {
     fn default() -> Self {
-        PairingConfig { io: Io::NoInputNoOutput, secure_connections: true }
+        PairingConfig {
+            io: Io::NoInputNoOutput,
+            secure_connections: true,
+        }
     }
 }
 
@@ -144,18 +160,32 @@ impl Method {
 /// Table 2.8: the method for an initiator's and a responder's capabilities.
 fn method(initiator: Io, responder: Io, secure_connections: bool) -> Method {
     use Io::*;
-    let numeric_or = |legacy| if secure_connections { Method::NumericComparison } else { legacy };
+    let numeric_or = |legacy| {
+        if secure_connections {
+            Method::NumericComparison
+        } else {
+            legacy
+        }
+    };
     match (initiator, responder) {
         (NoInputNoOutput, _) | (_, NoInputNoOutput) => Method::JustWorks,
-        (DisplayOnly, DisplayOnly) | (DisplayOnly, DisplayYesNo) | (DisplayYesNo, DisplayOnly) => Method::JustWorks,
+        (DisplayOnly, DisplayOnly) | (DisplayOnly, DisplayYesNo) | (DisplayYesNo, DisplayOnly) => {
+            Method::JustWorks
+        }
         (DisplayYesNo, DisplayYesNo) => numeric_or(Method::JustWorks),
         (KeyboardOnly, KeyboardOnly) => Method::PasskeyTyped,
-        (KeyboardOnly, DisplayOnly) | (KeyboardOnly, DisplayYesNo) | (KeyboardOnly, KeyboardDisplay) => Method::PasskeyDisplayed,
-        (DisplayOnly, KeyboardOnly) | (DisplayYesNo, KeyboardOnly) | (KeyboardDisplay, KeyboardOnly) => Method::PasskeyTyped,
+        (KeyboardOnly, DisplayOnly)
+        | (KeyboardOnly, DisplayYesNo)
+        | (KeyboardOnly, KeyboardDisplay) => Method::PasskeyDisplayed,
+        (DisplayOnly, KeyboardOnly)
+        | (DisplayYesNo, KeyboardOnly)
+        | (KeyboardDisplay, KeyboardOnly) => Method::PasskeyTyped,
         (KeyboardDisplay, DisplayOnly) => Method::PasskeyDisplayed,
         (DisplayOnly, KeyboardDisplay) => Method::PasskeyTyped,
         (KeyboardDisplay, DisplayYesNo) => numeric_or(Method::PasskeyDisplayed),
-        (DisplayYesNo, KeyboardDisplay) | (KeyboardDisplay, KeyboardDisplay) => numeric_or(Method::PasskeyTyped),
+        (DisplayYesNo, KeyboardDisplay) | (KeyboardDisplay, KeyboardDisplay) => {
+            numeric_or(Method::PasskeyTyped)
+        }
     }
 }
 
@@ -280,7 +310,15 @@ fn failure_name(reason: u8) -> &'static str {
 
 impl Smp {
     pub fn new(config: PairingConfig) -> Self {
-        Smp { config, pairing: None, bond: None, bonded_to: None, paired: 0, last: "none", failure: None }
+        Smp {
+            config,
+            pairing: None,
+            bond: None,
+            bonded_to: None,
+            paired: 0,
+            last: "none",
+            failure: None,
+        }
     }
 
     pub fn config(&self) -> PairingConfig {
@@ -330,13 +368,19 @@ impl Smp {
 
     /// One SMP PDU from the host. Returns the PDUs that answer it.
     pub fn receive(&mut self, pdu: &[u8], addresses: Addresses) -> Vec<Vec<u8>> {
-        let Some((&code, p)) = pdu.split_first() else { return Vec::new() };
+        let Some((&code, p)) = pdu.split_first() else {
+            return Vec::new();
+        };
         match code {
-            PAIRING_REQUEST if p.len() == 6 => self.request(pdu.try_into().expect("7 octets"), addresses),
+            PAIRING_REQUEST if p.len() == 6 => {
+                self.request(pdu.try_into().expect("7 octets"), addresses)
+            }
             PAIRING_FAILED => {
                 if self.pairing.take().is_some() {
                     self.last = "failed";
-                    self.failure = Some(failure_name(p.first().copied().unwrap_or(UNSPECIFIED_REASON)));
+                    self.failure = Some(failure_name(
+                        p.first().copied().unwrap_or(UNSPECIFIED_REASON),
+                    ));
                 }
                 Vec::new()
             }
@@ -354,21 +398,31 @@ impl Smp {
                 pairing.peer_check = Some(p.try_into().expect("16 octets"));
                 self.check()
             }
-            ENCRYPTION_INFORMATION | CENTRAL_IDENTIFICATION | IDENTITY_INFORMATION | IDENTITY_ADDRESS_INFORMATION | SIGNING_INFORMATION => self.key(code, p),
+            ENCRYPTION_INFORMATION
+            | CENTRAL_IDENTIFICATION
+            | IDENTITY_INFORMATION
+            | IDENTITY_ADDRESS_INFORMATION
+            | SIGNING_INFORMATION => self.key(code, p),
             _ => self.fail(UNSPECIFIED_REASON),
         }
     }
 
     fn request(&mut self, preq: [u8; 7], addresses: Addresses) -> Vec<Vec<u8>> {
         let [_, io, _oob, auth, max_key, init_dist, resp_dist] = preq;
-        let Some(initiator_io) = Io::from_code(io) else { return self.fail(INVALID_PARAMETERS) };
+        let Some(initiator_io) = Io::from_code(io) else {
+            return self.fail(INVALID_PARAMETERS);
+        };
         if !(MIN_KEY_SIZE..=MAX_KEY_SIZE).contains(&max_key) {
             return self.fail(ENCRYPTION_KEY_SIZE);
         }
         let secure_connections = auth & SC != 0 && self.config.secure_connections;
         let bonding = auth & BONDING != 0;
         let ours = self.auth_req(bonding);
-        let method = if auth & MITM == 0 && ours & MITM == 0 { Method::JustWorks } else { method(initiator_io, self.config.io, secure_connections) };
+        let method = if auth & MITM == 0 && ours & MITM == 0 {
+            Method::JustWorks
+        } else {
+            method(initiator_io, self.config.io, secure_connections)
+        };
         // Keys go only when both bond (§3.6.1). Under SC the LTK is not sent, as both have it.
         let (init_keys, resp_keys) = if bonding {
             let enc = if secure_connections { 0 } else { ENC_KEY };
@@ -376,7 +430,15 @@ impl Smp {
         } else {
             (0, 0)
         };
-        let pres = [PAIRING_RESPONSE, self.config.io.code(), 0, ours, MAX_KEY_SIZE, init_keys, resp_keys];
+        let pres = [
+            PAIRING_RESPONSE,
+            self.config.io.code(),
+            0,
+            ours,
+            MAX_KEY_SIZE,
+            init_keys,
+            resp_keys,
+        ];
         let passkey = (method == Method::PasskeyDisplayed).then(|| OsRng.next_u32() % 1_000_000);
         self.last = "pairing";
         self.failure = None;
@@ -411,9 +473,17 @@ impl Smp {
     /// The initiator's confirm value: legacy's Mconfirm, or a passkey round's Cai.
     fn confirm(&mut self, value: [u8; 16]) -> Vec<Vec<u8>> {
         let pairing = self.pairing.as_mut().expect("checked");
-        let expected = if pairing.secure_connections { Step::Exchanging } else { Step::Started };
+        let expected = if pairing.secure_connections {
+            Step::Exchanging
+        } else {
+            Step::Started
+        };
         // Under SC, only passkey entry has the initiator send confirm values (§2.3.5.6.2).
-        let unasked = pairing.secure_connections && matches!(pairing.method, Method::JustWorks | Method::NumericComparison);
+        let unasked = pairing.secure_connections
+            && matches!(
+                pairing.method,
+                Method::JustWorks | Method::NumericComparison
+            );
         if unasked || pairing.step != expected || pairing.peer_confirm.is_some() {
             return self.fail(UNSPECIFIED_REASON);
         }
@@ -438,10 +508,24 @@ impl Smp {
             // A passkey round: one bit of the passkey, with a fresh nonce (§2.3.5.6.3).
             pairing.random = random();
             let bit = (pairing.passkey.unwrap_or(0) >> pairing.round) & 1;
-            f4(&pairing.public_x, &pairing.peer_x, &pairing.random, 0x80 | bit as u8)
+            f4(
+                &pairing.public_x,
+                &pairing.peer_x,
+                &pairing.random,
+                0x80 | bit as u8,
+            )
         } else {
             let a = &pairing.addresses;
-            c1(&tk, &pairing.random, &pairing.preq, &pairing.pres, a.initiator[6], a.initiator[..6].try_into().expect("6"), a.responder[6], a.responder[..6].try_into().expect("6"))
+            c1(
+                &tk,
+                &pairing.random,
+                &pairing.preq,
+                &pairing.pres,
+                a.initiator[6],
+                a.initiator[..6].try_into().expect("6"),
+                a.responder[6],
+                a.responder[..6].try_into().expect("6"),
+            )
         };
         let mut pdu = vec![PAIRING_CONFIRM];
         pdu.extend_from_slice(&value);
@@ -453,14 +537,33 @@ impl Smp {
         let mut answer = vec![PAIRING_RANDOM];
         answer.extend_from_slice(&pairing.random);
         if !pairing.secure_connections {
-            let (Step::Started, Some(confirm)) = (pairing.step, pairing.peer_confirm) else { return self.fail(UNSPECIFIED_REASON) };
+            let (Step::Started, Some(confirm)) = (pairing.step, pairing.peer_confirm) else {
+                return self.fail(UNSPECIFIED_REASON);
+            };
             let tk = pairing.passkey.map_or([0; 16], passkey_value);
             let a = &pairing.addresses;
-            if c1(&tk, &nonce, &pairing.preq, &pairing.pres, a.initiator[6], a.initiator[..6].try_into().expect("6"), a.responder[6], a.responder[..6].try_into().expect("6")) != confirm {
+            if c1(
+                &tk,
+                &nonce,
+                &pairing.preq,
+                &pairing.pres,
+                a.initiator[6],
+                a.initiator[..6].try_into().expect("6"),
+                a.responder[6],
+                a.responder[..6].try_into().expect("6"),
+            ) != confirm
+            {
                 return self.fail(CONFIRM_VALUE_FAILED);
             }
             let stk = truncated(s1(&tk, &pairing.random, &nonce), pairing.key_size);
-            pairing.key = Some(Key { ltk: stk, ediv: 0, rand: [0; 8], authenticated: pairing.method != Method::JustWorks, secure_connections: false, size: pairing.key_size });
+            pairing.key = Some(Key {
+                ltk: stk,
+                ediv: 0,
+                rand: [0; 8],
+                authenticated: pairing.method != Method::JustWorks,
+                secure_connections: false,
+                size: pairing.key_size,
+            });
             pairing.step = Step::Encrypting;
             return vec![answer];
         }
@@ -471,12 +574,19 @@ impl Smp {
             Method::JustWorks | Method::NumericComparison => {
                 pairing.peer_nonce = nonce;
                 if pairing.method == Method::NumericComparison {
-                    pairing.number = Some(g2(&pairing.peer_x, &pairing.public_x, &nonce, &pairing.random));
+                    pairing.number = Some(g2(
+                        &pairing.peer_x,
+                        &pairing.public_x,
+                        &nonce,
+                        &pairing.random,
+                    ));
                 }
                 pairing.step = Step::Checking;
             }
             Method::PasskeyDisplayed | Method::PasskeyTyped => {
-                let Some(confirm) = pairing.peer_confirm.take() else { return self.fail(UNSPECIFIED_REASON) };
+                let Some(confirm) = pairing.peer_confirm.take() else {
+                    return self.fail(UNSPECIFIED_REASON);
+                };
                 let bit = (pairing.passkey.unwrap_or(0) >> pairing.round) & 1;
                 if f4(&pairing.peer_x, &pairing.public_x, &nonce, 0x80 | bit as u8) != confirm {
                     return self.fail(CONFIRM_VALUE_FAILED);
@@ -503,10 +613,16 @@ impl Smp {
         sec1.extend(p[..32].iter().rev());
         sec1.extend(p[32..].iter().rev());
         // A key that is not on the curve fails the DHKey check (Erratum 10734).
-        let Ok(peer) = PublicKey::from_sec1_bytes(&sec1) else { return self.fail(DHKEY_CHECK_FAILED) };
+        let Ok(peer) = PublicKey::from_sec1_bytes(&sec1) else {
+            return self.fail(DHKEY_CHECK_FAILED);
+        };
         let secret = SecretKey::random(&mut OsRng);
         let shared = p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), peer.as_affine());
-        let mut dhkey: [u8; 32] = shared.raw_secret_bytes().as_slice().try_into().expect("32 octets");
+        let mut dhkey: [u8; 32] = shared
+            .raw_secret_bytes()
+            .as_slice()
+            .try_into()
+            .expect("32 octets");
         dhkey.reverse();
         let point = secret.public_key().to_encoded_point(false);
         let mut answer = vec![PAIRING_PUBLIC_KEY];
@@ -518,7 +634,10 @@ impl Smp {
         pairing.secret = Some(secret);
         pairing.step = Step::Exchanging;
         let mut out = vec![answer];
-        if matches!(pairing.method, Method::JustWorks | Method::NumericComparison) {
+        if matches!(
+            pairing.method,
+            Method::JustWorks | Method::NumericComparison
+        ) {
             let cb = f4(&pairing.public_x, &pairing.peer_x, &pairing.random, 0);
             let mut confirm = vec![PAIRING_CONFIRM];
             confirm.extend_from_slice(&cb);
@@ -531,7 +650,9 @@ impl Smp {
     /// confirmed a numeric comparison.
     fn check(&mut self) -> Vec<Vec<u8>> {
         let pairing = self.pairing.as_mut().expect("pairing");
-        let Some(ea) = pairing.peer_check else { return Vec::new() };
+        let Some(ea) = pairing.peer_check else {
+            return Vec::new();
+        };
         if pairing.method == Method::NumericComparison {
             match pairing.confirmed {
                 None => return Vec::new(),
@@ -550,7 +671,14 @@ impl Smp {
         }
         let eb = f6(&mac_key, &nb, &na, &r, &io_b, &a.responder, &a.initiator);
         let size = pairing.key_size;
-        pairing.key = Some(Key { ltk: truncated(ltk, size), ediv: 0, rand: [0; 8], authenticated: pairing.method != Method::JustWorks, secure_connections: true, size });
+        pairing.key = Some(Key {
+            ltk: truncated(ltk, size),
+            ediv: 0,
+            rand: [0; 8],
+            authenticated: pairing.method != Method::JustWorks,
+            secure_connections: true,
+            size,
+        });
         pairing.step = Step::Encrypting;
         let mut pdu = vec![PAIRING_DHKEY_CHECK];
         pdu.extend_from_slice(&eb);
@@ -560,7 +688,12 @@ impl Smp {
     /// The key the host asks to encrypt with, by its EDIV and Rand: the key of the pairing
     /// under way, or the bond's (§2.4.4).
     pub fn key_for(&self, ediv: u16, rand: [u8; 8]) -> Option<Key> {
-        if let Some(key) = self.pairing.as_ref().and_then(|p| p.key).filter(|k| k.ediv == ediv && k.rand == rand) {
+        if let Some(key) = self
+            .pairing
+            .as_ref()
+            .and_then(|p| p.key)
+            .filter(|k| k.ediv == ediv && k.rand == rand)
+        {
             return Some(key);
         }
         self.bond.filter(|k| k.ediv == ediv && k.rand == rand)
@@ -569,7 +702,9 @@ impl Smp {
     /// The link is encrypted with `key`. A pairing waiting for it distributes the
     /// peripheral's keys: returns them.
     pub fn encrypted(&mut self, key: &Key) -> Vec<Vec<u8>> {
-        let Some(pairing) = self.pairing.as_mut() else { return Vec::new() };
+        let Some(pairing) = self.pairing.as_mut() else {
+            return Vec::new();
+        };
         if pairing.step != Step::Encrypting || pairing.key.as_ref() != Some(key) {
             return Vec::new();
         }
@@ -577,7 +712,12 @@ impl Smp {
         let mut bond = pairing.bonding.then_some(*key);
         if pairing.distributes_ltk {
             // A legacy LTK of its own, which the host keeps with EDIV and Rand to find it by.
-            let ltk = Key { ltk: truncated(random(), pairing.key_size), ediv: OsRng.next_u32() as u16, rand: random(), ..*key };
+            let ltk = Key {
+                ltk: truncated(random(), pairing.key_size),
+                ediv: OsRng.next_u32() as u16,
+                rand: random(),
+                ..*key
+            };
             let mut info = vec![ENCRYPTION_INFORMATION];
             info.extend_from_slice(&ltk.ltk);
             let mut id = vec![CENTRAL_IDENTIFICATION];
@@ -592,7 +732,9 @@ impl Smp {
         if let Some(bond) = bond {
             self.bond = Some(bond);
             // The host's address on this connection, until it sends its identity address.
-            let mut address: [u8; 6] = pairing.addresses.initiator[..6].try_into().expect("6 octets");
+            let mut address: [u8; 6] = pairing.addresses.initiator[..6]
+                .try_into()
+                .expect("6 octets");
             address.reverse();
             self.bonded_to = Some(crate::address_text(&address));
         }
@@ -628,7 +770,11 @@ impl Smp {
     }
 
     fn keys_done(&mut self) {
-        if self.pairing.as_ref().is_some_and(|p| p.step == Step::Keys && p.initiator_keys == 0) {
+        if self
+            .pairing
+            .as_ref()
+            .is_some_and(|p| p.step == Step::Keys && p.initiator_keys == 0)
+        {
             let pairing = self.pairing.take().expect("checked");
             self.paired += 1;
             self.last = "paired";
@@ -640,8 +786,15 @@ impl Smp {
 
     /// The agent types the passkey, as the peripheral's user (`ble <id> passkey`).
     pub fn passkey(&mut self, passkey: u32) -> Result<Vec<Vec<u8>>> {
-        let Some(pairing) = self.pairing.as_mut().filter(|p| p.method == Method::PasskeyTyped && p.passkey.is_none()) else {
-            return Err(Error::invalid(format!("no pairing is waiting for a passkey: {}", self.waiting())));
+        let Some(pairing) = self
+            .pairing
+            .as_mut()
+            .filter(|p| p.method == Method::PasskeyTyped && p.passkey.is_none())
+        else {
+            return Err(Error::invalid(format!(
+                "no pairing is waiting for a passkey: {}",
+                self.waiting()
+            )));
         };
         if passkey > 999_999 {
             return Err(Error::invalid("a passkey is six digits, 000000 to 999999"));
@@ -652,8 +805,15 @@ impl Smp {
 
     /// The agent answers a numeric comparison, as the peripheral's user (`ble <id> confirm`).
     pub fn confirm_number(&mut self, yes: bool) -> Result<Vec<Vec<u8>>> {
-        let Some(pairing) = self.pairing.as_mut().filter(|p| p.number.is_some() && p.confirmed.is_none()) else {
-            return Err(Error::invalid(format!("no pairing is waiting for a numeric comparison: {}", self.waiting())));
+        let Some(pairing) = self
+            .pairing
+            .as_mut()
+            .filter(|p| p.number.is_some() && p.confirmed.is_none())
+        else {
+            return Err(Error::invalid(format!(
+                "no pairing is waiting for a numeric comparison: {}",
+                self.waiting()
+            )));
         };
         pairing.confirmed = Some(yes);
         if !yes && pairing.peer_check.is_none() {
@@ -664,10 +824,18 @@ impl Smp {
 
     /// What the pairing under way waits for, for `get` and for refusals.
     fn waiting(&self) -> &'static str {
-        let Some(p) = &self.pairing else { return if self.last == "paired" { "paired" } else { "no pairing is under way" } };
+        let Some(p) = &self.pairing else {
+            return if self.last == "paired" {
+                "paired"
+            } else {
+                "no pairing is under way"
+            };
+        };
         match (p.method, p.step) {
             (Method::PasskeyTyped, _) if p.passkey.is_none() => "waiting-for-passkey",
-            (Method::NumericComparison, _) if p.number.is_some() && p.confirmed.is_none() => "waiting-for-confirmation",
+            (Method::NumericComparison, _) if p.number.is_some() && p.confirmed.is_none() => {
+                "waiting-for-confirmation"
+            }
             (_, Step::Encrypting) => "waiting-for-encryption",
             (_, Step::Keys) => "waiting-for-keys",
             _ => "pairing",
@@ -706,7 +874,10 @@ impl Smp {
 mod tests {
     use super::*;
 
-    const ADDRESSES: Addresses = Addresses { initiator: [1, 2, 3, 4, 5, 6, 0], responder: [0x11, 0x22, 0x33, 0x44, 0x55, 0xC6, 1] };
+    const ADDRESSES: Addresses = Addresses {
+        initiator: [1, 2, 3, 4, 5, 6, 0],
+        responder: [0x11, 0x22, 0x33, 0x44, 0x55, 0xC6, 1],
+    };
 
     /// The host's side of a pairing, built from the same functions.
     struct Host {
@@ -744,10 +915,20 @@ mod tests {
         let mut sec1 = vec![4];
         sec1.extend(theirs[1..33].iter().rev());
         sec1.extend(theirs[33..].iter().rev());
-        let shared = p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), PublicKey::from_sec1_bytes(&sec1).unwrap().as_affine());
+        let shared = p256::ecdh::diffie_hellman(
+            secret.to_nonzero_scalar(),
+            PublicKey::from_sec1_bytes(&sec1).unwrap().as_affine(),
+        );
         let mut dhkey: [u8; 32] = shared.raw_secret_bytes().as_slice().try_into().unwrap();
         dhkey.reverse();
-        let host = Host { preq, pres, secret, x: pk[1..33].try_into().unwrap(), peer_x: theirs[1..33].try_into().unwrap(), dhkey };
+        let host = Host {
+            preq,
+            pres,
+            secret,
+            x: pk[1..33].try_into().unwrap(),
+            peer_x: theirs[1..33].try_into().unwrap(),
+            dhkey,
+        };
         (host, out)
     }
 
@@ -755,8 +936,24 @@ mod tests {
     fn checks(h: &Host, na: [u8; 16], nb: [u8; 16], r: [u8; 16]) -> ([u8; 16], [u8; 16], [u8; 16]) {
         let (a, b) = (ADDRESSES.initiator, ADDRESSES.responder);
         let (mac_key, ltk) = f5(&h.dhkey, &na, &nb, &a, &b);
-        let ea = f6(&mac_key, &na, &nb, &r, h.preq[1..4].try_into().unwrap(), &a, &b);
-        let eb = f6(&mac_key, &nb, &na, &r, h.pres[1..4].try_into().unwrap(), &b, &a);
+        let ea = f6(
+            &mac_key,
+            &na,
+            &nb,
+            &r,
+            h.preq[1..4].try_into().unwrap(),
+            &a,
+            &b,
+        );
+        let eb = f6(
+            &mac_key,
+            &nb,
+            &na,
+            &r,
+            h.pres[1..4].try_into().unwrap(),
+            &b,
+            &a,
+        );
         (ea, eb, ltk)
     }
 
@@ -767,12 +964,30 @@ mod tests {
     #[test]
     fn methods_follow_the_table() {
         use Io::*;
-        assert_eq!(method(KeyboardDisplay, NoInputNoOutput, true), Method::JustWorks);
-        assert_eq!(method(KeyboardDisplay, DisplayOnly, true), Method::PasskeyDisplayed);
-        assert_eq!(method(KeyboardDisplay, KeyboardOnly, true), Method::PasskeyTyped);
-        assert_eq!(method(KeyboardDisplay, DisplayYesNo, true), Method::NumericComparison);
-        assert_eq!(method(KeyboardDisplay, DisplayYesNo, false), Method::PasskeyDisplayed);
-        assert_eq!(method(KeyboardDisplay, KeyboardDisplay, false), Method::PasskeyTyped);
+        assert_eq!(
+            method(KeyboardDisplay, NoInputNoOutput, true),
+            Method::JustWorks
+        );
+        assert_eq!(
+            method(KeyboardDisplay, DisplayOnly, true),
+            Method::PasskeyDisplayed
+        );
+        assert_eq!(
+            method(KeyboardDisplay, KeyboardOnly, true),
+            Method::PasskeyTyped
+        );
+        assert_eq!(
+            method(KeyboardDisplay, DisplayYesNo, true),
+            Method::NumericComparison
+        );
+        assert_eq!(
+            method(KeyboardDisplay, DisplayYesNo, false),
+            Method::PasskeyDisplayed
+        );
+        assert_eq!(
+            method(KeyboardDisplay, KeyboardDisplay, false),
+            Method::PasskeyTyped
+        );
         assert_eq!(method(DisplayYesNo, DisplayYesNo, false), Method::JustWorks);
     }
 
@@ -783,19 +998,37 @@ mod tests {
         let cb = out.remove(0);
         assert_eq!(cb[0], PAIRING_CONFIRM);
         let na: [u8; 16] = random();
-        let nb: [u8; 16] = smp.receive(&pdu(PAIRING_RANDOM, &na), ADDRESSES)[0][1..].try_into().unwrap();
-        assert_eq!(&cb[1..], f4(&h.peer_x, &h.x, &nb, 0), "the confirm value is the nonce's");
+        let nb: [u8; 16] = smp.receive(&pdu(PAIRING_RANDOM, &na), ADDRESSES)[0][1..]
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            &cb[1..],
+            f4(&h.peer_x, &h.x, &nb, 0),
+            "the confirm value is the nonce's"
+        );
         let (ea, eb, ltk) = checks(&h, na, nb, [0; 16]);
-        assert_eq!(smp.receive(&pdu(PAIRING_DHKEY_CHECK, &ea), ADDRESSES), [pdu(PAIRING_DHKEY_CHECK, &eb)]);
+        assert_eq!(
+            smp.receive(&pdu(PAIRING_DHKEY_CHECK, &ea), ADDRESSES),
+            [pdu(PAIRING_DHKEY_CHECK, &eb)]
+        );
         let key = smp.key_for(0, [0; 8]).expect("the LTK");
-        assert_eq!((key.ltk, key.authenticated, key.secure_connections), (ltk, false, true));
+        assert_eq!(
+            (key.ltk, key.authenticated, key.secure_connections),
+            (ltk, false, true)
+        );
         assert_eq!(smp.observed()["state"], "waiting-for-encryption");
         assert!(smp.encrypted(&key).is_empty(), "SC sends no LTK");
         // The host's identity key and address.
         smp.receive(&pdu(IDENTITY_INFORMATION, &[0; 16]), ADDRESSES);
-        smp.receive(&pdu(IDENTITY_ADDRESS_INFORMATION, &[0, 6, 5, 4, 3, 2, 1]), ADDRESSES);
+        smp.receive(
+            &pdu(IDENTITY_ADDRESS_INFORMATION, &[0, 6, 5, 4, 3, 2, 1]),
+            ADDRESSES,
+        );
         let o = smp.observed();
-        assert_eq!((o["state"].as_str(), o["bonded"].as_bool()), (Some("paired"), Some(true)));
+        assert_eq!(
+            (o["state"].as_str(), o["bonded"].as_bool()),
+            (Some("paired"), Some(true))
+        );
         assert_eq!(o["bond"]["host"], "01:02:03:04:05:06");
         // A later connection encrypts with the bond.
         smp.disconnected();
@@ -810,36 +1043,60 @@ mod tests {
         let mut smp = Smp::new(PairingConfig::default());
         let (_, _) = sc_start(&mut smp, Io::NoInputNoOutput, SC);
         smp.receive(&pdu(PAIRING_RANDOM, &[7; 16]), ADDRESSES);
-        assert_eq!(smp.receive(&pdu(PAIRING_DHKEY_CHECK, &[0; 16]), ADDRESSES), [vec![PAIRING_FAILED, DHKEY_CHECK_FAILED]]);
+        assert_eq!(
+            smp.receive(&pdu(PAIRING_DHKEY_CHECK, &[0; 16]), ADDRESSES),
+            [vec![PAIRING_FAILED, DHKEY_CHECK_FAILED]]
+        );
         assert_eq!(smp.observed()["failure"], "dhkey-check-failed");
     }
 
     #[test]
     fn numeric_comparison_waits_for_the_agent() {
-        let mut smp = Smp::new(PairingConfig { io: Io::DisplayYesNo, secure_connections: true });
+        let mut smp = Smp::new(PairingConfig {
+            io: Io::DisplayYesNo,
+            secure_connections: true,
+        });
         let (h, _) = sc_start(&mut smp, Io::KeyboardDisplay, BONDING | MITM | SC);
         let na: [u8; 16] = random();
-        let nb: [u8; 16] = smp.receive(&pdu(PAIRING_RANDOM, &na), ADDRESSES)[0][1..].try_into().unwrap();
+        let nb: [u8; 16] = smp.receive(&pdu(PAIRING_RANDOM, &na), ADDRESSES)[0][1..]
+            .try_into()
+            .unwrap();
         let number = g2(&h.x, &h.peer_x, &na, &nb);
         assert_eq!(smp.observed()["number"], format!("{number:06}"));
         assert_eq!(smp.observed()["state"], "waiting-for-confirmation");
         let (ea, eb, _) = checks(&h, na, nb, [0; 16]);
-        assert!(smp.receive(&pdu(PAIRING_DHKEY_CHECK, &ea), ADDRESSES).is_empty(), "held until the agent confirms");
-        assert_eq!(smp.confirm_number(true).unwrap(), [pdu(PAIRING_DHKEY_CHECK, &eb)]);
+        assert!(
+            smp.receive(&pdu(PAIRING_DHKEY_CHECK, &ea), ADDRESSES)
+                .is_empty(),
+            "held until the agent confirms"
+        );
+        assert_eq!(
+            smp.confirm_number(true).unwrap(),
+            [pdu(PAIRING_DHKEY_CHECK, &eb)]
+        );
         assert!(smp.key_for(0, [0; 8]).unwrap().authenticated);
     }
 
     #[test]
     fn a_number_refused_fails() {
-        let mut smp = Smp::new(PairingConfig { io: Io::DisplayYesNo, secure_connections: true });
+        let mut smp = Smp::new(PairingConfig {
+            io: Io::DisplayYesNo,
+            secure_connections: true,
+        });
         sc_start(&mut smp, Io::KeyboardDisplay, MITM | SC);
         smp.receive(&pdu(PAIRING_RANDOM, &[1; 16]), ADDRESSES);
-        assert_eq!(smp.confirm_number(false).unwrap(), [vec![PAIRING_FAILED, NUMERIC_COMPARISON_FAILED]]);
+        assert_eq!(
+            smp.confirm_number(false).unwrap(),
+            [vec![PAIRING_FAILED, NUMERIC_COMPARISON_FAILED]]
+        );
     }
 
     #[test]
     fn secure_connections_passkey_runs_twenty_rounds() {
-        let mut smp = Smp::new(PairingConfig { io: Io::KeyboardOnly, secure_connections: true });
+        let mut smp = Smp::new(PairingConfig {
+            io: Io::KeyboardOnly,
+            secure_connections: true,
+        });
         let (h, out) = sc_start(&mut smp, Io::KeyboardDisplay, MITM | SC);
         assert!(out.is_empty(), "no confirm value before the passkey rounds");
         let passkey = 123_456u32;
@@ -857,57 +1114,103 @@ mod tests {
                 first = false;
             }
             let cb = cb.remove(0);
-            nb = smp.receive(&pdu(PAIRING_RANDOM, &na), ADDRESSES)[0][1..].try_into().unwrap();
+            nb = smp.receive(&pdu(PAIRING_RANDOM, &na), ADDRESSES)[0][1..]
+                .try_into()
+                .unwrap();
             assert_eq!(&cb[1..], f4(&h.peer_x, &h.x, &nb, z), "round {i}");
         }
         let (ea, eb, _) = checks(&h, na, nb, passkey_value(passkey));
-        assert_eq!(smp.receive(&pdu(PAIRING_DHKEY_CHECK, &ea), ADDRESSES), [pdu(PAIRING_DHKEY_CHECK, &eb)]);
+        assert_eq!(
+            smp.receive(&pdu(PAIRING_DHKEY_CHECK, &ea), ADDRESSES),
+            [pdu(PAIRING_DHKEY_CHECK, &eb)]
+        );
     }
 
     #[test]
     fn a_wrong_passkey_fails_its_round() {
-        let mut smp = Smp::new(PairingConfig { io: Io::KeyboardOnly, secure_connections: true });
+        let mut smp = Smp::new(PairingConfig {
+            io: Io::KeyboardOnly,
+            secure_connections: true,
+        });
         let (h, _) = sc_start(&mut smp, Io::KeyboardDisplay, MITM | SC);
         // The host's passkey has bit 0 set; the agent types one without it.
         let na: [u8; 16] = random();
-        smp.receive(&pdu(PAIRING_CONFIRM, &f4(&h.x, &h.peer_x, &na, 0x81)), ADDRESSES);
+        smp.receive(
+            &pdu(PAIRING_CONFIRM, &f4(&h.x, &h.peer_x, &na, 0x81)),
+            ADDRESSES,
+        );
         smp.passkey(2).unwrap();
-        assert_eq!(smp.receive(&pdu(PAIRING_RANDOM, &na), ADDRESSES), [vec![PAIRING_FAILED, CONFIRM_VALUE_FAILED]]);
+        assert_eq!(
+            smp.receive(&pdu(PAIRING_RANDOM, &na), ADDRESSES),
+            [vec![PAIRING_FAILED, CONFIRM_VALUE_FAILED]]
+        );
     }
 
     #[test]
     fn legacy_passkey_displayed_then_its_ltk_distributed() {
-        let mut smp = Smp::new(PairingConfig { io: Io::DisplayOnly, secure_connections: false });
+        let mut smp = Smp::new(PairingConfig {
+            io: Io::DisplayOnly,
+            secure_connections: false,
+        });
         let preq = request(Io::KeyboardDisplay, BONDING | MITM | SC);
         let pres: [u8; 7] = smp.receive(&preq, ADDRESSES).remove(0).try_into().unwrap();
         assert_eq!(pres[3] & SC, 0, "legacy");
         let passkey: u32 = smp.observed()["passkey"].as_str().unwrap().parse().unwrap();
         let tk = passkey_value(passkey);
         let (a, b) = (ADDRESSES.initiator, ADDRESSES.responder);
-        let confirm = |r: &[u8; 16]| c1(&tk, r, &preq, &pres, a[6], a[..6].try_into().unwrap(), b[6], b[..6].try_into().unwrap());
+        let confirm = |r: &[u8; 16]| {
+            c1(
+                &tk,
+                r,
+                &preq,
+                &pres,
+                a[6],
+                a[..6].try_into().unwrap(),
+                b[6],
+                b[..6].try_into().unwrap(),
+            )
+        };
         let mrand: [u8; 16] = random();
-        let sconfirm = smp.receive(&pdu(PAIRING_CONFIRM, &confirm(&mrand)), ADDRESSES).remove(0);
-        let srand: [u8; 16] = smp.receive(&pdu(PAIRING_RANDOM, &mrand), ADDRESSES)[0][1..].try_into().unwrap();
+        let sconfirm = smp
+            .receive(&pdu(PAIRING_CONFIRM, &confirm(&mrand)), ADDRESSES)
+            .remove(0);
+        let srand: [u8; 16] = smp.receive(&pdu(PAIRING_RANDOM, &mrand), ADDRESSES)[0][1..]
+            .try_into()
+            .unwrap();
         assert_eq!(&sconfirm[1..], confirm(&srand));
         let stk = smp.key_for(0, [0; 8]).unwrap();
         assert_eq!(stk.ltk, s1(&tk, &srand, &mrand));
         let keys = smp.encrypted(&stk);
-        assert_eq!((keys[0][0], keys[1][0]), (ENCRYPTION_INFORMATION, CENTRAL_IDENTIFICATION));
+        assert_eq!(
+            (keys[0][0], keys[1][0]),
+            (ENCRYPTION_INFORMATION, CENTRAL_IDENTIFICATION)
+        );
         let ediv = u16::from_le_bytes([keys[1][1], keys[1][2]]);
-        let bond = smp.key_for(ediv, keys[1][3..11].try_into().unwrap()).expect("the distributed LTK");
+        let bond = smp
+            .key_for(ediv, keys[1][3..11].try_into().unwrap())
+            .expect("the distributed LTK");
         assert_eq!(&bond.ltk[..], &keys[0][1..]);
         assert!(bond.authenticated);
         smp.receive(&pdu(IDENTITY_INFORMATION, &[0; 16]), ADDRESSES);
-        smp.receive(&pdu(IDENTITY_ADDRESS_INFORMATION, &[0, 6, 5, 4, 3, 2, 1]), ADDRESSES);
+        smp.receive(
+            &pdu(IDENTITY_ADDRESS_INFORMATION, &[0, 6, 5, 4, 3, 2, 1]),
+            ADDRESSES,
+        );
         assert_eq!(smp.observed()["state"], "paired");
     }
 
     #[test]
     fn a_wrong_legacy_confirm_fails() {
-        let mut smp = Smp::new(PairingConfig { io: Io::NoInputNoOutput, secure_connections: false });
+        let mut smp = Smp::new(PairingConfig {
+            io: Io::NoInputNoOutput,
+            secure_connections: false,
+        });
         smp.receive(&request(Io::NoInputNoOutput, 0), ADDRESSES);
         smp.receive(&pdu(PAIRING_CONFIRM, &[0; 16]), ADDRESSES);
-        assert_eq!(smp.receive(&pdu(PAIRING_RANDOM, &[1; 16]), ADDRESSES), [vec![PAIRING_FAILED, CONFIRM_VALUE_FAILED]]);
+        assert_eq!(
+            smp.receive(&pdu(PAIRING_RANDOM, &[1; 16]), ADDRESSES),
+            [vec![PAIRING_FAILED, CONFIRM_VALUE_FAILED]]
+        );
     }
 
     #[test]
@@ -915,7 +1218,13 @@ mod tests {
         let mut smp = Smp::new(PairingConfig::default());
         let mut preq = request(Io::NoInputNoOutput, 0);
         preq[4] = 6;
-        assert_eq!(smp.receive(&preq, ADDRESSES), [vec![PAIRING_FAILED, ENCRYPTION_KEY_SIZE]]);
-        assert_eq!(truncated([0xFF; 16], 7), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            smp.receive(&preq, ADDRESSES),
+            [vec![PAIRING_FAILED, ENCRYPTION_KEY_SIZE]]
+        );
+        assert_eq!(
+            truncated([0xFF; 16], 7),
+            [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
     }
 }

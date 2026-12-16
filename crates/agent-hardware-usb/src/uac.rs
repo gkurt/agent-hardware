@@ -42,7 +42,10 @@ pub(crate) struct FeatureUnit {
 
 impl Default for FeatureUnit {
     fn default() -> Self {
-        FeatureUnit { muted: false, volume: VOLUME_MAX }
+        FeatureUnit {
+            muted: false,
+            volume: VOLUME_MAX,
+        }
     }
 }
 
@@ -53,12 +56,20 @@ impl FeatureUnit {
 
     /// The linear gain the settings call for.
     pub fn gain(&self) -> f32 {
-        if self.muted { 0.0 } else { 10f32.powf(self.volume_db() / 20.0) }
+        if self.muted {
+            0.0
+        } else {
+            10f32.powf(self.volume_db() / 20.0)
+        }
     }
 
     /// Scale one sample by `gain`.
     pub fn apply(gain: f32, v: i16) -> i16 {
-        if gain == 1.0 { v } else { (v as f32 * gain).round() as i16 }
+        if gain == 1.0 {
+            v
+        } else {
+            (v as f32 * gain).round() as i16
+        }
     }
 
     /// A class request to the unit (§5.2.2.4): wValue is control selector and channel, wIndex
@@ -105,10 +116,29 @@ pub(crate) const SPEAKER: u16 = 0x0301;
 pub(crate) const HEADSET: u16 = 0x0402;
 
 /// An input terminal (§4.3.2.1): `channels` channels with spatial positions `config`.
-pub(crate) fn input_terminal(id: u8, terminal_type: u16, assoc: u8, channels: u8, config: u16) -> Vec<u8> {
+pub(crate) fn input_terminal(
+    id: u8,
+    terminal_type: u16,
+    assoc: u8,
+    channels: u8,
+    config: u16,
+) -> Vec<u8> {
     let [t0, t1] = terminal_type.to_le_bytes();
     let [c0, c1] = config.to_le_bytes();
-    vec![12, CS_INTERFACE, 0x02, id, t0, t1, assoc, channels, c0, c1, 0, 0]
+    vec![
+        12,
+        CS_INTERFACE,
+        0x02,
+        id,
+        t0,
+        t1,
+        assoc,
+        channels,
+        c0,
+        c1,
+        0,
+        0,
+    ]
 }
 
 /// A feature unit (§4.3.2.5) fed by `source`: one-byte controls, mute and volume on the master
@@ -143,18 +173,56 @@ pub(crate) fn control_interface(streaming: &[u8], units: &[u8]) -> Vec<u8> {
 /// A streaming interface of 48 kHz 16-bit PCM in `channels` channels, linked to terminal
 /// `terminal`, on isochronous `endpoint` (its address: bit 7 set for IN). `sync` is the
 /// endpoint's bmAttributes: 0x05 asynchronous, 0x09 adaptive (§3.7.2.2).
-pub(crate) fn streaming_interface(interface: u8, terminal: u8, channels: u8, endpoint: u8, sync: u8) -> Vec<u8> {
+pub(crate) fn streaming_interface(
+    interface: u8,
+    terminal: u8,
+    channels: u8,
+    endpoint: u8,
+    sync: u8,
+) -> Vec<u8> {
     let packet = (SAMPLE_RATE as usize / 1000 * channels as usize * 2) as u16;
     let mut d = Vec::new();
     // Alt 0: zero bandwidth, so the host can idle the stream (§4.5.1).
-    d.extend_from_slice(&[9, descriptors::DT_INTERFACE, interface, 0, 0, 0x01, 0x02, 0, 0]);
+    d.extend_from_slice(&[
+        9,
+        descriptors::DT_INTERFACE,
+        interface,
+        0,
+        0,
+        0x01,
+        0x02,
+        0,
+        0,
+    ]);
     // Alt 1: streaming, one endpoint.
-    d.extend_from_slice(&[9, descriptors::DT_INTERFACE, interface, 1, 1, 0x01, 0x02, 0, 0]);
+    d.extend_from_slice(&[
+        9,
+        descriptors::DT_INTERFACE,
+        interface,
+        1,
+        1,
+        0x01,
+        0x02,
+        0,
+        0,
+    ]);
     // AS general (§4.5.2): 1 frame of delay, PCM.
     d.extend_from_slice(&[7, CS_INTERFACE, 0x01, terminal, 1, 0x01, 0x00]);
     // Type I format (Formats 1.0 §2.2.5): 2-byte subframes, 16 bits, one fixed rate.
     let rate = SAMPLE_RATE.to_le_bytes();
-    d.extend_from_slice(&[11, CS_INTERFACE, 0x02, 1, channels, 2, 16, 1, rate[0], rate[1], rate[2]]);
+    d.extend_from_slice(&[
+        11,
+        CS_INTERFACE,
+        0x02,
+        1,
+        channels,
+        2,
+        16,
+        1,
+        rate[0],
+        rate[1],
+        rate[2],
+    ]);
     // Standard AS isochronous endpoint (§4.6.1.1, 9 bytes): one packet a frame.
     d.extend_from_slice(&[9, descriptors::DT_ENDPOINT, endpoint, sync]);
     d.extend_from_slice(&packet.to_le_bytes());
@@ -185,7 +253,13 @@ pub fn descriptors(identity: &Identity) -> (Vec<u8>, Vec<u8>) {
     ]
     .concat();
     let mut body = control_interface(&[AS_INTERFACE as u8], &units);
-    body.extend(streaming_interface(AS_INTERFACE as u8, 3, 1, 0x80 | STREAM_EP, 0x05));
+    body.extend(streaming_interface(
+        AS_INTERFACE as u8,
+        3,
+        1,
+        0x80 | STREAM_EP,
+        0x05,
+    ));
     (device, configuration(2, &body))
 }
 
@@ -271,7 +345,10 @@ impl UacDevice {
             identity,
             device_descriptor,
             configuration,
-            inner: Mutex::new(Inner { configured: false, capture: Capture::default() }),
+            inner: Mutex::new(Inner {
+                configured: false,
+                capture: Capture::default(),
+            }),
             ready: Notify::new(),
         })
     }
@@ -312,10 +389,19 @@ impl Function for UacDevice {
                 self.lock().capture.streaming = setup.value == 1;
                 ControlReply::Ack
             }
-            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => ControlReply::Data(vec![self.lock().capture.streaming as u8]),
-            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => self.lock().capture.feature.request(setup, data),
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration)
-                .unwrap_or(ControlReply::Stall),
+            (0, 1, GET_INTERFACE) if setup.index == AS_INTERFACE => {
+                ControlReply::Data(vec![self.lock().capture.streaming as u8])
+            }
+            (1, 1, _) if setup.index == (FEATURE_UNIT as u16) << 8 => {
+                self.lock().capture.feature.request(setup, data)
+            }
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -364,30 +450,59 @@ mod tests {
     fn descriptor_layout() {
         let (device, config) = descriptors(&identity());
         assert_eq!((device.len(), device[4]), (18, 0));
-        assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, config.len());
+        assert_eq!(
+            u16::from_le_bytes([config[2], config[3]]) as usize,
+            config.len()
+        );
         let mut kinds = Vec::new();
         let mut i = 0;
         while i < config.len() {
             let (len, kind) = (config[i] as usize, config[i + 1]);
-            assert!(len >= 2 && i + len <= config.len(), "descriptor at {i} overruns");
-            kinds.push((kind, if kind >= CS_INTERFACE { config[i + 2] } else { 0 }));
+            assert!(
+                len >= 2 && i + len <= config.len(),
+                "descriptor at {i} overruns"
+            );
+            kinds.push((
+                kind,
+                if kind >= CS_INTERFACE {
+                    config[i + 2]
+                } else {
+                    0
+                },
+            ));
             i += len;
         }
         assert_eq!(
             kinds,
             vec![
-                (2, 0), (4, 0), (CS_INTERFACE, 1), (CS_INTERFACE, 2), (CS_INTERFACE, 6), (CS_INTERFACE, 3),
-                (4, 0), (4, 0), (CS_INTERFACE, 1), (CS_INTERFACE, 2), (5, 0), (CS_ENDPOINT, 1),
+                (2, 0),
+                (4, 0),
+                (CS_INTERFACE, 1),
+                (CS_INTERFACE, 2),
+                (CS_INTERFACE, 6),
+                (CS_INTERFACE, 3),
+                (4, 0),
+                (4, 0),
+                (CS_INTERFACE, 1),
+                (CS_INTERFACE, 2),
+                (5, 0),
+                (CS_ENDPOINT, 1),
             ]
         );
         // The AC header's wTotalLength covers itself, both terminals and the feature unit.
-        assert_eq!(u16::from_le_bytes([config[18 + 5], config[18 + 6]]), 9 + 12 + 9 + 9);
+        assert_eq!(
+            u16::from_le_bytes([config[18 + 5], config[18 + 6]]),
+            9 + 12 + 9 + 9
+        );
     }
 
     /// Read one isochronous RET_SUBMIT of `n` packets: (status, packed data, actual lengths).
     async fn iso_reply(host: &mut DuplexStream, n: usize) -> (i32, Vec<u8>, Vec<u32>) {
         let mut h = [0u8; HEADER_LEN];
-        timeout(Duration::from_secs(2), host.read_exact(&mut h)).await.expect("reply in time").unwrap();
+        timeout(Duration::from_secs(2), host.read_exact(&mut h))
+            .await
+            .expect("reply in time")
+            .unwrap();
         let be = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
         let mut data = vec![0u8; be(&h, 24) as usize];
         host.read_exact(&mut data).await.unwrap();
@@ -401,7 +516,12 @@ mod tests {
         let (mut host, dev_end) = tokio::io::duplex(256 * 1024);
         tokio::spawn(serve(dev_end, mic.clone()));
         // SET_INTERFACE(1, alt 1): start streaming.
-        assert_eq!(control_out(&mut host, 1, [0x01, 0x0B, 1, 0, 1, 0, 0, 0], &[]).await.status, 0);
+        assert_eq!(
+            control_out(&mut host, 1, [0x01, 0x0B, 1, 0, 1, 0, 0, 0], &[])
+                .await
+                .status,
+            0
+        );
         host
     }
 
@@ -415,7 +535,9 @@ mod tests {
         // Queue three 10-packet transfers at once, as a driver does; they complete 10 ms apart.
         let began = Instant::now();
         for seq in 2..5 {
-            host.write_all(&cmd_submit_iso_in(seq, 1, &[PACKET_BYTES as u32; 10])).await.unwrap();
+            host.write_all(&cmd_submit_iso_in(seq, 1, &[PACKET_BYTES as u32; 10]))
+                .await
+                .unwrap();
         }
         let mut samples = Vec::new();
         for _ in 0..3 {
@@ -425,7 +547,10 @@ mod tests {
             samples.extend(data.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
         }
         let elapsed = began.elapsed();
-        assert!(elapsed >= Duration::from_millis(29), "30 ms of audio took only {elapsed:?}");
+        assert!(
+            elapsed >= Duration::from_millis(29),
+            "30 ms of audio took only {elapsed:?}"
+        );
         assert_eq!(samples.len(), 30 * SAMPLES_PER_PACKET);
         // 1 kHz is 48 samples a cycle: 30 rising zero crossings in 30 ms.
         let rising = samples.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
@@ -443,15 +568,33 @@ mod tests {
         assert_eq!(i16::from_le_bytes([min.data[0], min.data[1]]), VOLUME_MIN);
         // SET_CUR volume to -20 dB: the peak falls to a tenth.
         let v = (-20i16 * 256).to_le_bytes();
-        assert_eq!(control_out(&mut host, 3, [0x21, 0x01, 0, 2, 0, 2, 2, 0], &v).await.status, 0);
+        assert_eq!(
+            control_out(&mut host, 3, [0x21, 0x01, 0, 2, 0, 2, 2, 0], &v)
+                .await
+                .status,
+            0
+        );
         assert_eq!(mic.view().volume_db, -20.0);
-        host.write_all(&cmd_submit_iso_in(4, 1, &[PACKET_BYTES as u32])).await.unwrap();
+        host.write_all(&cmd_submit_iso_in(4, 1, &[PACKET_BYTES as u32]))
+            .await
+            .unwrap();
         let (_, data, _) = iso_reply(&mut host, 1).await;
-        let peak = data.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).max().unwrap();
+        let peak = data
+            .chunks(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .max()
+            .unwrap();
         assert!((815..=825).contains(&peak), "peak {peak}");
         // Mute: silence.
-        assert_eq!(control_out(&mut host, 5, [0x21, 0x01, 0, 1, 0, 2, 1, 0], &[1]).await.status, 0);
-        host.write_all(&cmd_submit_iso_in(6, 1, &[PACKET_BYTES as u32])).await.unwrap();
+        assert_eq!(
+            control_out(&mut host, 5, [0x21, 0x01, 0, 1, 0, 2, 1, 0], &[1])
+                .await
+                .status,
+            0
+        );
+        host.write_all(&cmd_submit_iso_in(6, 1, &[PACKET_BYTES as u32]))
+            .await
+            .unwrap();
         let (_, data, _) = iso_reply(&mut host, 1).await;
         assert!(data.iter().all(|&b| b == 0));
         assert!(mic.view().muted);
@@ -461,13 +604,22 @@ mod tests {
     async fn unlinked_transfers_never_complete() {
         let mic = UacDevice::new(identity());
         let mut host = start(&mic).await;
-        host.write_all(&cmd_submit_iso_in(2, 1, &[PACKET_BYTES as u32; 50])).await.unwrap();
-        host.write_all(&crate::usbip::cmd_unlink(3, 2)).await.unwrap();
+        host.write_all(&cmd_submit_iso_in(2, 1, &[PACKET_BYTES as u32; 50]))
+            .await
+            .unwrap();
+        host.write_all(&crate::usbip::cmd_unlink(3, 2))
+            .await
+            .unwrap();
         let r = reply_dir(&mut host, false).await;
-        assert_eq!((r.command, r.status), (crate::usbip::RET_UNLINK, crate::usbip::STATUS_UNLINKED));
+        assert_eq!(
+            (r.command, r.status),
+            (crate::usbip::RET_UNLINK, crate::usbip::STATUS_UNLINKED)
+        );
         // The next transfer runs on a fresh clock: 1 ms, not 51.
         let began = Instant::now();
-        host.write_all(&cmd_submit_iso_in(4, 1, &[PACKET_BYTES as u32])).await.unwrap();
+        host.write_all(&cmd_submit_iso_in(4, 1, &[PACKET_BYTES as u32]))
+            .await
+            .unwrap();
         iso_reply(&mut host, 1).await;
         assert!(began.elapsed() < Duration::from_millis(40));
     }

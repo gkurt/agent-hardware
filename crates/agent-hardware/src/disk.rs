@@ -36,11 +36,19 @@ impl Drop for Image {
 impl Image {
     /// An existing image, used in place: the host's writes change it.
     pub fn existing(path: PathBuf) -> Result<Image> {
-        let len = std::fs::metadata(&path).map_err(|e| Error::from_io(&format!("reading {}", path.display()), &e))?.len();
+        let len = std::fs::metadata(&path)
+            .map_err(|e| Error::from_io(&format!("reading {}", path.display()), &e))?
+            .len();
         if !path.is_file() || len < 512 {
-            return Err(Error::invalid(format!("{} is not a disk image", path.display())));
+            return Err(Error::invalid(format!(
+                "{} is not a disk image",
+                path.display()
+            )));
         }
-        Ok(Image { path, temporary: false })
+        Ok(Image {
+            path,
+            temporary: false,
+        })
     }
 
     /// A new FAT image of `size` bytes (default: 64 MiB, or more if `from` needs it), holding a
@@ -49,7 +57,10 @@ impl Image {
         let needed = match from {
             Some(dir) => {
                 if !dir.is_dir() {
-                    return Err(Error::invalid(format!("{} is not a directory", dir.display())));
+                    return Err(Error::invalid(format!(
+                        "{} is not a directory",
+                        dir.display()
+                    )));
                 }
                 (tree_bytes(dir, 0)? as f64 * OVERHEAD) as u64 + SLACK_BYTES
             }
@@ -68,7 +79,8 @@ impl Image {
             None => disk_bytes(DEFAULT_DISK_BYTES.max(needed.div_ceil(1 << 20) << 20))?,
         };
 
-        let path = std::env::temp_dir().join(format!("agent-hardware-{name}-{}.img", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("agent-hardware-{name}-{}.img", std::process::id()));
         let file = crate::paths::private_file()
             .read(true)
             .write(true)
@@ -76,17 +88,25 @@ impl Image {
             .open(&path)
             .map_err(|e| Error::from_io(&format!("creating {}", path.display()), &e))?;
         // From here the file is removed again if anything fails.
-        let image = Image { path, temporary: true };
+        let image = Image {
+            path,
+            temporary: true,
+        };
         let io = |what: &str| {
             let what = what.to_string();
             move |e: std::io::Error| Error::internal(format!("{what}: {e}"))
         };
         file.set_len(bytes).map_err(io("sizing the image"))?;
         let mut file = file;
-        fatfs::format_volume(&mut file, fatfs::FormatVolumeOptions::new().volume_label(LABEL)).map_err(io("formatting"))?;
+        fatfs::format_volume(
+            &mut file,
+            fatfs::FormatVolumeOptions::new().volume_label(LABEL),
+        )
+        .map_err(io("formatting"))?;
         if let Some(dir) = from {
             file.seek(SeekFrom::Start(0)).map_err(io("rewinding"))?;
-            let fs = fatfs::FileSystem::new(&mut file, fatfs::FsOptions::new()).map_err(io("mounting the new image"))?;
+            let fs = fatfs::FileSystem::new(&mut file, fatfs::FsOptions::new())
+                .map_err(io("mounting the new image"))?;
             copy_in(dir, &fs.root_dir(), 0)?;
             fs.unmount().map_err(io("finishing the image"))?;
         }
@@ -97,10 +117,16 @@ impl Image {
 /// Bytes of regular files under `dir` (symlinks are not followed).
 fn tree_bytes(dir: &Path, depth: usize) -> Result<u64> {
     if depth > MAX_DEPTH {
-        return Err(Error::invalid(format!("{} is nested too deep", dir.display())));
+        return Err(Error::invalid(format!(
+            "{} is nested too deep",
+            dir.display()
+        )));
     }
     let mut total = 0;
-    for entry in std::fs::read_dir(dir).map_err(|e| Error::from_io(&format!("reading {}", dir.display()), &e))?.flatten() {
+    for entry in std::fs::read_dir(dir)
+        .map_err(|e| Error::from_io(&format!("reading {}", dir.display()), &e))?
+        .flatten()
+    {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
             total += tree_bytes(&entry.path(), depth + 1)?;
@@ -111,20 +137,36 @@ fn tree_bytes(dir: &Path, depth: usize) -> Result<u64> {
     Ok(total)
 }
 
-fn copy_in<T: fatfs::ReadWriteSeek>(src: &Path, dst: &fatfs::Dir<'_, T>, depth: usize) -> Result<()> {
+fn copy_in<T: fatfs::ReadWriteSeek>(
+    src: &Path,
+    dst: &fatfs::Dir<'_, T>,
+    depth: usize,
+) -> Result<()> {
     if depth > MAX_DEPTH {
-        return Err(Error::invalid(format!("{} is nested too deep", src.display())));
+        return Err(Error::invalid(format!(
+            "{} is nested too deep",
+            src.display()
+        )));
     }
-    let read = |e: std::io::Error, p: &Path| Error::from_io(&format!("reading {}", p.display()), &e);
+    let read =
+        |e: std::io::Error, p: &Path| Error::from_io(&format!("reading {}", p.display()), &e);
     for entry in std::fs::read_dir(src).map_err(|e| read(e, src))?.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
-            return Err(Error::invalid(format!("{} has a name that is not UTF-8", entry.path().display())));
+            return Err(Error::invalid(format!(
+                "{} has a name that is not UTF-8",
+                entry.path().display()
+            )));
         };
-        let write = |e: std::io::Error| Error::internal(format!("writing {name} to the disk image: {e}"));
+        let write =
+            |e: std::io::Error| Error::internal(format!("writing {name} to the disk image: {e}"));
         if ft.is_dir() {
-            copy_in(&entry.path(), &dst.create_dir(name).map_err(write)?, depth + 1)?;
+            copy_in(
+                &entry.path(),
+                &dst.create_dir(name).map_err(write)?,
+                depth + 1,
+            )?;
         } else if ft.is_file() {
             let mut from = std::fs::File::open(entry.path()).map_err(|e| read(e, &entry.path()))?;
             let mut to = dst.create_file(name).map_err(write)?;
@@ -154,7 +196,10 @@ impl Seek for ReadOnly {
 
 impl Write for ReadOnly {
     fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the disk is read for listing only"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the disk is read for listing only",
+        ))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -183,7 +228,8 @@ pub struct Listing {
 }
 
 fn mount(path: &Path) -> Result<fatfs::FileSystem<ReadOnly>> {
-    let file = std::fs::File::open(path).map_err(|e| Error::from_io(&format!("opening {}", path.display()), &e))?;
+    let file = std::fs::File::open(path)
+        .map_err(|e| Error::from_io(&format!("opening {}", path.display()), &e))?;
     fatfs::FileSystem::new(ReadOnly(file), fatfs::FsOptions::new()).map_err(|e| {
         Error::new(ErrorCode::Unsupported, format!("the disk holds no FAT filesystem this can read ({e}); the host may have reformatted it"))
     })
@@ -193,9 +239,10 @@ fn mount(path: &Path) -> Result<fatfs::FileSystem<ReadOnly>> {
 pub fn files(image: &Path, out: Option<&Path>) -> Result<Listing> {
     let fs = mount(image)?;
     if let Some(o) = out {
-        std::fs::create_dir_all(o).map_err(|e| Error::from_io(&format!("creating {}", o.display()), &e))?;
+        std::fs::create_dir_all(o)
+            .map_err(|e| Error::from_io(&format!("creating {}", o.display()), &e))?;
     }
-    let io =|e: std::io::Error| Error::internal(format!("reading the disk: {e}"));
+    let io = |e: std::io::Error| Error::internal(format!("reading the disk: {e}"));
     let stats = fs.stats().map_err(io)?;
     let mut listing = Listing {
         label: fs.volume_label().trim_end().to_string(),
@@ -208,7 +255,13 @@ pub fn files(image: &Path, out: Option<&Path>) -> Result<Listing> {
     Ok(listing)
 }
 
-fn walk(dir: &fatfs::Dir<'_, ReadOnly>, prefix: &str, out: Option<&Path>, listing: &mut Listing, depth: usize) -> Result<()> {
+fn walk(
+    dir: &fatfs::Dir<'_, ReadOnly>,
+    prefix: &str,
+    out: Option<&Path>,
+    listing: &mut Listing,
+    depth: usize,
+) -> Result<()> {
     if depth > MAX_DEPTH {
         return Ok(());
     }
@@ -222,22 +275,37 @@ fn walk(dir: &fatfs::Dir<'_, ReadOnly>, prefix: &str, out: Option<&Path>, listin
             listing.truncated = true;
             return Ok(());
         }
-        let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        let path = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
         // FAT names cannot hold '/', '\' or NUL, and '.'/'..' were skipped, so a path stays
         // inside `out`.
         let target = out.map(|o| o.join(&path));
         if entry.is_dir() {
             if let Some(t) = &target {
-                std::fs::create_dir_all(t).map_err(|e| Error::from_io(&format!("creating {}", t.display()), &e))?;
+                std::fs::create_dir_all(t)
+                    .map_err(|e| Error::from_io(&format!("creating {}", t.display()), &e))?;
             }
-            listing.entries.push(Entry { path: path.clone(), kind: "dir", size: 0 });
+            listing.entries.push(Entry {
+                path: path.clone(),
+                kind: "dir",
+                size: 0,
+            });
             walk(&entry.to_dir(), &path, out, listing, depth + 1)?;
         } else {
             if let Some(t) = &target {
-                let mut to = std::fs::File::create(t).map_err(|e| Error::from_io(&format!("creating {}", t.display()), &e))?;
-                std::io::copy(&mut entry.to_file(), &mut to).map_err(|e| Error::internal(format!("copying {path}: {e}")))?;
+                let mut to = std::fs::File::create(t)
+                    .map_err(|e| Error::from_io(&format!("creating {}", t.display()), &e))?;
+                std::io::copy(&mut entry.to_file(), &mut to)
+                    .map_err(|e| Error::internal(format!("copying {path}: {e}")))?;
             }
-            listing.entries.push(Entry { path, kind: "file", size: entry.len() });
+            listing.entries.push(Entry {
+                path,
+                kind: "file",
+                size: entry.len(),
+            });
         }
     }
     Ok(())
@@ -253,24 +321,50 @@ mod tests {
         let src = base.join("src");
         std::fs::create_dir_all(src.join("docs")).unwrap();
         std::fs::write(src.join("hello.txt"), b"hello").unwrap();
-        std::fs::write(src.join("docs").join("A long file name.md"), vec![b'x'; 70_000]).unwrap();
+        std::fs::write(
+            src.join("docs").join("A long file name.md"),
+            vec![b'x'; 70_000],
+        )
+        .unwrap();
 
         let image = Image::create("test", None, Some(&src)).unwrap();
-        assert_eq!(std::fs::metadata(&image.path).unwrap().len(), DEFAULT_DISK_BYTES);
+        assert_eq!(
+            std::fs::metadata(&image.path).unwrap().len(),
+            DEFAULT_DISK_BYTES
+        );
         let out = base.join("out");
         let listing = files(&image.path, Some(&out)).unwrap();
         assert_eq!(listing.label, "AGENT HW");
-        let mut paths: Vec<_> = listing.entries.iter().map(|e| (e.path.as_str(), e.kind, e.size)).collect();
+        let mut paths: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.kind, e.size))
+            .collect();
         paths.sort();
-        assert_eq!(paths, vec![("docs", "dir", 0), ("docs/A long file name.md", "file", 70_000), ("hello.txt", "file", 5)]);
+        assert_eq!(
+            paths,
+            vec![
+                ("docs", "dir", 0),
+                ("docs/A long file name.md", "file", 70_000),
+                ("hello.txt", "file", 5)
+            ]
+        );
         assert_eq!(std::fs::read(out.join("hello.txt")).unwrap(), b"hello");
-        assert_eq!(std::fs::read(out.join("docs/A long file name.md")).unwrap().len(), 70_000);
+        assert_eq!(
+            std::fs::read(out.join("docs/A long file name.md"))
+                .unwrap()
+                .len(),
+            70_000
+        );
         assert!(listing.free > 60 << 20);
 
         let path = image.path.clone();
         drop(image);
         assert!(!path.exists(), "a temporary image goes with its device");
-        assert!(Image::create("small", Some(1 << 20), Some(&src)).is_err(), "too small for the files");
+        assert!(
+            Image::create("small", Some(1 << 20), Some(&src)).is_err(),
+            "too small for the files"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 }

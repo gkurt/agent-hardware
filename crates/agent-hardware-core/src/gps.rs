@@ -33,7 +33,15 @@ pub struct Fix {
 impl Fix {
     /// A fix at `at` with a good, stationary signal.
     pub fn at(at: Coord) -> Fix {
-        Fix { lat: at[0], lon: at[1], alt: 0.0, speed: 0.0, heading: None, satellites: 9, hdop: 0.9 }
+        Fix {
+            lat: at[0],
+            lon: at[1],
+            alt: 0.0,
+            speed: 0.0,
+            heading: None,
+            satellites: 9,
+            hdop: 0.9,
+        }
     }
 }
 
@@ -50,22 +58,32 @@ impl GpsState {
     pub fn validate(&self) -> Result<()> {
         let Some(fix) = &self.fix else {
             if !self.route.is_empty() {
-                return Err(Error::invalid("a receiver with no fix cannot follow a route"));
+                return Err(Error::invalid(
+                    "a receiver with no fix cannot follow a route",
+                ));
             }
             return Ok(());
         };
         coord([fix.lat, fix.lon])?;
         if !fix.alt.is_finite() || !(-1000.0..=100_000.0).contains(&fix.alt) {
-            return Err(Error::invalid(format!("altitude {} is outside -1000..100000 m", fix.alt)));
+            return Err(Error::invalid(format!(
+                "altitude {} is outside -1000..100000 m",
+                fix.alt
+            )));
         }
         // NMEA carries speed in knots with no fixed width; 1000 m/s is past any vehicle a
         // receiver reports for (they cut out at 515 m/s under export rules anyway).
         if !fix.speed.is_finite() || !(0.0..=1000.0).contains(&fix.speed) {
-            return Err(Error::invalid(format!("speed {} is outside 0..1000 m/s", fix.speed)));
+            return Err(Error::invalid(format!(
+                "speed {} is outside 0..1000 m/s",
+                fix.speed
+            )));
         }
         if let Some(h) = fix.heading {
             if !h.is_finite() || !(0.0..360.0).contains(&h) {
-                return Err(Error::invalid(format!("heading {h} is outside 0..360 degrees")));
+                return Err(Error::invalid(format!(
+                    "heading {h} is outside 0..360 degrees"
+                )));
             }
         }
         // GSA lists at most 12 satellites used.
@@ -73,16 +91,23 @@ impl GpsState {
             return Err(Error::invalid("satellites is 0 to 12"));
         }
         if !fix.hdop.is_finite() || !(0.5..=99.0).contains(&fix.hdop) {
-            return Err(Error::invalid(format!("hdop {} is outside 0.5..99", fix.hdop)));
+            return Err(Error::invalid(format!(
+                "hdop {} is outside 0.5..99",
+                fix.hdop
+            )));
         }
         if self.route.len() > MAX_ROUTE {
-            return Err(Error::invalid(format!("a route has at most {MAX_ROUTE} points")));
+            return Err(Error::invalid(format!(
+                "a route has at most {MAX_ROUTE} points"
+            )));
         }
         for p in &self.route {
             coord(*p)?;
         }
         if !self.route.is_empty() && fix.speed <= 0.0 {
-            return Err(Error::invalid("a route needs a speed above 0: --speed in m/s"));
+            return Err(Error::invalid(
+                "a route needs a speed above 0: --speed in m/s",
+            ));
         }
         Ok(())
     }
@@ -90,18 +115,33 @@ impl GpsState {
 
 /// A coordinate, checked to be on the globe.
 pub fn coord(c: Coord) -> Result<Coord> {
-    if c[0].is_finite() && c[1].is_finite() && (-90.0..=90.0).contains(&c[0]) && (-180.0..=180.0).contains(&c[1]) {
+    if c[0].is_finite()
+        && c[1].is_finite()
+        && (-90.0..=90.0).contains(&c[0])
+        && (-180.0..=180.0).contains(&c[1])
+    {
         Ok(c)
     } else {
-        Err(Error::invalid(format!("{},{} is not a place: latitude -90..90, longitude -180..180", c[0], c[1])))
+        Err(Error::invalid(format!(
+            "{},{} is not a place: latitude -90..90, longitude -180..180",
+            c[0], c[1]
+        )))
     }
 }
 
 /// Parse `lat,lon` in decimal degrees.
 pub fn parse_coord(input: &str) -> Result<Coord> {
-    let bad = || Error::invalid(format!("'{input}' is not a place: lat,lon in degrees (51.5007,-0.1246)"));
+    let bad = || {
+        Error::invalid(format!(
+            "'{input}' is not a place: lat,lon in degrees (51.5007,-0.1246)"
+        ))
+    };
     let (lat, lon) = input.split_once(',').ok_or_else(bad)?;
-    coord([lat.trim().parse().map_err(|_| bad())?, lon.trim().parse().map_err(|_| bad())?]).map_err(|_| bad())
+    coord([
+        lat.trim().parse().map_err(|_| bad())?,
+        lon.trim().parse().map_err(|_| bad())?,
+    ])
+    .map_err(|_| bad())
 }
 
 /// Mean Earth radius (IUGG), metres.
@@ -139,8 +179,19 @@ pub fn travel(fix: &Fix, route: &[Coord], seconds: f64) -> (Fix, bool) {
         let heading = Some(bearing(from, to));
         if left < leg {
             let t = left / leg;
-            let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
-            return (Fix { lat: at[0], lon: at[1], heading, ..*fix }, false);
+            let at = [
+                from[0] + (to[0] - from[0]) * t,
+                from[1] + (to[1] - from[1]) * t,
+            ];
+            return (
+                Fix {
+                    lat: at[0],
+                    lon: at[1],
+                    heading,
+                    ..*fix
+                },
+                false,
+            );
         }
         left -= leg;
         from = to;
@@ -149,7 +200,16 @@ pub fn travel(fix: &Fix, route: &[Coord], seconds: f64) -> (Fix, bool) {
     let arrived = !route.is_empty();
     let speed = if arrived { 0.0 } else { fix.speed };
     let heading = if arrived { None } else { fix.heading };
-    (Fix { lat: from[0], lon: from[1], speed, heading, ..*fix }, arrived)
+    (
+        Fix {
+            lat: from[0],
+            lon: from[1],
+            speed,
+            heading,
+            ..*fix
+        },
+        arrived,
+    )
 }
 
 #[cfg(test)]
@@ -166,7 +226,10 @@ mod tests {
 
     #[test]
     fn travels_a_route_and_stops() {
-        let fix = Fix { speed: 10.0, ..Fix::at([0.0, 0.0]) };
+        let fix = Fix {
+            speed: 10.0,
+            ..Fix::at([0.0, 0.0])
+        };
         let route = [[0.0, 0.001], [0.001, 0.001]];
         let first = distance([0.0, 0.0], route[0]);
         let (halfway, arrived) = travel(&fix, &route, first / 20.0);
@@ -174,14 +237,30 @@ mod tests {
         assert!((halfway.lon - 0.0005).abs() < 1e-9 && halfway.lat == 0.0);
         assert!((halfway.heading.unwrap() - 90.0).abs() < 1e-6);
         let (second_leg, _) = travel(&fix, &route, first / 10.0 + 1.0);
-        assert!((second_leg.heading.unwrap() - 0.0).abs() < 1e-3, "turned north: {second_leg:?}");
+        assert!(
+            (second_leg.heading.unwrap() - 0.0).abs() < 1e-3,
+            "turned north: {second_leg:?}"
+        );
         let (end, arrived) = travel(&fix, &route, 1e6);
         assert!(arrived);
-        assert_eq!((end.lat, end.lon, end.speed, end.heading), (0.001, 0.001, 0.0, None));
+        assert_eq!(
+            (end.lat, end.lon, end.speed, end.heading),
+            (0.001, 0.001, 0.0, None)
+        );
         // No route: it stays put and keeps what it was given.
-        let (still, arrived) = travel(&Fix { heading: Some(45.0), ..fix }, &[], 100.0);
+        let (still, arrived) = travel(
+            &Fix {
+                heading: Some(45.0),
+                ..fix
+            },
+            &[],
+            100.0,
+        );
         assert!(!arrived);
-        assert_eq!((still.lat, still.speed, still.heading), (0.0, 10.0, Some(45.0)));
+        assert_eq!(
+            (still.lat, still.speed, still.heading),
+            (0.0, 10.0, Some(45.0))
+        );
     }
 
     #[test]
@@ -189,13 +268,28 @@ mod tests {
         assert!(parse_coord("51.5,-0.12").is_ok());
         assert!(parse_coord("91,0").is_err());
         assert!(parse_coord("north").is_err());
-        let ok = GpsState { fix: Some(Fix::at([1.0, 2.0])), route: vec![] };
+        let ok = GpsState {
+            fix: Some(Fix::at([1.0, 2.0])),
+            route: vec![],
+        };
         assert!(ok.validate().is_ok());
-        let still_route = GpsState { route: vec![[1.0, 3.0]], ..ok.clone() };
+        let still_route = GpsState {
+            route: vec![[1.0, 3.0]],
+            ..ok.clone()
+        };
         assert!(still_route.validate().is_err(), "a route needs a speed");
-        let lost_route = GpsState { fix: None, route: vec![[1.0, 3.0]] };
+        let lost_route = GpsState {
+            fix: None,
+            route: vec![[1.0, 3.0]],
+        };
         assert!(lost_route.validate().is_err());
-        let fast = GpsState { fix: Some(Fix { speed: 2000.0, ..Fix::at([1.0, 2.0]) }), route: vec![] };
+        let fast = GpsState {
+            fix: Some(Fix {
+                speed: 2000.0,
+                ..Fix::at([1.0, 2.0])
+            }),
+            route: vec![],
+        };
         assert!(fast.validate().is_err());
     }
 }

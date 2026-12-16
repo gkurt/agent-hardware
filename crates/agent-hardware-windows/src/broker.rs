@@ -48,23 +48,34 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::io::FromRawHandle;
 use std::sync::{Arc, Mutex};
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE};
-use windows::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER};
+use windows::Win32::Foundation::{
+    CloseHandle, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+};
+use windows::Win32::NetworkManagement::IpHelper::{
+    GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+};
 use windows::Win32::Networking::WinSock::AF_INET;
-use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_GENERIC_READ, FILE_SHARE_NONE, FILE_WRITE_DATA, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
-    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_GENERIC_READ,
+    FILE_SHARE_NONE, FILE_WRITE_DATA, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
+    SECURITY_SQOS_PRESENT,
 };
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
+    PIPE_WAIT,
 };
 use windows::Win32::System::Services::{
-    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW, SC_MANAGER_CONNECT,
-    SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS,
-    SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOPPED,
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+    RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW,
+    SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
+    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS,
+    SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOPPED,
     SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
 };
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -92,11 +103,22 @@ const MAX_DISPLAYS: usize = 16;
 pub(crate) enum Request {
     Hello,
     /// Attach the device a USB/IP server of the client's serves at `127.0.0.1:<tcp_port>`.
-    UsbAttach { tcp_port: u16, busid: String },
-    UsbDetach { usbip_port: u32 },
+    UsbAttach {
+        tcp_port: u16,
+        busid: String,
+    },
+    UsbDetach {
+        usbip_port: u32,
+    },
     /// Create a display's software device for the client.
-    DisplayCreate { serial: String, name: String, mode: DisplayMode },
-    DisplayRemove { id: u64 },
+    DisplayCreate {
+        serial: String,
+        name: String,
+        mode: DisplayMode,
+    },
+    DisplayRemove {
+        id: u64,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -122,15 +144,24 @@ pub(crate) struct Reply {
 
 impl Reply {
     fn ok() -> Self {
-        Reply { ok: true, ..Default::default() }
+        Reply {
+            ok: true,
+            ..Default::default()
+        }
     }
 
     fn failed(error: impl Into<String>) -> Self {
-        Reply { error: Some(error.into()), ..Default::default() }
+        Reply {
+            error: Some(error.into()),
+            ..Default::default()
+        }
     }
 
     fn refused(error: impl Into<String>) -> Self {
-        Reply { refused: true, ..Reply::failed(error) }
+        Reply {
+            refused: true,
+            ..Reply::failed(error)
+        }
     }
 }
 
@@ -142,7 +173,13 @@ pub(crate) type Display = (Box<dyn Send>, String, String);
 pub(crate) trait Actions: Send + Sync + 'static {
     fn attach(&self, tcp_port: u16, busid: &str) -> std::result::Result<u32, String>;
     fn detach(&self, usbip_port: u32) -> std::result::Result<(), String>;
-    fn create_display(&self, serial: &str, name: &str, mode: DisplayMode, reader: &str) -> std::result::Result<Display, String>;
+    fn create_display(
+        &self,
+        serial: &str,
+        name: &str,
+        mode: DisplayMode,
+        reader: &str,
+    ) -> std::result::Result<Display, String>;
     /// The PID listening on `127.0.0.1:<port>`, if one is.
     fn listener(&self, port: u16) -> Option<u32> {
         loopback_listener(port)
@@ -154,17 +191,26 @@ pub(crate) struct Native;
 
 impl Actions for Native {
     fn attach(&self, tcp_port: u16, busid: &str) -> std::result::Result<u32, String> {
-        let exe = crate::usb::installed_usbip_exe().ok_or(r"usbip.exe is not in Program Files\USBip, where usbip-win2 installs it")?;
+        let exe = crate::usb::installed_usbip_exe()
+            .ok_or(r"usbip.exe is not in Program Files\USBip, where usbip-win2 installs it")?;
         crate::usb::attach_direct(&exe, tcp_port, busid).map_err(|e| e.message)
     }
 
     fn detach(&self, usbip_port: u32) -> std::result::Result<(), String> {
-        let exe = crate::usb::installed_usbip_exe().ok_or(r"usbip.exe is not in Program Files\USBip, where usbip-win2 installs it")?;
+        let exe = crate::usb::installed_usbip_exe()
+            .ok_or(r"usbip.exe is not in Program Files\USBip, where usbip-win2 installs it")?;
         crate::usb::detach_direct(&exe, usbip_port).map_err(|e| e.message)
     }
 
-    fn create_display(&self, serial: &str, name: &str, mode: DisplayMode, reader: &str) -> std::result::Result<Display, String> {
-        let (device, section, instance_id) = crate::idd::create_display(serial, name, mode, reader).map_err(|e| e.message)?;
+    fn create_display(
+        &self,
+        serial: &str,
+        name: &str,
+        mode: DisplayMode,
+        reader: &str,
+    ) -> std::result::Result<Display, String> {
+        let (device, section, instance_id) =
+            crate::idd::create_display(serial, name, mode, reader).map_err(|e| e.message)?;
         Ok((Box::new(device), section, instance_id))
     }
 }
@@ -175,13 +221,29 @@ fn loopback_listener(port: u16) -> Option<u32> {
     let mut size = 0u32;
     // SAFETY: sized by the first call, filled by the second, read within dwNumEntries.
     unsafe {
-        let _ = GetExtendedTcpTable(None, &mut size, false, AF_INET.0 as u32, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        let _ = GetExtendedTcpTable(
+            None,
+            &mut size,
+            false,
+            AF_INET.0 as u32,
+            TCP_TABLE_OWNER_PID_LISTENER,
+            0,
+        );
         let mut buf = vec![0u32; (size as usize).div_ceil(4) + 1];
-        if GetExtendedTcpTable(Some(buf.as_mut_ptr() as *mut c_void), &mut size, false, AF_INET.0 as u32, TCP_TABLE_OWNER_PID_LISTENER, 0) != 0 {
+        if GetExtendedTcpTable(
+            Some(buf.as_mut_ptr() as *mut c_void),
+            &mut size,
+            false,
+            AF_INET.0 as u32,
+            TCP_TABLE_OWNER_PID_LISTENER,
+            0,
+        ) != 0
+        {
             return None;
         }
         let count = buf[0] as usize;
-        let rows = std::slice::from_raw_parts(buf.as_ptr().add(1) as *const MIB_TCPROW_OWNER_PID, count);
+        let rows =
+            std::slice::from_raw_parts(buf.as_ptr().add(1) as *const MIB_TCPROW_OWNER_PID, count);
         rows.iter()
             .find(|r| {
                 let addr = u32::from_be(r.dwLocalAddr);
@@ -193,11 +255,15 @@ fn loopback_listener(port: u16) -> Option<u32> {
 
 /// A busid as usbip names one: `<bus>-<port>[.<port>...]`.
 fn valid_busid(busid: &str) -> bool {
-    let Some((bus, ports)) = busid.split_once('-') else { return false };
+    let Some((bus, ports)) = busid.split_once('-') else {
+        return false;
+    };
     busid.len() <= 32
         && !bus.is_empty()
         && bus.bytes().all(|b| b.is_ascii_digit())
-        && ports.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        && ports
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// What one connection holds, released when it ends.
@@ -218,12 +284,20 @@ pub(crate) struct Broker<A: Actions> {
 
 impl<A: Actions> Broker<A> {
     pub fn new(actions: A, users: Vec<String>) -> Self {
-        Broker { actions, users, attached: Mutex::new(HashSet::new()), next_display: Mutex::new(1) }
+        Broker {
+            actions,
+            users,
+            attached: Mutex::new(HashSet::new()),
+            next_display: Mutex::new(1),
+        }
     }
 
     fn handle(&self, session: &mut Session, request: Request) -> Reply {
         match request {
-            Request::Hello => Reply { version: Some(VERSION), ..Reply::ok() },
+            Request::Hello => Reply {
+                version: Some(VERSION),
+                ..Reply::ok()
+            },
             Request::UsbAttach { tcp_port, busid } => {
                 if !valid_busid(&busid) {
                     return Reply::refused(format!("{busid:?} is not a USB/IP bus id"));
@@ -233,25 +307,40 @@ impl<A: Actions> Broker<A> {
                 }
                 match self.actions.listener(tcp_port) {
                     Some(pid) if pid == session.pid => {}
-                    _ => return Reply::refused(format!("nothing of the client's listens on 127.0.0.1:{tcp_port}")),
+                    _ => {
+                        return Reply::refused(format!(
+                            "nothing of the client's listens on 127.0.0.1:{tcp_port}"
+                        ))
+                    }
                 }
                 match self.actions.attach(tcp_port, &busid) {
                     Ok(port) => {
                         session.ports.push(port);
-                        self.attached.lock().unwrap_or_else(|e| e.into_inner()).insert(port);
-                        Reply { usbip_port: Some(port), ..Reply::ok() }
+                        self.attached
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(port);
+                        Reply {
+                            usbip_port: Some(port),
+                            ..Reply::ok()
+                        }
                     }
                     Err(e) => Reply::failed(e),
                 }
             }
             Request::UsbDetach { usbip_port } => {
                 let Some(at) = session.ports.iter().position(|p| *p == usbip_port) else {
-                    return Reply::refused(format!("port {usbip_port} is not one this connection attached"));
+                    return Reply::refused(format!(
+                        "port {usbip_port} is not one this connection attached"
+                    ));
                 };
                 let result = self.actions.detach(usbip_port);
                 // Gone either way: a failed detach is a device that already left.
                 session.ports.remove(at);
-                self.attached.lock().unwrap_or_else(|e| e.into_inner()).remove(&usbip_port);
+                self.attached
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&usbip_port);
                 match result {
                     Ok(()) => Reply::ok(),
                     Err(e) => Reply::failed(e),
@@ -259,7 +348,9 @@ impl<A: Actions> Broker<A> {
             }
             Request::DisplayCreate { serial, name, mode } => {
                 if session.displays.len() >= MAX_DISPLAYS {
-                    return Reply::refused(format!("a connection may hold {MAX_DISPLAYS} displays"));
+                    return Reply::refused(format!(
+                        "a connection may hold {MAX_DISPLAYS} displays"
+                    ));
                 }
                 // The same bounds a plug's --size and --refresh pass.
                 let size = format!("{}x{}", mode.width, mode.height);
@@ -268,15 +359,24 @@ impl<A: Actions> Broker<A> {
                     Err(e) => return Reply::refused(e.message),
                 };
                 let name: String = name.chars().filter(|c| !c.is_control()).take(128).collect();
-                match self.actions.create_display(&serial, &name, mode, &session.sid) {
+                match self
+                    .actions
+                    .create_display(&serial, &name, mode, &session.sid)
+                {
                     Ok((device, section, instance_id)) => {
                         let id = {
-                            let mut next = self.next_display.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut next =
+                                self.next_display.lock().unwrap_or_else(|e| e.into_inner());
                             *next += 1;
                             *next - 1
                         };
                         session.displays.insert(id, device);
-                        Reply { id: Some(id), section: Some(section), instance_id: Some(instance_id), ..Reply::ok() }
+                        Reply {
+                            id: Some(id),
+                            section: Some(section),
+                            instance_id: Some(instance_id),
+                            ..Reply::ok()
+                        }
                     }
                     Err(e) => Reply::failed(e),
                 }
@@ -294,7 +394,10 @@ impl<A: Actions> Broker<A> {
     fn release(&self, session: &mut Session) {
         for port in session.ports.drain(..) {
             let _ = self.actions.detach(port);
-            self.attached.lock().unwrap_or_else(|e| e.into_inner()).remove(&port);
+            self.attached
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&port);
         }
         session.displays.clear();
     }
@@ -302,8 +405,16 @@ impl<A: Actions> Broker<A> {
     /// Serve one connection until it ends, then release what it made. `pid` and `sid` are
     /// the connecting process's, from the pipe and its token.
     pub fn serve<S: Read + Write>(&self, stream: S, pid: u32, sid: String) {
-        let mut session = Session { pid, sid, ports: Vec::new(), displays: HashMap::new() };
-        let allowed = self.users.iter().any(|u| u.eq_ignore_ascii_case(&session.sid));
+        let mut session = Session {
+            pid,
+            sid,
+            ports: Vec::new(),
+            displays: HashMap::new(),
+        };
+        let allowed = self
+            .users
+            .iter()
+            .any(|u| u.eq_ignore_ascii_case(&session.sid));
         let mut reader = BufReader::new(stream);
         loop {
             let mut line = String::new();
@@ -315,17 +426,25 @@ impl<A: Actions> Broker<A> {
                 break;
             }
             let reply = if !allowed {
-                Reply::refused(format!("{} is not a user setup named for the broker", session.sid))
+                Reply::refused(format!(
+                    "{} is not a user setup named for the broker",
+                    session.sid
+                ))
             } else {
                 match serde_json::from_str::<Request>(&line) {
                     Ok(request) => self.handle(&mut session, request),
                     Err(e) => Reply::refused(format!("not a request: {e}")),
                 }
             };
-            let mut text = serde_json::to_string(&reply).unwrap_or_else(|_| r#"{"ok":false}"#.into());
+            let mut text =
+                serde_json::to_string(&reply).unwrap_or_else(|_| r#"{"ok":false}"#.into());
             text.push('\n');
             let out = reader.get_mut();
-            if out.write_all(text.as_bytes()).and_then(|_| out.flush()).is_err() {
+            if out
+                .write_all(text.as_bytes())
+                .and_then(|_| out.flush())
+                .is_err()
+            {
                 break;
             }
         }
@@ -334,7 +453,12 @@ impl<A: Actions> Broker<A> {
 
     /// Detach every port still attached, for a stopping service. Displays go with the process.
     pub fn release_all(&self) {
-        let ports: Vec<u32> = self.attached.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
+        let ports: Vec<u32> = self
+            .attached
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+            .collect();
         for port in ports {
             let _ = self.actions.detach(port);
         }
@@ -348,7 +472,11 @@ impl<A: Actions> Broker<A> {
 fn pipe_sddl(users: &[String]) -> String {
     let mut sddl = String::from("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)");
     for sid in users {
-        if sid.starts_with("S-1-") && sid.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'S') {
+        if sid.starts_with("S-1-")
+            && sid
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'-' || b == b'S')
+        {
             sddl.push_str(&format!("(A;;0x12019B;;;{sid})"));
         }
     }
@@ -362,9 +490,18 @@ fn pipe_instance(name: &str, sddl: &str, first: bool) -> Result<HANDLE> {
     // SAFETY: the descriptor is allocated by the conversion and freed after CreateNamedPipeW,
     // which copies it.
     unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(sddl_w.as_ptr()), SDDL_REVISION_1, &mut sd, None)
-            .map_err(|e| Error::internal(format!("the broker pipe's security descriptor: {e}")))?;
-        let attributes = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0, bInheritHandle: false.into() };
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl_w.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .map_err(|e| Error::internal(format!("the broker pipe's security descriptor: {e}")))?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: false.into(),
+        };
         let mut mode = PIPE_ACCESS_DUPLEX;
         if first {
             mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
@@ -441,21 +578,36 @@ static STATUS: Mutex<Option<isize>> = Mutex::new(None);
 static STOP: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
 
 fn report(state: SERVICE_STATUS_CURRENT_STATE, exit: u32) {
-    let Some(handle) = *STATUS.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    let Some(handle) = *STATUS.lock().unwrap_or_else(|e| e.into_inner()) else {
+        return;
+    };
     let status = SERVICE_STATUS {
         dwServiceType: SERVICE_WIN32_OWN_PROCESS,
         dwCurrentState: state,
-        dwControlsAccepted: if state == SERVICE_RUNNING { SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN } else { 0 },
+        dwControlsAccepted: if state == SERVICE_RUNNING {
+            SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN
+        } else {
+            0
+        },
         dwWin32ExitCode: exit,
         dwServiceSpecificExitCode: 0,
         dwCheckPoint: 0,
-        dwWaitHint: if state == SERVICE_RUNNING || state == SERVICE_STOPPED { 0 } else { 10_000 },
+        dwWaitHint: if state == SERVICE_RUNNING || state == SERVICE_STOPPED {
+            0
+        } else {
+            10_000
+        },
     };
     // SAFETY: the handle RegisterServiceCtrlHandlerExW returned, valid for the service's life.
     let _ = unsafe { SetServiceStatus(SERVICE_STATUS_HANDLE(handle as *mut c_void), &status) };
 }
 
-unsafe extern "system" fn control(control: u32, _event: u32, _data: *mut c_void, _context: *mut c_void) -> u32 {
+unsafe extern "system" fn control(
+    control: u32,
+    _event: u32,
+    _data: *mut c_void,
+    _context: *mut c_void,
+) -> u32 {
     match control {
         SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
             report(SERVICE_STOP_PENDING, 0);
@@ -472,7 +624,11 @@ unsafe extern "system" fn control(control: u32, _event: u32, _data: *mut c_void,
 unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
     let name = sys::wide(SERVICE);
     // SAFETY: the name outlives the call; `control` is a plain function.
-    let Ok(handle) = (unsafe { RegisterServiceCtrlHandlerExW(PCWSTR(name.as_ptr()), Some(control), None) }) else { return };
+    let Ok(handle) =
+        (unsafe { RegisterServiceCtrlHandlerExW(PCWSTR(name.as_ptr()), Some(control), None) })
+    else {
+        return;
+    };
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle.0 as isize);
     report(SERVICE_START_PENDING, 0);
     let broker = Arc::new(Broker::new(Native, users()));
@@ -513,7 +669,11 @@ pub fn installed_exe() -> Option<std::path::PathBuf> {
 
 /// Whether the service is registered with Windows.
 pub fn registered() -> bool {
-    sys::reg_string(&format!(r"SYSTEM\CurrentControlSet\Services\{SERVICE}"), "ImagePath").is_some()
+    sys::reg_string(
+        &format!(r"SYSTEM\CurrentControlSet\Services\{SERVICE}"),
+        "ImagePath",
+    )
+    .is_some()
 }
 
 /// Whether the service is running.
@@ -531,14 +691,20 @@ pub fn users() -> Vec<String> {
 pub fn run_service() -> Result<()> {
     let mut name = sys::wide(SERVICE);
     let table = [
-        SERVICE_TABLE_ENTRYW { lpServiceName: PWSTR(name.as_mut_ptr()), lpServiceProc: Some(service_main) },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: PWSTR(name.as_mut_ptr()),
+            lpServiceProc: Some(service_main),
+        },
         SERVICE_TABLE_ENTRYW::default(),
     ];
     // SAFETY: the table and the name it points at outlive the dispatcher, which returns when
     // the service stops.
     unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) }.map_err(|e| {
-        Error::new(ErrorCode::InvalidArgs, format!("the broker runs as the {SERVICE} service, started by Windows ({e})"))
-            .with_fix("`agent-hardware setup`, elevated, installs and starts it")
+        Error::new(
+            ErrorCode::InvalidArgs,
+            format!("the broker runs as the {SERVICE} service, started by Windows ({e})"),
+        )
+        .with_fix("`agent-hardware setup`, elevated, installs and starts it")
     })
 }
 
@@ -554,10 +720,16 @@ fn service_pid() -> Option<u32> {
         let result = service.ok().and_then(|service| {
             let mut status = SERVICE_STATUS_PROCESS::default();
             let mut needed = 0u32;
-            let bytes = std::slice::from_raw_parts_mut(&mut status as *mut _ as *mut u8, std::mem::size_of::<SERVICE_STATUS_PROCESS>());
-            let ok = QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, Some(bytes), &mut needed).is_ok();
+            let bytes = std::slice::from_raw_parts_mut(
+                &mut status as *mut _ as *mut u8,
+                std::mem::size_of::<SERVICE_STATUS_PROCESS>(),
+            );
+            let ok =
+                QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, Some(bytes), &mut needed)
+                    .is_ok();
             let _ = CloseServiceHandle(service);
-            (ok && status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0).then_some(status.dwProcessId)
+            (ok && status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0)
+                .then_some(status.dwProcessId)
         });
         let _ = CloseServiceHandle(manager);
         result
@@ -566,14 +738,18 @@ fn service_pid() -> Option<u32> {
 
 /// Whether the broker can act for this process: the service runs, and lists this user.
 pub fn available() -> bool {
-    let Some(sid) = sys::user_sid() else { return false };
+    let Some(sid) = sys::user_sid() else {
+        return false;
+    };
     service_pid().is_some() && users().iter().any(|u| u.eq_ignore_ascii_case(&sid))
 }
 
 /// Why the broker cannot act for this process, in words; `None` when it can.
 pub fn unavailable() -> Option<String> {
     if service_pid().is_none() {
-        return Some(format!("the {SERVICE} service, which does it for unelevated daemons, is not running"));
+        return Some(format!(
+            "the {SERVICE} service, which does it for unelevated daemons, is not running"
+        ));
     }
     let sid = sys::user_sid()?;
     if !users().iter().any(|u| u.eq_ignore_ascii_case(&sid)) {
@@ -602,7 +778,12 @@ fn connect(name: &str, server_pid: Option<u32>) -> Result<Connection> {
             HANDLE::default(),
         )
     }
-    .map_err(|e| Error::new(ErrorCode::BackendUnavailable, format!("connecting to the {SERVICE} service: {e}")))?;
+    .map_err(|e| {
+        Error::new(
+            ErrorCode::BackendUnavailable,
+            format!("connecting to the {SERVICE} service: {e}"),
+        )
+    })?;
     // SAFETY: the handle was just opened and is owned by nothing else.
     let file = unsafe { File::from_raw_handle(handle.0) };
     if let Some(expected) = server_pid {
@@ -610,10 +791,17 @@ fn connect(name: &str, server_pid: Option<u32>) -> Result<Connection> {
         // SAFETY: an out-parameter on the open pipe.
         let _ = unsafe { GetNamedPipeServerProcessId(handle, &mut pid) };
         if pid != expected {
-            return Err(Error::new(ErrorCode::BackendUnavailable, format!("the pipe {name} is not the {SERVICE} service's (its server is process {pid})")));
+            return Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                format!(
+                    "the pipe {name} is not the {SERVICE} service's (its server is process {pid})"
+                ),
+            ));
         }
     }
-    Ok(Connection { reader: BufReader::new(file) })
+    Ok(Connection {
+        reader: BufReader::new(file),
+    })
 }
 
 fn exchange(connection: &mut Connection, request: &Request) -> std::io::Result<Reply> {
@@ -634,7 +822,12 @@ fn exchange(connection: &mut Connection, request: &Request) -> std::io::Result<R
 pub(crate) fn request(request: &Request) -> Result<Reply> {
     let mut slot = CONNECTION.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
-        let pid = service_pid().ok_or_else(|| Error::new(ErrorCode::BackendUnavailable, format!("the {SERVICE} service is not running")))?;
+        let pid = service_pid().ok_or_else(|| {
+            Error::new(
+                ErrorCode::BackendUnavailable,
+                format!("the {SERVICE} service is not running"),
+            )
+        })?;
         *slot = Some(connect(PIPE, Some(pid))?);
     }
     let connection = slot.as_mut().expect("connected above");
@@ -642,7 +835,10 @@ pub(crate) fn request(request: &Request) -> Result<Reply> {
         Ok(reply) => Ok(reply),
         Err(e) => {
             *slot = None;
-            Err(Error::new(ErrorCode::BackendUnavailable, format!("the {SERVICE} service went away: {e}")))
+            Err(Error::new(
+                ErrorCode::BackendUnavailable,
+                format!("the {SERVICE} service went away: {e}"),
+            ))
         }
     }
 }
@@ -653,8 +849,15 @@ pub(crate) fn check(reply: Reply, doing: &str) -> Result<Reply> {
     if reply.ok {
         return Ok(reply);
     }
-    let message = format!("{doing}: the {SERVICE} service said: {}", reply.error.unwrap_or_default());
-    Err(if reply.refused { Error::new(ErrorCode::PermissionDenied, message) } else { Error::internal(message) })
+    let message = format!(
+        "{doing}: the {SERVICE} service said: {}",
+        reply.error.unwrap_or_default()
+    );
+    Err(if reply.refused {
+        Error::new(ErrorCode::PermissionDenied, message)
+    } else {
+        Error::internal(message)
+    })
 }
 
 #[cfg(test)]
@@ -686,9 +889,19 @@ mod tests {
             self.detached.lock().unwrap().push(usbip_port);
             Ok(())
         }
-        fn create_display(&self, serial: &str, _name: &str, _mode: DisplayMode, reader: &str) -> std::result::Result<Display, String> {
+        fn create_display(
+            &self,
+            serial: &str,
+            _name: &str,
+            _mode: DisplayMode,
+            reader: &str,
+        ) -> std::result::Result<Display, String> {
             self.readers.lock().unwrap().push(reader.to_string());
-            Ok((Box::new(Removal(serial.to_string(), self.removed.clone())), format!("section-{serial}"), format!("SWD\\X\\{serial}")))
+            Ok((
+                Box::new(Removal(serial.to_string(), self.removed.clone())),
+                format!("section-{serial}"),
+                format!("SWD\\X\\{serial}"),
+            ))
         }
         fn listener(&self, _port: u16) -> Option<u32> {
             Some(self.listener_pid.load(Ordering::SeqCst))
@@ -717,15 +930,27 @@ mod tests {
         }
     }
 
-    fn converse(broker: &Broker<Arc<Fake>>, pid: u32, sid: &str, requests: &[Request]) -> Vec<Reply> {
+    fn converse(
+        broker: &Broker<Arc<Fake>>,
+        pid: u32,
+        sid: &str,
+        requests: &[Request],
+    ) -> Vec<Reply> {
         let mut input = String::new();
         for r in requests {
             input.push_str(&serde_json::to_string(r).unwrap());
             input.push('\n');
         }
-        let mut script = Script { input: std::io::Cursor::new(input.into_bytes()), output: Vec::new() };
+        let mut script = Script {
+            input: std::io::Cursor::new(input.into_bytes()),
+            output: Vec::new(),
+        };
         broker.serve(&mut script, pid, sid.to_string());
-        String::from_utf8(script.output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        String::from_utf8(script.output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
     }
 
     const ME: &str = "S-1-5-21-1-2-3-1001";
@@ -739,7 +964,18 @@ mod tests {
     fn a_user_setup_did_not_name_is_refused_everything() {
         let (broker, fake) = broker();
         fake.listener_pid.store(7, Ordering::SeqCst);
-        let replies = converse(&broker, 7, "S-1-5-21-9-9-9-1002", &[Request::Hello, Request::UsbAttach { tcp_port: 5001, busid: "1-2".into() }]);
+        let replies = converse(
+            &broker,
+            7,
+            "S-1-5-21-9-9-9-1002",
+            &[
+                Request::Hello,
+                Request::UsbAttach {
+                    tcp_port: 5001,
+                    busid: "1-2".into(),
+                },
+            ],
+        );
         assert!(replies.iter().all(|r| !r.ok && r.refused), "{replies:?}");
     }
 
@@ -747,12 +983,39 @@ mod tests {
     fn an_attach_must_point_at_the_clients_own_listener() {
         let (broker, fake) = broker();
         fake.listener_pid.store(8, Ordering::SeqCst);
-        let replies = converse(&broker, 7, ME, &[Request::UsbAttach { tcp_port: 5001, busid: "1-2".into() }]);
+        let replies = converse(
+            &broker,
+            7,
+            ME,
+            &[Request::UsbAttach {
+                tcp_port: 5001,
+                busid: "1-2".into(),
+            }],
+        );
         assert!(replies[0].refused, "another process's listener");
         fake.listener_pid.store(7, Ordering::SeqCst);
-        let replies = converse(&broker, 7, ME, &[Request::UsbAttach { tcp_port: 5001, busid: "1-2; calc".into() }]);
+        let replies = converse(
+            &broker,
+            7,
+            ME,
+            &[Request::UsbAttach {
+                tcp_port: 5001,
+                busid: "1-2; calc".into(),
+            }],
+        );
         assert!(replies[0].refused, "a busid that is not one");
-        let replies = converse(&broker, 7, ME, &[Request::Hello, Request::UsbAttach { tcp_port: 5001, busid: "1-2".into() }]);
+        let replies = converse(
+            &broker,
+            7,
+            ME,
+            &[
+                Request::Hello,
+                Request::UsbAttach {
+                    tcp_port: 5001,
+                    busid: "1-2".into(),
+                },
+            ],
+        );
         assert_eq!(replies[0].version, Some(VERSION));
         assert_eq!(replies[1].usbip_port, Some(1));
     }
@@ -766,8 +1029,14 @@ mod tests {
             7,
             ME,
             &[
-                Request::UsbAttach { tcp_port: 5003, busid: "1-2".into() },
-                Request::UsbAttach { tcp_port: 5004, busid: "1-2".into() },
+                Request::UsbAttach {
+                    tcp_port: 5003,
+                    busid: "1-2".into(),
+                },
+                Request::UsbAttach {
+                    tcp_port: 5004,
+                    busid: "1-2".into(),
+                },
                 Request::UsbDetach { usbip_port: 9 },
                 Request::UsbDetach { usbip_port: 3 },
             ],
@@ -782,32 +1051,66 @@ mod tests {
     #[test]
     fn displays_are_read_by_the_connecting_user_and_go_with_the_connection() {
         let (broker, fake) = broker();
-        let mode = DisplayMode { width: 1280, height: 800, refresh: 60 };
+        let mode = DisplayMode {
+            width: 1280,
+            height: 800,
+            refresh: 60,
+        };
         let replies = converse(
             &broker,
             7,
             ME,
             &[
-                Request::DisplayCreate { serial: "a".into(), name: "A\u{7}".into(), mode },
-                Request::DisplayCreate { serial: "b".into(), name: "B".into(), mode },
+                Request::DisplayCreate {
+                    serial: "a".into(),
+                    name: "A\u{7}".into(),
+                    mode,
+                },
+                Request::DisplayCreate {
+                    serial: "b".into(),
+                    name: "B".into(),
+                    mode,
+                },
                 Request::DisplayRemove { id: 1 },
                 Request::DisplayRemove { id: 1 },
-                Request::DisplayCreate { serial: "c".into(), name: "C".into(), mode: DisplayMode { width: 1, height: 1, refresh: 60 } },
+                Request::DisplayCreate {
+                    serial: "c".into(),
+                    name: "C".into(),
+                    mode: DisplayMode {
+                        width: 1,
+                        height: 1,
+                        refresh: 60,
+                    },
+                },
             ],
         );
-        assert_eq!((replies[0].id, replies[0].section.as_deref()), (Some(1), Some("section-a")));
+        assert_eq!(
+            (replies[0].id, replies[0].section.as_deref()),
+            (Some(1), Some("section-a"))
+        );
         assert!(replies[2].ok && replies[3].refused, "removed once");
         assert!(replies[4].refused, "a mode a plug would refuse");
         assert_eq!(*fake.readers.lock().unwrap(), vec![ME, ME]);
-        assert_eq!(*fake.removed.lock().unwrap(), vec!["a", "b"], "a by request, b when the connection ended");
+        assert_eq!(
+            *fake.removed.lock().unwrap(),
+            vec!["a", "b"],
+            "a by request, b when the connection ended"
+        );
     }
 
     #[test]
     fn garbage_is_refused_and_an_unterminated_line_ends_the_connection() {
         let (broker, _) = broker();
-        let mut script = Script { input: std::io::Cursor::new(b"{\"op\":\"format_disk\"}\n{\"op\":\"hello\"}".to_vec()), output: Vec::new() };
+        let mut script = Script {
+            input: std::io::Cursor::new(b"{\"op\":\"format_disk\"}\n{\"op\":\"hello\"}".to_vec()),
+            output: Vec::new(),
+        };
         broker.serve(&mut script, 7, ME.to_string());
-        let replies: Vec<Reply> = String::from_utf8(script.output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let replies: Vec<Reply> = String::from_utf8(script.output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
         assert_eq!(replies.len(), 1);
         assert!(replies[0].refused);
     }
@@ -815,33 +1118,67 @@ mod tests {
     #[test]
     fn busids_are_checked() {
         assert!(valid_busid("1-2") && valid_busid("3-1.4.2"));
-        assert!(!valid_busid("1-") && !valid_busid("-2") && !valid_busid("1-2 ") && !valid_busid("a-b") && !valid_busid("12"));
+        assert!(
+            !valid_busid("1-")
+                && !valid_busid("-2")
+                && !valid_busid("1-2 ")
+                && !valid_busid("a-b")
+                && !valid_busid("12")
+        );
     }
 
     #[test]
     fn the_pipe_grants_users_no_pipe_creation_and_drops_what_is_not_a_sid() {
         let sddl = pipe_sddl(&[ME.to_string(), "S-1-5-21-1)(A;;GA;;;WD".to_string()]);
-        assert_eq!(sddl, format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12019B;;;{ME})"));
-        assert_eq!(0x12019B & 0x4, 0, "FILE_APPEND_DATA, which is FILE_CREATE_PIPE_INSTANCE on a pipe");
+        assert_eq!(
+            sddl,
+            format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12019B;;;{ME})")
+        );
+        assert_eq!(
+            0x12019B & 0x4,
+            0,
+            "FILE_APPEND_DATA, which is FILE_CREATE_PIPE_INSTANCE on a pipe"
+        );
     }
 
     #[test]
     fn a_real_pipe_carries_the_conversation_and_checks_who_serves_it() {
-        let name = format!(r"\\.\pipe\agent-hardware-broker-test-{}", std::process::id());
+        let name = format!(
+            r"\\.\pipe\agent-hardware-broker-test-{}",
+            std::process::id()
+        );
         let me = sys::user_sid().unwrap();
         let fake = Arc::new(Fake::default());
-        fake.listener_pid.store(std::process::id(), Ordering::SeqCst);
+        fake.listener_pid
+            .store(std::process::id(), Ordering::SeqCst);
         let broker = Arc::new(Broker::new(fake.clone(), vec![me]));
         {
             let (broker, name) = (broker.clone(), name.clone());
             std::thread::spawn(move || listen(broker, &name));
         }
-        let mut connection = sys::wait_for(std::time::Duration::from_secs(5), || connect(&name, Some(std::process::id())).ok()).expect("connected");
-        let reply = exchange(&mut connection, &Request::UsbAttach { tcp_port: 5007, busid: "1-2".into() }).unwrap();
+        let mut connection = sys::wait_for(std::time::Duration::from_secs(5), || {
+            connect(&name, Some(std::process::id())).ok()
+        })
+        .expect("connected");
+        let reply = exchange(
+            &mut connection,
+            &Request::UsbAttach {
+                tcp_port: 5007,
+                busid: "1-2".into(),
+            },
+        )
+        .unwrap();
         assert_eq!(reply.usbip_port, Some(7));
         drop(connection);
         // The connection's end detaches what it attached.
-        assert!(sys::wait_for(std::time::Duration::from_secs(5), || (fake.detached.lock().unwrap().as_slice() == [7]).then_some(())).is_some());
+        assert!(sys::wait_for(std::time::Duration::from_secs(5), || (fake
+            .detached
+            .lock()
+            .unwrap()
+            .as_slice()
+            == [7])
+        .then_some(()))
+        .is_some());
         // A server that is not the expected process is refused.
         assert!(connect(&name, Some(1)).is_err());
         // And a second server for the same name cannot be made first-instance.

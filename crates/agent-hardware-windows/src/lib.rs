@@ -17,11 +17,8 @@
 #![cfg(windows)]
 
 pub mod broker;
-mod com0com;
-pub mod setup;
-mod sys;
-mod usb;
 mod cable;
+mod com0com;
 mod displays;
 mod dshow;
 mod host;
@@ -30,6 +27,9 @@ mod mf;
 mod net;
 mod pointer;
 mod sendinput;
+pub mod setup;
+mod sys;
+mod usb;
 
 use agent_hardware_core::{Backend, HostSettings};
 

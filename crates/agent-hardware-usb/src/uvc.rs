@@ -27,7 +27,9 @@ const CS_INTERFACE: u8 = 0x24;
 const PROBE_LEN: usize = 34;
 
 /// YUY2's format GUID, `32595559-0000-0010-8000-00AA00389B71`, as stored on the wire.
-const GUID_YUY2: [u8; 16] = [0x59, 0x55, 0x59, 0x32, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71];
+const GUID_YUY2: [u8; 16] = [
+    0x59, 0x55, 0x59, 0x32, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+];
 
 /// The device and configuration descriptors of a camera streaming `f`.
 pub fn descriptors(identity: &Identity, f: VideoFormat) -> (Vec<u8>, Vec<u8>) {
@@ -36,7 +38,26 @@ pub fn descriptors(identity: &Identity, f: VideoFormat) -> (Vec<u8>, Vec<u8>) {
 
     let mut vc = Vec::new();
     // Camera input terminal (§3.7.2.3): ITT_CAMERA, no controls.
-    let input_terminal = [18, CS_INTERFACE, 0x02, 1, 0x01, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0];
+    let input_terminal = [
+        18,
+        CS_INTERFACE,
+        0x02,
+        1,
+        0x01,
+        0x02,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+    ];
     // Output terminal (§3.7.2.2): TT_STREAMING, fed by the camera terminal.
     let output_terminal = [9, CS_INTERFACE, 0x03, 2, 0x01, 0x01, 0, 1, 0];
     let vc_total = (13 + input_terminal.len() + output_terminal.len()) as u16;
@@ -84,7 +105,17 @@ pub fn descriptors(identity: &Identity, f: VideoFormat) -> (Vec<u8>, Vec<u8>) {
     body.extend_from_slice(&[9, descriptors::DT_INTERFACE, 0, 0, 0, 0x0E, 0x01, 0, 0]);
     body.extend_from_slice(&vc);
     // Interface 1: video streaming, one bulk endpoint.
-    body.extend_from_slice(&[9, descriptors::DT_INTERFACE, VS_INTERFACE as u8, 0, 1, 0x0E, 0x02, 0, 0]);
+    body.extend_from_slice(&[
+        9,
+        descriptors::DT_INTERFACE,
+        VS_INTERFACE as u8,
+        0,
+        1,
+        0x0E,
+        0x02,
+        0,
+        0,
+    ]);
     body.extend_from_slice(&vs);
     body.extend_from_slice(&[7, descriptors::DT_ENDPOINT, 0x80 | STREAM_EP, 0x02]);
     body.extend_from_slice(&512u16.to_le_bytes());
@@ -163,7 +194,11 @@ impl UvcDevice {
 
     pub fn view(&self) -> CameraView {
         let s = self.lock();
-        CameraView { configured: *self.configured.lock().unwrap_or_else(|e| e.into_inner()), streaming: s.committed, frames_sent: s.frames_sent }
+        CameraView {
+            configured: *self.configured.lock().unwrap_or_else(|e| e.into_inner()),
+            streaming: s.committed,
+            frames_sent: s.frames_sent,
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Stream> {
@@ -272,8 +307,13 @@ impl Function for UvcDevice {
                     _ => ControlReply::Stall,
                 }
             }
-            _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration)
-                .unwrap_or(ControlReply::Stall),
+            _ => standard(
+                setup,
+                &self.identity,
+                &self.device_descriptor,
+                &self.configuration,
+            )
+            .unwrap_or(ControlReply::Stall),
         }
     }
 
@@ -360,8 +400,18 @@ mod tests {
         let mut i = 0;
         while i < config.len() {
             let (len, kind) = (config[i] as usize, config[i + 1]);
-            assert!(len >= 2 && i + len <= config.len(), "descriptor at {i} overruns");
-            out.push((kind, if kind == CS_INTERFACE { config[i + 2] } else { 0 }));
+            assert!(
+                len >= 2 && i + len <= config.len(),
+                "descriptor at {i} overruns"
+            );
+            out.push((
+                kind,
+                if kind == CS_INTERFACE {
+                    config[i + 2]
+                } else {
+                    0
+                },
+            ));
             i += len;
         }
         out
@@ -371,27 +421,53 @@ mod tests {
     fn descriptor_layout() {
         let f = VideoFormat::default();
         let (device, config) = descriptors(&identity(), f);
-        assert_eq!((device.len(), device[4], device[5], device[6]), (18, 0xEF, 0x02, 0x01));
-        assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, config.len());
+        assert_eq!(
+            (device.len(), device[4], device[5], device[6]),
+            (18, 0xEF, 0x02, 0x01)
+        );
+        assert_eq!(
+            u16::from_le_bytes([config[2], config[3]]) as usize,
+            config.len()
+        );
         let kinds = walk(&config);
         assert_eq!(
             kinds,
             vec![
-                (2, 0), (0x0B, 0), (4, 0), (CS_INTERFACE, 1), (CS_INTERFACE, 2), (CS_INTERFACE, 3),
-                (4, 0), (CS_INTERFACE, 1), (CS_INTERFACE, 4), (CS_INTERFACE, 5), (CS_INTERFACE, 0x0D), (5, 0),
+                (2, 0),
+                (0x0B, 0),
+                (4, 0),
+                (CS_INTERFACE, 1),
+                (CS_INTERFACE, 2),
+                (CS_INTERFACE, 3),
+                (4, 0),
+                (CS_INTERFACE, 1),
+                (CS_INTERFACE, 4),
+                (CS_INTERFACE, 5),
+                (CS_INTERFACE, 0x0D),
+                (5, 0),
             ]
         );
         // The VC header's wTotalLength covers header and both terminals; the VS input
         // header's covers itself, format, frame and color matching.
         let vc = 9 + 8 + 9;
-        assert_eq!(u16::from_le_bytes([config[vc + 5], config[vc + 6]]), 13 + 18 + 9);
+        assert_eq!(
+            u16::from_le_bytes([config[vc + 5], config[vc + 6]]),
+            13 + 18 + 9
+        );
         let vs = vc + 40 + 9;
-        assert_eq!(u16::from_le_bytes([config[vs + 4], config[vs + 5]]), 14 + 27 + 30 + 6);
+        assert_eq!(
+            u16::from_le_bytes([config[vs + 4], config[vs + 5]]),
+            14 + 27 + 30 + 6
+        );
     }
 
     #[tokio::test]
     async fn streams_frames_with_fid_and_eof() {
-        let f = VideoFormat { width: 64, height: 48, fps: 60 };
+        let f = VideoFormat {
+            width: 64,
+            height: 48,
+            fps: 60,
+        };
         let cam = UvcDevice::new(identity(), f);
         cam.show_pattern(Pattern::Color([255, 0, 0]));
         let (mut host, dev_end) = tokio::io::duplex(256 * 1024);
@@ -400,14 +476,29 @@ mod tests {
         // Probe: GET_CUR returns our format; commit starts the stream.
         let probe = control_in(&mut host, 1, [0xA1, 0x81, 0, 1, 1, 0, PROBE_LEN as u8, 0]).await;
         assert_eq!(probe.data.len(), PROBE_LEN);
-        assert_eq!(u32::from_le_bytes(probe.data[18..22].try_into().unwrap()) as usize, f.frame_len());
-        assert_eq!(control_out(&mut host, 2, [0x21, 0x01, 0, 2, 1, 0, PROBE_LEN as u8, 0], &probe.data).await.status, 0);
+        assert_eq!(
+            u32::from_le_bytes(probe.data[18..22].try_into().unwrap()) as usize,
+            f.frame_len()
+        );
+        assert_eq!(
+            control_out(
+                &mut host,
+                2,
+                [0x21, 0x01, 0, 2, 1, 0, PROBE_LEN as u8, 0],
+                &probe.data
+            )
+            .await
+            .status,
+            0
+        );
         assert!(cam.view().streaming);
 
         // A 6144-byte frame fits in one 16 KiB payload: two frames, alternating FID, EOF set.
         let mut fids = Vec::new();
         for seq in 3..5 {
-            host.write_all(&cmd_submit(seq, true, 1, MAX_PAYLOAD as u32, [0; 8], &[])).await.unwrap();
+            host.write_all(&cmd_submit(seq, true, 1, MAX_PAYLOAD as u32, [0; 8], &[]))
+                .await
+                .unwrap();
             let r = reply_dir(&mut host, true).await;
             assert_eq!(r.data.len(), HEADER_LEN + f.frame_len());
             assert_eq!(r.data[1] & 0x82, 0x82, "EOH and EOF");
@@ -421,17 +512,29 @@ mod tests {
 
     #[tokio::test]
     async fn large_frames_span_payloads() {
-        let f = VideoFormat { width: 320, height: 240, fps: 60 };
+        let f = VideoFormat {
+            width: 320,
+            height: 240,
+            fps: 60,
+        };
         let cam = UvcDevice::new(identity(), f);
         let (mut host, dev_end) = tokio::io::duplex(1024 * 1024);
         let _task = tokio::spawn(serve(dev_end, cam.clone()));
         let probe = control_in(&mut host, 1, [0xA1, 0x81, 0, 1, 1, 0, PROBE_LEN as u8, 0]).await;
-        control_out(&mut host, 2, [0x21, 0x01, 0, 2, 1, 0, PROBE_LEN as u8, 0], &probe.data).await;
+        control_out(
+            &mut host,
+            2,
+            [0x21, 0x01, 0, 2, 1, 0, PROBE_LEN as u8, 0],
+            &probe.data,
+        )
+        .await;
 
         let mut received = 0;
         let mut seq = 3;
         loop {
-            host.write_all(&cmd_submit(seq, true, 1, MAX_PAYLOAD as u32, [0; 8], &[])).await.unwrap();
+            host.write_all(&cmd_submit(seq, true, 1, MAX_PAYLOAD as u32, [0; 8], &[]))
+                .await
+                .unwrap();
             seq += 1;
             let r = reply_dir(&mut host, true).await;
             received += r.data.len() - HEADER_LEN;

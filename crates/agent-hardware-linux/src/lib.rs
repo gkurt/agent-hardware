@@ -26,11 +26,19 @@ mod usb;
 use agent_hardware_core::{Backend, HostSettings};
 
 pub use requirements::requirements;
-pub use sys::{critical_battery, default_interface, ipv4_routes, keyboard_layout, modules_out_of_reach, platform, setup_script, teardown_found, teardown_script, NO_MODULES_FIX};
+pub use sys::{
+    critical_battery, default_interface, ipv4_routes, keyboard_layout, modules_out_of_reach,
+    platform, setup_script, teardown_found, teardown_script, NO_MODULES_FIX,
+};
 
 /// Every backend this OS has, most faithful first.
 pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
-    vec![Box::new(usb::UsbBackend::new(rt)), Box::new(pty::PtyBackend), Box::new(pulse::PulseBackend), Box::new(uinput::UinputBackend)]
+    vec![
+        Box::new(usb::UsbBackend::new(rt)),
+        Box::new(pty::PtyBackend),
+        Box::new(pulse::PulseBackend),
+        Box::new(uinput::UinputBackend),
+    ]
 }
 
 /// This OS's host settings: the sound server's defaults, and the compositor's display layout.
