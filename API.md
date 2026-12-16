@@ -714,8 +714,9 @@ would any Bluetooth earbuds, plays to it, and makes calls through it.
 - With `--ear-detection`, they know where each earbud is and tell the host. `wear hs1
   in|out|case` moves both, and `--side left|right` moves one. Both start in the ears, and
   `state.wear` shows them. No Bluetooth profile has this, so they speak AirPods' protocol: a
-  host that knows AirPods takes them for AirPods. They answer its handshake and send ear
-  detection and battery, and nothing else AirPods do, such as noise control. The host decides
+  host that knows AirPods takes them for AirPods. They answer its handshake and send their
+  name, ear detection and battery, and nothing else AirPods do, such as noise control. Their
+  model and maker read `agent-hardware`. The host decides
   what to do, such as pausing what plays. `observed.ear_detection` shows whether it asked to
   be told (`notifying`), the messages `sent`, and the opcodes it sent that got no answer
   (`unanswered`).

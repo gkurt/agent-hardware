@@ -1025,8 +1025,12 @@ project's notes. It is off by default, because the service UUID makes a host tak
 for AirPods. The host opens L2CAP PSM 0x1001, sends a handshake, and asks for notifications.
 The ear message gives the primary earbud first, and the battery message's order says which one
 that is, so a new primary sends both. The battery message lists the case too, as disconnected,
-because the Qt app ignores one without it. The earbuds do not pause the music themselves: as with
-AirPods, the host does.
+because the Qt app ignores one without it. After the handshake the earbuds give their name,
+model, maker and serial numbers (opcode 0x1D). The model and the maker are agent-hardware, so
+that no app expects a real model's features of them. Asked for the keys of their LE advertising
+(0x30), they answer with keys made from the serial number, though they advertise nothing over
+LE: LibrePods' Rust app lists only a device that has given it keys. The earbuds do not pause the
+music themselves: as with AirPods, the host does.
 
 It is verified in WSL: `btusb` binds it, systemd starts bluetoothd when `hci0` appears, and
 BlueZ 5.72 powers it on with no command the controller does not know. Discovery runs an LE
@@ -1051,9 +1055,9 @@ LibrePods' two apps send gets each `wear` and battery change over an L2CAP socke
 Qt app (commit 89356c0) is verified in an Ubuntu 24.04 guest: it takes the earbuds for AirPods
 and shows their battery. It pauses mpv when either earbud leaves an ear, resumes it once both
 are back, and drops the earbuds as the audio output while neither is worn. Its Rust app (branch
-`linux/rust`, commit 672e65a) does the same there. Its window lists only devices that sent it
-their name and model (opcode 0x1D), which the earbuds do not, so it stays empty. With the device
-written into the app's `devices.json`, it shows the earbuds and follows their battery.
+`linux/rust`, commit 672e65a) does the same there. Its window lists the earbuds and follows
+their battery. The first time they connect it shows their address, and from the second time
+their name, because the app has no entry to put the name in until it has the keys.
 
 Windows 11 asks more of an adapter than BlueZ does. Found with a Windows 11 LTSC 2024 guest, by
 clearing one feature bit at a time and by the commands it stopped at:

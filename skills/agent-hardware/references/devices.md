@@ -827,7 +827,8 @@ a host connects as headphones and plays music to, and a hands-free unit (HFP) fo
   from HFP's battery indicator. `battery hs1 <percent>` changes it while connected.
 - With `--ear-detection`, `wear hs1 out`, `in` or `case` moves the earbuds, and `--side left`
   moves one. They tell the host by AirPods' protocol, so only software that reads AirPods'
-  ear detection reacts, such as LibrePods on Linux. BlueZ and PipeWire alone do not. Check
+  ear detection reacts, such as LibrePods on Linux. LibrePods' Rust app shows them by their
+  address until they connect a second time, and then by name. BlueZ and PipeWire alone do not. Check
   `observed.ear_detection.notifying` is true: until then, no host has asked. To test an app
   that only takes media buttons, use `press hs1 play-pause`.
 

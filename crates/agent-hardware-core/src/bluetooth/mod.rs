@@ -73,13 +73,13 @@ pub trait Radio: Send + Sync {
 /// already have (hid-playstation's `ps_devices_list_add`). Byte 0 is the first octet printed;
 /// it is locally administered and unicast (IEEE 802 §8.2.2: bit 1 set, bit 0 clear).
 pub fn bluetooth_address(serial: &str) -> [u8; 6] {
-    // FNV-1a, 64-bit: stable across builds and platforms, unlike std's hasher.
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in serial.bytes() {
-        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-    }
-    let b = h.to_be_bytes();
+    let b = fnv1a(serial).to_be_bytes();
     [(b[0] & 0xFC) | 0x02, b[1], b[2], b[3], b[4], b[5]]
+}
+
+/// FNV-1a, 64-bit: stable across builds and platforms, unlike std's hasher.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// An address as it is printed: `02:1A:...`, most significant octet first.

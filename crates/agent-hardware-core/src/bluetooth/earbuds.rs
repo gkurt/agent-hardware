@@ -53,13 +53,14 @@ pub struct Earbuds {
 }
 
 impl Earbuds {
-    /// Earbuds whose speaker plays onto `tape`, and whose microphone hears `microphone`.
-    pub fn new(tape: Arc<Mutex<Tape>>, microphone: Arc<Mutex<Player>>, spec: EarbudsSpec) -> Self {
+    /// Earbuds named `name`, whose speaker plays onto `tape` and whose microphone hears
+    /// `microphone`.
+    pub fn new(name: &str, serial: &str, tape: Arc<Mutex<Tape>>, microphone: Arc<Mutex<Player>>, spec: EarbudsSpec) -> Self {
         Earbuds {
             avdtp: Avdtp::new(tape.clone()),
             avrcp: Avrcp::default(),
             hfp: Hfp::new(HFP_CHANNEL, spec.battery),
-            aap: spec.wear.map(|w| Aap::new(w, spec.battery)),
+            aap: spec.wear.map(|w| Aap::new(name, serial, w, spec.battery)),
             held: None,
             microphone,
             tape,
@@ -188,7 +189,7 @@ mod tests {
     fn call_audio_is_resampled_both_ways() {
         let tape = Arc::new(Mutex::new(Tape::default()));
         let microphone = Arc::new(Mutex::new(Player::new(Sound::Tone { hz: 1000.0 })));
-        let mut e = Earbuds::new(tape.clone(), microphone, EarbudsSpec::default());
+        let mut e = Earbuds::new("Earbuds", "AH0001-hs1", tape.clone(), microphone, EarbudsSpec::default());
         e.set_voice(true);
         // A 1 kHz tone at 8 kHz is eight samples a cycle; averaged from 48 kHz it keeps its
         // shape, a little quieter.

@@ -232,7 +232,7 @@ impl ClassicPeripheral {
     /// microphone hears `microphone`.
     pub fn earbuds(name: &str, serial: &str, io: Io, tape: Arc<Mutex<Tape>>, microphone: Arc<Mutex<Player>>, spec: EarbudsSpec) -> Self {
         let sdp = SdpServer::new(Earbuds::records(name, &spec));
-        Self::new(name, serial, io, EARBUDS_CLASS, sdp, Services::Earbuds(Box::new(Earbuds::new(tape, microphone, spec))))
+        Self::new(name, serial, io, EARBUDS_CLASS, sdp, Services::Earbuds(Box::new(Earbuds::new(name, serial, tape, microphone, spec))))
     }
 
     fn new(name: &str, serial: &str, io: Io, class: u32, sdp: SdpServer, services: Services) -> Self {
