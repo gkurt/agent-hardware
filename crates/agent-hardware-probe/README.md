@@ -236,6 +236,8 @@ driver from earlier tests.
 - gamepad-dualsense (iohid) passes, run with `--cli` pointing at an entitled
   `AgentHardware.app`. Chrome on macOS names the pad without its vendor and product ids, so
   the scenario matches "DualSense Wireless Controller".
+- gamepad-xbox-series (iohid) passes in Chrome 159 (2026-12-16), the pad in its Bluetooth HID
+  form.
 
 ## What it found (2026-12-11, Windows 11, Chrome 158)
 

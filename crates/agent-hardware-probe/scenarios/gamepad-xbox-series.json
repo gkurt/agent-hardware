@@ -1,8 +1,8 @@
 {
   "name": "gamepad-xbox-series",
-  "about": "An Xbox Series controller (--model xbox-series) gets the browser's standard mapping: A is button 0, view (back) button 8, the d-pad's up button 12, the left stick axes 0 and 1 (+y down), the right trigger button 7. On Windows, this takes the whole exchange with Windows' own Xbox controller driver.",
+  "about": "An Xbox Series controller (--model xbox-series) gets the browser's standard mapping: A is button 0, view (back) button 8, the d-pad's up button 12, the left stick axes 0 and 1 (+y down), the right trigger button 7. On Windows, this takes the whole exchange with Windows' own Xbox controller driver. Over iohid it is the pad's Bluetooth HID form, which macOS's GameController takes for the real one.",
   "kind": "gamepad",
-  "via": ["usb"],
+  "via": ["usb", "iohid"],
   "skip": {
     "wsl:usb": "WSL's kernel has no xpad driver, so nothing binds the controller and no input device appears (plug still succeeds, with no event_nodes)."
   },

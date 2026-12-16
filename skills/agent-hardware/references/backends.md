@@ -246,7 +246,8 @@ and no battery: `plug` warns, and `press` fails with `UNSUPPORTED`.
 
 Keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and batteries as HID
 devices. They send the same reports as over USB. A gamepad `--model` of a PlayStation or
-Switch pad works (devices.md says how far); the Xbox models are not HID, and are refused.
+Switch pad works (devices.md says how far). The Xbox Series and Elite 2 are as they are over
+Bluetooth, since their wired protocol is not HID. `xbox360` and `switch2-pro` are refused.
 
 It works only from an `AgentHardware.app` (built by `packaging/macos/build-app.sh`) signed with
 a profile that grants `com.apple.developer.hid.virtual.device`. Apple grants that only to

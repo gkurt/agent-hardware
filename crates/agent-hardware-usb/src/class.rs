@@ -6,7 +6,7 @@ use crate::descriptors::Identity;
 use crate::{
     hid, BatteryDevice, CardReader, CdcAcm, Controller, FidoKey, FileStore, Function, GipPad, GpsDevice, GudDisplay, HidDevice, MscDevice, PlayStationPad, SensorHub, Sony, Speed,
     SteamController, Switch2Pro, SwitchPro,
-    UacDevice, UacHeadset, UacSpeaker, UsbBluetooth, UsbMidi, UsbNcm, UsbPrinter, UvcDevice, XboxPad,
+    UacDevice, UacHeadset, UacSpeaker, UsbBluetooth, UsbMidi, UsbNcm, UsbPrinter, UvcDevice, XboxBluetoothPad, XboxPad,
 };
 use agent_hardware_core::{
     AudioSink, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, MidiPort, Monitor, NetworkPort, PadBattery, PlugSpec, Printer, Radio, Recorder, Result, Scanner, SecurityKey, SerialPort, State, VideoSink,
@@ -162,6 +162,34 @@ impl UsbFunction {
             DeviceKind::Bluetooth => (UsbFunction::Bluetooth(UsbBluetooth::new(identity, &spec.name)), Speed::Full),
             DeviceKind::Ble => return Err(Error::internal("a BLE peripheral is on the air, in range of an adapter, not a USB device")),
         })
+    }
+
+    /// The function for `spec` as one HID interface and nothing else, for a transport that
+    /// carries only that (macOS's IOHIDUserDevice). The Xbox Series and Elite 2 pads are their
+    /// Bluetooth HID form ([`crate::xbox_bluetooth`]), with its ids unless `spec` names others;
+    /// the pads with no HID form are refused.
+    pub fn hid_only(spec: &PlugSpec) -> Result<UsbFunction> {
+        if spec.kind != DeviceKind::Gamepad {
+            return Ok(Self::new(spec)?.0);
+        }
+        match spec.model {
+            GamepadModel::XboxSeries | GamepadModel::XboxElite2 => {
+                let mut identity = identity(spec);
+                if spec.model.ids() == Some((spec.vendor_id, spec.product_id)) {
+                    (identity.vendor_id, identity.product_id) = crate::xbox_bluetooth::ids(spec.model).ok_or_else(|| Error::internal("no Bluetooth ids"))?;
+                }
+                let rest = State::gamepad(spec.model, spec.battery)?;
+                let pad = XboxBluetoothPad::new(spec.model, identity, &rest).ok_or_else(|| Error::internal("no Bluetooth HID form"))?;
+                Ok(UsbFunction::Pad(pad))
+            }
+            // XInput's protocol has no HID form: the 360 pad was never a Bluetooth one.
+            GamepadModel::Xbox360 => Err(Error::new(ErrorCode::Unsupported, "an xbox360 controller is no HID device, wired or not, and this backend makes only HID ones: plug it into a VM")),
+            GamepadModel::Switch2Pro => Err(Error::new(
+                ErrorCode::Unsupported,
+                "a Switch 2 Pro Controller takes its driver's commands on a second USB interface, and this backend makes only the HID one: plug it into a VM",
+            )),
+            GamepadModel::Generic | GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro | GamepadModel::SteamController => Ok(Self::new(spec)?.0),
+        }
     }
 
     /// Whether the host has selected the device's configuration.
@@ -538,4 +566,53 @@ fn speaker_json(v: &crate::SpeakerView) -> Value {
         o["recording"] = json!({ "ms": ms, "truncated": v.recording_truncated });
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pad(model: GamepadModel, ids: Option<(u16, u16)>) -> PlugSpec {
+        let (vendor_id, product_id) = ids.or(model.ids()).unwrap_or((0x1209, 0x0003));
+        PlugSpec {
+            id: "pad1".into(),
+            kind: DeviceKind::Gamepad,
+            name: model.default_name().into(),
+            vendor_id,
+            product_id,
+            serial: "AHTEST".into(),
+            video: Default::default(),
+            disk: None,
+            key: Default::default(),
+            card: Default::default(),
+            display: Default::default(),
+            model,
+            absolute: false,
+            battery: false,
+            ports: 1,
+            scanner: false,
+            network: Default::default(),
+        }
+    }
+
+    #[test]
+    fn hid_only_xbox_pads_take_their_bluetooth_ids_unless_given_others() {
+        let f = UsbFunction::hid_only(&pad(GamepadModel::XboxSeries, None)).unwrap();
+        assert_eq!((f.identity().vendor_id, f.identity().product_id), (0x045e, 0x0b13));
+        assert_eq!(f.details()["protocol"], "xbox-bluetooth-hid");
+        let f = UsbFunction::hid_only(&pad(GamepadModel::XboxElite2, None)).unwrap();
+        assert_eq!(f.identity().product_id, 0x0b05);
+        let f = UsbFunction::hid_only(&pad(GamepadModel::XboxElite2, Some((0x1209, 0x7777)))).unwrap();
+        assert_eq!((f.identity().vendor_id, f.identity().product_id), (0x1209, 0x7777));
+        // On USB the pad stays the wired one.
+        assert_eq!(UsbFunction::new(&pad(GamepadModel::XboxSeries, None)).unwrap().0.details()["protocol"], "gip");
+    }
+
+    #[test]
+    fn hid_only_refuses_the_pads_with_no_hid_form() {
+        for model in [GamepadModel::Xbox360, GamepadModel::Switch2Pro] {
+            assert_eq!(UsbFunction::hid_only(&pad(model, None)).err().map(|e| e.code), Some(ErrorCode::Unsupported), "{model:?}");
+        }
+        assert!(UsbFunction::hid_only(&pad(GamepadModel::DualSense, None)).is_ok());
+    }
 }

@@ -770,7 +770,7 @@ differs from a real device's.
 | `--via` | Kinds | What it is |
 |---|---|---|
 | `cgevent` | keyboard, mouse | input posted into the event stream. Needs the Accessibility permission |
-| `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery | HID devices, as over USB. Needs a signed `AgentHardware.app` |
+| `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery | HID devices, as over USB; the Xbox Series and Elite 2 gamepads as over Bluetooth. Needs a signed `AgentHardware.app` |
 | `cmio` | camera | a camera extension. Needs a signed `AgentHardware.app` |
 | `hal` | microphone, speaker, headset | an Audio Server Plug-in that `setup` installs. A headset is its sound only, without call buttons or battery |
 | `ifd` | smartcard | a reader of a reader driver that `setup` installs |

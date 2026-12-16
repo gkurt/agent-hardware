@@ -120,8 +120,15 @@ the controller's own driver and games see what they expect:
   The DualSense Edge and the Steam Controller are untested there, and
   `iohid` refuses the Switch 2 pad, whose driver needs a second USB interface. macOS sets the
   lightbar and player LEDs when the pad connects, and `get` shows them. The
-  Switch pad's sticks have a real one's dead zone there: half a push reads about 0.44. The
-  Xbox models are not HID, and `iohid` refuses them.
+  Switch pad's sticks have a real one's dead zone there: half a push reads about 0.44.
+- On macOS, `iohid` makes the Xbox Series and Elite 2 pads what they are over Bluetooth, since
+  their wired protocol is not HID: 045e:0b13 and 045e:0b05, unless `--vendor-id` and
+  `--product-id` say otherwise, and `get` shows `protocol` `xbox-bluetooth-hid`. GameController
+  takes each for the real controller, with every control (the Series' `share` and the Elite's
+  paddles too), and drives the rumble of both grips and both triggers, which `get` shows.
+  Its sticks have a dead zone: half a push reads about 0.44. The Xbox button opens the Games
+  app, as a real one's does, and apps do not see it. `iohid` refuses the Xbox 360 pad, which
+  was never HID.
 
 ## Touchscreen and pen
 

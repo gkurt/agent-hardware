@@ -224,7 +224,7 @@ timer.
 |---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
 | mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
-| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualSense Edge, DualShock 4, Switch Pro, Switch 2 Pro, Steam; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid (the HID gamepad, entitled builds only; no `--model`) |
+| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualSense Edge, DualShock 4, Switch Pro, Switch 2 Pro, Steam; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid (entitled builds only): the HID gamepad, and every `--model` but `xbox360` and `switch2-pro`; the Xbox Series and Elite 2 as they are over Bluetooth |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
 | pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
@@ -1782,8 +1782,12 @@ user, except for one step of `setup`.
     makes. It hands IOKit's set and get report calls back to the function. A call becomes
     an OUT endpoint write (a security key's CTAPHID packets), or a SET_REPORT /
     GET_REPORT. So reports are byte for byte what they are over USB.
-  - The Xbox pads are not HID, and are refused. The PlayStation and Switch pads are HID
-    functions, which the bridge serves as it does the generic gamepad.
+  - The PlayStation and Switch pads are HID functions, which the bridge serves as it does the
+    generic gamepad. The wired Xbox pads are not HID, so `UsbFunction::hid_only` makes the
+    Xbox Series and Elite 2 what they are over Bluetooth, which is HID
+    (`agent_hardware_usb::xbox_bluetooth`): each a real pad's ids and report descriptor, with
+    the reports SDL's driver reads. The Xbox 360 pad never had a HID form, and the Switch 2
+    pad needs a second interface, so both are refused.
   - A function that keeps time of its own is ticked by the backend's pump, as the USB server
     ticks it between transfers. The Switch Pro streams input report 0x30 on that tick; with
     no tick it sent only its handshake replies, and macOS saw it but none of its input.
@@ -1802,6 +1806,18 @@ user, except for one step of `setup`.
     among it. Erased there, the parameters read as a dead zone over the whole stick, and
     the sticks stayed at 0. The flash now holds a real Pro Controller's values, so the
     sticks have its dead zone: half a push reads about 0.44.
+  - Found on macOS 27.2: GameController takes the Xbox Series pad (045e:0b13, Bluetooth LE)
+    and the Elite 2 (045e:0b05, classic Bluetooth) for the real ones (`GCXboxGamepad`),
+    through Apple's `XboxOneHIDServicePlugin`. A GameController client read every button,
+    both sticks, both triggers, the Series' share button and the Elite's four paddles, and
+    played haptics on each of the four motors, from the front and from the background. The
+    Xbox button opens the Games app, as it does by default; an app did not see it, even
+    frontmost with `preferredSystemGestureState` disabled.
+  - Found by disassembling that plugin: it reads an Elite's profile from byte 19 of its input
+    report (35 of a 55-byte one), and its paddles from byte 17 of a 39-byte report (33
+    otherwise). The Elite's firmware 5.x report on Bluetooth LE (045e:0b22, 20 bytes) has the
+    paddles in byte 19, so as 0b22 the pad had no paddles there, and a paddle read as a profile
+    change. As 0b05, the pad's firmware 4.x form, it has them.
   - Not settled: a command-line GameController client's light colour and haptics reached the
     pad once (rumble), then not again. GameController may drive those only for the frontmost
     app.

@@ -3,7 +3,8 @@
 //! `cgevent` only posts input), gamepads, touchscreens, pens, security keys, sensors and
 //! batteries.
 //!
-//! The device is the same [`UsbFunction`] the USB backends serve, carried by a
+//! The device is the same [`UsbFunction`] the USB backends serve (but for the Xbox Series and
+//! Elite 2 pads, which are their Bluetooth HID form: [`UsbFunction::hid_only`]), carried by a
 //! [`HidBridge`] instead of USB: the bridge enumerates it as a host would, and this backend
 //! hands IOKit its report descriptor, its input reports as they come, and IOKit's set and get
 //! report calls back to it. So a key's reports, a security key's CTAPHID exchange and a
@@ -18,7 +19,7 @@
 
 use crate::cf::{CFTypeRef, Owned};
 use agent_hardware_core::{
-    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, PlugSpec, Result, SecurityKey, State, Via,
+    Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Result, SecurityKey, State, Via,
 };
 use agent_hardware_usb::hid_bridge::{HidBridge, ReportType};
 use agent_hardware_usb::UsbFunction;
@@ -180,19 +181,9 @@ impl Backend for IoHidBackend {
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
-        // Xbox pads speak their own protocol (XInput's, or GIP), not HID, so IOKit has no
-        // report descriptor to take from them.
-        match spec.model {
-            GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 if spec.kind == DeviceKind::Gamepad => {
-                return Err(Error::new(ErrorCode::Unsupported, format!("an {} controller is not a HID device, which is all iohid makes: plug it into a VM", spec.model.name())));
-            }
-            GamepadModel::Switch2Pro if spec.kind == DeviceKind::Gamepad => {
-                return Err(Error::new(ErrorCode::Unsupported, "a Switch 2 Pro Controller takes its driver's commands on a second USB interface, and iohid makes only the HID one: plug it into a VM"));
-            }
-            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 | GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro
-            | GamepadModel::Switch2Pro | GamepadModel::SteamController => {}
-        }
-        let (function, _) = UsbFunction::new(spec)?;
+        // The Xbox Series and Elite 2 pads are their Bluetooth HID form; the pads with no HID
+        // form are refused.
+        let function = UsbFunction::hid_only(spec)?;
         let bridge = Arc::new(HidBridge::new(function.function()).map_err(|e| Error::internal(format!("enumerating the {}: {e}", spec.kind.name())))?);
         let id = function.identity().clone();
         let properties = Owned::dictionary(&[

@@ -31,7 +31,8 @@
 //! - [`pad`]: game controllers that speak their own protocol: [`xbox`] (Xbox 360, XInput),
 //!   [`gip`] (Xbox One, Series and Elite 2), [`playstation`] (DualSense, DualSense Edge,
 //!   DualShock 4), [`switch`] (Switch Pro Controller), [`switch2`] (Switch 2 Pro Controller)
-//!   and [`steam`] (the 2026 Steam Controller).
+//!   and [`steam`] (the 2026 Steam Controller); and [`xbox_bluetooth`], the Xbox Series and
+//!   Elite 2 pads as the HID devices they are over Bluetooth, for transports that carry only HID.
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached, and
 //!   [`usbip_net`]: the import handshake before it on a network connection.
 //! - [`usbredir`]: QEMU's USB redirection protocol, to plug a device into a VM.
@@ -56,6 +57,7 @@ pub mod steam;
 pub mod switch;
 pub mod switch2;
 pub mod xbox;
+pub mod xbox_bluetooth;
 pub mod hid;
 pub mod hid_bridge;
 pub mod hid_reports;
@@ -93,6 +95,7 @@ pub use steam::SteamController;
 pub use switch::SwitchPro;
 pub use switch2::Switch2Pro;
 pub use xbox::XboxPad;
+pub use xbox_bluetooth::XboxBluetoothPad;
 pub use sensors::SensorHub;
 pub use battery::BatteryDevice;
 pub use bluetooth::UsbBluetooth;

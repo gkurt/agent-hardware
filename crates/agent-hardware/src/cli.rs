@@ -122,7 +122,9 @@ pub enum Command {
         /// A model speaks the real controller's USB protocol, with its buttons, motion
         /// sensors, touchpad and battery, so its own driver binds (xpad, hid-playstation,
         /// hid-nintendo, hid-steam); those drivers match the controller's vendor and product
-        /// ids, so a model uses them. USB only: --via usb or --vm.
+        /// ids, so a model uses them. A device, not uinput: --via usb, --vm, or on macOS
+        /// --via iohid, where the Xbox Series and Elite 2 are what they are over Bluetooth
+        /// and xbox360 and switch2-pro are refused.
         #[arg(long)]
         model: Option<String>,
         /// Mouse: one that reports absolute positions (a USB tablet, as QEMU calls it), so
