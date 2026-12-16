@@ -95,7 +95,12 @@ async function exec(line: string, run: () => Promise<Data>) {
   render();
 }
 
-const togglePlug = (d: Device) => exec(plugLine(d), () => (plugged.has(d) ? unplug(d) : plug(d)));
+/** Plugs the device in or unplugs it. A device that needs another, such as a BLE peripheral its adapter, gets it first. */
+async function togglePlug(d: Device) {
+  const needed = !plugged.has(d) && d.needs ? byKind.get(d.needs) : undefined;
+  if (needed && !plugged.has(needed)) await togglePlug(needed);
+  await exec(plugLine(d), () => (plugged.has(d) ? unplug(d) : plug(d)));
+}
 
 /** Runs one of the device's commands, plugging it in first if it isn't. */
 async function act(d: Device, c: Command) {

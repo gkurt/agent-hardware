@@ -10,7 +10,22 @@ export interface Command {
 
 /** The screen apps; a device that owns one closes it when unplugged. */
 export type AppName =
-  'notes' | 'game' | 'photo' | 'sketch' | 'camera' | 'voice' | 'music' | 'call' | 'synth' | 'files' | 'term' | 'browser' | 'map';
+  | 'notes'
+  | 'game'
+  | 'photo'
+  | 'sketch'
+  | 'camera'
+  | 'voice'
+  | 'music'
+  | 'call'
+  | 'synth'
+  | 'files'
+  | 'term'
+  | 'browser'
+  | 'map'
+  | 'web'
+  | 'bluetooth'
+  | 'heart';
 
 export interface Device {
   /** The kind, as `plug <kind>` takes it. */
@@ -22,6 +37,10 @@ export interface Device {
   blurb: string;
   /** The plug command, when it takes options. */
   plug?: string;
+  /** How it is made, as `plug` reports it: `usb` unless it says otherwise. */
+  via?: 'bluetooth';
+  /** The kind it needs plugged in first: a BLE peripheral is in range of a Bluetooth adapter. */
+  needs?: string;
   /** What `plug` reports the OS made of it (Linux names). */
   os: Data;
   app?: AppName;

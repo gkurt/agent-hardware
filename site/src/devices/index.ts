@@ -4,6 +4,8 @@
 
 import type { Device } from '#demo/types.ts';
 import battery from './battery/device.ts';
+import ble from './ble/device.ts';
+import bluetooth from './bluetooth/device.ts';
 import camera from './camera/device.ts';
 import display from './display/device.ts';
 import gamepad from './gamepad/device.ts';
@@ -13,6 +15,7 @@ import keyboard from './keyboard/device.ts';
 import microphone from './microphone/device.ts';
 import midi from './midi/device.ts';
 import mouse from './mouse/device.ts';
+import network from './network/device.ts';
 import pen from './pen/device.ts';
 import printer from './printer/device.ts';
 import scanner from './scanner/device.ts';
@@ -44,5 +47,8 @@ export const devices: Device[] = [
   printer,
   midi,
   scanner,
+  network,
+  bluetooth,
+  ble,
   display,
 ];

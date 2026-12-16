@@ -9,6 +9,10 @@ import Computer from './Computer.astro';
 import Screen from './Screen.astro';
 
 import BatteryGraphic from '#devices/battery/Graphic.astro';
+import BleApp from '#devices/ble/App.astro';
+import BleGraphic from '#devices/ble/Graphic.astro';
+import BluetoothApp from '#devices/bluetooth/App.astro';
+import BluetoothGraphic from '#devices/bluetooth/Graphic.astro';
 import CameraApp from '#devices/camera/App.astro';
 import CameraGraphic from '#devices/camera/Graphic.astro';
 import DisplayGraphic from '#devices/display/Graphic.astro';
@@ -25,6 +29,8 @@ import MicrophoneGraphic from '#devices/microphone/Graphic.astro';
 import MidiApp from '#devices/midi/App.astro';
 import MidiGraphic from '#devices/midi/Graphic.astro';
 import MouseGraphic from '#devices/mouse/Graphic.astro';
+import NetworkApp from '#devices/network/App.astro';
+import NetworkGraphic from '#devices/network/Graphic.astro';
 import PenApp from '#devices/pen/App.astro';
 import PenGraphic from '#devices/pen/Graphic.astro';
 import SecurityKeyApp from '#devices/security-key/App.astro';
@@ -53,6 +59,8 @@ const { plugged = [] } = Astro.props;
 
 const graphics: Record<string, (props: Record<string, never>) => unknown> = {
   battery: BatteryGraphic,
+  ble: BleGraphic,
+  bluetooth: BluetoothGraphic,
   camera: CameraGraphic,
   display: DisplayGraphic,
   gamepad: GamepadGraphic,
@@ -62,6 +70,7 @@ const graphics: Record<string, (props: Record<string, never>) => unknown> = {
   microphone: MicrophoneGraphic,
   midi: MidiGraphic,
   mouse: MouseGraphic,
+  network: NetworkGraphic,
   pen: PenGraphic,
   printer: PrinterGraphic,
   scanner: ScannerGraphic,
@@ -73,7 +82,7 @@ const graphics: Record<string, (props: Record<string, never>) => unknown> = {
   storage: StorageGraphic,
   touchscreen: TouchscreenGraphic,
 };
-const apps = [KeyboardApp, GamepadApp, TouchscreenApp, PenApp, CameraApp, MicrophoneApp, SpeakerApp, HeadsetApp, MidiApp, StorageApp, SerialApp, SecurityKeyApp, GpsApp];
+const apps = [KeyboardApp, GamepadApp, TouchscreenApp, PenApp, CameraApp, MicrophoneApp, SpeakerApp, HeadsetApp, MidiApp, StorageApp, SerialApp, SecurityKeyApp, GpsApp, NetworkApp, BluetoothApp, BleApp];
 
 // The label's pill, before console.ts measures the text: a monospace letter is about 0.6 of its 12.5px size.
 const pill = (text: string, anchor: 'middle' | 'start') => {

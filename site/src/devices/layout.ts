@@ -81,6 +81,17 @@ export const layout: Record<string, Placement> = {
     port: { at: [62, 82], dir: 'up' },
     arm: { from: [948, 190], dir: 'up' },
   },
+  // the Bluetooth adapter stands between the board and the printer, and the heart-rate monitor in its range has no
+  // cord: it is over the printer, where its waves reach the adapter
+  bluetooth: {
+    at: [1047, 64],
+    size: [26, 62],
+    tone: 'lilac',
+    label: 'right',
+    port: { at: [13, 60], dir: 'up' },
+    arm: { from: [940, 172], dir: 'right' },
+  },
+  ble: { at: [1212, 4], size: [96, 44], tone: 'lilac', label: 'right' },
   touchscreen: { at: computer.at, size: computer.size, tone: 'sun', label: [72, 332] },
 
   // to its left: sight and sound. The speaker's cord and the headset's share the lane under the display.
@@ -174,7 +185,7 @@ export const layout: Record<string, Placement> = {
     arm: { from: [930, 512], dir: [0.62, 0.78] },
   },
 
-  // to its right: paper, storage and identity. The scanner's cord runs over the card reader.
+  // to its right: paper, storage, the network and identity. The scanner's cord runs over the card reader.
   printer: {
     at: [1196, 64],
     size: [220, 160],
@@ -184,20 +195,28 @@ export const layout: Record<string, Placement> = {
     arm: { from: [940, 214], dir: 'right' },
   },
   storage: {
-    at: [1004, 262],
+    at: [1004, 248],
     size: [64, 26],
     tone: 'lilac',
     label: 'right',
     port: { at: [6, 13], dir: 'right' },
-    arm: { from: [940, 275], dir: 'right' },
+    arm: { from: [940, 261], dir: 'right' },
+  },
+  network: {
+    at: [1004, 296],
+    size: [84, 28],
+    tone: 'lilac',
+    label: 'right',
+    port: { at: [6, 14], dir: 'right' },
+    arm: { from: [940, 310], dir: 'right' },
   },
   'security-key': {
-    at: [1004, 326],
+    at: [1004, 346],
     size: [60, 24],
     tone: 'lilac',
     label: 'right',
     port: { at: [5, 12], dir: 'right' },
-    arm: { from: [940, 338], dir: 'right' },
+    arm: { from: [940, 358], dir: 'right' },
   },
   scanner: {
     at: [1200, 506],
