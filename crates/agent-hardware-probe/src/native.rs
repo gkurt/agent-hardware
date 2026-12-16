@@ -112,6 +112,8 @@ impl Native {
             "piv-certificate" => pcsc::piv_certificate(text(cmd, "reader")?),
             "display-mode" => display::mode(&cmd["os"]),
             "x-input" => x_input::device(text(cmd, "name")?),
+            "xinput-pads" => xinput::pads(),
+            "xinput-rumble" => xinput::rumble(cmd["index"].as_u64().unwrap_or(0) as u32, cmd["strong"].as_f64().unwrap_or(0.0), cmd["weak"].as_f64().unwrap_or(0.0)),
             "print-queue" => printing::queue(text(cmd, "name")?),
             "print" => printing::print(text(cmd, "queue")?, text(cmd, "text")?),
             "net-adapter" => {
@@ -1216,6 +1218,62 @@ mod x_input {
                 .lines()
                 .any(|l| l.trim_start().starts_with("Device Enabled (") && l.rsplit_once(':').is_some_and(|(_, v)| v.trim() == "1"));
         Ok(json!({ "listed": listed, "enabled": enabled, "tool": tool }))
+    }
+}
+
+// ---- XInput ----
+
+/// Xbox controllers as a Windows game reads them: XInput's four slots.
+#[cfg(windows)]
+mod xinput {
+    use serde_json::{json, Value};
+    use windows::Win32::UI::Input::XboxController::{XInputGetState, XInputSetState, XINPUT_STATE, XINPUT_VIBRATION, XUSER_MAX_COUNT};
+
+    /// The controllers connected: each one's `index`, its `buttons` as XInput's bit mask, its
+    /// triggers 0 to 1 and its sticks -1 to 1, up and right positive.
+    pub fn pads() -> Result<Value, String> {
+        let stick = |v: i16| f64::from(v) / 32767.0;
+        let pads = (0..XUSER_MAX_COUNT).filter_map(|index| {
+            let mut state = XINPUT_STATE::default();
+            // SAFETY: fills `state`; an empty slot is an error code.
+            if unsafe { XInputGetState(index, &mut state) } != 0 {
+                return None;
+            }
+            let p = state.Gamepad;
+            Some(json!({
+                "index": index,
+                "buttons": p.wButtons.0,
+                "lt": f64::from(p.bLeftTrigger) / 255.0,
+                "rt": f64::from(p.bRightTrigger) / 255.0,
+                "left": [stick(p.sThumbLX), stick(p.sThumbLY)],
+                "right": [stick(p.sThumbRX), stick(p.sThumbRY)],
+            }))
+        });
+        Ok(json!({ "pads": pads.collect::<Vec<_>>() }))
+    }
+
+    /// Run the motors of the controller in slot `index`, 0 to 1 each.
+    pub fn rumble(index: u32, strong: f64, weak: f64) -> Result<Value, String> {
+        let speed = |v: f64| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
+        let vibration = XINPUT_VIBRATION { wLeftMotorSpeed: speed(strong), wRightMotorSpeed: speed(weak) };
+        // SAFETY: reads `vibration` during the call.
+        match unsafe { XInputSetState(index, &vibration) } {
+            0 => Ok(json!({})),
+            e => Err(format!("XInputSetState({index}): error {e}")),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod xinput {
+    use serde_json::Value;
+
+    pub fn pads() -> Result<Value, String> {
+        Err("XInput is Windows' alone".into())
+    }
+
+    pub fn rumble(_: u32, _: f64, _: f64) -> Result<Value, String> {
+        pads()
     }
 }
 

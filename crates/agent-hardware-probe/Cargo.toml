@@ -19,6 +19,8 @@ clap.workspace = true
 sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# Inside a guest, what Windows made of a device that was plugged from outside it.
+agent-hardware-windows.workspace = true
 windows.workspace = true
 
 [target.'cfg(unix)'.dependencies]

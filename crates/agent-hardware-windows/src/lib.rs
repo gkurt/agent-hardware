@@ -36,6 +36,7 @@ use agent_hardware_core::{Backend, HostSettings};
 pub use agent_hardware_vcam::registry::process_started;
 pub use net::{ipv4_routes, way_out, WayOut};
 pub use sys::{critical_battery, elevated, keyboard_layout, platform, whpx};
+pub use usb::describe_in_guest;
 
 /// Every backend this OS has, most faithful first.
 pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {

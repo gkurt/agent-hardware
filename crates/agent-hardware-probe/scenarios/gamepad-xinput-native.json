@@ -1,0 +1,50 @@
+{
+  "name": "gamepad-xinput-native",
+  "about": "A game that reads an Xbox 360 controller through XInput sees its buttons, both sticks and both triggers, and its rumble reaches the controller.",
+  "kind": "gamepad",
+  "via": ["usb"],
+  "skip": {
+    "linux": "XInput is Windows' alone",
+    "macos": "XInput is Windows' alone"
+  },
+  "steps": [
+    { "plug": "gamepad", "as": "pad", "args": ["--model", "xbox360"] },
+    {
+      "native": { "do": "xinput-pads" },
+      "check": { "pads": [{ "index": 0, "buttons": 0 }] },
+      "tries": 30,
+      "hint": "another Xbox controller on this computer takes a slot too"
+    },
+    { "run": ["hold", "$pad", "a"] },
+    { "native": { "do": "xinput-pads" }, "check": { "pads": [{ "buttons": 4096 }] }, "tries": 10 },
+    { "run": ["release", "$pad"] },
+    { "run": ["stick", "$pad", "left", "1", "0"] },
+    { "run": ["stick", "$pad", "right", "0", "-1"] },
+    {
+      "native": { "do": "xinput-pads" },
+      "check": {
+        "pads": [
+          {
+            "buttons": 0,
+            "left": [{ "$near": [1, 0.02] }, { "$near": [0, 0.02] }],
+            "right": [{ "$near": [0, 0.02] }, { "$near": [-1, 0.02] }]
+          }
+        ]
+      },
+      "tries": 10
+    },
+    { "run": ["trigger", "$pad", "lt", "0.5"] },
+    { "run": ["trigger", "$pad", "rt", "1"] },
+    {
+      "native": { "do": "xinput-pads" },
+      "check": { "pads": [{ "lt": { "$near": [0.5, 0.02] }, "rt": { "$near": [1, 0.02] } }] },
+      "tries": 10
+    },
+    { "native": { "do": "xinput-rumble", "index": 0, "strong": 1, "weak": 0.5 } },
+    {
+      "run": ["timeline", "$pad"],
+      "check": { "entries": { "$contains": { "path": "rumble.left", "to": { "$near": [1, 0.02] } } } },
+      "tries": 10
+    }
+  ]
+}

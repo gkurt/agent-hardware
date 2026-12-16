@@ -1,0 +1,26 @@
+{
+  "name": "network-portal-window",
+  "about": "Windows behind a captive portal with no other network: it opens the browser by itself, the browser reaches the portal's page, and its Accept button puts Windows online, with the internet behind the adapter (--internet nat). The only scenario that needs the internet.",
+  "kind": "network",
+  "only_network": true,
+  "skip": {
+    "host": "it takes the computer's own network away. `agent-hardware-probe guest` runs it in a Windows guest.",
+    "linux": "a Linux guest has no desktop that opens a sign-in window"
+  },
+  "steps": [
+    { "plug": "keyboard", "as": "kb" },
+    { "plug": "mouse", "as": "mouse", "args": ["--absolute"] },
+    { "plug": "network", "as": "net", "args": ["--id", "pwin", "--route", "default", "--internet", "nat", "--portal"] },
+    {
+      "run": ["get", "$net"],
+      "check": { "observed": { "http": { "recent": { "$contains": { "method": "GET", "status": 200, "url": "http://portal/" } } } } },
+      "tries": 300,
+      "hint": "Windows finds the portal with its connectivity check and opens the default browser, but not every time (8 of 10 runs, 2026-12-16): if http.recent has only redirects of connecttest.txt, run it again"
+    },
+    { "run": ["move", "$mouse", "--to", "0.5,0.8"] },
+    { "run": ["click", "$mouse"] },
+    { "run": ["press", "$kb", "tab"] },
+    { "run": ["press", "$kb", "enter"] },
+    { "run": ["get", "$net"], "check": { "observed": { "portal": { "state": "open", "accepted_by_host": true } } }, "tries": 30 }
+  ]
+}

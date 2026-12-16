@@ -144,11 +144,8 @@ adapter in a Linux guest, use the persisted copy with `linux-modules-extra` desc
 for the gamepads, and install `bluez` and `libglib2.0-bin` in it. Never plug the adapter on a
 Windows host with a radio of its own: use a Windows guest.
 
-To check it in a Windows guest, install one as API.md says ("Virtual machines"). Run the probe
-in the guest, with a `--cli` that runs the commands on the VM's host, plugs the adapter with
-`--vm`, and gives its `os` a `controllers` of one name. Build the probe with
-`RUSTFLAGS="-C target-feature=+crt-static"`, because a fresh Windows has no C runtime. The
-guest reaches the host's loopback at 10.0.2.2. When Windows does not take something, look for
+To check it in a Windows guest, run `agent-hardware-probe guest <image> --only ble` ("Check what
+apps see", below). When Windows does not take something, look for
 BTHUSB's events in the System log and at `observed.unknown_commands`: Windows gives up at the
 first command or feature it misses, without saying which.
 
@@ -295,13 +292,19 @@ The keyboard, mouse, touch and pen scenarios send real input. The display scenar
 desktop. The printer and scanner scenarios leave a print queue on Windows. The network
 scenario adds a network adapter. On macOS, run it with `--cli` pointing at the app's CLI. See [crates/agent-hardware-probe](crates/agent-hardware-probe/README.md).
 
-The other scenarios run in a Windows guest as the Bluetooth ones do (above), so nothing touches
-the computer itself. Two things differ there:
+`agent-hardware-probe guest <image>` runs the scenarios in a throwaway Windows guest instead, so
+nothing touches the computer itself. Run it before a release, and after changing what Windows
+sees of a device. It needs an image with the guest agent (API.md, "Virtual machines") and a
+static Windows build of the probe:
 
-- Run the scenarios that send keys, touch or pen one at a time. The browser that the probe
-  restarts does not always get the focus, and they fail without it.
-- QEMU's monitor can pull the guest's own network cable (`set_link`), which makes the adapter
-  the only network. A helper that the probe reaches over that cable stops answering meanwhile.
+```sh
+# on Windows
+RUSTFLAGS="-C target-feature=+crt-static" cargo build -p agent-hardware-probe --target-dir target/static
+# on the VM's host, here WSL
+agent-hardware-probe guest ~/windows.qcow2 --probe target/static/debug/agent-hardware-probe.exe > report.json
+```
+
+CI does not run it: a runner has no such image, and an evaluation edition of Windows expires.
 
 ## Adding a device kind
 

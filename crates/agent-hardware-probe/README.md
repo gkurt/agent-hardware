@@ -20,7 +20,7 @@ through the OS's own interfaces:
 
 The runner plugs and drives devices through the `agent-hardware` CLI, as an agent would. Then
 it checks both the page and the native steps. The page is plain HTML and JavaScript. The
-runner is Rust, with no dependencies other than the OS's own libraries. PC/SC is loaded at
+runner is Rust, and uses no library from outside the OS. PC/SC is loaded at
 run time. So the same scenarios run on Linux, Windows and macOS. A browser is launched only
 for scenarios with page steps.
 
@@ -31,6 +31,7 @@ agent-hardware-probe run                       # all of them, on every available
 agent-hardware-probe run --only camera --via dshow
 agent-hardware-probe run --file my-scenario.json    # a scenario under development
 agent-hardware-probe serve --open              # the page alone, its events on stdout
+agent-hardware-probe guest ./windows.qcow2     # in a Windows guest, not on this computer
 ```
 
 `run` launches Chrome, Chromium or Edge. Use `--browser` to choose one. Use `--no-browser` to
@@ -55,6 +56,32 @@ and leave the keyboard alone until it closes.
 Each scenario first presses Shift alone, up to four times, and says so. It types only once
 the page has seen the Shift. This way, input meant for the probe never reaches another
 window. An `expect` step's `tries` re-runs the `run` step before it.
+
+## In a Windows guest
+
+`guest` runs the scenarios in a Windows VM, so no device and no input reaches the computer
+itself. It boots the image with `vm start`, copies a Windows build of the probe into the guest,
+runs each scenario there in a probe of its own, and prints the report that `run` prints. The
+image is not changed. `--only` picks scenarios.
+
+- The image needs Windows with the QEMU guest agent, and a user that is signed in at boot.
+  `vm start --os windows --guest-agent` installs one like that ([API.md](../../API.md), "Virtual
+  machines").
+- The probe for the guest needs a static C runtime, because a new Windows has no Visual C++
+  runtime. Build it on Windows, with `RUSTFLAGS="-C target-feature=+crt-static"`. From Linux or
+  WSL, name it with `--probe`.
+
+The CLI stays on the VM's host. The probe in the guest sends it each command over HTTP, at
+10.0.2.2, where QEMU shows the guest the host's loopback. The host plugs the devices with `--vm`.
+The guest then adds to `os` what only it knows, such as the COM port or the drive letter.
+
+Before the scenarios, `guest` turns off two things in the guest that cover the page under test:
+Edge's welcome screens, and the dialog with which Windows LTSC says that it has no Game Bar when
+an Xbox controller comes. If the guest freezes or crashes, that scenario fails and the next one
+gets a new guest.
+
+Some scenarios run only there, and skip on `host`. `"only_network": true` turns the guest's own
+network card off for the scenario, so that the adapter under test is the only way out.
 
 ## Scenarios
 
@@ -94,6 +121,7 @@ step finds a COM port on Windows and a tty on Linux:
 | `ble-pair` (`controller`, `address`) | Pairs with a connected peripheral as an app asks BlueZ to, through a `bluetoothctl` agent with no input or output, so the pairing is Just Works. On Windows it is WinRT's custom pairing, accepting ConfirmOnly, which is Just Works too. Waits for BlueZ to say it is paired, and returns what `ble-info` does. `ble-scan` first removes a device BlueZ has paired with before, so a bond from an earlier run does not carry over. |
 | `ble-read`, `ble-write` (`value` in hex, `command` for a write without response), `ble-subscribe`, `ble-notifications` (`count`) (with `controller`, `address` and `uuid`) | Uses a characteristic of a connected peripheral, named by its UUID or `<service>/<uuid>`. A read returns `value` in hex, and a refused read or write returns BlueZ's `error`, or on Windows the ATT error's code and name. `ble-subscribe` starts notifications or indications, held by a `bluetoothctl` until the run ends, and `ble-notifications` waits for `count` values and returns them all, in hex, as `gdbus monitor` saw BlueZ's signals for them. |
 | `input-open` (`name`, `timeout_ms`), `input-events` (`name`, `count`, `timeout_ms`), `input-led` (`name`, `led`, `on`) | Reads an input device as a Linux app does, through evdev: the nodes of the devices of that name in `/proc/bus/input/devices`. `input-open` waits for one, starts reading, and returns `found`, its `bus` (`0005` is Bluetooth) and `nodes`. `input-events` waits for `count` key or button presses and for the device to go quiet, then returns what it gave since the last call: the `keys` and `buttons` pressed, by code (linux/input-event-codes.h), and the `x`, `y` and `wheel` motion summed. `input-led` turns `numlock`, `capslock` or `scrolllock` on or off by writing an EV_LED event, so the kernel sends the device its output report. Reading needs root or the `input` group. Linux only. |
+| `xinput-pads`, `xinput-rumble` (`index`, `strong`, `weak`) | Uses an Xbox controller as a Windows game does, through XInput. `xinput-pads` returns the connected controllers: each one's `index`, its `buttons` as XInput's bit mask, its triggers `lt` and `rt`, and its `left` and `right` sticks. `xinput-rumble` runs the motors, 0 to 1 each. |
 | `x-input` (`name`) | Asks the X server about the input device named `name`, with `xinput`. It returns `listed`, `enabled` (X reads its events only from then on) and `tool`, whether X has made a tool device for it. xf86-input-libinput makes a pen's tool device when the pen first comes into proximity. |
 
 A pattern matches an event when each of its keys matches. The operators are `$gt`, `$lt`,
@@ -102,11 +130,26 @@ substring, or an element of an array. A step's `hint` is added to its failure me
 
 `skip: {"wsl": "why"}` skips a scenario in an environment. `{"wsl:usb": "why"}` skips one
 backend of it there. The environment tags are the OS (`linux`, `windows`, `macos`), `wsl`,
-`ci`, and on Linux `no-print`, `no-scan` and `x11`. The first two apply where CUPS and
+`ci`, `guest` (run by the `guest` command) or else `host`, and on Linux `no-print`, `no-scan` and `x11`. The first two apply where CUPS and
 ipp-usb, or ipp-usb, `scanimage` and sane-airscan, are not installed. The printer and scanner
 scenarios skip on them, so they run on any Linux machine that has the packages, WSL included.
 `x11` applies in an X11 session (`DISPLAY` set, no `WAYLAND_DISPLAY`) with `xinput` installed.
 The pen scenario uses it to wait until X has the pen before it restarts the browser.
+
+## What it found (2026-12-16, `guest`, Windows 11 LTSC 24H2, Edge 159)
+
+All 31 scenarios that Windows can run passed in one run of `guest` under WSL's KVM. In the next
+run, 30 did, and network-portal-window failed. ble-hid and display skip. The image was not a fresh Windows: it had usbip-win2 and agent-hardware's display
+driver from earlier tests.
+
+- The Xbox 360 controller shared the HID gamepad's USB id. Browsers did not see it when a HID
+  gamepad had been there before. It has its own id now. Fixed.
+- Until `guest` gave the Game Bar's link a program, browsers saw only the first Xbox controller
+  after a boot. The guest also froze in about half of the runs of gamepad-xinput-native after a
+  HID gamepad. Its processors waited for a spinlock in Microsoft's `hidgamepad.sys`
+  (10.0.26100.9278). It has not frozen since, but why is not known.
+- network-portal-window depends on Windows opening the browser by itself, which it did in 8 of 10
+  runs. In the other two it found the portal, but opened nothing. Run the scenario again then.
 
 ## What it found (2026-12-15, WSL2 Ubuntu 24.04, and Ubuntu 24.04 and Windows 11 guests)
 
@@ -199,8 +242,9 @@ The pen scenario uses it to wait until X has the pen before it restarts the brow
 - headset (usb) passes. Windows names its endpoints "Headset Earphone" and "Headset
   Microphone", of form factor Headset.
 - gamepad-dualsense (usb) passes. So do the same steps with `--model dualshock4` and
-  `--model switch-pro`, run with `--file`. The `xbox-series` model fails as expected: Chrome
-  lists no pad, because Windows' `dc1-controller` never powers it on.
+  `--model switch-pro`, run with `--file`.
+- gamepad-xbox-series (usb) passes in Chrome 159 (2026-12-16), and so do the same steps with
+  `--model xbox-elite2`. The pads' XInput buttons, sticks, triggers and rumble were checked too.
 
 ## What it found (2026-12-08, Windows 11, Chrome 158)
 

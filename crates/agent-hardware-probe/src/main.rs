@@ -5,13 +5,14 @@
 //! JavaScript, so the same checks run on Linux, Windows and macOS.
 
 mod browser;
+mod guest;
 mod native;
 mod runner;
 mod scenario;
 mod server;
 
 use clap::{Parser, Subcommand};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +30,9 @@ enum Cmd {
     /// Run scenarios: plug and drive devices, check what the page sees. Prints a line per
     /// run on stderr and a JSON report on stdout; exits 1 if any run failed.
     Run(RunArgs),
+    /// Boot a throwaway Windows guest from an image and run scenarios in it, each device plugged
+    /// with --vm, so nothing touches this computer. Prints and exits as `run` does.
+    Guest(guest::Args),
     /// Serve the page and print what it observes as JSON lines, to look at devices by hand.
     Serve {
         #[arg(long, default_value_t = 0)]
@@ -54,6 +58,9 @@ struct RunArgs {
     /// The agent-hardware binary (default: beside this one, else on PATH).
     #[arg(long)]
     cli: Option<PathBuf>,
+    /// The VM's host, where `guest` runs the CLI for a probe inside the VM.
+    #[arg(long, hide = true, conflicts_with = "cli")]
+    relay: Option<String>,
     /// The browser to launch (default: Chrome, Chromium or Edge).
     #[arg(long)]
     browser: Option<PathBuf>,
@@ -77,6 +84,7 @@ fn main() {
         Cmd::List => list(),
         Cmd::Serve { port, open, browser } => serve(port, open, browser),
         Cmd::Run(args) => run(args),
+        Cmd::Guest(args) => print(guest::run(args)),
     };
     std::process::exit(code);
 }
@@ -128,48 +136,55 @@ fn serve(port: u16, open: bool, browser_path: Option<PathBuf>) -> i32 {
 }
 
 fn run(args: RunArgs) -> i32 {
-    let RunArgs { only, via, cli, browser: browser_path, no_browser, port, file, verbose } = args;
-    let loaded = if file.is_empty() { scenario::all() } else { file.iter().map(|f| scenario::load(f)).collect() };
-    let mut scenarios = match loaded {
-        Ok(all) => all,
+    let relay = match args.relay.as_deref().map(guest::Relay::parse).transpose() {
+        Ok(relay) => relay,
         Err(e) => return fail(&e),
     };
-    if !only.is_empty() {
-        let unknown: Vec<&String> = only.iter().filter(|o| !scenarios.iter().any(|s| &s.name == *o)).collect();
-        if !unknown.is_empty() {
-            return fail(&format!("no scenario named {unknown:?}; `agent-hardware-probe list` lists them"));
-        }
-        scenarios.retain(|s| only.contains(&s.name));
-    }
+    let report = report_of(args, relay.clone());
+    let Some(relay) = relay else { return print(report) };
+    let sent = relay.report(&report.unwrap_or_else(|e| json!({ "error": e })));
+    sent.map_or_else(|e| fail(&e), |_| 0)
+}
 
-    let cli = runner::Cli::find(cli, "probe".to_string());
-    let status = match cli.ok(&["status".to_string()]) {
-        Ok(s) => s,
-        Err(e) => return fail(&format!("{} status: {e}", cli.exe().display())),
+/// Print a report. The exit code says whether every run passed.
+fn print(report: Result<Value, String>) -> i32 {
+    match report {
+        Ok(report) => {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            if report["ok"] == true { 0 } else { 1 }
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+fn report_of(args: RunArgs, relay: Option<guest::Relay>) -> Result<Value, String> {
+    let RunArgs { only, via, cli, relay: _, browser: browser_path, no_browser, port, file, verbose } = args;
+    let loaded = if file.is_empty() { scenario::all() } else { file.iter().map(|f| scenario::load(f)).collect() };
+    let scenarios = scenario::select(loaded?, &only)?;
+
+    let session = "probe".to_string();
+    let cli = match relay {
+        Some(relay) => runner::Cli::on_host(relay, session),
+        None => runner::Cli::find(cli, session),
     };
+    let status = cli.ok(&["status".to_string()]).map_err(|e| format!("{} status: {e}", cli.name()))?;
     let _ = cli.envelope(&["stop".to_string()]);
-    let env = runner::environment();
+    let env = cli.environment();
     let (runs, skipped) = runner::plan(&scenarios, &status, &env, &via);
 
-    let (shared, url, listener) = match listen(port) {
-        Ok(x) => x,
-        Err(e) => return fail(&e),
-    };
+    let (shared, url, listener) = listen(port)?;
     server::spawn(listener, shared.clone(), false);
     // Native-only scenarios (serial, storage, ...) need no browser.
     let needs_page = runs.iter().any(|r| r.scenario.uses_page());
     let exe = if no_browser || !needs_page {
         None
     } else {
-        match browser::find(browser_path) {
-            Some(exe) => Some(exe),
-            None => return fail("no Chrome, Chromium or Edge found; pass --browser, or --no-browser and open the page yourself"),
-        }
+        Some(browser::find(browser_path).ok_or("no Chrome, Chromium or Edge found; pass --browser, or --no-browser and open the page yourself")?)
     };
     // (Re)launch the browser and wait for its page; with --no-browser, wait for someone to
     // open the page.
     let mut browser: Option<browser::Browser> = None;
-    let launch = |browser: &mut Option<browser::Browser>| -> Result<serde_json::Value, String> {
+    let launch = |browser: &mut Option<browser::Browser>| -> Result<Value, String> {
         *browser = None; // the old one closes first
         let mark = shared.last_event();
         let wait = match &exe {
@@ -184,14 +199,7 @@ fn run(args: RunArgs) -> i32 {
         };
         runner::wait_ready(&shared, mark, wait).ok_or_else(|| format!("no page connected to {url} within {wait:?}"))
     };
-    let page = if !needs_page {
-        None
-    } else {
-        match launch(&mut browser) {
-            Ok(p) => Some(p),
-            Err(e) => return fail(&e),
-        }
-    };
+    let page = needs_page.then(|| launch(&mut browser)).transpose()?;
     if let Some(p) = &page {
         eprintln!("page: {}", p["ua"].as_str().unwrap_or("?"));
         eprintln!("page: device pixel ratio {}, keyboard layout {}", p["device_pixel_ratio"], p["keyboard_layout"]);
@@ -199,15 +207,13 @@ fn run(args: RunArgs) -> i32 {
 
     let mut restart = || launch(&mut browser).map(|_| ());
     let report = runner::run_all(&runs, &skipped, &cli, &shared, &mut restart, verbose);
-    let summary = json!({
+    Ok(json!({
         "ok": report.failed == 0,
         "environment": env,
         "platform": status["platform"],
         "browser": page.as_ref().map(|p| p["ua"].clone()),
         "results": report.results,
-    });
-    println!("{}", serde_json::to_string_pretty(&summary).unwrap());
-    if report.failed == 0 { 0 } else { 1 }
+    }))
 }
 
 fn fail(message: &str) -> i32 {

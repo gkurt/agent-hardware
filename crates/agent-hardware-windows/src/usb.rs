@@ -400,22 +400,103 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
     }
 }
 
+/// The instance id Windows has for `wanted`, which it spells in its own case.
+fn instance_id(wanted: &str) -> Option<String> {
+    sys::instance_ids("USB").into_iter().find(|id| id.eq_ignore_ascii_case(wanted))
+}
+
+/// Wait until the class driver of the USB device `wanted` runs and `configured` says the host
+/// configured it, and return its instance id. One not bound in time is still named if it is
+/// there, so `get` shows its tree.
+fn find_bound(kind: DeviceKind, wanted: &str, limit: Duration, configured: impl Fn() -> bool) -> Option<String> {
+    let found = sys::wait_for(limit, || {
+        let id = instance_id(wanted)?;
+        let tree = sys::node(&id)?;
+        (bound(kind, &tree) && configured()).then_some(id)
+    });
+    let found = found.or_else(|| instance_id(wanted));
+    if let (DeviceKind::Storage, Some(id)) = (kind, &found) {
+        let _ = sys::wait_for(LETTERED, || sys::node(id).filter(|tree| disks(tree).iter().any(|(_, letters)| !letters.is_empty())));
+    }
+    found
+}
+
+/// Add to the `os` object of a device plugged with `--vm` what this backend's own devices have
+/// there (`com_ports`, `disks`, `adapter`, `pnp`). The CLI runs outside the guest and cannot
+/// know these, so the probe calls this inside it. With `wait`, the class driver gets that long
+/// to bind first, as `plug` gives it on a host.
+pub fn describe_in_guest(kind: DeviceKind, os: &mut Value, wait: Option<Duration>) {
+    let part = |key: &str| os[key].as_str().map(str::to_string);
+    let (Some(vendor), Some(product), Some(serial)) = (part("vendor_id"), part("product_id"), part("serial")) else { return };
+    let wanted = format!(r"USB\VID_{vendor}&PID_{product}\{serial}");
+    let found = match wait {
+        Some(limit) => find_bound(kind, &wanted, limit, || true),
+        None => instance_id(&wanted),
+    };
+    if let Some(id) = found {
+        describe(kind, &id, SystemTime::now(), os);
+    }
+}
+
+/// Add what Windows has of the USB device `id` to its details: what its class driver made of it,
+/// and its device tree. `plugged` is when it was plugged.
+fn describe(kind: DeviceKind, id: &str, plugged: SystemTime, d: &mut Value) {
+    d["instance_id"] = json!(id);
+    let Some(tree) = sys::node(id) else { return };
+    let nodes = tree.walk();
+    match kind {
+        DeviceKind::Serial | DeviceKind::Gps => {
+            let ports: Vec<String> = nodes.iter().filter_map(|n| sys::device_parameter(&n.instance_id, "PortName")).collect();
+            d["com_ports"] = json!(ports);
+        }
+        DeviceKind::Storage => {
+            let disks: Vec<Value> = disks(&tree)
+                .into_iter()
+                .map(|(number, letters)| json!({ "physical_drive": format!(r"\\.\PhysicalDrive{number}"), "drive_letters": letters }))
+                .collect();
+            d["disks"] = json!(disks);
+        }
+        // The adapter as Windows lists it, found by its MAC address, and the network
+        // Windows took it to be.
+        DeviceKind::Network => {
+            let Some(mac) = d["mac"].as_str().and_then(|m| agent_hardware_core::Mac::parse(m).ok()) else { return };
+            if let Some(adapter) = crate::net::adapter(mac) {
+                d["adapter"] = adapter;
+            }
+            if let Some(network) = crate::net::network(mac, plugged) {
+                d["network"] = network;
+            }
+        }
+        DeviceKind::Keyboard
+        | DeviceKind::Mouse
+        | DeviceKind::Gamepad
+        | DeviceKind::Camera
+        | DeviceKind::Microphone
+        | DeviceKind::Speaker
+        | DeviceKind::Touchscreen
+        | DeviceKind::Pen
+        | DeviceKind::SecurityKey
+        | DeviceKind::Sensors
+        | DeviceKind::Battery
+        | DeviceKind::Smartcard
+        | DeviceKind::Display
+        | DeviceKind::Headset
+        | DeviceKind::Printer
+        | DeviceKind::Midi
+        | DeviceKind::Scanner
+        | DeviceKind::Bluetooth
+        | DeviceKind::Ble => {}
+    }
+    d["pnp"] = tree.to_json();
+}
+
 impl UsbDevice {
     /// Find the device in the PnP tree by its serial number (Windows uses a USB device's
     /// serial as the last part of its instance id) and wait for its class driver.
     fn locate(&self, limit: Duration) {
         let identity = self.func.identity();
-        let wanted = format!(r"USB\VID_{:04X}&PID_{:04X}\{}", identity.vendor_id, identity.product_id, identity.serial).to_ascii_uppercase();
-        let found = sys::wait_for(limit, || {
-            let id = sys::instance_ids("USB").into_iter().find(|id| id.to_ascii_uppercase() == wanted)?;
-            let tree = sys::node(&id)?;
-            (bound(self.kind, &tree) && self.func.configured()).then_some(id)
-        });
-        // Not bound in time: still name the device if it is there, so `get` shows its tree.
-        let found = found.or_else(|| sys::instance_ids("USB").into_iter().find(|id| id.to_ascii_uppercase() == wanted));
-        if let (DeviceKind::Storage, Some(id)) = (self.kind, &found) {
-            let _ = sys::wait_for(LETTERED, || sys::node(id).filter(|tree| disks(tree).iter().any(|(_, letters)| !letters.is_empty())));
-        }
+        let wanted = format!(r"USB\VID_{:04X}&PID_{:04X}\{}", identity.vendor_id, identity.product_id, identity.serial);
+        let found = find_bound(self.kind, &wanted, limit, || self.func.configured());
         *self.instance.lock().unwrap_or_else(|e| e.into_inner()) = found;
     }
 
@@ -443,53 +524,7 @@ impl Device for UsbDevice {
         }
         let instance = self.instance.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some(id) = instance else { return d };
-        d["instance_id"] = json!(id);
-        let Some(tree) = sys::node(&id) else { return d };
-        let nodes = tree.walk();
-        match self.kind {
-            DeviceKind::Serial | DeviceKind::Gps => {
-                let ports: Vec<String> = nodes.iter().filter_map(|n| sys::device_parameter(&n.instance_id, "PortName")).collect();
-                d["com_ports"] = json!(ports);
-            }
-            DeviceKind::Storage => {
-                let disks: Vec<Value> = disks(&tree)
-                    .into_iter()
-                    .map(|(number, letters)| json!({ "physical_drive": format!(r"\\.\PhysicalDrive{number}"), "drive_letters": letters }))
-                    .collect();
-                d["disks"] = json!(disks);
-            }
-            // The adapter as Windows lists it, found by its MAC address, and the network
-            // Windows took it to be.
-            DeviceKind::Network => {
-                let Some(mac) = d["mac"].as_str().and_then(|m| agent_hardware_core::Mac::parse(m).ok()) else { return d };
-                if let Some(adapter) = crate::net::adapter(mac) {
-                    d["adapter"] = adapter;
-                }
-                if let Some(network) = crate::net::network(mac, self.plugged) {
-                    d["network"] = network;
-                }
-            }
-            DeviceKind::Keyboard
-            | DeviceKind::Mouse
-            | DeviceKind::Gamepad
-            | DeviceKind::Camera
-            | DeviceKind::Microphone
-            | DeviceKind::Speaker
-            | DeviceKind::Touchscreen
-            | DeviceKind::Pen
-            | DeviceKind::SecurityKey
-            | DeviceKind::Sensors
-            | DeviceKind::Battery
-            | DeviceKind::Smartcard
-            | DeviceKind::Display
-            | DeviceKind::Headset
-            | DeviceKind::Printer
-            | DeviceKind::Midi
-            | DeviceKind::Scanner
-            | DeviceKind::Bluetooth
-            | DeviceKind::Ble => {}
-        }
-        d["pnp"] = tree.to_json();
+        describe(self.kind, &id, self.plugged, &mut d);
         d
     }
 

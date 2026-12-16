@@ -15,9 +15,14 @@ pub struct Scenario {
     #[serde(default)]
     pub via: Vec<String>,
     /// Environments where the scenario cannot work, with why: `windows`, `linux`, `macos`,
-    /// `wsl`, or one of those and a backend (`wsl:usb`) where only that backend cannot.
+    /// `wsl`, `guest`, `host`, or one of those and a backend (`wsl:usb`) where only that backend
+    /// cannot.
     #[serde(default)]
     pub skip: Map<String, Value>,
+    /// The device must be the only way to the internet: `guest` turns the guest's own network
+    /// card off for it. Nothing does that to a computer, so such a scenario skips `host`.
+    #[serde(default)]
+    pub only_network: bool,
     pub steps: Vec<Step>,
 }
 
@@ -76,6 +81,8 @@ const FILES: &[(&str, &str)] = scenarios![
     "mouse-absolute.json",
     "gamepad.json",
     "gamepad-xinput.json",
+    "gamepad-xinput-native.json",
+    "gamepad-xbox-series.json",
     "gamepad-dualsense.json",
     "camera.json",
     "microphone.json",
@@ -97,6 +104,7 @@ const FILES: &[(&str, &str)] = scenarios![
     "scanner.json",
     "network.json",
     "network-portal.json",
+    "network-portal-window.json",
     "ble.json",
     "ble-hid.json",
     "display.json",
@@ -113,6 +121,19 @@ impl Scenario {
 /// The built-in scenarios.
 pub fn all() -> Result<Vec<Scenario>, String> {
     FILES.iter().map(|(file, text)| parse(file, text)).collect()
+}
+
+/// The scenarios named in `only`, or all of them if it names none.
+pub fn select(mut all: Vec<Scenario>, only: &[String]) -> Result<Vec<Scenario>, String> {
+    if only.is_empty() {
+        return Ok(all);
+    }
+    let unknown: Vec<&String> = only.iter().filter(|o| !all.iter().any(|s| &s.name == *o)).collect();
+    if !unknown.is_empty() {
+        return Err(format!("no scenario named {unknown:?}; `agent-hardware-probe list` lists them"));
+    }
+    all.retain(|s| only.contains(&s.name));
+    Ok(all)
 }
 
 /// A scenario from a file, for writing a new one without rebuilding.
@@ -213,6 +234,9 @@ mod tests {
     fn every_scenario_parses() {
         let all = all().unwrap();
         assert_eq!(all.len(), FILES.len());
+        for s in all.iter().filter(|s| s.only_network) {
+            assert!(s.skip.contains_key("host"), "{} would leave this computer's own network on", s.name);
+        }
     }
 
     #[test]

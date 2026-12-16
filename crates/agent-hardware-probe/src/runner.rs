@@ -2,11 +2,12 @@
 //! reports. Each run gets its own daemon session, stopped afterwards, so a failed run never
 //! leaves devices plugged in for the next.
 
+use crate::guest::Relay;
 use crate::native::Native;
 use crate::scenario::{self, Scenario, Step};
 use crate::server::Shared;
 use serde_json::{json, Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,8 +22,16 @@ pub struct Run<'a> {
 }
 
 pub struct Cli {
-    exe: PathBuf,
+    at: At,
     session: String,
+}
+
+/// Where the CLI runs.
+#[derive(Clone)]
+enum At {
+    Here(PathBuf),
+    /// On the host of the VM this probe is in.
+    Host(Relay),
 }
 
 impl Cli {
@@ -37,24 +46,48 @@ impl Cli {
                 sibling.is_file().then_some(sibling)
             })
             .unwrap_or_else(|| PathBuf::from(name));
-        Cli { exe, session }
+        Cli { at: At::Here(exe), session }
     }
 
-    pub fn exe(&self) -> &Path {
-        &self.exe
+    /// The CLI on the host of the VM this probe is in. The relay gives every command the
+    /// session of the VM.
+    pub fn on_host(relay: Relay, session: String) -> Cli {
+        Cli { at: At::Host(relay), session }
+    }
+
+    pub fn name(&self) -> String {
+        match &self.at {
+            At::Here(exe) => exe.display().to_string(),
+            At::Host(_) => "agent-hardware on the VM's host".to_string(),
+        }
+    }
+
+    /// Tags naming this environment, matched against a scenario's `skip`. `guest` is a VM whose
+    /// host runs the CLI, and `host` is anywhere else.
+    pub fn environment(&self) -> Vec<&'static str> {
+        let mut tags = environment();
+        tags.push(match self.at {
+            At::Here(_) => "host",
+            At::Host(_) => "guest",
+        });
+        tags
     }
 
     pub fn with_session(&self, session: String) -> Cli {
-        Cli { exe: self.exe.clone(), session }
+        Cli { at: self.at.clone(), session }
     }
 
     /// Run a command and return its envelope.
     pub fn envelope(&self, args: &[String]) -> Result<Value, String> {
-        let out = Command::new(&self.exe)
+        let exe = match &self.at {
+            At::Here(exe) => exe,
+            At::Host(relay) => return relay.envelope(args),
+        };
+        let out = Command::new(exe)
             .args(["--session", &self.session])
             .args(args)
             .output()
-            .map_err(|e| format!("cannot run {}: {e}", self.exe.display()))?;
+            .map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
         serde_json::from_slice(&out.stdout).map_err(|e| {
             format!("`{}` printed no envelope ({e}): {}{}", args.join(" "), String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
         })
@@ -71,8 +104,8 @@ impl Cli {
     }
 }
 
-/// Tags naming this environment, matched against a scenario's `skip`.
-pub fn environment() -> Vec<&'static str> {
+/// The tags of this computer itself.
+fn environment() -> Vec<&'static str> {
     let mut tags = vec![std::env::consts::OS];
     if cfg!(target_os = "linux") {
         let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().to_lowercase();
@@ -410,7 +443,7 @@ fn steps(run: &Run, cli: &Cli, shared: &Shared, restart: &mut dyn FnMut() -> Res
     let mut devices = Map::new();
     let mut mark = shared.last_event();
     let mut last_run: Option<Vec<String>> = None;
-    let env = environment();
+    let env = cli.environment();
     for (i, step) in run.scenario.steps.iter().enumerate() {
         let n = i + 1;
         let fail = |e: String| match &step.hint {

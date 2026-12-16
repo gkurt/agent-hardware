@@ -68,6 +68,9 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   CLI and checks the reports of a browser page, Web MIDI included. It also checks what a
   native app sees: serial, GPS, storage, smart card, printer, scanner, display and network. It
   runs the same scenarios on every OS.
+- `agent-hardware-probe guest <image>` runs those scenarios in a throwaway Windows guest, so
+  nothing touches this computer. Prefer it for what Windows sees. CONTRIBUTING.md says what it
+  needs.
 - The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends
   the desktop. The printer and scanner scenarios leave a print queue on Windows. The network
   scenarios (`network`, `network-portal`) add a network adapter, and on Linux give

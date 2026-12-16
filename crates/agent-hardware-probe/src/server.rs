@@ -15,7 +15,7 @@ const SCRIPT: &str = include_str!("../web/probe.js");
 
 /// How long `GET /command` holds a request open when there is nothing to send.
 const LONG_POLL: Duration = Duration::from_secs(20);
-/// The largest event body accepted; the page's biggest is a device list.
+/// The largest body accepted; the page's biggest is a device list.
 const MAX_BODY: usize = 1 << 20;
 
 #[derive(Default)]
@@ -116,43 +116,63 @@ pub fn spawn(listener: TcpListener, shared: Arc<Shared>, echo: bool) {
     });
 }
 
-fn handle(stream: TcpStream, shared: &Shared, port: u16, echo: bool) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    let mut parts = line.split_whitespace();
-    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+/// One HTTP request.
+pub struct Request {
+    pub method: String,
+    pub target: String,
+    /// The Host header, in lower case.
+    pub host: String,
+    pub body: Vec<u8>,
+}
 
-    let mut length = 0usize;
-    let mut host = String::new();
-    loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
-            break;
-        }
-        if let Some((name, value)) = header.split_once(':') {
-            match name.trim().to_ascii_lowercase().as_str() {
-                "content-length" => length = value.trim().parse().unwrap_or(0),
-                "host" => host = value.trim().to_ascii_lowercase(),
-                _ => {}
+impl Request {
+    /// Read the request on `stream`, or `None` for one with a body over [`MAX_BODY`].
+    pub fn read(stream: &TcpStream) -> std::io::Result<Option<Request>> {
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let mut parts = line.split_whitespace().map(str::to_string);
+        let (method, target) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+
+        let mut length = 0usize;
+        let mut host = String::new();
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = header.split_once(':') {
+                match name.trim().to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap_or(0),
+                    "host" => host = value.trim().to_ascii_lowercase(),
+                    _ => {}
+                }
             }
         }
+        if length > MAX_BODY {
+            return Ok(None);
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        Ok(Some(Request { method, target, host, body }))
     }
-    let mut out = stream;
+}
+
+fn handle(stream: TcpStream, shared: &Shared, port: u16, echo: bool) -> std::io::Result<()> {
+    let request = Request::read(&stream)?;
+    let mut out = &stream;
+    let Some(Request { method, target, host, body }) = request else {
+        return respond(&mut out, 413, "text/plain", b"too large");
+    };
     // Only the probe's own origin: a page elsewhere that reaches this port through DNS
     // rebinding would carry its own host name, and could otherwise feed the runner events.
     if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
         return respond(&mut out, 403, "text/plain", b"wrong host");
     }
-    if length > MAX_BODY {
-        return respond(&mut out, 413, "text/plain", b"too large");
-    }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body)?;
 
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    match (method, path) {
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    match (method.as_str(), path) {
         ("GET", "/") => respond(&mut out, 200, "text/html; charset=utf-8", INDEX.as_bytes()),
         ("GET", "/probe.js") => respond(&mut out, 200, "text/javascript; charset=utf-8", SCRIPT.as_bytes()),
         // Where a freshly loaded page starts reading commands, so a reload never replays old ones.
@@ -185,7 +205,7 @@ fn handle(stream: TcpStream, shared: &Shared, port: u16, echo: bool) -> std::io:
     }
 }
 
-fn respond(out: &mut TcpStream, status: u16, kind: &str, body: &[u8]) -> std::io::Result<()> {
+pub fn respond(out: &mut impl Write, status: u16, kind: &str, body: &[u8]) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         204 => "No Content",

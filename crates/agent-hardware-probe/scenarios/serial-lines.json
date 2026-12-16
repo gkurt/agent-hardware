@@ -8,8 +8,8 @@
     { "native": { "do": "serial-open", "os": "$ser.os", "baud": 115200 } },
     { "run": ["wait", "$ser", "--until", "observed.dtr=true", "--timeout-ms", "5000"] },
     { "run": ["signal", "$ser", "dcd", "dsr", "ri"] },
-    { "native": { "do": "serial-lines", "os": "$ser.os" }, "check": { "dcd": true, "dsr": true, "ri": true } },
+    { "native": { "do": "serial-lines", "os": "$ser.os" }, "check": { "dcd": true, "dsr": true, "ri": true }, "tries": 10 },
     { "run": ["signal", "$ser", "dcd=off", "ri=off"] },
-    { "native": { "do": "serial-lines", "os": "$ser.os" }, "check": { "dcd": false, "dsr": true, "ri": false } }
+    { "native": { "do": "serial-lines", "os": "$ser.os" }, "check": { "dcd": false, "dsr": true, "ri": false }, "tries": 10 }
   ]
 }

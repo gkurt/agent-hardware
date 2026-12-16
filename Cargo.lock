@@ -106,6 +106,7 @@ dependencies = [
 name = "agent-hardware-probe"
 version = "0.5.1"
 dependencies = [
+ "agent-hardware-windows",
  "clap",
  "libc",
  "serde",
