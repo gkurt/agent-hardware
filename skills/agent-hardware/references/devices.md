@@ -129,6 +129,9 @@ the controller's own driver and games see what they expect:
   Its sticks have a dead zone: half a push reads about 0.44. The Xbox button opens the Games
   app, as a real one's does, and apps do not see it. `iohid` refuses the Xbox 360 pad, which
   was never HID.
+- On macOS, `--via usb` plugs every model as it is over USB, the Xbox 360 pad too, on
+  agent-hardware's own USB host controller. It needs an entitled `AgentHardware.app`, and is
+  untested: whether macOS binds a driver to an Xbox pad's wired protocol is not known.
 
 ## Touchscreen and pen
 
@@ -253,6 +256,9 @@ leaves the original alone.
 - A new stick's image is a temporary file. It is deleted on unplug, so run `files --out` first
   if you need its contents.
 - Unplugging is like pulling the stick out. It is unsafe while the host is still writing.
+- On macOS, `--via usb` makes the stick the USB device the other OSes get, on agent-hardware's
+  own USB host controller, instead of a disk image. It needs an entitled `AgentHardware.app`,
+  and is untested.
 
 ## Serial port
 

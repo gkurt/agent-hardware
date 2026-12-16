@@ -14,6 +14,8 @@
 #                                                    `--via dext`), and opening the Ethernet driver, which opens
 #                                                    only for an app that claims it
 #   com.apple.developer.hid.virtual.device           virtual HID devices (`--via iohid`)
+#   com.apple.developer.usb.host-controller-interface
+#                                                    a USB host controller of its own (`--via usb`)
 #   com.apple.developer.networking.networkextension  starting the packet tunnel (`--via tunnel`)
 #
 # The app is signed with each the profile grants (one is enough); the bundle id and team come
@@ -51,6 +53,8 @@
 # the camera extension inside is covered by the app's ticket. HID Virtual Device is a
 # development capability unless Apple grants it, so a Developer ID profile usually grants
 # only System Extensions: such a build has cameras, and `status` says why iohid is not there.
+# USB Host Controller Interface is granted only on request (Feedback Assistant, macOS > USB);
+# without it `status` says why usb is not there.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -126,13 +130,13 @@ if [ -n "$profile" ]; then
     /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$work/profile.plist")
   team=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$work/profile.plist")
   bundle_id=${app_id#"$team."}
-  for e in com.apple.developer.system-extension.install com.apple.developer.hid.virtual.device; do
+  for e in com.apple.developer.system-extension.install com.apple.developer.hid.virtual.device com.apple.developer.usb.host-controller-interface; do
     if /usr/libexec/PlistBuddy -c "Print :Entitlements:$e" "$work/profile.plist" >/dev/null 2>&1; then
       grants="$grants $e"
     fi
   done
   if [ -z "$grants" ]; then
-    echo "$profile grants neither com.apple.developer.system-extension.install nor com.apple.developer.hid.virtual.device" >&2
+    echo "$profile grants none of com.apple.developer.system-extension.install, com.apple.developer.hid.virtual.device and com.apple.developer.usb.host-controller-interface" >&2
     exit 1
   fi
   ne=$(tunnel_grant "$work/profile.plist")

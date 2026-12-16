@@ -101,8 +101,8 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
 - A workspace `cargo build` puts the camera DLLs beside `agent-hardware.exe`. Building with
   `-p agent-hardware` alone leaves them in `deps\`. The backends look there too.
 - `cargo clippy --workspace` must be clean on Linux (WSL) and on Windows.
-- Some macOS backends need entitlements: `iohid`, `cmio`, `tunnel` and `dext`. They run only from
-  `AgentHardware.app`, which `packaging/macos/build-app.sh` builds. It builds it one of two
+- Some macOS backends need entitlements: `iohid`, `cmio`, `tunnel`, `dext` and `usb`. They
+  run only from `AgentHardware.app`, which `packaging/macos/build-app.sh` builds. It builds it one of two
   ways:
   - With a development profile for the host. This gives `iohid` and `cmio`.
   - With Developer ID profiles and `--notarize`, for any Mac. This gives cameras only,
@@ -115,6 +115,10 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
     the user restarts the Mac after `setup` replaces it. A test of it can take the Mac off
     its network if something goes wrong: run plugs under `timeout`, behind a watchdog that
     stops the daemon if the internet goes, and never with `--route default` unasked.
+  - `usb` (`IOUSBHostControllerInterface`) needs
+    `com.apple.developer.usb.host-controller-interface`, which Apple grants on request. Until
+    the app's profile has it, the backend is unverified. Never turn off SIP or AMFI to try it,
+    and never ask the user to.
 - Releases build the notarized app in CI, as a universal build (`--universal`).
 - Releases ship static musl Linux builds, Windows x64 and arm64 builds, and the universal
   macOS app. Keep the code free of C dependencies, so that musl needs no C toolchain.

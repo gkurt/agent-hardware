@@ -4,7 +4,8 @@
   AgentHardware.app: the agent-hardware CLI in an app bundle, so it can carry a provisioning
   profile. macOS grants restricted entitlements only to code signed with a profile that lists
   them (com.apple.developer.system-extension.install for `--via cmio`,
-  com.apple.developer.hid.virtual.device for `--via iohid`), and finds the profile in the
+  com.apple.developer.hid.virtual.device for `--via iohid`,
+  com.apple.developer.usb.host-controller-interface for `--via usb`), and finds the profile in the
   bundle of the executable (Contents/embedded.provisionprofile). The camera extension is
   inside, in Contents/Library/SystemExtensions, as macOS activates a system extension only
   for the app that carries it. The CLI is run from Contents/MacOS as before; it has no

@@ -80,8 +80,12 @@ isochronous endpoints. It speaks the USB/IP protocol, so any USB/IP *client* can
   loopback port of its own for each device. It answers the client's OP_REQ_IMPORT as a
   USB/IP host would (`usbip_net`), and runs `usbip attach` against that port. See
   [Windows](#windows).
-- **macOS**: there is no USB/IP client, so macOS devices are the OS's own virtual devices.
-  See [macOS](#macos).
+- **macOS**: there is no USB/IP client, but there is a host controller a process can be:
+  `IOUSBHostControllerInterface` (IOUSBHost.framework, macOS 10.15+). The daemon is the
+  controller, and macOS's USB stack enumerates the device on it and binds its own class
+  drivers, as with vhci. It needs `com.apple.developer.usb.host-controller-interface`, an
+  entitlement Apple grants on request, so most macOS devices are still the OS's own virtual
+  devices. See [macOS](#macos).
 
 Only the class implementations are new work for each device kind. The transport,
 enumeration and URB plumbing are shared.
@@ -224,14 +228,14 @@ timer.
 |---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
 | mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
-| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualSense Edge, DualShock 4, Switch Pro, Switch 2 Pro, Steam; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid (entitled builds only): the HID gamepad, and every `--model` but `xbox360` and `switch2-pro`; the Xbox Series and Elite 2 as they are over Bluetooth |
+| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualSense Edge, DualShock 4, Switch Pro, Switch 2 Pro, Steam; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid (entitled builds only): the HID gamepad, and every `--model` but `xbox360` and `switch2-pro`; the Xbox Series and Elite 2 as they are over Bluetooth. usb (entitled builds only; untested): every model as it is over USB |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
 | pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
 | microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) |
 | speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal |
 | headset | usb (UAC 1.0 speaker and microphone with HID call controls; `--battery` adds its own battery) | usb | hal (its sound only: a microphone and a speaker of one name) |
-| storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk) |
+| storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk); usb (entitled builds only; untested) |
 | serial | usb (CDC-ACM), pty | usb, com0com | pty |
 | security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) |
 | GPS | usb (CDC-ACM, NMEA 0183), pty | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty |
@@ -855,8 +859,8 @@ broadcast address of its links.
 `record` captures the cable as pcapng, with each frame's direction, in `Lan` itself, so
 every backend records the same way.
 
-macOS has no USB/IP client, so there the adapter is an Ethernet interface of a DriverKit
-driver (`dext`, below), which carries frames as the USB adapter does, or a packet tunnel
+macOS's `usb` backend does not offer the adapter yet, so there the adapter is an Ethernet
+interface of a DriverKit driver (`dext`, below), which carries frames as the USB adapter does, or a packet tunnel
 (`tunnel`, below), which carries IP packets, not frames. `Lan` has an IP mode for it: `from_host_packet` puts an
 Ethernet header on each packet, from a MAC address it gives the host, and `poll_packets`
 takes the header off what it returns. So the far side is the same code on every backend,
@@ -1114,7 +1118,8 @@ could unsettle the one whose keyboards and headsets the user is using. The Windo
 refuses the adapter (DISRUPTIVE) while there is another radio, on any bus, and a VM is the
 place to plug it. Windows closes an adapter's connections before it lets a detached one go, so
 `unplug` waits for that. Otherwise the next `plug` would be refused for the adapter just
-unplugged. macOS has no USB/IP client, and no way to add a Bluetooth controller.
+unplugged. macOS's `usb` backend does not offer the adapter, and macOS has no other way to add
+a Bluetooth controller.
 
 ## Host settings
 
@@ -1684,9 +1689,9 @@ does. It leaves the kernel modules loaded until the next boot.
 
 ## macOS
 
-macOS has no USB/IP client. It also has no way for an unentitled process to make a HID
-device. So every macOS device is one of the OS's own virtual devices. They are made as the
-user, except for one step of `setup`.
+macOS has no USB/IP client. A process can be a USB host controller, and can make a HID
+device, but only with an entitlement Apple grants per app. So most macOS devices are the OS's
+own virtual devices. They are made as the user, except for one step of `setup`.
 
 - **`pty`**: serial ports and GPS receivers are pseudo-terminals (`/dev/ttysNNN` in
   `os.tty_nodes`), as on Linux. A macOS pty refuses `tcgetattr` on the agent's end until an
@@ -2077,6 +2082,38 @@ user, except for one step of `setup`.
     advertisement, ping and fake hosts over IPv4 and IPv6, `down` and `up`, the medium
     following `rate=`, two adapters at once, `record`, the interface going with unplug, stop
     and SIGKILL, and the probe's network scenario.
+- **`usb`**: a gamepad or a USB stick is the same USB device the other OSes get, on a USB host
+  controller of the daemon's own (`IOUSBHostControllerInterface`). Each device gets a
+  controller with one root port. macOS's USB stack drives it as it drives an xHCI controller:
+  it powers the port, resets it, makes the device and its endpoints, and binds its class
+  drivers. The device is the `UsbFunction` vhci and usbip-win2 carry.
+  - The kernel and the controller exchange 16-byte messages
+    (IOUSBHostControllerInterfaceDefinitions.h). Each command is answered through the state
+    machine Apple provides for its controller, port, device or endpoint. A command the state
+    machine refuses is still answered, with an error, because the kernel takes the controller
+    down when a command times out.
+  - A doorbell says an endpoint's ring has transfers. Each is a message that points at a
+    buffer in the daemon. A control transfer is a setup message, a normal message for its
+    data stage, and a status message. A bulk or interrupt transfer is one normal message.
+  - An IN transfer with nothing to send waits, as a device NAKs. The pump looks at the
+    endpoint again whenever the function has data, as `serve` does over USB/IP.
+  - The controller tells the kernel the bus's frame number every 100 ms, and never the same
+    one twice. usbip-macos found that the kernel takes a controller down on a repeated frame.
+  - Isochronous transfers are not served, because they are reported not to work through
+    this interface (usbip-macos). So cameras and audio devices stay on `cmio` and `hal`.
+    Only the gamepad and the USB stick are offered, until macOS is seen binding the others.
+  - `auto` keeps `iohid` and `diskimage` for those kinds, because `usb` is untested (its
+    caveat says so). `--via usb` chooses it.
+  - macOS opens the controller only for a process signed with
+    `com.apple.developer.usb.host-controller-interface`. Apple grants it on request, through
+    Feedback Assistant (macOS > USB), in a provisioning profile; it is not in the developer
+    portal's capability list. Without it the controller is refused with kIOReturnNotOpen
+    (seen on macOS 27.2.1 with SIP on), and `status` lists `usb` as unavailable, saying why.
+    usbip-macos ships a Developer ID, notarized build that claims it, so a grant appears to
+    cover Developer ID releases. Apple has not said so. agent-hardware never asks for SIP to
+    be turned off, which is the other way to open the controller.
+  - Not yet seen working. Apple had not granted the entitlement when the backend was
+    written, so no Mac has enumerated one of its devices.
 
 ## Layout
 

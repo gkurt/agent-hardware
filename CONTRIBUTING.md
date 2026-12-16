@@ -14,7 +14,7 @@ crates/
 ├── agent-hardware-usb/      # USB descriptors and class implementations (OS-independent)
 ├── agent-hardware-linux/    # usb (vhci-hcd), uinput, pty, pulse
 ├── agent-hardware-windows/  # usb (usbip-win2), sendinput, pointer, dshow, mf, cable, com0com, idd
-├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty, coremidi, network, tunnel, dext
+├── agent-hardware-macos/    # cgevent, iohid, cmio, hal, ifd, diskimage, cgvirtual, pty, coremidi, network, tunnel, dext, usb
 ├── agent-hardware-vcam/     # the DirectShow camera's COM server (DLL)
 ├── agent-hardware-mfcam/    # the Media Foundation camera's source (DLL)
 ├── agent-hardware-wasm/     # the devices in a web page, for the site's unkernel page (wasm32)
@@ -196,7 +196,7 @@ Studio's C++ tools and the WDK.
 
 ### macOS
 
-The `iohid`, `cmio`, `tunnel` and `dext` backends need entitlements. So they run only from
+The `iohid`, `cmio`, `tunnel`, `dext` and `usb` backends need entitlements. So they run only from
 `AgentHardware.app`, which [packaging/macos/build-app.sh](packaging/macos/build-app.sh) builds.
 It can build the app in two ways:
 
@@ -229,6 +229,14 @@ through macOS: `ifconfig enN` (the lease, the medium, `status: active`), `ipconf
 enN`, `ping` to the gateway on both IP versions, `curl` against the rules, `down` and `up`,
 and the interface going with the daemon. Plug it under
 `timeout`, with a watchdog that stops the daemon if the Mac loses the internet.
+
+`usb` is a USB host controller of agent-hardware's own (`IOUSBHostControllerInterface`). It
+needs `com.apple.developer.usb.host-controller-interface`, which Apple grants on request
+through Feedback Assistant (macOS > USB), not in the developer portal. Once the app's id has
+it, `build-app.sh` claims it from the profile. Never turn off SIP to try it without one. To
+verify it, plug a gamepad and a stick `--via usb` from the app's CLI, and check them through
+macOS: `system_profiler SPUSBDataType` or `ioreg -p IOUSB` for the device, `hidutil list` and
+a GameController client for the pad, and `diskutil list` and Finder for the stick.
 
 Releases build the notarized app in CI, with `--universal`. That puts the CLI for Apple
 silicon and Intel in one binary. It needs

@@ -11,7 +11,12 @@ each one that doesn't, it gives a `fix`.
 The default, where it works. The device is an emulated USB device on a virtual USB
 controller. The OS finds it and loads its own driver for it, so apps can't tell it from real
 hardware. On Linux this uses the kernel's vhci-hcd. On Windows it uses usbip-win2, which an
-administrator has to install.
+administrator has to install. On macOS it is a USB host controller of agent-hardware's own
+(`IOUSBHostControllerInterface`), for gamepads and USB sticks only. It works only from an
+`AgentHardware.app` signed with a profile that grants
+`com.apple.developer.usb.host-controller-interface`, which Apple grants on request. Without
+it, `status` says why `usb` is unavailable. It is untested there, so `auto` keeps `iohid` and
+`diskimage`, and `plug` warns (`caveat`) when `--via usb` chooses it.
 
 - On Linux, `os.missing_module` names a kernel module the device needs but the kernel lacks,
   such as xpad for an Xbox model or `hid-playstation` for a DualSense. Without it, no driver

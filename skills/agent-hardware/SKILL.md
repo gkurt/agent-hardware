@@ -207,6 +207,7 @@ that works on the host.
 | macOS | `hal`, `cmio`, `ifd` | microphone, speaker; camera; smart card |
 | macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi`, `network` | serial, gps; storage; display; midi; printer, scanner |
 | macOS | `dext`, `tunnel` | network (an Ethernet adapter, development builds only; a packet tunnel, a VPN, with Network Extensions) |
+| macOS | `usb` | gamepad, storage (an entitled app only; untested, so never `auto`) |
 
 `install`, `setup`, `uninstall` and `teardown` change the host. Run them only when the user
 asks. Add `--print` to see what they would do without doing it.
