@@ -48,12 +48,12 @@ const ROUND = [
   'camera',
   'gps',
   'serial',
-  'bluetooth',
-  'ble',
   'printer',
   'storage',
   'network',
   'security-key',
+  'bluetooth',
+  'ble',
   'smartcard',
   'scanner',
   'pen',
@@ -139,16 +139,19 @@ async function pileIn() {
   const moved = move(views.all, 1000);
   await sleep(350);
   show('#say');
-  const plugs: Promise<unknown>[] = [];
+  const plugs = new Map<string, Promise<unknown>>();
   let gap = 250;
   for (const kind of ROUND) {
     const d = device(kind);
     if (plugged.has(d)) continue;
-    plugs.push(plug(d));
+    // a device that needs another, as a BLE peripheral needs its adapter, waits until that one's cord is in, so it does
+    // not light first: it has no cord of its own to take the time
+    const needed = d.needs === undefined ? undefined : plugs.get(d.needs);
+    plugs.set(kind, needed ? needed.then(() => plug(d)) : plug(d));
     await sleep(gap);
     gap = Math.max(85, gap * 0.87);
   }
-  await Promise.all([...plugs, moved]);
+  await Promise.all([...plugs.values(), moved]);
   await sleep(700);
 }
 
