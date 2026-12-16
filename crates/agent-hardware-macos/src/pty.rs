@@ -577,24 +577,20 @@ mod tests {
 
         drop(slave);
         wait("close", || spec_dev.observed()["open"] == false);
+        // A program still holding the port when it is pulled. Opening the path again after
+        // unplug proves nothing: macOS frees the pty's name with its master, and another test
+        // or process can take it at once.
+        let held = open_slave(&path);
+        wait("open again", || spec_dev.observed()["open"] == true);
         spec_dev.unplug().unwrap();
         drop(spec_dev);
-        assert!(
-            open_after_unplug_fails(&path),
-            "the port is gone once the device is"
-        );
-    }
-
-    fn open_after_unplug_fails(path: &str) -> bool {
-        let c = std::ffi::CString::new(path).unwrap();
-        // SAFETY: opening a path; closed at once if it opened.
-        let fd =
-            unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
-        if fd >= 0 {
-            // SAFETY: an fd from open.
-            unsafe { libc::close(fd) };
-        }
-        fd < 0
+        let mut buf = [0u8; 8];
+        // SAFETY: reading into a buffer of the length given.
+        let n = unsafe { libc::read(held.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        assert_eq!(n, 0, "a held port reads EOF once the device is gone");
+        // SAFETY: writing from a slice of the length given.
+        let n = unsafe { libc::write(held.as_raw_fd(), b"x".as_ptr().cast(), 1) };
+        assert_eq!(n, -1, "a held port fails writes once the device is gone");
     }
 
     #[test]
