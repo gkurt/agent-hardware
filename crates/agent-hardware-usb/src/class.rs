@@ -259,11 +259,11 @@ impl UsbFunction {
             // XInput's protocol has no HID form: the 360 pad was never a Bluetooth one.
             GamepadModel::Xbox360 => Err(Error::new(
                 ErrorCode::Unsupported,
-                "an xbox360 controller is no HID device, wired or not, and this backend makes only HID ones: use --via usb, or plug it into a VM",
+                "an xbox360 controller is no HID device, wired or not, and this backend makes only HID ones: plug it into a VM",
             )),
             GamepadModel::Switch2Pro => Err(Error::new(
                 ErrorCode::Unsupported,
-                "a Switch 2 Pro Controller takes its driver's commands on a second USB interface, and this backend makes only the HID one: use --via usb, or plug it into a VM",
+                "a Switch 2 Pro Controller takes its driver's commands on a second USB interface, and this backend makes only the HID one: plug it into a VM",
             )),
             GamepadModel::Generic | GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro | GamepadModel::SteamController => Ok(Self::new(spec)?.0),
         }

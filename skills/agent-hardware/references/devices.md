@@ -72,7 +72,7 @@ the controller's own driver and games see what they expect:
   has `share`, `mic`, `touchpad` and `p1` to `p4` as buttons 17 and up.
 - The models use the real controllers' vendor and product ids, because their drivers match
   only those. They are USB devices: `--via usb` or `--vm`. On macOS, `iohid` makes most of
-  them as HID devices; `xbox360` and `switch2-pro`, which have no HID form, are `usb` there.
+  them as HID devices; `xbox360` and `switch2-pro`, which have no HID form, need a VM there.
 - `sensor pad1 accel x y z` (m/s², or a pose such as `flat`) and `sensor pad1 gyro x y z`
   (°/s) set the motion sensors, in the axes a sensor hub uses: x to the right, y away from the
   player, z up out of the face. `state.motion` shows them. Linux shows them as a separate
@@ -130,9 +130,6 @@ the controller's own driver and games see what they expect:
   Its sticks have a dead zone: half a push reads about 0.44. The Xbox button opens the Games
   app, as a real one's does, and apps do not see it. `iohid` refuses the Xbox 360 pad, which
   was never HID.
-- On macOS, `--via usb` plugs every model as it is over USB, the Xbox 360 pad too, on
-  agent-hardware's own USB host controller. It needs an entitled `AgentHardware.app`, and is
-  untested: whether macOS binds a driver to an Xbox pad's wired protocol is not known.
 
 ## Touchscreen and pen
 
@@ -257,9 +254,6 @@ leaves the original alone.
 - A new stick's image is a temporary file. It is deleted on unplug, so run `files --out` first
   if you need its contents.
 - Unplugging is like pulling the stick out. It is unsafe while the host is still writing.
-- On macOS, `--via usb` makes the stick the USB device the other OSes get, on agent-hardware's
-  own USB host controller, instead of a disk image. It needs an entitled `AgentHardware.app`,
-  and is untested. `unplug` ejects it first, so macOS does not warn that it was pulled out.
 
 ## Serial port
 

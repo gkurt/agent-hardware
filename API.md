@@ -258,8 +258,8 @@ agent-hardware record net1 --stop --out /tmp/net1.pcapng
 agent-hardware expect net1 "flow tcp 198.18.0.10:443"   # wait until the app connects there
 ```
 
-It is a USB Ethernet adapter (USB CDC NCM 1.0). On macOS, whose `usb` backend does not offer
-it, it is an Ethernet adapter of agent-hardware's DriverKit driver (`--via dext`), or a packet tunnel
+It is a USB Ethernet adapter (USB CDC NCM 1.0). On macOS, which has no USB/IP client, it is
+an Ethernet adapter of agent-hardware's DriverKit driver (`--via dext`), or a packet tunnel
 (`--via tunnel`), below. The network at the other end of its cable
 is the daemon's. A gateway at `.1` answers DHCP (leases from `.100`), ARP, ping, IPv6 router
 and neighbour discovery on a ULA /64, and DNS. Fake hosts answer plain HTTP from the routes
@@ -781,7 +781,6 @@ differs from a real device's.
 | `network` | printer, scanner | an IPP Everywhere printer or eSCL scanner on a localhost port, announced with Bonjour. Adding a printer's queue takes the `_lpadmin` group |
 | `dext` | network | an Ethernet adapter (`enN`) of agent-hardware's DriverKit driver. Needs a development build of `AgentHardware.app` with DriverKit networking |
 | `tunnel` | network | a packet tunnel (a VPN, `utunN`) of agent-hardware's network extension. Needs a signed `AgentHardware.app` with Network Extensions |
-| `usb` | gamepad, storage | the USB device the other OSes get, on a USB host controller of agent-hardware's own (`IOUSBHostControllerInterface`). Needs a signed `AgentHardware.app` with the USB host controller entitlement, which Apple grants on request. Untested: `auto` takes it only where `iohid` or `diskimage` can't, as for `--model xbox360` and `switch2-pro` |
 
 [references/backends.md](skills/agent-hardware/references/backends.md) says what each
 backend reports in `get`, and its limits.
@@ -881,8 +880,8 @@ ipp-usb and sane-airscan's `scanimage`.
 
 Those need the HID entitlement, and Apple grants it to development builds only.
 
-The Bluetooth adapter and BLE peripherals do not work on a Mac itself. macOS's `usb` backend
-does not offer the adapter, and its Bluetooth stack takes no other controller. A guest
+The Bluetooth adapter and BLE peripherals do not work on a Mac itself. macOS has no USB/IP
+client to plug the adapter into, and its Bluetooth stack takes no other controller. A guest
 (`--vm`) should work, but on a Mac QEMU runs without hardware acceleration, and that is
 untested.
 

@@ -98,11 +98,11 @@ agent-hardware timeline                    # what the OS did to each device, and
 | Device | Linux | Windows | macOS |
 |---|---|---|---|
 | Keyboard, mouse | usb, uinput | usb, sendinput | iohid¹, cgevent |
-| Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹, usb⁹ |
+| Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹ |
 | Webcam | usb | usb, mf, dshow | cmio¹ |
 | Microphone, speaker | usb, pulse | usb, cable | hal |
 | Headset | usb | usb | hal⁴ |
-| USB stick | usb | usb | diskimage, usb⁹ |
+| USB stick | usb | usb | diskimage |
 | Serial port, GPS receiver | usb, pty | usb, com0com | pty |
 | Security key, sensors, battery | usb | usb | iohid¹ |
 | Smart card reader | usb | usb | ifd |
@@ -121,7 +121,6 @@ agent-hardware timeline                    # what the OS did to each device, and
 ⁶ A packet tunnel (a VPN), with an `AgentHardware.app` signed with Network Extensions.
 ⁷ Only on a computer with no Bluetooth radio of its own, since Windows uses one radio at a time.
 ⁸ In range of a Bluetooth adapter the session plugged, wherever that adapter is.
-⁹ Gamepads and USB sticks on a USB host controller of agent-hardware's own, with an `AgentHardware.app` signed with the USB host controller entitlement, which Apple grants on request. Untested.
 
 Linux (including WSL2) and Windows 11 are verified with
 [agent-hardware-probe](https://github.com/gkurt/agent-hardware/blob/main/crates/agent-hardware-probe/README.md),

@@ -99,28 +99,6 @@ pub fn requirements() -> Vec<Requirement> {
             note: None,
         },
         Requirement {
-            name: "hid-virtual-device",
-            purpose: "--via iohid: keyboards, mice, gamepads and the other HID kinds as HID devices",
-            needs: format!("AgentHardware.app (packaging/macos/build-app.sh) signed with a provisioning profile granting {}", crate::iohid::ENTITLEMENT),
-            installed: Some(crate::cf::entitled(crate::iohid::ENTITLEMENT)),
-            install: Install::Manual {
-                url: "https://developer.apple.com/account/resources/identifiers/list",
-                steps: "give the app's id the HID Virtual Device capability (development only, unless Apple grants it), make a provisioning profile for it, and build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ...`; run agent-hardware from the app",
-            },
-            note: Some("without it, keyboards and mice are posted input (`cgevent`), and the other HID kinds are refused".into()),
-        },
-        Requirement {
-            name: "usb-host-controller",
-            purpose: "--via usb: gamepads and USB sticks as USB devices (untested)",
-            needs: format!("AgentHardware.app (packaging/macos/build-app.sh) signed with a provisioning profile granting {}", crate::usbhost::ENTITLEMENT),
-            installed: Some(crate::cf::entitled(crate::usbhost::ENTITLEMENT)),
-            install: Install::Manual {
-                url: "https://feedbackassistant.apple.com",
-                steps: "ask Apple for the entitlement for the app's id in Feedback Assistant (macOS > USB); once granted, make a provisioning profile for it and build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ...`; run agent-hardware from the app. Never turn off SIP instead",
-            },
-            note: Some("the developer portal has no capability for it: Apple grants it on request".into()),
-        },
-        Requirement {
             name: "lpadmin",
             purpose: "--via network: a print queue for each printer, which apps list",
             needs: "membership in macOS's _lpadmin group, which every admin has".into(),

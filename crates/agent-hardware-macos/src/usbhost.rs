@@ -173,8 +173,9 @@ fn setup_of(message: &Message) -> Setup {
     Setup::parse(message.data1.to_le_bytes())
 }
 
-/// Whether this process is signed with [`ENTITLEMENT`].
-fn entitled() -> bool {
+/// Whether this process is signed with [`ENTITLEMENT`]: without it, the backend is not
+/// registered.
+pub(crate) fn entitled() -> bool {
     crate::cf::entitled(ENTITLEMENT)
 }
 
@@ -1201,28 +1202,10 @@ mod tests {
     }
 
     #[test]
-    fn unsigned_builds_say_why_they_cannot() {
-        // Test binaries are not entitled: the backend says so, and the controller macOS
-        // refuses comes back as that reason rather than a crash.
-        let status = UsbHostBackend.status();
-        assert!(!status.available);
-        assert!(status.reason.unwrap().contains(ENTITLEMENT));
-        let shared = Arc::new(Shared {
-            function: agent_hardware_usb::HidDevice::new(
-                DeviceKind::Gamepad,
-                test_identity(),
-                None,
-            )
-            .expect("a HID kind"),
-            speed: SPEED_FULL,
-            state: Mutex::new(Controller::default()),
-            clock: Clock::start(),
-            lost: Mutex::new(None),
-        });
-        let error = create(&shared)
-            .err()
-            .expect("an unentitled controller is refused");
-        assert_eq!(error.code, ErrorCode::BackendUnavailable);
+    fn unentitled_builds_have_no_usb_backend() {
+        // Test binaries are not entitled, as no release is yet.
+        assert!(!entitled());
+        assert!(crate::backends().iter().all(|b| b.via() != Via::Usb));
     }
 
     #[test]

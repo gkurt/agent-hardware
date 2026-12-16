@@ -119,6 +119,9 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
     `com.apple.developer.usb.host-controller-interface`, which Apple grants on request. Until
     the app's profile has it, the backend is unverified. Never turn off SIP or AMFI to try it,
     and never ask the user to.
+  - A backend that needs an entitlement Apple has not granted for releases is a developer's.
+    Register it only where the build has the entitlement, keep it out of `requirements()`, and
+    document it in DESIGN.md, CONTRIBUTING.md and here, not in README.md, API.md or the skill.
 - Releases build the notarized app in CI, as a universal build (`--universal`).
 - Releases ship static musl Linux builds, Windows x64 and arm64 builds, and the universal
   macOS app. Keep the code free of C dependencies, so that musl needs no C toolchain.

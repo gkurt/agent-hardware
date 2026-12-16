@@ -29,8 +29,8 @@
 //!   NetworkExtension system extension, which macOS runs only for an app signed with
 //!   provisioning profiles that grant it; unavailable, saying so, until it is active.
 //! - [`usbhost`]: standard USB devices (gamepads, USB sticks) on a USB host controller of
-//!   agent-hardware's own, for a build signed with the entitlement Apple grants for it;
-//!   unavailable, saying so, without it.
+//!   agent-hardware's own, in a build signed with the entitlement Apple grants for it; not
+//!   there at all without it.
 #![cfg(target_os = "macos")]
 
 mod cf;
@@ -63,7 +63,7 @@ pub use sys::{
 
 /// Every backend this OS has, most faithful first.
 pub fn backends() -> Vec<Box<dyn Backend>> {
-    vec![
+    let mut backends: Vec<Box<dyn Backend>> = vec![
         Box::new(pty::PtyBackend),
         Box::new(diskimage::DiskImageBackend),
         Box::new(cgvirtual::CgVirtualBackend),
@@ -78,10 +78,15 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         // Before tunnel: an Ethernet adapter is what the other OSes get, where a tunnel is a VPN.
         Box::new(dext::DextBackend),
         Box::new(tunnel::TunnelBackend),
-        // Last: a gamepad and a USB stick have backends that need no entitlement Apple grants
-        // on request, and `auto` keeps them; `--via usb` chooses this one.
-        Box::new(usbhost::UsbHostBackend),
-    ]
+    ];
+    // Only in a build Apple has entitled, which none is yet: a developer's backend until then,
+    // so a release's `status`, errors and `auto` do not know it. Last: a gamepad and a USB
+    // stick have backends that are known to work, and `auto` keeps them; `--via usb`
+    // chooses this one.
+    if usbhost::entitled() {
+        backends.push(Box::new(usbhost::UsbHostBackend));
+    }
+    backends
 }
 
 /// The default microphone and speaker, through CoreAudio.

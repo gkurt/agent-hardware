@@ -2130,12 +2130,16 @@ own virtual devices. They are made as the user, except for one step of `setup`.
     `com.apple.developer.usb.host-controller-interface`. Apple grants it on request, through
     Feedback Assistant (macOS > USB), in a provisioning profile; it is not in the developer
     portal's capability list. Without it the controller is refused with kIOReturnNotOpen
-    (seen on macOS 27.2.1 with SIP on), and `status` lists `usb` as unavailable, saying why.
+    (seen on macOS 27.2.1 with SIP on).
     usbip-macos ships a Developer ID, notarized build that claims it, so a grant appears to
     cover Developer ID releases. Apple has not said so. agent-hardware never asks for SIP to
     be turned off, which is the other way to open the controller.
   - Not yet seen working. Apple had not granted the entitlement when the backend was
     written, so no Mac has enumerated one of its devices.
+  - So it is a developer's backend until Apple grants the entitlement: it is registered only
+    in a build signed with it. Without it, `status`, `plug`'s errors and `auto` do not know it,
+    and the user documents (README.md, API.md, the skill) leave it out. An entitlement no
+    user can get is no requirement of theirs either, so `install` does not list it.
 
 ## Layout
 
