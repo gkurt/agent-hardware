@@ -29,7 +29,9 @@
 agent-hardware plugs emulated keyboards, mice, gamepads, touchscreens, pens, webcams,
 microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion
 and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards, network
-adapters and monitors into a computer, or into a virtual machine.
+adapters, Bluetooth adapters and monitors into a computer, or into a virtual machine. In range
+of a Bluetooth adapter, it puts BLE peripherals and Bluetooth keyboards, mice, serial ports and
+earbuds, which the OS's own Bluetooth stack finds and pairs with.
 The OS enumerates them and binds its own drivers, so apps can't tell them from hardware. A
 gamepad can be a PlayStation, Xbox, Switch, Switch 2 or Steam controller, with its motion
 sensors, touchpad, lights and battery. An
@@ -79,6 +81,9 @@ agent-hardware battery bat1 4 --unplugged  # ...and the low-battery warning show
 agent-hardware expect serial1 "AT\r"       # wait for the app's command...
 agent-hardware send serial1 "OK\r\n"       # ...and answer it, as a modem would
 agent-hardware play midi1 "C4 E4 G4:500"   # a DAW hears three notes on its MIDI input
+agent-hardware plug bluetooth              # a Bluetooth adapter the OS drives...
+agent-hardware plug ble --gatt heart-rate  # ...and a heart-rate monitor its scans find
+agent-hardware ble ble1 notify 2a37 0048   # the app hears 72 bpm
 agent-hardware plug display --vm vm1       # a second monitor in a QEMU guest
 agent-hardware timeline                    # what the OS did to each device, and when
 ```
