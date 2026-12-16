@@ -549,6 +549,8 @@ fn gamepad_button_number(b: GamepadButton) -> Option<u16> {
         Paddle3 => 23,
         Paddle4 => 24,
         DpadUp | DpadDown | DpadLeft | DpadRight => return None,
+        // Not on the generic gamepad: core refuses them for it.
+        Fn1 | Fn2 | C | QuickAccess | LeftPad | RightPad => return None,
     })
 }
 

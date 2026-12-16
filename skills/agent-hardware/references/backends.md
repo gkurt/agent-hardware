@@ -84,8 +84,8 @@ input devices only.
 - A gamepad with `--battery` is refused, because evdev has no battery events. Over `usb`,
   WSL's kernel has no HID battery support either: plug it with `--vm` into a guest.
 - A gamepad `--model` is a USB device, so uinput refuses it. WSL's kernel has none of the
-  models' drivers (xpad, `hid-playstation`, `hid-nintendo`): plug them with `--vm` into a
-  guest whose kernel has them.
+  models' drivers (xpad, `hid-playstation`, `hid-nintendo`, `hid-steam`): plug them with
+  `--vm` into a guest whose kernel has them.
 - A display needs the `gud` driver (Linux 5.13 or later, in Ubuntu's `linux-modules-extra`).
   WSL's kernel has none. The display is found, but nothing draws on it, and `plug` warns. Plug
   it with `--vm` instead.

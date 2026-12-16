@@ -11,6 +11,7 @@
 //! interface class for the vendors it lists, pid.codes' 0x1209 among them.
 
 use crate::descriptors::{self, Identity};
+use crate::ms_os::MsOs;
 use crate::pad::Controller;
 use crate::server::{standard, ControlReply, Function, Setup};
 use agent_hardware_core::{GamepadButton, State};
@@ -23,12 +24,8 @@ const EP_IN: u8 = 1;
 const EP_OUT: u8 = 1;
 pub const REPORT_LEN: usize = 20;
 
-/// Microsoft OS 1.0 descriptors ("Microsoft OS Descriptors", OS_Desc_Intro and
-/// OS_Desc_CompatID): the string at index 0xEE names the vendor request that returns the
-/// extended compat id descriptor.
-const MS_OS_STRING_INDEX: u8 = 0xEE;
-const MS_VENDOR_CODE: u8 = 0x90;
-const MS_EXTENDED_COMPAT_ID: u16 = 0x0004;
+/// What has Windows bind its XInput driver to interface 0.
+const MS_OS: MsOs = MsOs { interface: 0, compatible_id: b"XUSB10\0\0", interface_guid: None };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct XboxView {
@@ -144,6 +141,7 @@ pub fn report(state: &State) -> Vec<u8> {
             GamepadButton::Y => 0x8000,
             // Not on a 360 pad: core refuses them for this model.
             GamepadButton::Share | GamepadButton::MicMute | GamepadButton::Touchpad | GamepadButton::Paddle1 | GamepadButton::Paddle2 | GamepadButton::Paddle3 | GamepadButton::Paddle4 => 0,
+            GamepadButton::Fn1 | GamepadButton::Fn2 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => 0,
         };
     }
     r[2..4].copy_from_slice(&buttons.to_le_bytes());
@@ -154,32 +152,6 @@ pub fn report(state: &State) -> Vec<u8> {
         r[6 + i * 2..8 + i * 2].copy_from_slice(&raw.to_le_bytes());
     }
     r
-}
-
-/// String 0xEE: "MSFT100", then the vendor request code for the OS feature descriptors.
-fn ms_os_string() -> Vec<u8> {
-    let mut d = vec![18, descriptors::DT_STRING];
-    for c in "MSFT100".encode_utf16() {
-        d.extend_from_slice(&c.to_le_bytes());
-    }
-    d.extend_from_slice(&[MS_VENDOR_CODE, 0]);
-    d
-}
-
-/// The extended compat id descriptor: a 16-byte header and one function section giving
-/// interface 0 the compatible id XUSB10.
-fn compat_id() -> Vec<u8> {
-    let mut d = Vec::with_capacity(40);
-    d.extend_from_slice(&40u32.to_le_bytes());
-    d.extend_from_slice(&0x0100u16.to_le_bytes());
-    d.extend_from_slice(&MS_EXTENDED_COMPAT_ID.to_le_bytes());
-    d.push(1);
-    d.extend_from_slice(&[0; 7]);
-    d.extend_from_slice(&[0, 1]);
-    d.extend_from_slice(b"XUSB10\0\0");
-    d.extend_from_slice(&[0; 8]);
-    d.extend_from_slice(&[0; 6]);
-    d
 }
 
 impl Controller for XboxPad {
@@ -217,18 +189,15 @@ impl Controller for XboxPad {
 
 impl Function for XboxPad {
     fn control(&self, setup: Setup, _data: &[u8]) -> ControlReply {
-        const GET_DESCRIPTOR: u8 = 0x06;
         const SET_CONFIGURATION: u8 = 0x09;
+        if let Some(reply) = MS_OS.control(setup) {
+            return reply;
+        }
         match (setup.kind(), setup.recipient(), setup.request) {
             (0, 0, SET_CONFIGURATION) => {
                 self.lock().view.configured = setup.value == 1;
                 ControlReply::Ack
             }
-            (0, 0, GET_DESCRIPTOR) if setup.value == (u16::from(descriptors::DT_STRING) << 8) | u16::from(MS_OS_STRING_INDEX) => {
-                ControlReply::Data(ms_os_string())
-            }
-            // Asked of the device or of the interface, as hosts differ.
-            (2, 0 | 1, MS_VENDOR_CODE) if setup.index == MS_EXTENDED_COMPAT_ID => ControlReply::Data(compat_id()),
             _ => standard(setup, &self.identity, &self.device_descriptor, &self.configuration).unwrap_or(ControlReply::Stall),
         }
     }
@@ -314,9 +283,9 @@ mod tests {
     fn windows_finds_xusb10() {
         let p = pad();
         let ControlReply::Data(s) = p.control(setup(0x80, 0x06, 0x03EE, 0), &[]) else { panic!() };
-        assert_eq!((s.len(), s[0], s[16]), (18, 18, MS_VENDOR_CODE));
+        assert_eq!((s.len(), s[0], s[16]), (18, 18, 0x90));
         assert_eq!(String::from_utf16_lossy(&s[2..16].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()), "MSFT100");
-        let ControlReply::Data(c) = p.control(setup(0xC0, MS_VENDOR_CODE, 0, 4), &[]) else { panic!() };
+        let ControlReply::Data(c) = p.control(setup(0xC0, 0x90, 0, 4), &[]) else { panic!() };
         assert_eq!((c.len(), &c[18..24]), (40, &b"XUSB10"[..]));
     }
 

@@ -892,7 +892,7 @@ impl State {
             (PadBattery::Native, _) | (PadBattery::Optional, true) => Some(PeripheralBattery::default()),
             (PadBattery::Optional, false) | (PadBattery::None(_), false) => None,
             (PadBattery::None(why), true) => {
-                return Err(Error::new(ErrorCode::Unsupported, format!("{why}: plug the generic gamepad --battery, or a model with a battery (dualsense, dualshock4, switch-pro)")))
+                return Err(Error::new(ErrorCode::Unsupported, format!("{why}: plug the generic gamepad --battery, or a model with a battery ({})", GamepadModel::names_of(|m| m.battery() == PadBattery::Native))))
             }
         };
         Ok(State::Gamepad {
@@ -1054,7 +1054,7 @@ impl State {
             }
             (State::Gamepad { model, motion, .. }, InputEvent::Motion(next)) => {
                 let Some(motion) = motion else {
-                    return Err(Error::new(ErrorCode::WrongKind, format!("a {} gamepad has no motion sensors; dualsense, dualshock4 and switch-pro do", model.name())));
+                    return Err(Error::new(ErrorCode::WrongKind, format!("a {} gamepad has no motion sensors; these do: {}", model.name(), GamepadModel::names_of(GamepadModel::has_motion))));
                 };
                 for (values, sensor) in [(&next.accel, crate::Sensor::Accel), (&next.gyro, crate::Sensor::Gyro)] {
                     if values.iter().any(|v| !v.is_finite() || v.abs() > sensor.limit()) {
@@ -1067,7 +1067,7 @@ impl State {
             }
             (State::Gamepad { model, touchpad, .. }, InputEvent::Touch { points }) => {
                 let Some(touchpad) = touchpad else {
-                    return Err(Error::new(ErrorCode::WrongKind, format!("a {} gamepad has no touchpad; dualsense and dualshock4 do", model.name())));
+                    return Err(Error::new(ErrorCode::WrongKind, format!("a {} gamepad has no touchpad; these do: {}", model.name(), GamepadModel::names_of(GamepadModel::has_touchpad))));
                 };
                 if points[PAD_TOUCHES..].iter().any(Option::is_some) {
                     return Err(Error::invalid(format!("a gamepad's touchpad tracks {PAD_TOUCHES} fingers, 0 and 1")));
@@ -1401,6 +1401,16 @@ mod tests {
         let rest = ds.release_all();
         assert!(rest.contains(&InputEvent::Touch { points: [None; MAX_TOUCHES] }));
         assert!(!rest.iter().any(|e| matches!(e, InputEvent::Motion(_))), "motion is how the pad lies, not something held");
+
+        let valid = |model: GamepadModel| {
+            let extra = |b: &&GamepadButton| model.has(**b) && !GamepadModel::Xbox360.has(**b);
+            GamepadButton::ALL.iter().filter(extra).map(|b| b.name()).collect::<Vec<_>>()
+        };
+        assert_eq!(valid(GamepadModel::Generic), ["share", "mic", "touchpad", "p1", "p2", "p3", "p4"], "the generic pad's report has no more");
+        assert_eq!(valid(GamepadModel::DualSenseEdge), ["mic", "touchpad", "p1", "p3", "fn1", "fn2"]);
+        assert_eq!(valid(GamepadModel::Switch2Pro), ["share", "p1", "p3", "c"]);
+        assert_eq!(valid(GamepadModel::SteamController), ["p1", "p2", "p3", "p4", "quick-access", "left-pad", "right-pad"]);
+        assert_eq!(GamepadModel::names_of(GamepadModel::has_touchpad), "dualsense, dualsense-edge, dualshock4, steam-controller");
 
         let mut x = State::gamepad(GamepadModel::Xbox360, false).unwrap();
         assert_eq!(x.apply(&InputEvent::Motion(Motion::default())).unwrap_err().code, ErrorCode::WrongKind);

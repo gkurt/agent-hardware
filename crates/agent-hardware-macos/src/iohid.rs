@@ -186,7 +186,11 @@ impl Backend for IoHidBackend {
             GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 if spec.kind == DeviceKind::Gamepad => {
                 return Err(Error::new(ErrorCode::Unsupported, format!("an {} controller is not a HID device, which is all iohid makes: plug it into a VM", spec.model.name())));
             }
-            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 | GamepadModel::DualSense | GamepadModel::DualShock4 | GamepadModel::SwitchPro => {}
+            GamepadModel::Switch2Pro if spec.kind == DeviceKind::Gamepad => {
+                return Err(Error::new(ErrorCode::Unsupported, "a Switch 2 Pro Controller takes its driver's commands on a second USB interface, and iohid makes only the HID one: plug it into a VM"));
+            }
+            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 | GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro
+            | GamepadModel::Switch2Pro | GamepadModel::SteamController => {}
         }
         let (function, _) = UsbFunction::new(spec)?;
         let bridge = Arc::new(HidBridge::new(function.function()).map_err(|e| Error::internal(format!("enumerating the {}: {e}", spec.kind.name())))?);

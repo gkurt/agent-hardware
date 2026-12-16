@@ -2965,7 +2965,7 @@ fn wrong_kind(slot: &Slot, what: &str) -> Error {
     Error::new(ErrorCode::WrongKind, format!("{} is a {}; {what}", slot.id, slot.kind.name()))
 }
 
-/// The fingers down on a touchscreen, or on a gamepad's touchpad (whose fingers are 0 and 1).
+/// The fingers down on a touchscreen, or on a gamepad's touchpad or trackpads (whose fingers are 0 and 1).
 fn contacts(slot: &Slot) -> Result<[Option<Point>; MAX_TOUCHES]> {
     match &*slot.state.lock().unwrap_or_else(|e| e.into_inner()) {
         State::Touchscreen { contacts } => Ok(*contacts),
@@ -2974,7 +2974,7 @@ fn contacts(slot: &Slot) -> Result<[Option<Point>; MAX_TOUCHES]> {
             all[..PAD_TOUCHES].copy_from_slice(pad);
             Ok(all)
         }
-        _ => Err(wrong_kind(slot, "touch takes a touchscreen, or a gamepad with a touchpad (--model dualsense or dualshock4)")),
+        _ => Err(wrong_kind(slot, &format!("touch takes a touchscreen, or a gamepad with a touchpad (--model {})", GamepadModel::names_of(GamepadModel::has_touchpad)))),
     }
 }
 

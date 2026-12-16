@@ -56,16 +56,20 @@ the controller's own driver and games see what they expect:
 | `xbox-series` | xpad (GIP) | `share` |
 | `xbox-elite2` | xpad (GIP) | paddles `p1` to `p4` |
 | `dualsense` | hid-playstation | `mic`, `touchpad` (its click), a touchpad, motion, battery |
+| `dualsense-edge` | hid-playstation | as `dualsense`, and `fn1` `fn2` (left, right), paddles `p1` (right) and `p3` (left) |
 | `dualshock4` | hid-playstation | `touchpad` (its click), a touchpad, motion, battery |
 | `switch-pro` | hid-nintendo | `share` (Capture), motion, battery |
+| `switch2-pro` | hid-nintendo (Linux 7.4) | `share` (Capture), `c`, paddles `p1` (GR) and `p3` (GL), motion, battery |
+| `steam-controller` | hid-steam (Linux 7.3) | the 2026 one: `qam` (quick access), paddles `p1` `p2` (R4, R5) and `p3` `p4` (L4, L5), two trackpads with `left-pad` and `right-pad` (their clicks), motion, battery |
 
 - Every model has a b x y, lb rb, back start guide, ls rs and the d-pad. Buttons go by place,
   as the browser's standard mapping does: `a` is the bottom face button, which is Cross on a
   PlayStation pad and B on a Switch pad. Aliases: `cross`, `circle`, `square`, `triangle`,
-  `options`, `create`, `ps`, `l`, `r`, `minus`, `plus`, `capture`.
+  `options`, `create`, `ps`, `l`, `r`, `minus`, `plus`, `capture`, `gl`, `gr`, `l4`, `l5`, `r4`,
+  `r5`.
 - On a PlayStation pad, `share` is its Share or Create button, which is `back`.
 - A button the model lacks is refused, with the list of the ones it has. The generic gamepad
-  has all of them: the extras are buttons 17 and up.
+  has `share`, `mic`, `touchpad` and `p1` to `p4` as buttons 17 and up.
 - The models use the real controllers' vendor and product ids, because their drivers match
   only those. They are USB devices: `--via usb` or `--vm`.
 - `sensor pad1 accel x y z` (m/s², or a pose such as `flat`) and `sensor pad1 gyro x y z`
@@ -73,17 +77,35 @@ the controller's own driver and games see what they expect:
   player, z up out of the face. `state.motion` shows them. Linux shows them as a separate
   "Motion Sensors" or "(IMU)" input device.
 - `touch`, `tap`, `swipe` and `pinch` work on a PlayStation pad's touchpad, with fingers 0
-  and 1. Points go from 0 to 1 across the pad. `state.touchpad` shows the fingers down.
+  and 1. Points go from 0 to 1 across the pad. `state.touchpad` shows the fingers down. On the
+  Steam Controller, finger 0 is on the left trackpad and finger 1 on the right, each with
+  points from 0 to 1 across its own.
 - `get` shows in `observed` what the host sent: `rumble` (0 to 1 per motor; GIP also gives
   the triggers' motors), `lightbar` as `#rrggbb`, `player_leds`, `mic_led`, the DualSense's
-  `trigger_effects` (adaptive triggers: mode and raw bytes), and the Switch pad's `home_led`.
-- The DualSense, DualShock 4 and Switch Pro report their battery in their own format, so
+  `trigger_effects` (adaptive triggers: mode and raw bytes), the Switch pad's `home_led`, and
+  the Steam Controller's `haptic_pulse` and `lizard_mode`.
+- The PlayStation, Switch and Steam models report their battery in their own format, so
   they always have one: `battery pad1 40 --plugged` sets it. Linux shows it as
-  `ps-controller-battery-<mac>` or `nintendo_switch_controller_battery_<id>`, in tenths or in
-  levels (Full, High, Normal, Low, Critical), as the real controllers report it.
+  `ps-controller-battery-<mac>`, `nintendo_switch_controller_battery_<id>` or
+  `steam-<serial>`, in tenths, in levels (Full, High, Normal, Low, Critical) or in percent, as
+  the real controllers report it. Neither Linux nor SDL shows the Switch 2 pad's.
+- The DualSense Edge binds on older kernels too, but only newer ones (Linux 7.2 or later) show its
+  function buttons and paddles. SDL shows them on any.
+- The Switch 2 pad sends nothing until a driver that knows it sets it up, as the real one does.
+  `observed.streaming` says whether one has. Linux 7.4 does, and so does SDL 3 when it can use
+  libusb. Windows has no driver for it, so a browser there sees a gamepad that never moves.
+  Linux names its buttons by their labels, so `a` (B on the pad) is `BTN_EAST` there. `rumble`
+  has the strength of each side and of the low and the high frequencies. Drivers stay well below
+  1: SDL's half strength reads 0.22. Its headphone jack is left out.
+- The Steam Controller's reports are its own, not a HID gamepad's, as the real one's are. Only
+  apps that know it see it, such as games with SDL 3. A browser or XInput on Windows does not.
+  On Linux, hid-steam gives input to evdev only after Start has been held for half a second
+  (`press pad1 start --hold-ms 1000`), because until then it takes the pad for the mouse and
+  keyboard that the real one also is. Holding Start again turns that back. The mouse and keyboard are left out.
 - The Xbox models report no battery over USB, and refuse `--battery`.
-- Every model works on Windows, on the computer and in a guest. The browser gives each the
-  standard mapping.
+- On Windows, the browser gives the Xbox models, the DualSense, the DualShock 4 and the Switch
+  Pro the standard mapping, on the computer and in a guest. The three newer models were only seen
+  to enumerate there.
 - On Windows, the Xbox Series and Elite 2 pads are XInput controllers, as the real ones are.
   Windows' own gamepad APIs (XInput, Windows.Gaming.Input) have all their controls except
   `share` and the paddles, which apps there do not see from these pads. Linux shows both.
@@ -95,7 +117,9 @@ the controller's own driver and games see what they expect:
   `AgentHardware.app` only). The GameController framework, which Chrome and games use there,
   takes each for the real controller (`GCDualSenseGamepad`, `GCDualShockGamepad`, a Switch
   Pro Controller). It names buttons by place, so `b` on the Switch pad is its "A Button".
-  macOS sets the lightbar and player LEDs when the pad connects, and `get` shows them. The
+  The DualSense Edge and the Steam Controller are untested there, and
+  `iohid` refuses the Switch 2 pad, whose driver needs a second USB interface. macOS sets the
+  lightbar and player LEDs when the pad connects, and `get` shows them. The
   Switch pad's sticks have a real one's dead zone there: half a push reads about 0.44. The
   Xbox models are not HID, and `iohid` refuses them.
 
@@ -335,7 +359,7 @@ cable. The OS shows it beside the device and never acts on it, so there is no cr
   with `--vm` into a guest such as Ubuntu to see it.
 - `--via uinput` and the Xbox models refuse `--battery`: evdev has no battery events, and the
   wired Xbox protocols have no battery field.
-- The DualSense, DualShock 4 and Switch Pro models have their battery in their own reports.
+- The PlayStation, Switch and Steam models have their battery in their own reports.
   `battery` sets it the same way. See [Gamepad](#gamepad).
 
 ## Smart card reader

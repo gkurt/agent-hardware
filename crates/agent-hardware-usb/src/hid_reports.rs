@@ -177,6 +177,16 @@ impl HidShell {
         shell
     }
 
+    /// A shell whose HID interface is one of several: the device and configuration descriptors
+    /// are the function's own, and name interrupt endpoint `endpoint` both IN and OUT for it.
+    pub fn composite(identity: Identity, report_descriptor: Vec<u8>, endpoint: u8, device_descriptor: Vec<u8>, configuration: Vec<u8>) -> Self {
+        let mut shell = Self::build(identity, report_descriptor, 1, Vec::new(), Some(endpoint));
+        shell.interface.endpoint = endpoint;
+        shell.device_descriptor = device_descriptor;
+        shell.configuration = configuration;
+        shell
+    }
+
     fn build(identity: Identity, report_descriptor: Vec<u8>, interval: u8, strings: Vec<String>, out_endpoint: Option<u8>) -> Self {
         let interface = HidInterface {
             subclass: 0,

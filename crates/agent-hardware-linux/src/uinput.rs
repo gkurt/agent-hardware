@@ -422,5 +422,7 @@ fn pad_code(b: GamepadButton) -> Option<KeyCode> {
         Paddle3 => KeyCode::BTN_TRIGGER_HAPPY7,
         Paddle4 => KeyCode::BTN_TRIGGER_HAPPY8,
         DpadUp | DpadDown | DpadLeft | DpadRight => return None,
+        // Not on the generic gamepad, the only one uinput makes.
+        Fn1 | Fn2 | C | QuickAccess | LeftPad | RightPad => return None,
     })
 }

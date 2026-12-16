@@ -221,7 +221,7 @@ struct UsbDevice {
 }
 
 /// The module a device needs where the backend's caveat cannot say so: a controller model is
-/// bound only by its own driver (xpad, hid-playstation, hid-nintendo), but a gamepad is
+/// bound only by its own driver (xpad, hid-playstation, hid-nintendo, hid-steam), but a gamepad is
 /// otherwise a HID gamepad that any kernel's usbhid binds, so `plug` succeeds and `get` says
 /// what is missing. A network adapter is bound by cdc_ncm alone, a Bluetooth adapter by btusb.
 fn needed_module(kind: DeviceKind, model: GamepadModel) -> Option<&'static str> {
@@ -237,8 +237,11 @@ fn needed_module(kind: DeviceKind, model: GamepadModel) -> Option<&'static str> 
     match model {
         GamepadModel::Generic => None,
         GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 => Some("xpad"),
-        GamepadModel::DualSense | GamepadModel::DualShock4 => Some("hid-playstation"),
+        GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 => Some("hid-playstation"),
         GamepadModel::SwitchPro => Some("hid-nintendo"),
+        // hid-nintendo takes its HID interface, and waits for this one to take the other.
+        GamepadModel::Switch2Pro => Some("hid-nintendo-switch2-usb"),
+        GamepadModel::SteamController => Some("hid-steam"),
     }
 }
 

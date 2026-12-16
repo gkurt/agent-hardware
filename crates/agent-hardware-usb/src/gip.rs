@@ -401,6 +401,7 @@ fn input(state: &State) -> Vec<u8> {
             // The guide button goes in its own packet; the rest are not on these pads (core
             // refuses them for these models).
             GamepadButton::Guide | GamepadButton::MicMute | GamepadButton::Touchpad => continue,
+            GamepadButton::Fn1 | GamepadButton::Fn2 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => continue,
         };
         p[byte] |= 1 << bit;
     }

@@ -61,9 +61,10 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
 - WSL's Ubuntu runs PipeWire with its Bluetooth plugin, which is the A2DP source for headsets
   `--via bluetooth`. There, `pactl` talks to WSLg's PulseAudio instead: use `wpctl`,
   `pw-play` and `pw-dump`. Playing to the earbuds' sink stays inside WSL.
-- The gamepad models (`--model`) need xpad, `hid-playstation` or `hid-nintendo`. WSL lacks
-  them, and so does the Ubuntu minimal image until `linux-modules-extra` is installed in a
-  persisted copy. CONTRIBUTING.md says how.
+- The gamepad models (`--model`) need xpad, `hid-playstation`, `hid-nintendo` or `hid-steam`.
+  WSL lacks them, and so does the Ubuntu minimal image until `linux-modules-extra` is installed
+  in a persisted copy. `switch2-pro` needs Linux 7.4 and `steam-controller` 7.3, newer than
+  Ubuntu 24.04's. CONTRIBUTING.md says how.
 - Check what apps see with `agent-hardware-probe run`. Its README explains it. It drives the
   CLI and checks the reports of a browser page, Web MIDI included. It also checks what a
   native app sees: serial, GPS, storage, smart card, printer, scanner, display and network. It

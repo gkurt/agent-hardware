@@ -224,7 +224,7 @@ timer.
 |---|---|---|---|
 | keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
 | mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
-| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualShock 4, Switch Pro; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid (the HID gamepad, entitled builds only; no `--model`) |
+| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualSense Edge, DualShock 4, Switch Pro, Switch 2 Pro, Steam; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid (the HID gamepad, entitled builds only; no `--model`) |
 | touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
 | pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
@@ -668,6 +668,8 @@ set (`observed`).
   exact: 8192 per g, and 1024 per °/s after the driver's scaling. Output reports on the
   interrupt OUT endpoint set rumble, lightbar, player LEDs, the mic LED and the adaptive
   triggers' effects.
+- `dualsense-edge` is a DualSense with its own product id and four more buttons, in bits that
+  the DualSense leaves at 0.
 - `switch-pro` is a HID device that `hid-nintendo` drives. The driver handshakes over USB
   commands (0x80), then sends subcommands that the pad answers in 0x21 reports: device info,
   SPI flash reads of the factory calibration, report mode, IMU and vibration enables and
@@ -676,6 +678,22 @@ set (`observed`).
   reports (15 ms to start with), not by their arrival, so an extra report would run motion
   time fast. A change waits for the next report, and changes quicker than that queue, one
   per report, so a short tap is still seen.
+- `switch2-pro` has a HID interface for reports and a vendor one whose bulk endpoints take
+  commands. The driver reads the serial number and calibration from the flash, enables features
+  and starts the reports, and the pad sends none before that. The report both drivers choose
+  holds no rotation speed: it holds how the pad is turned, as a quaternion, with a clock in
+  ticks of 1.25 ms, and the driver divides the difference. So the pad turns an orientation of
+  its own by the speed that was set. It sends a report every 5 ms, not the real 4: SDL divides
+  800 by the ticks between two reports as whole numbers, which is exact for 4 ticks and not for
+  3. A Microsoft OS descriptor, which the real pad lacks, has Windows bind WinUSB to the vendor
+  interface, so that libusb can open it. The audio interfaces are left out.
+- `steam-controller` is Valve's of 2026, which `hid-steam` and SDL drive on its cable. One
+  vendor HID collection carries the state, the battery and the haptics, and feature report 1
+  carries commands. Its serial number keeps to 13 characters, as the kernel names a thermal zone
+  after it and refuses the battery if the name is too long. The mouse and keyboard that the real
+  one imitates until a driver takes it are left out: an agent that wants those plugs them.
+- Joy-Cons are left out. A pair is two controllers that the driver or the app joins into one, so
+  it would take two devices behind one gamepad.
 - `xbox-series` and `xbox-elite2` speak GIP, the Xbox One protocol, on a vendor interface
   (FF/47/D0) that xpad binds for Microsoft's vendor id. xpad's power-on packet starts the
   input packets. xpad powers the pad on each time a program opens it, and polls only while it
@@ -699,7 +717,8 @@ set (`observed`).
 - `xbox360` is the `--xinput` controller above.
 
 Battery formats follow the controller: the PlayStation pads give a level in tenths and a
-charging state, and the Switch pad a level of 0 to 4 with charging and powered bits. The Xbox
+charging state, the Switch pad a level of 0 to 4 with charging and powered bits, the Switch 2
+pad a level of 0 to 9 and a voltage, and the Steam Controller percent. The Xbox
 pads have no battery field over USB, so they refuse `--battery`. Motion uses the sensor hub's
 frame (x right, y away from the player, z out of the face, accel as the pull of gravity), so
 `sensor` means the same on a hub and on a pad. Each function maps that frame onto its
@@ -2084,7 +2103,12 @@ command's words. So the CLI and the MCP tools cannot drift apart.
   release needs product ids allocated by pid.codes. [release-ids.md](release-ids.md) has
   the request, and what it unblocks. A display uses 1d50:614d, the id gud binds. That id is
   OpenMoko's, for the protocol's reference device.
-- **Gamepad models off Linux.** Every model is verified in an Ubuntu 24.04 guest (6.8, with
+- **Gamepad models off Linux.** The DualSense Edge, the Switch 2 Pro and the Steam Controller are
+  verified in an Ubuntu 24.04 guest with Linux 7.4-rc7 and SDL 3 (2026-12-15): every button,
+  stick, trigger, motion sensor and trackpad, through the kernel's driver and through SDL's, and
+  rumble through SDL's. A
+  Windows 11 guest enumerates all three, with WinUSB on the Switch 2 pad's vendor interface, but
+  no app has read them there. Every other model is verified in an Ubuntu 24.04 guest (6.8, with
   `linux-modules-extra`). Each binds its driver. Buttons, sticks, triggers, motion, touchpad
   and the extra buttons reach evdev. The batteries show as power supplies, and rumble and
   lights come back in `get`. On a Windows 11 host, the DualSense, DualShock 4 and Switch Pro

@@ -31,7 +31,7 @@ microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS re
 and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards, network
 adapters and monitors into a computer, or into a virtual machine.
 The OS enumerates them and binds its own drivers, so apps can't tell them from hardware. A
-gamepad can be a DualSense, DualShock 4, Switch Pro or Xbox controller, with its motion
+gamepad can be a PlayStation, Xbox, Switch, Switch 2 or Steam controller, with its motion
 sensors, touchpad, lights and battery. An
 agent drives them from the command line, one JSON envelope per command. There is no model
 inside: the loop lives in your agent.

@@ -60,7 +60,8 @@ pub enum Request {
         #[serde(default)]
         xinput: bool,
         /// Gamepad: which controller it is (`GamepadModel`'s names): `generic` (default),
-        /// `xbox360`, `xbox-series`, `xbox-elite2`, `dualsense`, `dualshock4`, `switch-pro`.
+        /// `xbox360`, `xbox-series`, `xbox-elite2`, `dualsense`, `dualsense-edge`,
+        /// `dualshock4`, `switch-pro`, `switch2-pro`, `steam-controller`.
         #[serde(default)]
         model: Option<String>,
         /// Mouse: absolute positions (a USB tablet) instead of relative motion.

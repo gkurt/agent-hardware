@@ -15,11 +15,10 @@
 
 use crate::descriptors::Identity;
 use crate::hid_reports::{HidShell, Items, ReportKind, ReportRequest, APPLICATION, DATA_VAR};
-use crate::pad::{saturate, Controller};
+use crate::pad::{pack_12_bits, saturate, Changes, Controller};
 use crate::server::{ControlReply, Function, Setup};
 use agent_hardware_core::{bluetooth_address, GamepadButton, PeripheralBattery, State, G};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -52,9 +51,6 @@ const TYPE_PRO: u8 = 0x03;
 /// counts as healthy (`JC_INPUT_REPORT_MIN_DELTA`, `..._MAX_DELTA`). So the stream keeps to
 /// 15 ms and sends nothing between: an extra report would run motion time fast.
 const STREAM_INTERVAL: Duration = Duration::from_millis(15);
-/// States waiting for their turn in the stream. Each goes out in a report of its own, so a
-/// tap shorter than a report's gap is still seen; past this many, the oldest go.
-const MAX_CHANGES: usize = 32;
 
 /// The stick calibration the flash holds: centre 2048, 1500 counts either way, packed as
 /// the factory data is (two 12-bit values in three bytes).
@@ -99,12 +95,10 @@ struct Outputs {
 struct Inner {
     outputs: Outputs,
     /// Bytes 2 to 48 of the reports: battery, buttons, sticks, then three IMU samples.
-    body: [u8; REPORT_LEN],
+    bodies: Changes<[u8; REPORT_LEN]>,
     timer: u8,
     /// Whether the driver set report mode 0x30, so the stream runs.
     streaming: bool,
-    /// States not yet in the stream, oldest first; the newest is also `body`.
-    changes: VecDeque<[u8; REPORT_LEN]>,
 }
 
 pub struct SwitchPro {
@@ -115,14 +109,12 @@ pub struct SwitchPro {
 
 impl SwitchPro {
     pub fn new(identity: Identity, rest: &State) -> Arc<Self> {
-        let pad = Arc::new(SwitchPro {
+        Arc::new(SwitchPro {
             mac: bluetooth_address(&identity.serial),
             // Release 2.00, an 8 ms polling interval, as the controller.
             shell: HidShell::with_out(identity, report_descriptor(), 8, 0x0200),
-            inner: Mutex::new(Inner { outputs: Outputs::default(), body: [0; REPORT_LEN], timer: 0, streaming: false, changes: VecDeque::new() }),
-        });
-        pad.lock().body = body(rest);
-        pad
+            inner: Mutex::new(Inner { outputs: Outputs::default(), bodies: Changes::new(body(rest)), timer: 0, streaming: false }),
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -131,7 +123,7 @@ impl SwitchPro {
 
     /// A report `id` with the pad's state, its timer counting reports.
     fn report(inner: &mut Inner, id: u8) -> Vec<u8> {
-        let body = inner.body;
+        let body = *inner.bodies.now();
         Self::report_of(inner, id, &body)
     }
 
@@ -160,12 +152,11 @@ impl SwitchPro {
     /// look, erased (0xFF) elsewhere, which also says no user calibration was saved.
     fn flash(&self, addr: u32, len: usize) -> Vec<u8> {
         let mut out = vec![0xFF; len];
-        let pack = |a: u16, b: u16| [a as u8, ((a >> 8) as u8 & 0x0F) | ((b as u8 & 0x0F) << 4), (b >> 4) as u8];
         let range = STICK_RANGE as u16;
         // Factory stick calibration: the left stick's is above-centre, centre, below-centre;
         // the right's centre, below, above (`joycon_read_stick_calibration`).
-        let left: Vec<u8> = [pack(range, range), pack(STICK_CENTER, STICK_CENTER), pack(range, range)].concat();
-        let right: Vec<u8> = [pack(STICK_CENTER, STICK_CENTER), pack(range, range), pack(range, range)].concat();
+        let left: Vec<u8> = [pack_12_bits(range, range), pack_12_bits(STICK_CENTER, STICK_CENTER), pack_12_bits(range, range)].concat();
+        let right: Vec<u8> = [pack_12_bits(STICK_CENTER, STICK_CENTER), pack_12_bits(range, range), pack_12_bits(range, range)].concat();
         // Factory IMU calibration: accelerometer offset and scale, gyroscope offset and
         // scale, x y z each.
         let imu: Vec<u8> = [[0i16; 3], [16384; 3], [0; 3], [13371; 3]].iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
@@ -304,6 +295,7 @@ fn body(state: &State) -> [u8; REPORT_LEN] {
             GamepadButton::LeftBumper => 22,
             // Not on a Pro Controller: core refuses them for this model.
             GamepadButton::MicMute | GamepadButton::Touchpad | GamepadButton::Paddle1 | GamepadButton::Paddle2 | GamepadButton::Paddle3 | GamepadButton::Paddle4 => continue,
+            GamepadButton::Fn1 | GamepadButton::Fn2 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => continue,
         };
         bits |= 1 << bit;
     }
@@ -318,8 +310,7 @@ fn body(state: &State) -> [u8; REPORT_LEN] {
     for (at, stick) in [(6, left_stick), (9, right_stick)] {
         // Up is a larger raw y: the driver negates it into evdev's down-is-positive.
         let raw = |v: f32| (f32::from(STICK_CENTER) + v.clamp(-1.0, 1.0) * STICK_RANGE).round() as u16;
-        let (x, y) = (raw(stick[0]), raw(stick[1]));
-        r[at..at + 3].copy_from_slice(&[x as u8, ((x >> 8) as u8 & 0x0F) | ((y as u8 & 0x0F) << 4), (y >> 4) as u8]);
+        r[at..at + 3].copy_from_slice(&pack_12_bits(raw(stick[0]), raw(stick[1])));
     }
     r[12] = 0x80;
     // The Pro Controller's IMU axes, as hid-nintendo documents them: x toward the triggers,
@@ -378,17 +369,10 @@ impl Controller for SwitchPro {
 
     fn push(&self, state: &State) {
         let mut inner = self.lock();
-        inner.body = body(state);
         // In report mode 0x30 the change waits for its turn in the stream; before it, the
         // driver is still asking for calibration and takes only replies.
-        if !inner.streaming {
-            return;
-        }
-        if inner.changes.len() >= MAX_CHANGES {
-            inner.changes.pop_front();
-        }
-        let next = inner.body;
-        inner.changes.push_back(next);
+        let streaming = inner.streaming;
+        inner.bodies.push(body(state), streaming);
     }
 
     fn observed(&self) -> Value {
@@ -470,10 +454,8 @@ impl Function for SwitchPro {
         if !inner.streaming || self.shell.pending() {
             return;
         }
-        let r = match inner.changes.pop_front() {
-            Some(body) => Self::report_of(&mut inner, INPUT_IMU_DATA, &body),
-            None => Self::report(&mut inner, INPUT_IMU_DATA),
-        };
+        let body = inner.bodies.take();
+        let r = Self::report_of(&mut inner, INPUT_IMU_DATA, &body);
         drop(inner);
         self.shell.push(r);
     }

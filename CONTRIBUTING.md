@@ -161,12 +161,21 @@ On Windows, check `Get-NetAdapter` (the link speed, and `down` and `up`), `Get-N
 (the lease) and `Get-NetConnectionProfile` (the network's category, and NCSI under
 `--portal`).
 
-The gamepad models need their own drivers: xpad, `hid-playstation` and `hid-nintendo`. WSL's
-kernel has none of them, and neither has the Ubuntu minimal image, whose kernel keeps them in
-`linux-modules-extra`. Make a copy of the image, start it once with `vm start <copy>
+The gamepad models need their own drivers: xpad, `hid-playstation`, `hid-nintendo` and
+`hid-steam`. WSL's kernel has none of them, and neither has the Ubuntu minimal image, whose
+kernel keeps them in `linux-modules-extra`. Make a copy of the image, start it once with `vm start <copy>
 --persist`, and install `linux-modules-extra-$(uname -r)` (and `evtest` and `joystick`, to
 read events and play rumble with `fftest`) through `vm exec`. Then plug each model with `--vm`
 into that copy.
+
+`steam-controller` needs Linux 7.3 and `switch2-pro` 7.4, and the DualSense Edge's extra
+buttons 7.2, all newer than Ubuntu 24.04's 6.8. Ubuntu's mainline builds
+(<https://kernel.ubuntu.com/mainline/>) have them. In the copy, install the `linux-modules`
+package. If `dpkg` refuses the `linux-image-unsigned` one, because 24.04's `run-parts` is too
+old for it, unpack it with `dpkg-deb -x <package> /`. Then run `depmod <version>` and
+`update-grub`, and restart. Check these models with SDL 3 too, since games read them through it:
+build it in the guest with `libusb-1.0-0-dev` installed, which the Switch 2 pad needs, and read
+the pad with `SDL_OpenGamepad`.
 
 ### Windows
 

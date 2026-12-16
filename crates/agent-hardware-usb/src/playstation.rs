@@ -1,4 +1,4 @@
-//! A DualSense or DualShock 4 on USB: the reports Linux's hid-playstation reads
+//! A DualSense, DualSense Edge or DualShock 4 on USB: the reports Linux's hid-playstation reads
 //! (`drivers/hid/hid-playstation.c`, v6.8), which SDL, Steam and games on every OS read too.
 //!
 //! The driver binds by Sony's vendor and product ids, then asks for three feature reports
@@ -7,6 +7,11 @@
 //! lightbar, the player LEDs and the mic LED in an output report on the interrupt OUT
 //! endpoint, which it needs (usbhid sends `hid_hw_output_report` nowhere else). Games send
 //! the DualSense's adaptive-trigger effects in the same report.
+//!
+//! The Edge speaks the DualSense's protocol. Its function buttons and paddles are four more
+//! bits of the report (`DS_EDGE_BUTTONS_FN1` and on in newer kernels' hid-playstation, and
+//! SDL's SDL_hidapi_ps5.c). Its stored profiles, which only Sony's own app reads and writes,
+//! are left out.
 //!
 //! The report descriptor is agent-hardware's own: hid-playstation reads raw reports, so only
 //! the report IDs and sizes must match the real pad's. It names the sticks, triggers, hat and
@@ -28,6 +33,7 @@ use web_time::Instant;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sony {
     DualSense,
+    DualSenseEdge,
     DualShock4,
 }
 
@@ -56,7 +62,7 @@ const GYRO_SPEED: i16 = 540;
 /// The touchpad's resolution (`DS_TOUCHPAD_WIDTH`, `DS4_TOUCHPAD_HEIGHT` and so on).
 fn touchpad_size(sony: Sony) -> (f32, f32) {
     match sony {
-        Sony::DualSense => (1920.0, 1080.0),
+        Sony::DualSense | Sony::DualSenseEdge => (1920.0, 1080.0),
         Sony::DualShock4 => (1920.0, 942.0),
     }
 }
@@ -120,7 +126,7 @@ impl PlayStationPad {
 
     fn feature(&self, id: u8) -> Option<Vec<u8>> {
         let (calibration, pairing, firmware) = match self.sony {
-            Sony::DualSense => (DS_CALIBRATION, DS_PAIRING, DS_FIRMWARE),
+            Sony::DualSense | Sony::DualSenseEdge => (DS_CALIBRATION, DS_PAIRING, DS_FIRMWARE),
             Sony::DualShock4 => (DS4_CALIBRATION, DS4_PAIRING, DS4_FIRMWARE),
         };
         let blank = |(id, len): (u8, usize)| {
@@ -141,7 +147,7 @@ impl PlayStationPad {
             match self.sony {
                 // Hardware and firmware versions (le32 at 24 and 28), and the update version
                 // at 44: 2.36, past the 2.21 the driver needs to use rumble v2.
-                Sony::DualSense => {
+                Sony::DualSense | Sony::DualSenseEdge => {
                     r[24..28].copy_from_slice(&0x0000_0611u32.to_le_bytes());
                     r[28..32].copy_from_slice(&0x0110_002Au32.to_le_bytes());
                     r[44..46].copy_from_slice(&0x0224u16.to_le_bytes());
@@ -187,7 +193,7 @@ impl PlayStationPad {
         let fingers = self.fingers(&mut inner, &touchpad.unwrap_or_default());
         let battery = battery.unwrap_or_default();
         match self.sony {
-            Sony::DualSense => {
+            Sony::DualSense | Sony::DualSenseEdge => {
                 r[1..5].copy_from_slice(&sticks);
                 r[5..7].copy_from_slice(&triggers);
                 r[7] = inner.sequence;
@@ -247,7 +253,7 @@ impl PlayStationPad {
         let mut inner = self.lock();
         let o = &mut inner.outputs;
         match (self.sony, data) {
-            (Sony::DualSense, [DS_OUTPUT_REPORT, rest @ ..]) if data.len() >= 48 => {
+            (Sony::DualSense | Sony::DualSenseEdge, [DS_OUTPUT_REPORT, rest @ ..]) if data.len() >= 48 => {
                 let (flag0, flag1, flag2) = (rest[0], rest[1], rest[38]);
                 // Rumble: compatible vibration (flag 0 bit 0), or its v2 (flag 2 bit 2).
                 if flag0 & 0x01 != 0 || flag2 & 0x04 != 0 {
@@ -290,7 +296,8 @@ impl PlayStationPad {
 }
 
 /// The three button bytes both pads share: the hat and the face buttons, the shoulders and
-/// the middle buttons, then PS, the touchpad click and (DualSense) the mic button. L2 and R2
+/// the middle buttons, then PS, the touchpad click, (DualSense) the mic button and (Edge) the
+/// function buttons and paddles. L2 and R2
 /// read as pressed while their triggers are.
 fn buttons(held: &BTreeSet<GamepadButton>, l2: bool, r2: bool) -> [u8; 3] {
     let mut b = [crate::hid::hat(held), u8::from(l2) << 2 | u8::from(r2) << 3, 0];
@@ -309,9 +316,13 @@ fn buttons(held: &BTreeSet<GamepadButton>, l2: bool, r2: bool) -> [u8; 3] {
             GamepadButton::Guide => (2, 0),
             GamepadButton::Touchpad => (2, 1),
             GamepadButton::MicMute => (2, 2),
+            GamepadButton::Fn1 => (2, 4),
+            GamepadButton::Fn2 => (2, 5),
+            GamepadButton::Paddle3 => (2, 6),
+            GamepadButton::Paddle1 => (2, 7),
             // On the hat, or not on these pads (core refuses them for a PlayStation model).
             GamepadButton::DpadUp | GamepadButton::DpadDown | GamepadButton::DpadLeft | GamepadButton::DpadRight => continue,
-            GamepadButton::Share | GamepadButton::Paddle1 | GamepadButton::Paddle2 | GamepadButton::Paddle3 | GamepadButton::Paddle4 => continue,
+            GamepadButton::Share | GamepadButton::Paddle2 | GamepadButton::Paddle4 | GamepadButton::C | GamepadButton::QuickAccess | GamepadButton::LeftPad | GamepadButton::RightPad => continue,
         };
         b[byte] |= 1 << bit;
     }
@@ -374,7 +385,7 @@ fn report_descriptor(sony: Sony) -> Vec<u8> {
         d.usage_page(0x01);
     };
     let (output, calibration, pairing, firmware) = match sony {
-        Sony::DualSense => {
+        Sony::DualSense | Sony::DualSenseEdge => {
             triggers(&mut d);
             vendor(&mut d, 0x20, 8, 1); // sequence number
             hat_and_buttons(&mut d, 15);
@@ -424,7 +435,7 @@ impl Controller for PlayStationPad {
             "lightbar": o.lightbar.map(hex),
         });
         match self.sony {
-            Sony::DualSense => {
+            Sony::DualSense | Sony::DualSenseEdge => {
                 v["player_leds"] = json!(o.player_leds.map(|bits| (0..5).map(|i| bits & (1 << i) != 0).collect::<Vec<_>>()));
                 v["mic_led"] = json!(o.mic_led.map(|m| match m {
                     0 => "off",
@@ -444,6 +455,7 @@ impl Controller for PlayStationPad {
     fn protocol(&self) -> &'static str {
         match self.sony {
             Sony::DualSense => "dualsense",
+            Sony::DualSenseEdge => "dualsense-edge",
             Sony::DualShock4 => "dualshock4",
         }
     }
@@ -515,6 +527,7 @@ mod tests {
     fn pad(sony: Sony) -> (Arc<PlayStationPad>, State) {
         let model = match sony {
             Sony::DualSense => GamepadModel::DualSense,
+            Sony::DualSenseEdge => GamepadModel::DualSenseEdge,
             Sony::DualShock4 => GamepadModel::DualShock4,
         };
         let state = State::gamepad(model, false).unwrap();
@@ -574,6 +587,18 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_adds_its_function_buttons_and_paddles() {
+        let (p, mut s) = pad(Sony::DualSenseEdge);
+        p.shell.poll_in(1, 64).unwrap();
+        for (button, bit) in [(GamepadButton::Fn1, 4), (GamepadButton::Fn2, 5), (GamepadButton::Paddle3, 6), (GamepadButton::Paddle1, 7)] {
+            s.apply(&InputEvent::PadButton { button, down: true }).unwrap();
+            p.push(&s);
+            assert_eq!(p.shell.poll_in(1, 64).unwrap()[10], 1 << bit, "{button:?}");
+            s.apply(&InputEvent::PadButton { button, down: false }).unwrap();
+        }
+    }
+
+    #[test]
     fn a_dualshock4_reports_its_cable_and_touches() {
         let (p, mut s) = pad(Sony::DualShock4);
         p.shell.poll_in(1, 64).unwrap();
@@ -609,12 +634,12 @@ mod tests {
 
     #[test]
     fn the_descriptor_declares_every_report_at_its_size() {
-        for sony in [Sony::DualSense, Sony::DualShock4] {
+        for sony in [Sony::DualSense, Sony::DualSenseEdge, Sony::DualShock4] {
             let d = report_descriptor(sony);
             let bits = crate::hid::tests::report_bits(&d);
             assert_eq!(bits[&(0x80, INPUT_REPORT)], (INPUT_LEN as u32 - 1) * 8, "{sony:?} input");
             let (out, features) = match sony {
-                Sony::DualSense => ((DS_OUTPUT_REPORT, DS_OUTPUT_LEN), [DS_CALIBRATION, DS_PAIRING, DS_FIRMWARE]),
+                Sony::DualSense | Sony::DualSenseEdge => ((DS_OUTPUT_REPORT, DS_OUTPUT_LEN), [DS_CALIBRATION, DS_PAIRING, DS_FIRMWARE]),
                 Sony::DualShock4 => ((DS4_OUTPUT_REPORT, DS4_OUTPUT_LEN), [DS4_CALIBRATION, DS4_PAIRING, DS4_FIRMWARE]),
             };
             assert_eq!(bits[&(0x90, out.0)], (out.1 as u32 - 1) * 8);

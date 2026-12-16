@@ -117,11 +117,12 @@ pub enum Command {
         #[arg(long)]
         xinput: bool,
         /// Gamepad: which controller it is: generic (default, agent-hardware's own HID
-        /// gamepad), xbox360, xbox-series, xbox-elite2, dualsense, dualshock4 or switch-pro.
+        /// gamepad), xbox360, xbox-series, xbox-elite2, dualsense, dualsense-edge, dualshock4,
+        /// switch-pro, switch2-pro or steam-controller (the 2026 one).
         /// A model speaks the real controller's USB protocol, with its buttons, motion
         /// sensors, touchpad and battery, so its own driver binds (xpad, hid-playstation,
-        /// hid-nintendo); those drivers match the controller's vendor and product ids, so a
-        /// model uses them. USB only: --via usb or --vm.
+        /// hid-nintendo, hid-steam); those drivers match the controller's vendor and product
+        /// ids, so a model uses them. USB only: --via usb or --vm.
         #[arg(long)]
         model: Option<String>,
         /// Mouse: one that reports absolute positions (a USB tablet, as QEMU calls it), so
@@ -419,7 +420,7 @@ pub enum Command {
     /// Set what one sensor of a sensor hub reads: accel x y z in m/s² (or a pose: flat,
     /// face-down, portrait, portrait-flipped, landscape-left, landscape-right), gyro x y z in
     /// degrees a second, magnet x y z in microtesla, light in lux. A gamepad with motion
-    /// sensors (--model dualsense, dualshock4, switch-pro) takes accel and gyro.
+    /// sensors (a PlayStation, Switch or Steam --model) takes accel and gyro.
     #[command(allow_negative_numbers = true)]
     Sensor {
         device: String,
@@ -659,15 +660,16 @@ pub enum Command {
         angle: f32,
     },
 
-    /// One finger on a touchscreen or a gamepad's touchpad (--model dualsense, dualshock4): down
-    /// at x,y, move to x,y, or up. It stays down between commands.
+    /// One finger on a touchscreen or a gamepad's touchpad (a PlayStation --model, or
+    /// steam-controller): down at x,y, move to x,y, or up. It stays down between commands.
     Touch {
         device: String,
         /// down | move | up
         action: String,
         #[arg(value_parser = parse_point)]
         at: Option<Point>,
-        /// Which finger, 0 to 9 (0 or 1 on a touchpad): several can be down at once.
+        /// Which finger, 0 to 9 (0 or 1 on a touchpad; on a steam-controller 0 is on the left
+        /// trackpad and 1 on the right): several can be down at once.
         #[arg(long, default_value_t = 0)]
         finger: u8,
     },

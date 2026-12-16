@@ -174,12 +174,22 @@ named_enum!(
     MicMute => "mic" | "mute" | "mic-mute",
     // A PlayStation pad's touchpad, pressed down.
     Touchpad => "touchpad" | "touchpad-click" | "pad-click",
-    // The Xbox Elite's paddles at the back, as Microsoft numbers them: P1 upper right, P2
-    // lower right, P3 upper left, P4 lower left.
-    Paddle1 => "p1" | "paddle1",
-    Paddle2 => "p2" | "paddle2",
-    Paddle3 => "p3" | "paddle3",
-    Paddle4 => "p4" | "paddle4",
+    // The buttons at the back, as Microsoft numbers the Xbox Elite's paddles: P1 upper right,
+    // P2 lower right, P3 upper left, P4 lower left. A pad with one on each side (DualSense
+    // Edge, Switch 2 Pro) has P1 and P3. The aliases are what the other pads print on them.
+    Paddle1 => "p1" | "paddle1" | "gr" | "r4",
+    Paddle2 => "p2" | "paddle2" | "r5",
+    Paddle3 => "p3" | "paddle3" | "gl" | "l4",
+    Paddle4 => "p4" | "paddle4" | "l5",
+    // The DualSense Edge's function buttons, under the left and the right stick.
+    Fn1 => "fn1" | "fn-left",
+    Fn2 => "fn2" | "fn-right",
+    // The Switch 2 Pro Controller's C (GameChat) button.
+    C => "c" | "gamechat",
+    // The Steam Controller's quick access button, and its two trackpads pressed down.
+    QuickAccess => "quick-access" | "qam",
+    LeftPad => "left-pad",
+    RightPad => "right-pad",
 });
 
 named_enum!(
@@ -198,8 +208,8 @@ named_enum!(
 named_enum!(
     /// Which controller a gamepad is. The generic one is agent-hardware's own HID gamepad;
     /// the others are a real controller's protocol, so the driver written for it binds:
-    /// Linux's xpad, hid-playstation and hid-nintendo, and on Windows XInput or a game's own
-    /// code. Those drivers match the controller's vendor and product ids, so a model brings
+    /// Linux's xpad, hid-playstation, hid-nintendo and hid-steam, and on Windows XInput or a
+    /// game's own code. Those drivers match the controller's vendor and product ids, so a model brings
     /// them (see [`GamepadModel::ids`]).
     GamepadModel, "gamepad model" {
     Generic => "generic" | "hid",
@@ -207,8 +217,12 @@ named_enum!(
     XboxSeries => "xbox-series" | "xboxone" | "xbox-one" | "series",
     XboxElite2 => "xbox-elite2" | "elite2" | "elite",
     DualSense => "dualsense" | "ps5",
+    DualSenseEdge => "dualsense-edge" | "ds-edge" | "ps5-edge",
     DualShock4 => "dualshock4" | "ds4" | "ps4",
     SwitchPro => "switch-pro" | "procon" | "switch",
+    Switch2Pro => "switch2-pro" | "procon2" | "switch2",
+    // The 2026 one, with two sticks; not the 2015 one.
+    SteamController => "steam-controller" | "steam",
 });
 
 /// How a gamepad model lets the host know its charge.
@@ -240,11 +254,16 @@ impl GamepadModel {
             // xpad.c's device table: "Xbox Series S|X Controller" and "Xbox Elite Series 2".
             GamepadModel::XboxSeries => Some((0x045e, 0x0b12)),
             GamepadModel::XboxElite2 => Some((0x045e, 0x0b00)),
-            // hid-ids.h: USB_DEVICE_ID_SONY_PS5_CONTROLLER and PS4_CONTROLLER_2.
+            // hid-ids.h: USB_DEVICE_ID_SONY_PS5_CONTROLLER, PS5_CONTROLLER_2 and PS4_CONTROLLER_2.
             GamepadModel::DualSense => Some((0x054c, 0x0ce6)),
+            GamepadModel::DualSenseEdge => Some((0x054c, 0x0df2)),
             GamepadModel::DualShock4 => Some((0x054c, 0x09cc)),
             // hid-ids.h: USB_DEVICE_ID_NINTENDO_PROCON.
             GamepadModel::SwitchPro => Some((0x057e, 0x2009)),
+            // hid-ids.h: USB_DEVICE_ID_NINTENDO_NS2_PROCON.
+            GamepadModel::Switch2Pro => Some((0x057e, 0x2069)),
+            // hid-ids.h: USB_DEVICE_ID_STEAM_CONTROLLER_IBEX, the controller on its cable.
+            GamepadModel::SteamController => Some((0x28de, 0x1302)),
         }
     }
 
@@ -256,8 +275,11 @@ impl GamepadModel {
             GamepadModel::XboxSeries => "agent-hardware Xbox Series Controller",
             GamepadModel::XboxElite2 => "agent-hardware Xbox Elite Series 2 Controller",
             GamepadModel::DualSense => "agent-hardware DualSense Wireless Controller",
+            GamepadModel::DualSenseEdge => "agent-hardware DualSense Edge Wireless Controller",
             GamepadModel::DualShock4 => "agent-hardware DualShock 4 Wireless Controller",
             GamepadModel::SwitchPro => "agent-hardware Pro Controller",
+            GamepadModel::Switch2Pro => "agent-hardware Switch 2 Pro Controller",
+            GamepadModel::SteamController => "agent-hardware Steam Controller",
         }
     }
 
@@ -266,14 +288,18 @@ impl GamepadModel {
         use GamepadButton as B;
         let extra = match button {
             B::A | B::B | B::X | B::Y | B::LeftBumper | B::RightBumper | B::Back | B::Start | B::Guide | B::LeftStick | B::RightStick | B::DpadUp | B::DpadDown | B::DpadLeft | B::DpadRight => return true,
-            B::Share | B::MicMute | B::Touchpad | B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4 => button,
+            B::Share | B::MicMute | B::Touchpad | B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4 | B::Fn1 | B::Fn2 | B::C | B::QuickAccess | B::LeftPad | B::RightPad => button,
         };
         match self {
-            GamepadModel::Generic => true,
+            // Not the buttons that only one later model has: its report has no bits for them.
+            GamepadModel::Generic => matches!(extra, B::Share | B::MicMute | B::Touchpad | B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4),
             GamepadModel::Xbox360 => false,
             GamepadModel::XboxSeries | GamepadModel::SwitchPro => extra == B::Share,
+            GamepadModel::Switch2Pro => matches!(extra, B::Share | B::C | B::Paddle1 | B::Paddle3),
+            GamepadModel::SteamController => matches!(extra, B::QuickAccess | B::LeftPad | B::RightPad | B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4),
             GamepadModel::XboxElite2 => matches!(extra, B::Paddle1 | B::Paddle2 | B::Paddle3 | B::Paddle4),
             GamepadModel::DualSense => matches!(extra, B::MicMute | B::Touchpad),
+            GamepadModel::DualSenseEdge => matches!(extra, B::MicMute | B::Touchpad | B::Fn1 | B::Fn2 | B::Paddle1 | B::Paddle3),
             GamepadModel::DualShock4 => extra == B::Touchpad,
         }
     }
@@ -283,7 +309,7 @@ impl GamepadModel {
     /// BTN_SELECT, as it does `back`.
     pub fn resolve(self, button: GamepadButton) -> GamepadButton {
         match (self, button) {
-            (GamepadModel::DualSense | GamepadModel::DualShock4, GamepadButton::Share) => GamepadButton::Back,
+            (GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4, GamepadButton::Share) => GamepadButton::Back,
             _ => button,
         }
     }
@@ -291,22 +317,23 @@ impl GamepadModel {
     /// Whether the model has an accelerometer and a gyroscope.
     pub fn has_motion(self) -> bool {
         match self {
-            GamepadModel::DualSense | GamepadModel::DualShock4 | GamepadModel::SwitchPro => true,
+            GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro | GamepadModel::Switch2Pro | GamepadModel::SteamController => true,
             GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 => false,
         }
     }
 
-    /// Whether the model has a touchpad (two fingers).
+    /// Whether the model tracks two fingers: on a PlayStation pad's touchpad, or one on each of
+    /// the Steam Controller's trackpads (finger 0 on the left one, 1 on the right one).
     pub fn has_touchpad(self) -> bool {
         match self {
-            GamepadModel::DualSense | GamepadModel::DualShock4 => true,
-            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 | GamepadModel::SwitchPro => false,
+            GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SteamController => true,
+            GamepadModel::Generic | GamepadModel::Xbox360 | GamepadModel::XboxSeries | GamepadModel::XboxElite2 | GamepadModel::SwitchPro | GamepadModel::Switch2Pro => false,
         }
     }
 
     pub fn battery(self) -> PadBattery {
         match self {
-            GamepadModel::DualSense | GamepadModel::DualShock4 | GamepadModel::SwitchPro => PadBattery::Native,
+            GamepadModel::DualSense | GamepadModel::DualSenseEdge | GamepadModel::DualShock4 | GamepadModel::SwitchPro | GamepadModel::Switch2Pro | GamepadModel::SteamController => PadBattery::Native,
             GamepadModel::Generic => PadBattery::Optional,
             // The wired 360 protocol has no battery field: only the wireless receiver's does.
             GamepadModel::Xbox360 => PadBattery::None("an Xbox 360 controller reports no battery over USB"),
@@ -314,6 +341,11 @@ impl GamepadModel {
             // wired one is powered by the cable.
             GamepadModel::XboxSeries | GamepadModel::XboxElite2 => PadBattery::None("a wired Xbox Series or Elite controller reports no battery over USB"),
         }
+    }
+
+    /// The names of the models `wanted` picks, for an error that says which would do.
+    pub fn names_of(wanted: impl Fn(GamepadModel) -> bool) -> String {
+        GamepadModel::ALL.iter().filter(|m| wanted(**m)).map(|m| m.name()).collect::<Vec<_>>().join(", ")
     }
 
     /// A USB device whatever the backend: only the generic gamepad can be a uinput one.

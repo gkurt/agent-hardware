@@ -44,9 +44,10 @@ The Xbox 360 controller (`plug gamepad --model xbox360`) needs an id of its own 
 by VID:PID. But it used to share the gamepad's id, and then browsers on Windows 11 did not see
 the controller if the HID gamepad had been plugged before it.
 
-The other gamepad models (`dualsense`, `dualshock4`, `switch-pro`, `xbox-series`,
-`xbox-elite2`) use the real controllers' ids, Sony's, Nintendo's and Microsoft's. Their
-drivers (`hid-playstation`, `hid-nintendo`, xpad) bind them only by those ids, so no id of our
+The other gamepad models (`dualsense`, `dualsense-edge`, `dualshock4`, `switch-pro`,
+`switch2-pro`, `steam-controller`, `xbox-series`, `xbox-elite2`) use the real controllers' ids,
+Sony's, Nintendo's, Valve's and Microsoft's. Their drivers (`hid-playstation`, `hid-nintendo`,
+`hid-steam`, xpad) bind them only by those ids, so no id of our
 own can stand in. A model is something the user asks for by name, so the default device stays
 on 0x1209.
 

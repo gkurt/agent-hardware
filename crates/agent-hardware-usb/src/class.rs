@@ -4,7 +4,8 @@
 
 use crate::descriptors::Identity;
 use crate::{
-    hid, BatteryDevice, CardReader, CdcAcm, Controller, FidoKey, FileStore, Function, GipPad, GpsDevice, GudDisplay, HidDevice, MscDevice, PlayStationPad, SensorHub, Sony, Speed, SwitchPro,
+    hid, BatteryDevice, CardReader, CdcAcm, Controller, FidoKey, FileStore, Function, GipPad, GpsDevice, GudDisplay, HidDevice, MscDevice, PlayStationPad, SensorHub, Sony, Speed,
+    SteamController, Switch2Pro, SwitchPro,
     UacDevice, UacHeadset, UacSpeaker, UsbBluetooth, UsbMidi, UsbNcm, UsbPrinter, UvcDevice, XboxPad,
 };
 use agent_hardware_core::{
@@ -103,8 +104,11 @@ impl UsbFunction {
                     GamepadModel::Xbox360 => XboxPad::new(identity),
                     GamepadModel::XboxSeries | GamepadModel::XboxElite2 => GipPad::new(spec.model, identity, &pad),
                     GamepadModel::DualSense => PlayStationPad::new(Sony::DualSense, identity, &pad),
+                    GamepadModel::DualSenseEdge => PlayStationPad::new(Sony::DualSenseEdge, identity, &pad),
                     GamepadModel::DualShock4 => PlayStationPad::new(Sony::DualShock4, identity, &pad),
                     GamepadModel::SwitchPro => SwitchPro::new(identity, &pad),
+                    GamepadModel::Switch2Pro => Switch2Pro::new(identity, &pad),
+                    GamepadModel::SteamController => SteamController::new(identity, &pad),
                     GamepadModel::Generic => return Err(Error::internal("the generic gamepad is HID")),
                 };
                 (UsbFunction::Pad(pad), Speed::Full)

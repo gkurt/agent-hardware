@@ -29,8 +29,9 @@
 //! - [`printer`] and [`UsbPrinter`]: a printer (Printer Class, IPP over USB), with [`ipp`] its
 //!   protocol; and a scanner, alone or in the same device, with [`escl`] its protocol.
 //! - [`pad`]: game controllers that speak their own protocol: [`xbox`] (Xbox 360, XInput),
-//!   [`gip`] (Xbox One, Series and Elite 2), [`playstation`] (DualSense, DualShock 4) and
-//!   [`switch`] (Switch Pro Controller).
+//!   [`gip`] (Xbox One, Series and Elite 2), [`playstation`] (DualSense, DualSense Edge,
+//!   DualShock 4), [`switch`] (Switch Pro Controller), [`switch2`] (Switch 2 Pro Controller)
+//!   and [`steam`] (the 2026 Steam Controller).
 //! - [`usbip`]: the USB/IP wire format from the moment a device is attached, and
 //!   [`usbip_net`]: the import handshake before it on a network connection.
 //! - [`usbredir`]: QEMU's USB redirection protocol, to plug a device into a VM.
@@ -51,7 +52,9 @@ pub mod gud;
 pub mod headset;
 pub mod pad;
 pub mod playstation;
+pub mod steam;
 pub mod switch;
+pub mod switch2;
 pub mod xbox;
 pub mod hid;
 pub mod hid_bridge;
@@ -72,6 +75,7 @@ pub mod uac;
 pub mod uvc;
 
 mod hid_device;
+mod ms_os;
 mod server;
 
 pub use hid_device::{HidDevice, HostView};
@@ -85,7 +89,9 @@ pub use gip::GipPad;
 pub use headset::{HeadsetView, Leds, UacHeadset};
 pub use pad::Controller;
 pub use playstation::{PlayStationPad, Sony};
+pub use steam::SteamController;
 pub use switch::SwitchPro;
+pub use switch2::Switch2Pro;
 pub use xbox::XboxPad;
 pub use sensors::SensorHub;
 pub use battery::BatteryDevice;
