@@ -864,8 +864,9 @@ ipp-usb and sane-airscan's `scanimage`.
   receive their notifications, and so does BlueZ in an Ubuntu 24.04 guest.
 - On Windows, the Bluetooth adapter is verified in a Windows 11 LTSC 2024 guest, with BLE
   peripherals, a keyboard, a mouse, a serial port, and earbuds with music and calls. Over
-  usbip-win2 it is verified in such a guest too, with agent-hardware running inside it: BLE
-  peripherals, a keyboard, a serial port and music. It is refused where the computer has a
+  usbip-win2 it is verified in such a guest too, with agent-hardware running inside it, also
+  without administrator rights: every pairing method, BLE peripherals, a keyboard, a mouse, a
+  serial port, music and calls. It is refused where the computer has a
   radio of its own.
 - QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 
@@ -1185,8 +1186,9 @@ instead.
 
 - It wires a com0com pair for agent-hardware.
 - It registers the `mf` camera's source DLL.
-- It installs the display driver. The display driver is user-mode, so it loads without test
-  signing. `setup` trusts its test certificate.
+- It signs and installs the display driver, where it has been built. Releases do not include it:
+  [drivers/idd](drivers/idd)`/build.ps1` builds it, and signing it needs the WDK. The display
+  driver is user-mode, so it loads without test signing. `setup` trusts its test certificate.
 - Once usbip-win2 or the display driver is there, it also installs the `agent-hardware-broker`
   service. The service attaches USB devices and creates displays for you. So agent-hardware
   itself never needs to run elevated.

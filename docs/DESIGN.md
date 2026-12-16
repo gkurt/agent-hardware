@@ -1049,7 +1049,9 @@ LibrePods' two apps send gets each `wear` and battery change over an L2CAP socke
 Qt app (commit 89356c0) is verified in an Ubuntu 24.04 guest: it takes the earbuds for AirPods
 and shows their battery. It pauses mpv when either earbud leaves an ear, resumes it once both
 are back, and drops the earbuds as the audio output while neither is worn. Its Rust app (branch
-`linux/rust`, commit 672e65a) does the same there, run with `--no-tray`.
+`linux/rust`, commit 672e65a) does the same there. Its window lists only devices that sent it
+their name and model (opcode 0x1D), which the earbuds do not, so it stays empty. With the device
+written into the app's `devices.json`, it shows the earbuds and follows their battery.
 
 Windows 11 asks more of an adapter than BlueZ does. Found with a Windows 11 LTSC 2024 guest, by
 clearing one feature bit at a time and by the commands it stopped at:
@@ -1334,7 +1336,13 @@ for the import. Then it waits for the PnP node `USB\VID_xxxx&PID_yyyy\<serial>` 
 with the driver the kind expects: HidUsb, xusb22, usbvideo, usbaudio, disk, usbser,
 usbprint, or WUDFRd for CCID. `get` reports the node tree, the COM port, and the disk number with its
 drive letters. `unplug` detaches the port before closing the socket, because usbip-win2
-retries a dropped connection. Attaching needs an administrator. So an unelevated daemon has
+retries a dropped connection. It attaches with `--receive-mode low-latency`, in which the
+driver copies what the device sends. In its default mode, usbip-win2 0.9.8.1 gives a transfer's
+buffer back while its pages are still locked, and Windows stopped once with PFN_LIST_CORRUPT
+here ([its issue 209](https://github.com/vadimgrn/usbip-win2/issues/209), fixed after 0.9.8.1).
+In either mode, a plug right after a smart card reader's unplug sometimes finds the port stuck:
+Windows configures nothing on it for about a minute.
+Attaching needs an administrator. So an unelevated daemon has
 the broker attach and detach for it.
 
 **`sendinput` and `pointer`.** These give input without a driver, as `uinput` and `cgevent`

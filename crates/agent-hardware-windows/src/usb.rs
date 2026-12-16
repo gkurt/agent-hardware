@@ -231,10 +231,20 @@ impl Backend for UsbBackend {
 /// Options as usbip-win2's `userspace/usbip/usbip.cpp` defines them: `--tcp-port` is global;
 /// `--terse` prints only the port number; `--once` makes a failed connection an error at
 /// once instead of starting the driver's background attach attempts.
+///
+/// `--receive-mode low-latency` (0.9.8 and later) has the driver copy what the device sends. In
+/// the default mode, 0.9.8.1 completes a transfer while its buffer is still locked, and Windows
+/// stops with PFN_LIST_CORRUPT when the buffer is freed before the unlock
+/// (https://github.com/vadimgrn/usbip-win2/issues/209).
 pub(crate) fn attach_direct(exe: &std::path::Path, port: u16, busid: &str) -> Result<u32> {
     let port_s = port.to_string();
-    let (ok, out) = sys::run(exe, &["--tcp-port", &port_s, "attach", "--remote", "127.0.0.1", "--bus-id", busid, "--terse", "--once"])
-        .map_err(|e| Error::from_io("running usbip.exe", &e))?;
+    let args = ["--tcp-port", &port_s, "attach", "--remote", "127.0.0.1", "--bus-id", busid, "--terse", "--once"];
+    let run = |args: &[&str]| sys::run(exe, args).map_err(|e| Error::from_io("running usbip.exe", &e));
+    let (mut ok, mut out) = run(&[&args[..], &["--receive-mode", "low-latency"]].concat())?;
+    // An older usbip.exe refuses the option before it attaches anything, and names it.
+    if !ok && out.contains("--receive-mode") {
+        (ok, out) = run(&args)?;
+    }
     if ok {
         if let Some(p) = attached_port(&out) {
             return Ok(p);
@@ -310,6 +320,20 @@ fn refuse_second_radio() -> Result<()> {
     )
     .with_fix("plug it into a VM, which has no radio of its own: agent-hardware plug bluetooth --vm <name>")
     .with_details(json!({ "radios": radios })))
+}
+
+/// How long to wait for a disk's drive letter once its driver has started. Windows mounts the
+/// volume a moment later. A disk with no file system Windows knows never gets a letter.
+const LETTERED: Duration = Duration::from_secs(3);
+
+/// The disks of a storage device: each one's number, and its volumes' drive letters.
+fn disks(tree: &Node) -> Vec<(u32, Vec<String>)> {
+    tree.walk()
+        .iter()
+        .filter(|n| n.service.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("disk")))
+        .filter_map(|n| sys::disk_number(&n.instance_id))
+        .map(|number| (number, sys::drive_letters(number)))
+        .collect()
 }
 
 /// How long Windows may take to let a detached Bluetooth adapter go.
@@ -389,6 +413,9 @@ impl UsbDevice {
         });
         // Not bound in time: still name the device if it is there, so `get` shows its tree.
         let found = found.or_else(|| sys::instance_ids("USB").into_iter().find(|id| id.to_ascii_uppercase() == wanted));
+        if let (DeviceKind::Storage, Some(id)) = (self.kind, &found) {
+            let _ = sys::wait_for(LETTERED, || sys::node(id).filter(|tree| disks(tree).iter().any(|(_, letters)| !letters.is_empty())));
+        }
         *self.instance.lock().unwrap_or_else(|e| e.into_inner()) = found;
     }
 
@@ -425,11 +452,9 @@ impl Device for UsbDevice {
                 d["com_ports"] = json!(ports);
             }
             DeviceKind::Storage => {
-                let disks: Vec<Value> = nodes
-                    .iter()
-                    .filter(|n| n.service.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("disk")))
-                    .filter_map(|n| sys::disk_number(&n.instance_id))
-                    .map(|number| json!({ "physical_drive": format!(r"\\.\PhysicalDrive{number}"), "drive_letters": sys::drive_letters(number) }))
+                let disks: Vec<Value> = disks(&tree)
+                    .into_iter()
+                    .map(|(number, letters)| json!({ "physical_drive": format!(r"\\.\PhysicalDrive{number}"), "drive_letters": letters }))
                     .collect();
                 d["disks"] = json!(disks);
             }
