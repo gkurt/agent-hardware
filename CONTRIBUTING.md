@@ -40,8 +40,8 @@ an older toolchain up to date; a WSL toolchain can lag the Windows one.
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings   # must be clean on every OS
 cargo test -p agent-hardware-core -p agent-hardware-usb # OS-independent, runs anywhere
-bun run lint       # Oxlint + format check (the probe page, scripts/ and site/)
-bun run fix        # Lint autofix + format
+bun run lint       # Oxlint + format check (the probe page, scripts/ and site/), cargo fmt --check
+bun run fix        # Lint autofix + format, cargo fmt
 bun check          # Type check scripts/
 bun run --cwd site typecheck   # Type check the site (astro check)
 bun run checks     # Everything above

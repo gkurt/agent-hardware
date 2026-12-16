@@ -9,8 +9,8 @@ in core, a daemon per session, and honest defaults.
 ```bash
 cargo clippy --workspace --all-targets -- -D warnings   # must be clean on every OS
 cargo test -p agent-hardware-core -p agent-hardware-usb # OS-independent, runs anywhere
-bun run lint       # Oxlint + format check (the probe page, scripts/ and site/)
-bun run fix        # Lint autofix + format
+bun run lint       # Oxlint + format check (the probe page, scripts/ and site/), cargo fmt --check
+bun run fix        # Lint autofix + format, cargo fmt
 bun check          # Type check scripts/ (Bun's built-in checker)
 bun run --cwd site typecheck   # Type check the site (astro check)
 bun run --cwd site test:unkernel   # Every device enumerated by Linux in unkernel (Node 24+)

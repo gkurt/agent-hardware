@@ -1,4 +1,4 @@
-// The pre-commit hook (`.githooks/pre-commit`): lint autofix, then format, the staged files, and stage them again.
+// The pre-commit hook (`.githooks/pre-commit`): lint autofix, then format (Rust with rustfmt), the staged files, and stage them again.
 //
 // A file with unstaged changes too is refused, as `bun fmt --staged` refuses it: fixing and staging it again would
 // commit the changes that weren't staged.
@@ -25,4 +25,12 @@ git('add', '--', ...staged);
 if (!lint.success) process.exit(lint.exitCode ?? 1);
 
 const format = Bun.spawnSync(['bun', 'fmt', '--staged'], { stdio: ['inherit', 'inherit', 'inherit'] });
-process.exit(format.exitCode);
+if (!format.success) process.exit(format.exitCode ?? 1);
+
+// `cargo fmt`, not plain rustfmt, which would not know each crate's edition.
+const rust = staged.filter((file) => file.endsWith('.rs'));
+if (rust.length > 0) {
+  const rustfmt = Bun.spawnSync(['cargo', 'fmt', '--', ...rust], { stdio: ['inherit', 'inherit', 'inherit'] });
+  git('add', '--', ...rust);
+  process.exit(rustfmt.exitCode ?? 1);
+}

@@ -974,20 +974,21 @@ impl State {
     /// A gamepad of `model` at rest, as plugged: with its motion sensors and touchpad where
     /// it has them, and a full battery where it has one of its own or was plugged `battery`.
     pub fn gamepad(model: GamepadModel, battery: bool) -> Result<Self> {
-        let battery =
-            match (model.battery(), battery) {
-                (PadBattery::Native, _) | (PadBattery::Optional, true) => {
-                    Some(PeripheralBattery::default())
-                }
-                (PadBattery::Optional, false) | (PadBattery::None(_), false) => None,
-                (PadBattery::None(why), true) => return Err(Error::new(
+        let battery = match (model.battery(), battery) {
+            (PadBattery::Native, _) | (PadBattery::Optional, true) => {
+                Some(PeripheralBattery::default())
+            }
+            (PadBattery::Optional, false) | (PadBattery::None(_), false) => None,
+            (PadBattery::None(why), true) => {
+                return Err(Error::new(
                     ErrorCode::Unsupported,
                     format!(
                         "{why}: plug the generic gamepad --battery, or a model with a battery ({})",
                         GamepadModel::names_of(|m| m.battery() == PadBattery::Native)
                     ),
-                )),
-            };
+                ))
+            }
+        };
         Ok(State::Gamepad {
             model,
             held: BTreeSet::new(),

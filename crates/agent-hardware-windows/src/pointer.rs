@@ -143,38 +143,39 @@ impl Backend for PointerBackend {
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
-        let (kind, contacts) =
-            match spec.kind {
-                DeviceKind::Touchscreen => (PT_TOUCH, MAX_TOUCHES as u32),
-                DeviceKind::Pen => (PT_PEN, 1),
-                DeviceKind::Keyboard
-                | DeviceKind::Mouse
-                | DeviceKind::Gamepad
-                | DeviceKind::Camera
-                | DeviceKind::Microphone
-                | DeviceKind::Speaker
-                | DeviceKind::Storage
-                | DeviceKind::Serial
-                | DeviceKind::SecurityKey
-                | DeviceKind::Gps
-                | DeviceKind::Sensors
-                | DeviceKind::Battery
-                | DeviceKind::Smartcard
-                | DeviceKind::Display
-                | DeviceKind::Headset
-                | DeviceKind::Printer
-                | DeviceKind::Midi
-                | DeviceKind::Scanner
-                | DeviceKind::Network
-                | DeviceKind::Bluetooth
-                | DeviceKind::Ble => return Err(Error::new(
+        let (kind, contacts) = match spec.kind {
+            DeviceKind::Touchscreen => (PT_TOUCH, MAX_TOUCHES as u32),
+            DeviceKind::Pen => (PT_PEN, 1),
+            DeviceKind::Keyboard
+            | DeviceKind::Mouse
+            | DeviceKind::Gamepad
+            | DeviceKind::Camera
+            | DeviceKind::Microphone
+            | DeviceKind::Speaker
+            | DeviceKind::Storage
+            | DeviceKind::Serial
+            | DeviceKind::SecurityKey
+            | DeviceKind::Gps
+            | DeviceKind::Sensors
+            | DeviceKind::Battery
+            | DeviceKind::Smartcard
+            | DeviceKind::Display
+            | DeviceKind::Headset
+            | DeviceKind::Printer
+            | DeviceKind::Midi
+            | DeviceKind::Scanner
+            | DeviceKind::Network
+            | DeviceKind::Bluetooth
+            | DeviceKind::Ble => {
+                return Err(Error::new(
                     ErrorCode::Unsupported,
                     format!(
                         "a synthetic pointer device is a touchscreen or pen; plug a {} another way",
                         spec.kind.name()
                     ),
-                )),
-            };
+                ))
+            }
+        };
         let status = self.status();
         let Some(api) = api().filter(|_| status.available) else {
             return Err(Error::new(

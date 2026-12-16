@@ -113,8 +113,8 @@ the controller's own driver and games see what they expect:
 - The Switch pad streams a report every 15 ms once hid-nintendo starts it. A change goes out
   in the next report, and changes quicker than that each get a report of their own, so a
   short tap is still seen.
-- On macOS, the PlayStation and Switch pads work over `iohid` (`--via iohid`, an entitled
-  `AgentHardware.app` only). The GameController framework, which Chrome and games use there,
+- On macOS, the PlayStation and Switch pads work over `iohid` (which `auto` chooses; an
+  entitled `AgentHardware.app` only). The GameController framework, which Chrome and games use there,
   takes each for the real controller (`GCDualSenseGamepad`, `GCDualShockGamepad`, a Switch
   Pro Controller). It names buttons by place, so `b` on the Switch pad is its "A Button".
   The DualSense Edge and the Steam Controller are untested there, and
@@ -258,7 +258,7 @@ leaves the original alone.
 - Unplugging is like pulling the stick out. It is unsafe while the host is still writing.
 - On macOS, `--via usb` makes the stick the USB device the other OSes get, on agent-hardware's
   own USB host controller, instead of a disk image. It needs an entitled `AgentHardware.app`,
-  and is untested.
+  and is untested. `unplug` ejects it first, so macOS does not warn that it was pulled out.
 
 ## Serial port
 

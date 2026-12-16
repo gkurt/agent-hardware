@@ -157,7 +157,7 @@ fn dev_entry(plist: &str) -> Option<String> {
 
 /// Detach a disk, forcibly: an app with a file open on it does not keep it, as a stick
 /// pulled out does not wait for one.
-fn detach(bsd: &str) -> Result<()> {
+pub(crate) fn detach(bsd: &str) -> Result<()> {
     let dev = format!("/dev/{bsd}");
     let out = Command::new(HDIUTIL)
         .args(["detach", "-force", &dev])
@@ -205,7 +205,7 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// Where a BSD disk is mounted, from the kernel's mount table.
-fn mount_point_of(bsd: &str) -> Option<String> {
+pub(crate) fn mount_point_of(bsd: &str) -> Option<String> {
     let dev = format!("/dev/{bsd}");
     let mut list: *mut libc::statfs = std::ptr::null_mut();
     // SAFETY: getmntinfo points `list` at `n` statfs records it owns (valid until the next

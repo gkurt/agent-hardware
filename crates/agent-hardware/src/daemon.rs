@@ -2031,7 +2031,9 @@ impl Hub {
         if kind != DeviceKind::Network && !network.is_empty() {
             return Err(Error::invalid("--route, --allow-default-route, --internet, --portal, --metered, --subnet, --ip, --mac and --seed are for network adapters"));
         }
-        // A controller model exists only as a USB device, so uinput can't be the one.
+        // A controller model exists only as a USB device, so uinput can't be the one. On
+        // macOS a model is a USB device (`usb`) or a HID one (`iohid`), and `auto` chooses
+        // between them as for any kind.
         let via = match (model.usb_only(), via) {
             (true, Some(Via::Uinput)) => {
                 return Err(Error::invalid(format!(
@@ -2039,7 +2041,7 @@ impl Hub {
                     model.name()
                 )))
             }
-            (true, None) if vm.is_none() => Some(Via::Usb),
+            (true, None) if vm.is_none() && !cfg!(target_os = "macos") => Some(Via::Usb),
             (_, via) => via,
         };
         if kind != DeviceKind::Storage && (from.is_some() || image.is_some() || read_only) {

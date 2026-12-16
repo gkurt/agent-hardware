@@ -16,7 +16,9 @@ administrator has to install. On macOS it is a USB host controller of agent-hard
 `AgentHardware.app` signed with a profile that grants
 `com.apple.developer.usb.host-controller-interface`, which Apple grants on request. Without
 it, `status` says why `usb` is unavailable. It is untested there, so `auto` keeps `iohid` and
-`diskimage`, and `plug` warns (`caveat`) when `--via usb` chooses it.
+`diskimage`, and `plug` warns (`caveat`) when `--via usb` chooses it. There, a stick's `get`
+has `block_nodes` and `mount_points`, and `unplug` ejects it first. If macOS takes the
+controller down, `send` fails with `DEVICE_GONE` and `get` says why, as `lost`.
 
 - On Linux, `os.missing_module` names a kernel module the device needs but the kernel lacks,
   such as xpad for an Xbox model or `hid-playstation` for a DualSense. Without it, no driver

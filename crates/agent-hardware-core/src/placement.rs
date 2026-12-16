@@ -141,16 +141,17 @@ impl Position {
     pub fn parse(input: &str) -> Result<Self> {
         let s = input.trim();
         if let Some((side, of)) = s.split_once(':') {
-            let side =
-                match side.trim().to_ascii_lowercase().as_str() {
-                    "right-of" | "right" => Side::RightOf,
-                    "left-of" | "left" => Side::LeftOf,
-                    "above" | "top" => Side::Above,
-                    "below" | "bottom" => Side::Below,
-                    other => return Err(Error::invalid(format!(
+            let side = match side.trim().to_ascii_lowercase().as_str() {
+                "right-of" | "right" => Side::RightOf,
+                "left-of" | "left" => Side::LeftOf,
+                "above" | "top" => Side::Above,
+                "below" | "bottom" => Side::Below,
+                other => {
+                    return Err(Error::invalid(format!(
                         "--position: unknown side '{other}' (right-of, left-of, above or below)"
-                    ))),
-                };
+                    )))
+                }
+            };
             let of = match of.trim() {
                 "" => {
                     return Err(Error::invalid(

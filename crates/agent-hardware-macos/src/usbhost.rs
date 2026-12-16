@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -221,7 +221,9 @@ impl Backend for UsbHostBackend {
                 "{untested}; macOS binds its HID driver to a HID gamepad, but whether it binds an Xbox pad's USB protocol (GIP, or \
                  the Xbox 360's) is not known"
             )),
-            DeviceKind::Storage => Some(format!("{untested}; as with a real stick, unplugging a mounted disk makes macOS warn that it was not ejected")),
+            DeviceKind::Storage => Some(format!(
+                "{untested}; unplug ejects the disk first, by force, as diskimage does"
+            )),
             DeviceKind::Keyboard
             | DeviceKind::Mouse
             | DeviceKind::Camera
@@ -261,21 +263,26 @@ impl Backend for UsbHostBackend {
             speed,
             state: Mutex::new(Controller::default()),
             started: Instant::now(),
+            lost: Mutex::new(None),
         });
         let controller = create(&shared)?;
+        live().push((controller.address(), Arc::downgrade(&shared)));
         let stop = Arc::new(AtomicBool::new(false));
+        let frames = Frames(controller.0.clone());
+        let held: Held = Arc::new(Mutex::new(Some(controller)));
         let pump = {
-            let (shared, stop) = (Arc::clone(&shared), Arc::clone(&stop));
-            let frames = Frames(controller.0.clone());
+            let (shared, stop, held) = (Arc::clone(&shared), Arc::clone(&stop), Arc::clone(&held));
             std::thread::Builder::new()
                 .name(format!("usbhost {}", spec.id))
-                .spawn(move || pump(&shared, &frames, &stop))
+                .spawn(move || pump(&shared, &frames, &held, &stop))
                 .map_err(|e| Error::from_io("starting the USB thread", &e))?
         };
         let device = UsbHostDevice {
             function,
+            kind: spec.kind,
+            serial: spec.serial.clone(),
             shared,
-            controller: Mutex::new(Some(controller)),
+            controller: held,
             stop,
             pump: Mutex::new(Some(pump)),
         };
@@ -309,11 +316,82 @@ struct Shared {
     state: Mutex<Controller>,
     /// When the controller started: its frame number counts milliseconds from here.
     started: Instant,
+    /// Why macOS took the controller down, once it has.
+    lost: Mutex<Option<String>>,
 }
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, Controller> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lost(&self) -> Option<String> {
+        self.lost.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// The controllers this process has open, by the address of their
+/// IOUSBHostControllerInterface, for the interest callback, which says only which controller
+/// a message is about.
+type Live = Vec<(usize, Weak<Shared>)>;
+
+fn live() -> MutexGuard<'static, Live> {
+    static LIVE: Mutex<Live> = Mutex::new(Vec::new());
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// IOUSBHostFamilyDefinitions.h and IOMessage.h: iokit_usbhost_msg(0x02) and
+// iokit_common_msg(0x010).
+const kUSBHostMessageControllerException: u32 = 0xE000_5002;
+const kIOMessageServiceIsTerminated: u32 = 0xE000_0010;
+
+/// IOUSBHostCIExceptionType, as the header describes each.
+fn exception(kind: usize) -> &'static str {
+    match kind {
+        1 => "its capabilities were invalid",
+        2 => "the kernel service is terminating",
+        3 => "too many concurrent command reads",
+        4 => "the kernel could not send it a command",
+        5 => "a command timed out",
+        6 => "a critical command failed",
+        7 => "it sent an invalid interrupt message",
+        8 => "the kernel could not keep up with its interrupt messages",
+        9 => "too many concurrent doorbell reads",
+        10 => "it could not keep up with the kernel's doorbells",
+        11 => "it sent an invalid message in answer to a command or transfer",
+        12 => "it sent an invalid frame update",
+        _ => "an unknown failure",
+    }
+}
+
+/// The interest callback: the kernel says a controller failed (kUSBHostMessageControllerException,
+/// with the IOUSBHostCIExceptionType as the argument) or went. The header says the refCon is
+/// the controller, which must then be destroyed; the device is marked lost, and the pump
+/// destroys it.
+unsafe extern "C" fn interest(
+    refcon: *mut c_void,
+    _service: u32,
+    message: u32,
+    argument: *mut c_void,
+) {
+    let reason = match message {
+        kUSBHostMessageControllerException => format!(
+            "macOS took down agent-hardware's USB host controller: {}",
+            exception(argument as usize)
+        ),
+        kIOMessageServiceIsTerminated => {
+            "macOS removed agent-hardware's USB host controller".to_string()
+        }
+        _ => return,
+    };
+    let found = live()
+        .iter()
+        .find(|(at, _)| *at == refcon as usize)
+        .and_then(|(_, s)| s.upgrade());
+    if let Some(shared) = found {
+        let mut lost = shared.lost.lock().unwrap_or_else(|e| e.into_inner());
+        lost.get_or_insert(reason);
+        shared.function.ready().notify_one();
     }
 }
 
@@ -357,6 +435,13 @@ struct Interface(Retained<AnyObject>);
 // handlers run on its own serial queue.
 unsafe impl Send for Interface {}
 unsafe impl Sync for Interface {}
+
+impl Interface {
+    /// The interface's address, as the interest callback's refCon gives it.
+    fn address(&self) -> usize {
+        Retained::as_ptr(&self.0) as usize
+    }
+}
 
 impl Drop for Interface {
     fn drop(&mut self) {
@@ -407,7 +492,7 @@ fn create(shared: &Arc<Shared>) -> Result<Interface> {
     unsafe {
         let data: Retained<AnyObject> = msg_send![objc2::class!(NSData), dataWithBytes: caps.as_ptr().cast::<c_void>(), length: std::mem::size_of_val(&caps)];
         let mut error: *mut AnyObject = std::ptr::null_mut();
-        let none: InterestCallback = None;
+        let handler: InterestCallback = Some(interest);
         let allocated: *mut AnyObject = msg_send![class, alloc];
         let controller: *mut AnyObject = msg_send![
             allocated,
@@ -417,7 +502,7 @@ fn create(shared: &Arc<Shared>) -> Result<Interface> {
             error: &mut error,
             commandHandler: &*commands,
             doorbellHandler: &*doorbells,
-            interestHandler: none
+            interestHandler: handler
         ];
         match Retained::from_raw(controller) {
             Some(controller) => Ok(Interface(controller)),
@@ -781,6 +866,14 @@ fn complete(endpoint: &Endpoint, message: &Message, status: u32, length: usize) 
 /// controller when dropped: the device's [`Interface`] does.
 struct Frames(Retained<AnyObject>);
 
+/// The device's controller, shared by the device and the pump so that either can destroy it:
+/// unplug, or the pump once macOS has taken the controller down.
+type Held = Arc<Mutex<Option<Interface>>>;
+
+fn take(held: &Held) -> Option<Interface> {
+    held.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 // SAFETY: as for `Interface`; every call is made holding the shared state.
 unsafe impl Send for Frames {}
 
@@ -807,7 +900,7 @@ impl Frames {
 
 /// Serve endpoints whose IN transfers wait, whenever the function has something, tick a
 /// function that keeps time of its own, and send the frame updates, until `stop`.
-fn pump(shared: &Shared, frames: &Frames, stop: &AtomicBool) {
+fn pump(shared: &Shared, frames: &Frames, held: &Held, stop: &AtomicBool) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -823,6 +916,12 @@ fn pump(shared: &Shared, frames: &Frames, stop: &AtomicBool) {
             t
         });
         while !stop.load(Ordering::Acquire) {
+            if shared.lost().is_some() {
+                // The header says a controller the kernel took down must be destroyed.
+                // Taken out first: destroying waits for the handlers, which take `state`.
+                drop(take(held));
+                return;
+            }
             let ready = shared.function.ready().notified();
             tokio::pin!(ready);
             ready.as_mut().enable();
@@ -845,20 +944,57 @@ fn pump(shared: &Shared, frames: &Frames, stop: &AtomicBool) {
 
 struct UsbHostDevice {
     function: UsbFunction,
+    kind: DeviceKind,
+    serial: String,
     shared: Arc<Shared>,
-    controller: Mutex<Option<Interface>>,
+    controller: Held,
     stop: Arc<AtomicBool>,
     pump: Mutex<Option<JoinHandle<()>>>,
 }
 
+impl UsbHostDevice {
+    fn alive(&self) -> Result<()> {
+        match self.shared.lost() {
+            Some(reason) => Err(Error::new(ErrorCode::DeviceGone, reason).unsafe_retry()),
+            None => Ok(()),
+        }
+    }
+
+    /// A USB stick's whole disk (`disk6`), found by its serial number, which IOUSBHostDevice
+    /// carries as "USB Serial Number" above the disk's IOMedia.
+    fn disk(&self) -> Option<String> {
+        if self.kind != DeviceKind::Storage {
+            return None;
+        }
+        (0..64).map(|n| format!("disk{n}")).find(|bsd| {
+            crate::cf::disk_property(bsd, "USB Serial Number")
+                .and_then(|s| s.to_string())
+                .as_deref()
+                == Some(self.serial.as_str())
+        })
+    }
+}
+
 impl Device for UsbHostDevice {
     fn send(&self, event: &InputEvent, state: &State) -> Result<()> {
+        self.alive()?;
         self.function.send(event, state)
     }
 
     fn details(&self) -> Value {
         let mut d = self.function.details();
         d["transport"] = json!("IOUSBHostControllerInterface");
+        if let Some(reason) = self.shared.lost() {
+            d["lost"] = json!(reason);
+        }
+        // `block_nodes` and `mount_points` as diskimage and Linux give them, so scripts find
+        // the files either way.
+        if self.kind == DeviceKind::Storage {
+            let disk = self.disk();
+            let mount = disk.as_deref().and_then(crate::diskimage::mount_point_of);
+            d["block_nodes"] = json!(disk.iter().map(|b| format!("/dev/{b}")).collect::<Vec<_>>());
+            d["mount_points"] = json!(mount.into_iter().collect::<Vec<_>>());
+        }
         d
     }
 
@@ -875,14 +1011,17 @@ impl Device for UsbHostDevice {
     }
 
     fn unplug(&self) -> Result<()> {
-        let Some(controller) = self
-            .controller
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        else {
+        // A stick is ejected first, so macOS writes out what it holds and does not warn that
+        // the disk was pulled out; by force, as diskimage does, so an app that holds a file
+        // open there does not keep it.
+        if let Some(bsd) = self.disk() {
+            let _ = crate::diskimage::detach(&bsd);
+        }
+        let Some(controller) = take(&self.controller) else {
+            self.stop_pump();
             return Ok(());
         };
+        live().retain(|(at, s)| *at != controller.address() && s.strong_count() > 0);
         // Pulled out: the port reports a disconnect, and macOS tears the device down
         // (destroying its endpoints and the device) before the controller goes.
         {
@@ -901,13 +1040,19 @@ impl Device for UsbHostDevice {
         while !self.shared.state().devices.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));
         }
+        self.stop_pump();
+        drop(controller);
+        Ok(())
+    }
+}
+
+impl UsbHostDevice {
+    fn stop_pump(&self) {
         self.stop.store(true, Ordering::Release);
         self.shared.function.ready().notify_one();
         if let Some(pump) = self.pump.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = pump.join();
         }
-        drop(controller);
-        Ok(())
     }
 }
 
@@ -967,11 +1112,54 @@ mod tests {
             speed: SPEED_FULL,
             state: Mutex::new(Controller::default()),
             started: Instant::now(),
+            lost: Mutex::new(None),
         });
         let error = create(&shared)
             .err()
             .expect("an unentitled controller is refused");
         assert_eq!(error.code, ErrorCode::BackendUnavailable);
+    }
+
+    #[test]
+    fn a_controller_macos_takes_down_is_lost() {
+        let shared = Arc::new(Shared {
+            function: agent_hardware_usb::HidDevice::new(
+                DeviceKind::Gamepad,
+                test_identity(),
+                None,
+            )
+            .expect("a HID kind"),
+            speed: SPEED_FULL,
+            state: Mutex::new(Controller::default()),
+            started: Instant::now(),
+            lost: Mutex::new(None),
+        });
+        // An address no real controller has: a message about another controller is ignored.
+        let ours = 0x10usize;
+        live().push((ours, Arc::downgrade(&shared)));
+        // SAFETY: the callback reads its arguments only as numbers.
+        unsafe {
+            interest(
+                0x20 as *mut c_void,
+                0,
+                kUSBHostMessageControllerException,
+                5 as *mut c_void,
+            )
+        };
+        assert_eq!(shared.lost(), None);
+        unsafe {
+            interest(
+                ours as *mut c_void,
+                0,
+                kUSBHostMessageControllerException,
+                5 as *mut c_void,
+            )
+        };
+        assert_eq!(
+            shared.lost().as_deref(),
+            Some("macOS took down agent-hardware's USB host controller: a command timed out")
+        );
+        live().retain(|(at, _)| *at != ours);
     }
 
     fn test_identity() -> agent_hardware_usb::descriptors::Identity {

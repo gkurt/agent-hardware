@@ -2099,6 +2099,15 @@ own virtual devices. They are made as the user, except for one step of `setup`.
     endpoint again whenever the function has data, as `serve` does over USB/IP.
   - The controller tells the kernel the bus's frame number every 100 ms, and never the same
     one twice. usbip-macos found that the kernel takes a controller down on a repeated frame.
+  - The kernel says through the interest callback when it takes a controller down
+    (`kUSBHostMessageControllerException`, with why) or removes it. The header says the
+    callback's refCon is the controller, and that the controller must then be destroyed. So
+    the pump destroys it, `send` fails with DEVICE_GONE, and `get` gives the reason as
+    `lost`.
+  - A stick's disk is found by its serial number, which IOUSBHostDevice carries as "USB
+    Serial Number" above the disk's IOMedia. `get` gives `block_nodes` and `mount_points` as
+    `diskimage` does. `unplug` ejects the disk first, by force as `diskimage` does, then
+    disconnects the port. So macOS does not warn that the disk was pulled out.
   - Isochronous transfers are not served, because they are reported not to work through
     this interface (usbip-macos). So cameras and audio devices stay on `cmio` and `hal`.
     Only the gamepad and the USB stick are offered, until macOS is seen binding the others.
