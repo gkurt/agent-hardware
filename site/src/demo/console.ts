@@ -237,6 +237,18 @@ export function start() {
       pick(d);
     });
   }
+  // clicking a cord unplugs its device, if it is still plugged in when the click's turn comes
+  for (const arm of document.querySelectorAll<SVGGElement>('#arms .arm')) {
+    const d = byKind.get(arm.dataset['kind'] ?? '');
+    if (!d) continue;
+    arm.addEventListener('click', () => {
+      if (!plugged.has(d)) return;
+      select(d);
+      user(async () => {
+        if (plugged.has(d)) await togglePlug(d);
+      });
+    });
+  }
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-global]')) {
     const name = b.dataset['global'] ?? '';
     const run = globals[name];

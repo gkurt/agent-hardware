@@ -1,7 +1,7 @@
 ---
 // The scene: the computer, with every peripheral around it. A device that is not plugged in is drawn pale; clicking
-// one has the computer reach a cord out to it (arms.ts), and opens its commands. The graphics and the apps come from
-// src/devices/<kind>/, and the positions, sizes and cords from layout.ts.
+// one has the computer reach a cord out to it (arms.ts), and opens its commands, and clicking its cord unplugs it. The
+// graphics and the apps come from src/devices/<kind>/, and the positions, sizes and cords from layout.ts.
 import { cord } from '#demo/arms.ts';
 import { devices } from '#devices/index.ts';
 import { computer, course, labelAt, layout, viewBox } from '#devices/layout.ts';
@@ -111,6 +111,7 @@ const placed = devices.map((d) => {
         ({ device, place, reach }) =>
           place.arm && (
             <g class="arm" data-kind={device.kind} style={reach ? undefined : 'display: none'}>
+              <path class="arm-hit" d={reach?.d} />
               <path class="arm-edge" d={reach?.d} />
               <path class="arm-fill" d={reach?.d} />
               <path class="arm-dots" d={reach?.d} />
@@ -360,6 +361,15 @@ const placed = devices.map((d) => {
     fill: none;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  /* clicking a cord unplugs its device; the cord is thin, so what takes the click is wider than what is drawn */
+  .scene .arm {
+    cursor: pointer;
+  }
+  .scene .arm-hit {
+    stroke: transparent;
+    stroke-width: 28;
+    pointer-events: stroke;
   }
   .scene .arm-edge {
     stroke: var(--stroke);

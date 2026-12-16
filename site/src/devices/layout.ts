@@ -81,17 +81,6 @@ export const layout: Record<string, Placement> = {
     port: { at: [62, 82], dir: 'up' },
     arm: { from: [948, 190], dir: 'up' },
   },
-  // the Bluetooth adapter stands between the board and the printer, and the heart-rate monitor in its range has no
-  // cord: it is over the printer, where its waves reach the adapter
-  bluetooth: {
-    at: [1047, 64],
-    size: [26, 62],
-    tone: 'lilac',
-    label: 'right',
-    port: { at: [13, 60], dir: 'up' },
-    arm: { from: [940, 172], dir: 'right' },
-  },
-  ble: { at: [1212, 4], size: [96, 44], tone: 'lilac', label: 'right' },
   touchscreen: { at: computer.at, size: computer.size, tone: 'sun', label: [72, 332] },
 
   // to its left: sight and sound. The speaker's cord and the headset's share the lane under the display.
@@ -185,7 +174,7 @@ export const layout: Record<string, Placement> = {
     arm: { from: [930, 512], dir: [0.62, 0.78] },
   },
 
-  // to its right: paper, storage, the network and identity. The scanner's cord runs over the card reader.
+  // to its right: paper, storage, the network, identity and Bluetooth. The scanner's cord runs over the card reader.
   printer: {
     at: [1196, 64],
     size: [220, 160],
@@ -195,36 +184,47 @@ export const layout: Record<string, Placement> = {
     arm: { from: [940, 214], dir: 'right' },
   },
   storage: {
-    at: [1004, 248],
+    at: [1004, 236],
     size: [64, 26],
     tone: 'lilac',
     label: 'right',
     port: { at: [6, 13], dir: 'right' },
-    arm: { from: [940, 261], dir: 'right' },
+    arm: { from: [940, 249], dir: 'right' },
   },
   network: {
-    at: [1004, 296],
+    at: [1004, 278],
     size: [84, 28],
     tone: 'lilac',
     label: 'right',
     port: { at: [6, 14], dir: 'right' },
-    arm: { from: [940, 310], dir: 'right' },
+    arm: { from: [940, 292], dir: 'right' },
   },
   'security-key': {
-    at: [1004, 346],
+    at: [1004, 322],
     size: [60, 24],
     tone: 'lilac',
     label: 'right',
     port: { at: [5, 12], dir: 'right' },
-    arm: { from: [940, 358], dir: 'right' },
+    arm: { from: [940, 334], dir: 'right' },
   },
+  // the Bluetooth adapter is the last of the sticks. The heart-rate monitor in its range has no cord: it is out to the
+  // right, its waves facing the adapter.
+  bluetooth: {
+    at: [1004, 362],
+    size: [62, 26],
+    tone: 'lilac',
+    label: 'right',
+    port: { at: [6, 13], dir: 'right' },
+    arm: { from: [940, 375], dir: 'right' },
+  },
+  ble: { at: [1270, 318], size: [96, 44], tone: 'lilac', label: 'right' },
   scanner: {
     at: [1200, 506],
     size: [216, 86],
     tone: 'lilac',
     label: 'below',
     port: { at: [60, 4], dir: 'down' },
-    arm: { from: [940, 396], dir: 'right' },
+    arm: { from: [940, 410], dir: 'right' },
   },
   smartcard: {
     at: [1040, 440],
