@@ -17,6 +17,8 @@
 #                                                     crates it is built from
 #   checksums.txt                                     their SHA-256s
 #
+# Once released, the Homebrew cask in gkurt/homebrew-tap is written for it (the homebrew job).
+#
 # The npm package `agent-hardware` (npm/) carries all of them unpacked, behind a launcher. It is
 # published with npm trusted publishing (OIDC, no token), before the GitHub Release.
 #
@@ -403,3 +405,57 @@ jobs:
             exit 0
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" "${notes[@]}" release/*
+
+  # The Homebrew cask (gkurt/homebrew-tap, Casks/agent-hardware.rb), written from this release's
+  # checksums by scripts/homebrew-cask.ts. It runs once the release is out, as the cask's URLs
+  # point at its assets. It pushes with a deploy key of the tap's (HOMEBREW_TAP_DEPLOY_KEY): write
+  # access to that one repository, and nothing else. Without the key, or for a pre-release, it
+  # leaves the tap as it is.
+  homebrew:
+    name: Update the Homebrew tap
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Should it run
+        id: go
+        env:
+          KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "$GITHUB_REF_NAME is a pre-release: the tap keeps the last release"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$KEY" ]; then
+            echo "::warning::no HOMEBREW_TAP_DEPLOY_KEY secret: the Homebrew tap was not updated (docs/RELEASING.md)"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.go.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.go.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: gkurt/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+      - if: steps.go.outputs.run == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Write the cask and push it
+        if: steps.go.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -p checksums.txt -D "$RUNNER_TEMP"
+          mkdir -p tap/Casks
+          bun scripts/homebrew-cask.ts "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt" > tap/Casks/agent-hardware.rb
+          cd tap
+          git add Casks/agent-hardware.rb
+          if git diff --cached --quiet; then
+            echo "the tap already has $GITHUB_REF_NAME"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "agent-hardware ${GITHUB_REF_NAME#v}"
+          git push

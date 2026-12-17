@@ -157,7 +157,9 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
 - Don't edit `version` in `package.json` or `Cargo.toml` by hand. Merging the release PR
   bumps both. Change it yourself only when the user asks.
 - The release flow is in [docs/RELEASING.md](docs/RELEASING.md). Releases publish to npm and
-  as GitHub Release archives. The npm package (`npm/`) has every platform's build.
+  as GitHub Release archives. The npm package (`npm/`) has every platform's build. Then the
+  release workflow writes the Homebrew cask in gkurt/homebrew-tap from
+  `scripts/homebrew-cask.ts`. Change the cask there, never in the tap.
 
 ## Commits
 

@@ -2,7 +2,8 @@
 
 agent-hardware ships binaries. For Linux and Windows it ships the CLI. On Windows the CLI
 comes with its camera DLLs. For macOS it ships `AgentHardware.app`. The binaries go out as the
-npm package `agent-hardware` and as GitHub Release archives. Versions and changelogs come from
+npm package `agent-hardware`, as GitHub Release archives, and as a Homebrew cask for macOS and
+Linux. Versions and changelogs come from
 [Tegami](https://tegami.fuma-nama.dev). The binaries come from CI.
 
 ## The flow
@@ -49,6 +50,10 @@ npm package `agent-hardware` and as GitHub Release archives. Versions and change
    survives `npm pack`. Last, it publishes the GitHub Release. The release carries
    `checksums.txt`, with a provenance attestation of its own, and that version's CHANGELOG.md
    section as its notes.
+5. **The Homebrew tap follows.** The `homebrew` job writes `Casks/agent-hardware.rb` in
+   [gkurt/homebrew-tap](https://github.com/gkurt/homebrew-tap) from the release's
+   `checksums.txt` (`scripts/homebrew-cask.ts`) and pushes it. It skips pre-releases. The tap's
+   own workflow then installs the cask on Linux (x86_64 and arm64) and macOS.
 
 Never edit the version by hand. The entries are the bump.
 
@@ -78,6 +83,31 @@ environment, remove it with `npm trust revoke agent-hardware --id=<its id>`:
 ```bash
 npm trust github agent-hardware --file release.yml --repo gkurt/agent-hardware --environment release --allow-publish --allow-stage-publish
 npm trust list agent-hardware
+```
+
+## The Homebrew tap
+
+`gkurt/homebrew-tap` has one cask, `agent-hardware`, for macOS and Linux. A cask, not a
+formula: on macOS the CLI must stay inside the notarized app, which a cask installs as it is,
+and one name for both OSes keeps `brew install gkurt/tap/agent-hardware` unambiguous. Don't
+edit the cask in the tap; change `scripts/homebrew-cask.ts`, and `bun test scripts` checks it.
+
+The job pushes with a deploy key, which can write to the tap and nothing else. Without the
+`HOMEBREW_TAP_DEPLOY_KEY` secret, the job warns and leaves the tap alone. The owner sets the key
+up once:
+
+```bash
+ssh-keygen -t ed25519 -N '' -C 'agent-hardware release' -f tap-key
+gh repo deploy-key add tap-key.pub --repo gkurt/homebrew-tap --allow-write --title 'agent-hardware release'
+gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo gkurt/agent-hardware < tap-key
+rm tap-key tap-key.pub
+```
+
+To write the cask for a release by hand, for example after a failed job:
+
+```bash
+gh release download v<version> -p checksums.txt
+bun scripts/homebrew-cask.ts v<version> checksums.txt > <tap checkout>/Casks/agent-hardware.rb
 ```
 
 ## Hardening the workflows

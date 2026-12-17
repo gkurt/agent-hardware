@@ -1049,6 +1049,18 @@ Bun, pnpm and Yarn install the same package. It carries the CLI for:
 The Linux builds are static (musl), so they run on any distribution. That includes Alpine and
 old glibc distributions.
 
+On macOS and Linux, Homebrew installs the same builds, with no Node:
+
+```sh
+brew install --cask gkurt/tap/agent-hardware
+```
+
+It is a cask on both. On macOS it puts `AgentHardware.app` in /Applications and links the CLI
+inside it, whose entitlements need the bundle around it. `setup` then activates the
+extensions from that copy. On Linux it links the static binary. Run `sudo agent-hardware
+teardown` before `brew uninstall`: teardown removes the app from /Applications on macOS, and
+brew then only unlinks it.
+
 The package's install script links the native executable in place of the Node launcher. Calls
 then skip Node. npm blocks install scripts unless they are allowed, and Bun blocks them unless
 the package is trusted. Without the script, the launcher runs the executable. That is about
