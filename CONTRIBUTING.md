@@ -429,7 +429,7 @@ browser as the card. It writes these files:
   so that nothing jumps when it starts again.
 
 - `site/video/network.mp4`, `site/video/gamepads.mp4` and `site/video/bluetooth.mp4` are
-  announcements of 10 to 12 seconds each, at the same size as `intro.mp4`, and not committed
+  announcements of 10 to 15 seconds each, at the same size as `intro.mp4`, and not committed
   either. Each is one shot, with nothing moving the view: the app icon on the left, and a
   cord out to what is plugged in. `network` plugs in v0.5.0's network adapter. `bluetooth`
   plugs in v0.6.0's Bluetooth adapter, and then a heart-rate monitor, a keyboard, a mouse,

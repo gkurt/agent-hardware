@@ -115,5 +115,6 @@ export async function play() {
       id,
     );
   }
-  await sleep(2800);
+  // the last scene stays a while, so that a player that loops does not start again at once
+  await sleep(5600);
 }
