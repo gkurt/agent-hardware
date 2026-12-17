@@ -1,0 +1,304 @@
+---
+// The Bluetooth video, 1920 × 1080 and about 12 seconds: v0.6.0's Bluetooth adapter and what is in its range. One
+// shot, with nothing moving the view: the app icon, `plug bluetooth`, a cord out to the adapter, and then each device
+// that plugs in over the air. bluetooth.ts plays it.
+//
+// Only the dev server has this page, at /video/bluetooth (astro.config.ts). page.ts says how it plays in a browser,
+// and scripts/video.ts renders it: `bun run --cwd site video bluetooth`.
+import { icon } from './icon.ts';
+import '#styles/global.css';
+import './shot.css';
+import './video.css';
+
+/** Where the adapter's radio is: its far end from the cord. The waves and the links start here. */
+const RADIO = [1045, 600] as const;
+/** How far from a device's middle its link stops, so that it ends at the drawing and not under it. */
+const SHORT = 120;
+
+interface Near {
+  /** The id `plug` answers with, which the video's reply shows. */
+  id: string;
+  /** The command that plugs it in, after `agent-hardware`. */
+  line: string;
+  name: string;
+  /** The middle of its drawing. */
+  at: readonly [number, number];
+  /** Its name is over the drawing, for the ones above the adapter, so that the link does not cross it. */
+  over?: boolean;
+}
+const near: Near[] = [
+  { id: 'ble1', line: 'plug ble --gatt heart-rate', name: 'Heart-rate monitor', at: [1240, 335], over: true },
+  { id: 'kbd1', line: 'plug keyboard --via bluetooth', name: 'Keyboard', at: [1560, 335], over: true },
+  { id: 'mouse1', line: 'plug mouse --via bluetooth', name: 'Mouse', at: [1240, 775] },
+  { id: 'hs1', line: 'plug headset --via bluetooth', name: 'Earbuds', at: [1722, 560] },
+  { id: 'serial1', line: 'plug serial --via bluetooth', name: 'Serial port', at: [1560, 775] },
+];
+
+/** A device's link: from the radio towards its middle, stopping short of it. */
+function link([x, y]: readonly [number, number]) {
+  const far = Math.hypot(x - RADIO[0], y - RADIO[1]);
+  const k = (far - SHORT) / far;
+  return { x1: RADIO[0], y1: RADIO[1], x2: RADIO[0] + (x - RADIO[0]) * k, y2: RADIO[1] + (y - RADIO[1]) * k };
+}
+
+// the keyboard's keys: five rows, each key a width in units, as the demo's keyboard has them
+const UNIT = 314 / 14.2;
+const rows = [
+  [...Array<number>(13).fill(1), 1.2],
+  [1.5, ...Array<number>(12).fill(1), 0.7],
+  [1.8, ...Array<number>(10).fill(1), 2.4],
+  [2.3, ...Array<number>(10).fill(1), 1.9],
+  [1.8, 1.3, 7.6, 1.3, 2.2],
+];
+const keys = rows.flatMap((row, r) => {
+  let x = 8;
+  return row.map((w) => {
+    const key = { x: x + 1.5, y: 9.5 + r * 17.6, w: w * UNIT - 3 };
+    x += w * UNIT;
+    return key;
+  });
+});
+// the serial module's pins, along its edge
+const pins = Array.from({ length: 6 }, (_, i) => 14 + i * 9);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1920" />
+    <title>agent-hardware: the Bluetooth video</title>
+  </head>
+  <body>
+    <main id="video" class="video">
+      <svg id="wires" class="wires" viewBox="0 0 1920 1080">
+        <g id="waves"></g>
+        {near.map((d) => <line class="link" data-id={d.id} {...link(d.at)} />)}
+        <path id="cableEdge" class="cord-edge" d="M520 600 C610 600 620 668 690 668 C760 668 760 600 836 600"></path>
+        <path id="cable" class="cord-fill" d="M520 600 C610 600 620 668 690 668 C760 668 760 600 836 600"></path>
+        <g id="packets"></g>
+      </svg>
+
+      <div class="host">
+        <div class="icon"><Fragment set:html={icon} /></div>
+        <p class="name">agent<span>-</span>hardware <i class="ver">v0.6.0</i></p>
+      </div>
+
+      <!-- the adapter: its plug on the left, where the cord takes it, the Bluetooth rune, and the light the host sets -->
+      <svg id="adapter" class="art adapter" viewBox="-2 -2 66 30">
+        <rect class="shell" x="0" y="5" width="18" height="16" rx="2"></rect>
+        <path class="mark" d="M6 10 h5 M6 16 h5"></path>
+        <rect class="tone" x="14" y="0" width="48" height="26" rx="9"></rect>
+        <path class="mark" d="M27 8 L37 18 L32 23 V3 L37 8 L27 18"></path>
+        <circle id="led" class="led" cx="50" cy="13" r="2.8"></circle>
+      </svg>
+
+      {
+        near.map((d) => (
+          <div
+            class:list={['dev', { over: d.over }]}
+            data-id={d.id}
+            data-line={d.line}
+            style={`left:${d.at[0] - 170}px;top:${d.at[1] - (d.over ? 139 : 65)}px`}
+          >
+            <div class="pic">
+              {d.id === 'ble1' && (
+                <svg class="art" viewBox="-2 -2 74 44" width="185" style="--tone: var(--mint)">
+                  <rect class="tone" width="70" height="40" rx="20" />
+                  <path class="heart" d="M35 32 L24 21 a6.2 6.2 0 0 1 11 -6 a6.2 6.2 0 0 1 11 6 Z" />
+                </svg>
+              )}
+              {d.id === 'kbd1' && (
+                <svg class="art" viewBox="-2 -2 334 108" width="290" style="--tone: var(--sun)">
+                  <rect class="tone" width="330" height="104" rx="14" />
+                  {keys.map((k) => (
+                    <rect class="shell fine" x={k.x} y={k.y} width={k.w} height="14.5" rx="3.5" />
+                  ))}
+                </svg>
+              )}
+              {d.id === 'mouse1' && (
+                <svg class="art" viewBox="-2 -2 60 94" width="80" style="--tone: var(--sky)">
+                  <path class="shell" d="M0 30 Q0 0 28 0 Q56 0 56 30 V58 Q56 90 28 90 Q0 90 0 58 Z" />
+                  <path class="tone" d="M0 37 V30 Q0 0 28 0 V37 Z" />
+                  <path class="tone" d="M28 0 Q56 0 56 30 V37 H28 Z" />
+                  <rect class="dark" x="22.5" y="9" width="11" height="20" rx="5.5" />
+                </svg>
+              )}
+              {d.id === 'hs1' && (
+                // a pair of earbuds: each a stem and a head, with the grille that faces the ear
+                <svg class="art" viewBox="-2 -2 124 84" width="190" style="--tone: var(--lilac)">
+                  <rect class="shell" x="38" y="24" width="15" height="54" rx="7.5" />
+                  <circle class="shell" cx="30" cy="26" r="24" />
+                  <ellipse class="tone" cx="20" cy="26" rx="6" ry="11" />
+                  <rect class="shell" x="67" y="24" width="15" height="54" rx="7.5" />
+                  <circle class="shell" cx="90" cy="26" r="24" />
+                  <ellipse class="tone" cx="100" cy="26" rx="6" ry="11" />
+                </svg>
+              )}
+              {d.id === 'serial1' && (
+                // a serial module, as an HC-05 is: its pins, its chip and the aerial drawn on the board
+                <svg class="art" viewBox="-2 -2 128 78" width="215" style="--tone: var(--mint)">
+                  <rect class="tone" width="124" height="74" rx="7" />
+                  <rect class="dark" x="8" y="56" width="58" height="10" rx="2" />
+                  {pins.map((x) => (
+                    <circle class="pin" cx={x} cy="61" r="2" />
+                  ))}
+                  <rect class="dark" x="12" y="12" width="46" height="32" rx="3" />
+                  <path class="mark" d="M76 12 h32 v10 h-22 v10 h22 v10 h-22 v10 h22 v10" />
+                </svg>
+              )}
+            </div>
+            <p class="tag">{d.name}</p>
+          </div>
+        ))
+      }
+
+      <p id="now" class="now">
+        <span class="prompt">$</span><span id="nowLine" class="line"></span><span class="caret"></span>
+        <span class="reply">ok</span>
+      </p>
+
+      <p class="foot">A Bluetooth adapter, and the devices in its range.</p>
+    </main>
+  </body>
+</html>
+
+<script>
+  import { startVideo } from './page.ts';
+
+  startVideo(() => import('./bluetooth.ts'));
+</script>
+
+<style>
+  .wires {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+  }
+  #cableEdge,
+  #cable {
+    opacity: 0;
+  }
+
+  /* a drawing: outlined shapes, as the demo's are, with one colour of its own */
+  .art {
+    overflow: visible;
+    filter: drop-shadow(0 8px 0 var(--cast));
+  }
+  .art :is(.shell, .tone, .dark, .heart) {
+    stroke: var(--stroke);
+    stroke-width: 4;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .art .shell {
+    fill: var(--shell);
+  }
+  .art .tone {
+    fill: var(--tone);
+  }
+  .art .dark {
+    fill: var(--stroke);
+  }
+  .art .heart {
+    fill: #ff3d6e;
+  }
+  .art .fine {
+    stroke-width: 2;
+  }
+  .art .pin {
+    fill: var(--sun);
+  }
+  .art .mark {
+    fill: none;
+    stroke: var(--stroke);
+    stroke-width: 3.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .art .led {
+    fill: var(--stroke);
+  }
+  .art .led:global(.on) {
+    fill: var(--mint);
+  }
+
+  /* what plugs in comes in with a small bounce */
+  .adapter,
+  .dev {
+    opacity: 0;
+    transform: scale(0.6);
+    transition:
+      opacity 0.25s,
+      transform 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.5);
+  }
+  .adapter:global(.on),
+  .dev:global(.on) {
+    opacity: 1;
+    transform: none;
+  }
+  .adapter {
+    position: absolute;
+    left: 820px;
+    top: 548px;
+    width: 229px;
+    --tone: var(--sky);
+  }
+
+  /* a device in range: its drawing, and its name on the side away from the adapter */
+  .dev {
+    position: absolute;
+    width: 340px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }
+  .dev.over {
+    flex-direction: column-reverse;
+  }
+  .pic {
+    height: 130px;
+    display: flex;
+    align-items: center;
+  }
+  .tag {
+    padding: 10px 22px 12px;
+    border: 3.5px solid var(--edge);
+    border-radius: 99px;
+    background: var(--shell);
+    color: #1f1b2e;
+    box-shadow: 4px 5px 0 var(--drop);
+    font: 700 30px/1 var(--sans);
+    white-space: nowrap;
+  }
+
+  /* the air: the adapter's waves, a dotted link to each device, and what goes along it */
+  .link {
+    stroke: var(--ghost);
+    stroke-width: 6;
+    stroke-linecap: round;
+    stroke-dasharray: 0.1 18;
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  .link:global(.on) {
+    opacity: 1;
+  }
+  :global(.wave) {
+    fill: none;
+    stroke: var(--sky);
+    stroke-width: 7;
+    stroke-linecap: round;
+  }
+  :global(.packet) {
+    fill: var(--shell);
+    stroke: var(--stroke);
+    stroke-width: 3;
+  }
+  :global(.packet.back) {
+    fill: var(--sun);
+  }
+</style>

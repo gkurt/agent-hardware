@@ -18,9 +18,11 @@ export default defineConfig({
           injectRoute({ pattern: '/og', entrypoint: './src/og/card.astro' });
           // The intro video. scripts/video.ts renders it: video/intro.mp4, and public/intro.webp for the README.
           injectRoute({ pattern: '/video', entrypoint: './src/video/intro.astro' });
-          // The announcements: v0.5.0's network adapter, and the gamepad models. scripts/video.ts renders them too.
+          // The announcements: v0.5.0's network adapter, the gamepad models, and v0.6.0's Bluetooth. scripts/video.ts
+          // renders them too.
           injectRoute({ pattern: '/video/network', entrypoint: './src/video/network.astro' });
           injectRoute({ pattern: '/video/gamepads', entrypoint: './src/video/gamepads.astro' });
+          injectRoute({ pattern: '/video/bluetooth', entrypoint: './src/video/bluetooth.astro' });
         },
       },
     },

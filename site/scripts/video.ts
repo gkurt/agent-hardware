@@ -1,6 +1,6 @@
 // Renders the videos: `bun run --cwd site video` writes video/intro.mp4, public/intro.webp, which the README shows, and
-// the announcements video/network.mp4 and video/gamepads.mp4. `bun run --cwd site video readme` (or full, network,
-// gamepads) renders one of them.
+// the announcements video/network.mp4, video/gamepads.mp4 and video/bluetooth.mp4. `bun run --cwd site video readme` (or
+// full, network, gamepads, bluetooth) renders one of them.
 //
 // Each video is a page that only the dev server has (src/video/*.astro), and the page holds its own clock
 // (src/video/clock.ts). This starts a dev server and opens the page in a headless Chrome, Chromium or Edge at
@@ -46,9 +46,10 @@ const cuts: Record<string, Cut> = {
     file: 'public/intro.webp',
     encode: `-vf scale=${WIDTH / 2}:${HEIGHT / 2}:flags=lanczos -c:v libwebp_anim -lossless 0 -q:v 72 -compression_level 6 -loop 0 -an`,
   },
-  // the announcements: v0.5.0's network adapter, and the gamepad models
+  // the announcements: v0.5.0's network adapter, the gamepad models, and v0.6.0's Bluetooth
   network: { page: 'video/network', fps: 60, file: 'video/network.mp4', encode: H264 },
   gamepads: { page: 'video/gamepads', fps: 60, file: 'video/gamepads.mp4', encode: H264 },
+  bluetooth: { page: 'video/bluetooth', fps: 60, file: 'video/bluetooth.mp4', encode: H264 },
 };
 
 /** Runs an expression in the page, waits for what it promises, and gives the value. */
