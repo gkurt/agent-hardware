@@ -49,7 +49,7 @@ agent-hardware status                      # what works here, and the fix for wh
 
 Bun, pnpm and Yarn install the same package, for Linux (x86_64 and arm64, any distribution),
 Windows (x86_64 and arm64) and Macs (Apple silicon and Intel). On macOS and Linux, Homebrew
-installs it too: `brew install --cask gkurt/tap/agent-hardware`. The most faithful backends need
+installs it too: `brew install gkurt/tap/agent-hardware`. The most faithful backends need
 a one-time `sudo agent-hardware setup` (`--print` shows what it would do); the lighter ones
 need none. [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#setup) says what
 each OS needs.

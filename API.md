@@ -1052,7 +1052,7 @@ old glibc distributions.
 On macOS and Linux, Homebrew installs the same builds, with no Node:
 
 ```sh
-brew install --cask gkurt/tap/agent-hardware
+brew install gkurt/tap/agent-hardware
 ```
 
 It is a cask on both. On macOS it puts `AgentHardware.app` in /Applications and links the CLI
