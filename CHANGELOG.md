@@ -1,3 +1,9 @@
+## agent-hardware@0.7.0
+
+### Homebrew on macOS and Linux
+
+`brew install gkurt/tap/agent-hardware` installs the release with no Node: on macOS the notarized `AgentHardware.app` in /Applications with the CLI linked from inside it, on Linux the static binary. Each release updates the tap.
+
 ## agent-hardware@0.6.0
 
 ### The Xbox Series and Elite 2 gamepads work on Windows
