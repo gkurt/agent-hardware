@@ -1,7 +1,7 @@
 //! `--via iohid`: HID devices made with `IOHIDUserDevice` (IOKit/hidsystem/IOHIDUserDevice.h),
 //! which IOKit lists as any other HID device: keyboards and mice that are devices (where
 //! `cgevent` only posts input), gamepads, touchscreens, pens, security keys, sensors and
-//! batteries.
+//! batteries. A `hal` headset's call buttons and battery are one too ([`HidSide`]).
 //!
 //! The device is the same [`UsbFunction`] the USB backends serve (but for the Xbox Series and
 //! Elite 2 pads, which are their Bluetooth HID form: [`UsbFunction::hid_only`]), carried by a
@@ -13,8 +13,9 @@
 //! macOS makes the device only for a process signed with the
 //! `com.apple.developer.hid.virtual.device` entitlement, which Apple grants per app (it is
 //! restricted: a provisioning profile carries it, so the binary must be in a signed app
-//! bundle). Without it `IOHIDUserDeviceCreateWithProperties` returns NULL, and `status`
-//! says the backend is unavailable and why.
+//! bundle). The released `AgentHardware.app` has it. Without it
+//! `IOHIDUserDeviceCreateWithProperties` returns NULL, and `status` says the backend is
+//! unavailable and why.
 #![allow(non_upper_case_globals)]
 
 use crate::cf::{CFTypeRef, Owned};
@@ -95,6 +96,14 @@ fn unentitled() -> String {
     )
 }
 
+/// What to do about [`unentitled`].
+const UNENTITLED_FIX: &str =
+    "use a release (`npm install -g agent-hardware` or `brew install gkurt/tap/agent-hardware`), whose AgentHardware.app is signed with it";
+
+fn unavailable() -> Error {
+    Error::new(ErrorCode::BackendUnavailable, unentitled()).with_fix(UNENTITLED_FIX)
+}
+
 pub struct IoHidBackend;
 
 impl Backend for IoHidBackend {
@@ -122,7 +131,7 @@ impl Backend for IoHidBackend {
             available,
             kinds: self.kinds().to_vec(),
             reason: (!available).then(unentitled),
-            fix: None,
+            fix: (!available).then(|| UNENTITLED_FIX.into()),
         }
     }
 
@@ -177,8 +186,23 @@ impl Backend for IoHidBackend {
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
-        // The Xbox Series and Elite 2 pads are their Bluetooth HID form; the pads with no HID
-        // form are refused.
+        Ok(Box::new(IoHidDevice(HidSide::new(spec)?)))
+    }
+}
+
+/// The HID interface of a device, as an IOHIDUserDevice: all of it, or a headset's call
+/// buttons and battery, whose sound is the audio plug-in's.
+pub(crate) struct HidSide {
+    pub(crate) function: UsbFunction,
+    /// Taken at unplug; the pump holds the other reference until it ends.
+    device: Mutex<Option<Arc<UserDevice>>>,
+    stop: Arc<AtomicBool>,
+    sent: Arc<AtomicU64>,
+    pump: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl HidSide {
+    pub(crate) fn new(spec: &PlugSpec) -> Result<HidSide> {
         let function = UsbFunction::hid_only(spec)?;
         let bridge =
             Arc::new(HidBridge::new(function.function()).map_err(|e| {
@@ -225,13 +249,28 @@ impl Backend for IoHidBackend {
                 std::thread::sleep(Duration::from_millis(25));
             }
         }
-        Ok(Box::new(IoHidDevice {
+        Ok(HidSide {
             function,
             device: Mutex::new(Some(device)),
             stop,
             sent,
             pump: Mutex::new(Some(pump)),
-        }))
+        })
+    }
+
+    /// Input reports IOKit has accepted.
+    pub(crate) fn sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn unplug(&self) {
+        self.stop.store(true, Ordering::Release);
+        self.function.function().ready().notify_one();
+        if let Some(pump) = self.pump.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = pump.join();
+        }
+        // The last reference: dropping it cancels the device, which IOKit then removes.
+        drop(self.device.lock().unwrap_or_else(|e| e.into_inner()).take());
     }
 }
 
@@ -247,7 +286,8 @@ fn through_event_system(kind: DeviceKind) -> bool {
         | DeviceKind::Mouse
         | DeviceKind::Gamepad
         | DeviceKind::Touchscreen
-        | DeviceKind::Pen => true,
+        | DeviceKind::Pen
+        | DeviceKind::Headset => true,
         DeviceKind::SecurityKey | DeviceKind::Sensors | DeviceKind::Battery => false,
         DeviceKind::Camera
         | DeviceKind::Microphone
@@ -257,7 +297,6 @@ fn through_event_system(kind: DeviceKind) -> bool {
         | DeviceKind::Gps
         | DeviceKind::Smartcard
         | DeviceKind::Display
-        | DeviceKind::Headset
         | DeviceKind::Printer
         | DeviceKind::Midi
         | DeviceKind::Scanner
@@ -358,7 +397,7 @@ impl UserDevice {
                 CREATE_ON_ACTIVATE,
             );
             if device.is_null() {
-                return Err(Error::new(ErrorCode::BackendUnavailable, unentitled()));
+                return Err(unavailable());
             }
             let queue = dispatch_queue_create(label.as_ptr(), std::ptr::null());
             let set = {
@@ -475,53 +514,37 @@ fn with_id(id: u8, report: &[u8]) -> Vec<u8> {
     }
 }
 
-struct IoHidDevice {
-    function: UsbFunction,
-    /// Taken at unplug; the pump holds the other reference until it ends.
-    device: Mutex<Option<Arc<UserDevice>>>,
-    stop: Arc<AtomicBool>,
-    sent: Arc<AtomicU64>,
-    pump: Mutex<Option<JoinHandle<()>>>,
-}
+struct IoHidDevice(HidSide);
 
 impl Device for IoHidDevice {
     fn send(&self, event: &InputEvent, state: &State) -> Result<()> {
-        self.function.send(event, state)
+        self.0.function.send(event, state)
     }
 
     fn details(&self) -> Value {
-        let mut d = self.function.details();
+        let mut d = self.0.function.details();
         d["transport"] = json!("IOHIDUserDevice");
         d
     }
 
     fn observed(&self) -> Value {
-        let mut o = self.function.observed();
+        let mut o = self.0.function.observed();
         if let Value::Object(map) = &mut o {
-            map.insert(
-                "reports_sent".into(),
-                json!(self.sent.load(Ordering::Relaxed)),
-            );
+            map.insert("reports_sent".into(), json!(self.0.sent()));
         }
         o
     }
 
     fn security_key(&self) -> Option<&dyn SecurityKey> {
-        self.function.security_key()
+        self.0.function.security_key()
     }
 
     fn report(&self, state: &State) -> Result<()> {
-        self.function.report(state)
+        self.0.function.report(state)
     }
 
     fn unplug(&self) -> Result<()> {
-        self.stop.store(true, Ordering::Release);
-        self.function.function().ready().notify_one();
-        if let Some(pump) = self.pump.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = pump.join();
-        }
-        // The last reference: dropping it cancels the device, which IOKit then removes.
-        drop(self.device.lock().unwrap_or_else(|e| e.into_inner()).take());
+        self.0.unplug();
         Ok(())
     }
 }

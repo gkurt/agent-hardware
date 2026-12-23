@@ -226,21 +226,21 @@ timer.
 
 | kind | Linux | Windows | macOS |
 |---|---|---|---|
-| keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | cgevent (posted input, no device); iohid (a device; entitled builds only) |
-| mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | cgevent; iohid (entitled) |
-| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualSense Edge, DualShock 4, Switch Pro, Switch 2 Pro, Steam; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid (entitled builds only): the HID gamepad, and every `--model` but `xbox360` and `switch2-pro`; the Xbox Series and Elite 2 as they are over Bluetooth. usb (entitled builds only; untested): every model as it is over USB |
-| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid (entitled) |
-| pen | usb (HID digitizer), uinput | usb, pointer | iohid (entitled) |
+| keyboard | usb, uinput | usb (usbip-win2), sendinput (injected input, no device) | iohid (a device); cgevent (posted input, no device), for a build without the HID entitlement |
+| mouse | usb, uinput (relative, or absolute with `--absolute`) | usb, sendinput | iohid; cgevent |
+| gamepad | usb (HID, or a controller `--model`: Xbox 360, Xbox Series and Elite 2 over GIP, DualSense, DualSense Edge, DualShock 4, Switch Pro, Switch 2 Pro, Steam; `--battery` adds the HID pad its own battery), uinput (HID-like only) | usb: HID for DirectInput, Xbox 360 (xusb22), Xbox Series and Elite 2 (dc1-controller) for XInput; the HID models | iohid: the HID gamepad, and every `--model` but `xbox360` and `switch2-pro`; the Xbox Series and Elite 2 as they are over Bluetooth. usb (entitled builds only; untested): every model as it is over USB |
+| touchscreen | usb (HID digitizer), uinput | usb (Microsoft's touchscreen report layout), pointer (a synthetic pointer device, no HID device; 10 1809+) | iohid |
+| pen | usb (HID digitizer), uinput | usb, pointer | iohid |
 | camera | usb (UVC) | usb, mf (Win11 `MFCreateVirtualCamera`), dshow (a per-user DirectShow filter) | cmio (agent-hardware's camera extension; activated from a signed app only) |
 | microphone | usb (UAC 1.0), pulse (a virtual source in PipeWire or PulseAudio) | usb, cable (an installed virtual audio cable) | hal (agent-hardware's Audio Server Plug-in) |
 | speaker | usb (UAC 1.0), pulse (a virtual sink) | usb, cable | hal |
-| headset | usb (UAC 1.0 speaker and microphone with HID call controls; `--battery` adds its own battery) | usb | hal (its sound only: a microphone and a speaker of one name) |
+| headset | usb (UAC 1.0 speaker and microphone with HID call controls; `--battery` adds its own battery) | usb | hal (a microphone and a speaker of one name, and a HID device with its call controls and battery) |
 | storage | usb (MSC, Bulk-Only + SCSI) | usb | diskimage (a raw disk image attached as a removable disk); usb (entitled builds only; untested) |
 | serial | usb (CDC-ACM), pty | usb, com0com | pty |
-| security key | usb (FIDO HID, CTAP 2.0) | usb | iohid (entitled) |
+| security key | usb (FIDO HID, CTAP 2.0) | usb | iohid |
 | GPS | usb (CDC-ACM, NMEA 0183), pty | usb, com0com (a COM port; the Windows location service wants a sensor driver) | pty |
-| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid (entitled) |
-| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid (entitled) |
+| sensors | usb (HID sensor hub) | usb (the in-box HID sensor driver: WinRT's Accelerometer, Gyrometer, LightSensor, Compass and OrientationSensor read it; its Magnetometer does not) | iohid |
+| battery | usb (HID Power Device, a UPS) | usb (shown as the system battery) | iohid |
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | network (the same eSCL scanner on a localhost port, announced with Bonjour; ImageCaptureCore) |
@@ -334,8 +334,8 @@ over usbip-win2, usbccgp splits it: usbaudio takes the audio, and HidUsb the cal
 Windows' own HID telephony driver (UMDF) takes the Telephony collection as a "HID-compliant
 headset". Its endpoints are "Headset Earphone" and "Headset Microphone", of form factor
 Headset. Hook, flash and the battery report reach an app that opens the collection, and an
-output report from it comes back as `observed.leds`. macOS has no
-headset backend: its audio plug-in makes separate devices, and iohid has no audio.
+output report from it comes back as `observed.leds`. On macOS a
+headset is three devices: two of the audio plug-in's, and a HID one (see [macOS](#macos)).
 
 A headset is not a default sound device. `plug headset --default` is refused, because the
 default role is one direction and a headset has two. A headset `--via bluetooth` is wireless
@@ -1693,10 +1693,9 @@ macOS has no USB/IP client. A process can be a USB host controller, and can make
 device, but only with an entitlement Apple grants per app. So most macOS devices are the OS's
 own virtual devices. They are made as the user, except for one step of `setup`.
 
-Three backends are developers': `iohid`, `dext` and `usb` need entitlements Apple grants to
+Two backends are developers': `dext` and `usb` need entitlements Apple grants to
 development builds only, or has not granted yet. So each is registered only in a build that
-has what it needs: `iohid` and `usb` where the process is signed with their entitlement,
-`dext` where the app carries the Ethernet driver signed with its own profile, which only a
+has what it needs: `usb` where the process is signed with its entitlement, `dext` where the app carries the Ethernet driver signed with its own profile, which only a
 development build does (an ad hoc build carries it unsigned, for its layout). A
 release's `status`, `plug` errors and `auto` do not know them, and `install` does not list
 what they need, which no user can get. The user documents give them a short hint, pointing to
@@ -1755,10 +1754,13 @@ the skill's references/development-builds.md, where their notes are.
     Apps list them among inputs and outputs, as they list a USB headset's two sides. The
     plug-in makes a device one way only, so the two are two CoreAudio devices; one device
     with both streams would take a plug-in that serves both, and a `setup` to install it.
-  - Its call buttons and battery are HID. `iohid` could make them only for an entitled
-    build, and macOS has no way to tie a HID device to a CoreAudio device. So the `hal`
-    headset has neither. `plug` warns (the backend's caveat), `get` says so, and `press`
-    fails with `UNSUPPORTED`.
+  - Its call buttons and battery are HID, so they are an `IOHIDUserDevice` beside the two,
+    with the headset's name. `HidBridge` serves the USB headset's function, whose HID
+    interface is all it takes, so the reports are the USB headset's. macOS has no way to tie
+    a HID device to a CoreAudio device, and `get` says that they are three.
+  - Without the HID entitlement the headset has neither. `plug` warns (the backend's
+    caveat), `get` says so, and `press` fails with `UNSUPPORTED`.
+  - Seen on macOS 27.3: `volume-up` and `volume-down` move the Mac's output volume.
   - Verified on macOS 27.2: `system_profiler SPAudioDataType` lists both halves, a 1-channel
     input and a 2-channel output. The probe's headset scenario passes in Chrome: the page
     hears the tone `feed` plays, and `record` hears the tone the page plays.
@@ -1841,10 +1843,11 @@ the skill's references/development-builds.md, where their notes are.
     with one. `packaging/macos/build-app.sh --identity … --profile …` builds
     `AgentHardware.app`, whose `Contents/MacOS/agent-hardware` is the CLI.
   - Without the entitlement, `IOHIDUserDeviceCreateWithProperties` returns NULL (verified
-    unsigned). So a build without it has no `iohid` backend: the keyboard and mouse are
-    `cgevent`, and the other HID kinds have no backend.
-  - Verified entitled. A development profile grants the entitlement with no request to
-    Apple. The probe's keyboard-text, keyboard-modifiers, mouse, gamepad and security-key
+    unsigned). So in a build without it `status` lists `iohid` as unavailable and says why:
+    the keyboard and mouse are `cgevent`, and the other HID kinds have no backend.
+  - A development profile grants the entitlement with no request to Apple. For Developer ID
+    Apple grants it on request, and did for the app's id in December 2026.
+  - Verified entitled. The probe's keyboard-text, keyboard-modifiers, mouse, gamepad and security-key
     scenarios pass in Chrome. battery-native reads the battery where macOS lists it, as a
     UPS (`pmset -g ps`).
   - Some things macOS does not do with the other kinds. `plug` says so (`caveat`), and the
@@ -1950,9 +1953,10 @@ the skill's references/development-builds.md, where their notes are.
     signing with the Developer ID Application identity.
   - `build-app.sh --notarize KEYCHAIN_PROFILE` submits the app to Apple's notary service,
     staples the ticket, checks Gatekeeper's verdict, and writes `AgentHardware-VERSION.zip`.
-  - HID Virtual Device is a development-only capability unless Apple grants it. So a
-    Developer ID profile grants System Extensions only. That build has cameras. `status`
-    lists `iohid` as unavailable and says why. Keyboards and mice fall back to `cgevent`.
+  - HID Virtual Device is a development-only capability unless Apple grants it, as it has
+    for the app's id. The profile must be made after the grant, with it chosen. `release.yml`
+    checks that the app is signed with it, as `build-app.sh` claims only what the profile
+    grants.
   - Verified: notarized and stapled. A quarantined copy unpacked from the zip is "accepted,
     source=Notarized Developer ID". Its extension has not yet been activated on a Mac
     without the development build.
@@ -2145,8 +2149,8 @@ the skill's references/development-builds.md, where their notes are.
     be turned off, which is the other way to open the controller.
   - Not yet seen working. Apple had not granted the entitlement when the backend was
     written, so no Mac has enumerated one of its devices.
-  - So it is a developer's backend until Apple grants the entitlement, as `iohid` and `dext`
-    are (see [macOS](#macos)).
+  - So it is a developer's backend until Apple grants the entitlement, as `dext`
+    is (see [macOS](#macos)).
 
 ## Layout
 

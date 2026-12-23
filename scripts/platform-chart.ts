@@ -17,10 +17,10 @@ const OWN: Row[] = [
   // WSL's kernel lacks gud, so displays go in a guest. Its cdc_ncm binds the network
   // adapter, but WSL leaves the interface down, so that is checked in a guest too.
   { name: 'WSL2', host: 21, guestOnly: 2, guest: 'kvm' },
-  // The released app has no HID entitlement (gamepad, touchscreen, pen, security key,
-  // sensors, battery), no Network Extensions, and macOS takes no Bluetooth controller. The
-  // headset counts, as its sound works. Guests on a Mac are untested, so none count.
-  { name: 'macOS (released app)', host: 14, guestOnly: 0, guest: null },
+  // Every kind but the Bluetooth adapter and BLE peripherals: macOS takes no Bluetooth
+  // controller. The touchscreen and sensors count, though only apps that read HID devices see
+  // them. Guests on a Mac are untested, so none count.
+  { name: 'macOS (released app)', host: 21, guestOnly: 0, guest: null },
 ];
 
 // pty is serial and gps, pulse is microphone and speaker, and uinput adds keyboard, mouse,

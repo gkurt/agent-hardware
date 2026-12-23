@@ -4,7 +4,8 @@
 //!
 //! What it is not is a device: nothing appears among the Mac's USB or HID devices, and an
 //! app that reads devices directly (IOHIDManager, GameController) sees nothing. That needs
-//! `com.apple.developer.hid.virtual.device`, which Apple grants per app; so this backend's
+//! `com.apple.developer.hid.virtual.device`, which the released app is signed with
+//! ([`crate::iohid`], which `auto` prefers); this backend's
 //! caveat says so on every plug, as `uinput`'s "reports itself as virtual" does on Linux.
 //!
 //! macOS drops posted events unless the process that is responsible for the daemon (the

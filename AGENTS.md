@@ -104,9 +104,11 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
 - Some macOS backends need entitlements: `iohid`, `cmio`, `tunnel`, `dext` and `usb`. They
   run only from `AgentHardware.app`, which `packaging/macos/build-app.sh` builds. It builds it one of two
   ways:
-  - With a development profile for the host. This gives `iohid` and `cmio`.
-  - With Developer ID profiles and `--notarize`, for any Mac. This gives cameras only,
-    because HID is development-only.
+  - With a development profile for the host.
+  - With Developer ID profiles and `--notarize`, for any Mac, as releases are.
+  - Either gives `iohid` and `cmio`. Apple granted HID Virtual Device for Developer ID in
+    December 2026, to the app's id only. The `iohid` backend is always registered, and
+    `status` says why it is unavailable in a build without the entitlement.
   - `tunnel` also needs Network Extensions in the app's profile, and the network extension's
     own profile (`--tunnel-profile`), either way. It is verified from a development build.
   - `dext` needs the Ethernet driver's own profile (`--ethernet-profile`), whose DriverKit
@@ -119,8 +121,8 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
     `com.apple.developer.usb.host-controller-interface`, which Apple grants on request. Until
     the app's profile has it, the backend is unverified. Never turn off SIP or AMFI to try it,
     and never ask the user to.
-  - A backend that needs an entitlement Apple has not granted for releases (`iohid`, `dext`,
-    `usb`) is a developer's. Register it only where the build has what it needs, and keep it
+  - A backend that needs an entitlement Apple has not granted for releases (`dext`, `usb`)
+    is a developer's. Register it only where the build has what it needs, and keep it
     out of `requirements()`. The user documents (README.md, API.md, the skill) give it a
     short hint, pointing to the skill's references/development-builds.md, where its notes
     are. DESIGN.md, CONTRIBUTING.md and this file cover it in full.

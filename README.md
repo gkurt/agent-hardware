@@ -103,14 +103,14 @@ agent-hardware timeline                    # what the OS did to each device, and
 
 | Device | Linux | Windows | macOS |
 |---|---|---|---|
-| Keyboard, mouse | usb, uinput | usb, sendinput | cgevent |
-| Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | —¹ |
-| Webcam | usb | usb, mf, dshow | cmio¹ |
+| Keyboard, mouse | usb, uinput | usb, sendinput | iohid, cgevent |
+| Gamepad, touchscreen, pen | usb, uinput | usb, pointer² | iohid¹ |
+| Webcam | usb | usb, mf, dshow | cmio |
 | Microphone, speaker | usb, pulse | usb, cable | hal |
-| Headset | usb | usb | hal⁴ |
+| Headset | usb | usb | hal, iohid⁴ |
 | USB stick | usb | usb | diskimage |
 | Serial port, GPS receiver | usb, pty | usb, com0com | pty |
-| Security key, sensors, battery | usb | usb | —¹ |
+| Security key, sensors, battery | usb | usb | iohid¹ |
 | Smart card reader | usb | usb | ifd |
 | Printer, scanner | usb | usb | network |
 | MIDI | usb | usb | coremidi |
@@ -119,10 +119,10 @@ agent-hardware timeline                    # what the OS did to each device, and
 | BLE peripheral; keyboard, mouse, serial port or earbuds over Bluetooth | bluetooth⁷ | bluetooth⁷ | bluetooth⁷ |
 | Monitor | usb³ | idd | cgvirtual |
 
-¹ Waiting on an entitlement Apple grants only to development builds. If you need them, a development build of `AgentHardware.app` has them: see [development builds](https://github.com/gkurt/agent-hardware/blob/main/skills/agent-hardware/references/development-builds.md).
+¹ HID devices. macOS itself has no touchscreen support and no sensor API, so those two reach only apps that read HID devices. The `xbox360` and `switch2-pro` gamepad models need a VM.
 ² Touchscreens and pens; gamepads need usbip-win2.
 ³ Where the kernel has the `gud` driver, which WSL's lacks.
-⁴ Its sound only, without call buttons or battery.
+⁴ Three devices of one name: a microphone, a speaker, and a HID device with its call buttons and battery.
 ⁵ A packet tunnel (a VPN), with an `AgentHardware.app` signed with Network Extensions.
 ⁶ Only on a computer with no Bluetooth radio of its own, since Windows uses one radio at a time.
 ⁷ In range of a Bluetooth adapter the session plugged, wherever that adapter is.

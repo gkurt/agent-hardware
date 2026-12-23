@@ -26,7 +26,7 @@ Each line is `agent-hardware <command>`.
 
 ```
 keyboard
-  plug keyboard                  # --via usb|uinput|sendinput|cgevent, --id, --name
+  plug keyboard                  # --via usb|uinput|sendinput|iohid|cgevent, --id, --name
   press kbd1 ctrl+shift+t
   type kbd1 "hello, world"       # the host's layout; --layout us|gb|de|fr|es|it|tr; --stdin for secrets
   hold kbd1 shift                # down until release
@@ -203,8 +203,9 @@ that works on the host.
 | Windows | `sendinput`, `pointer` | keyboard, mouse; touchscreen, pen (injected, no driver) |
 | Windows | `dshow`, `mf` | camera |
 | Windows | `cable`, `com0com`, `idd` | microphone, speaker; serial, gps; display |
-| macOS | `cgevent` | keyboard, mouse |
-| macOS | `hal`, `cmio`, `ifd` | microphone, speaker; camera; smart card |
+| macOS | `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery |
+| macOS | `cgevent` | keyboard, mouse (posted input, where `iohid` is unavailable) |
+| macOS | `hal`, `cmio`, `ifd` | microphone, speaker, headset; camera; smart card |
 | macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi`, `network` | serial, gps; storage; display; midi; printer, scanner |
 | macOS | `tunnel` | network (a packet tunnel, a VPN, with Network Extensions) |
 

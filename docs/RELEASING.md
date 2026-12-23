@@ -149,10 +149,10 @@ needs these repository secrets. A release fails without them.
 The job imports the secrets into a keychain of its own, and deletes that keychain at the
 end.
 
-A Developer ID profile grants System Extensions but not HID Virtual Device. Apple grants HID
-Virtual Device only for development, unless asked. So the released app has cameras, but not
-the HID devices, and `status` says so. For a development build with both, run
-`packaging/macos/build-app.sh` with a development profile, on the Macs that profile lists.
+The app's profile must grant HID Virtual Device as well as System Extensions. Apple grants it
+for Developer ID on request, and has granted it to the app's id. A profile made before the
+grant, or without choosing it, lacks it, and the app would have no HID devices. So the job
+fails if the built app is not signed with it.
 
 The profiles expire. The app's Developer ID profile expires in February 2027, with the
 certificate. Renew them in the developer portal, and update their secrets.

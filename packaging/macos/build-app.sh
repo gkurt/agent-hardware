@@ -34,7 +34,7 @@
 #
 # Ad hoc (no identity), the bundle is built and signed without them: macOS kills a process
 # that claims a restricted entitlement no profile grants. Such an app shows the layout:
-# `status` says why cmio is unavailable, and has no iohid, dext or usb, which are developers'.
+# `status` says why cmio and iohid are unavailable, and has no dext or usb, which are developers'.
 #
 # Options: --identity NAME, --profile FILE, --extension-profile FILE (the camera extension's own
 # profile, where the team requires one), --tunnel-profile FILE (the network extension's own
@@ -51,8 +51,8 @@
 # submitted to Apple's notary service, its ticket stapled (so Gatekeeper accepts it offline),
 # Gatekeeper's verdict checked, and AgentHardware-VERSION.zip written beside it. Notarized,
 # the camera extension inside is covered by the app's ticket. HID Virtual Device is a
-# development capability unless Apple grants it, so a Developer ID profile usually grants
-# only System Extensions: such a build has cameras, and no iohid. USB Host Controller
+# development capability unless Apple grants it to the app's id for Developer ID, as it has to
+# dev.agent-hardware.cli; without it a build has no iohid. USB Host Controller
 # Interface is granted only on request (Feedback Assistant, macOS > USB); without it a build
 # has no usb.
 set -eu

@@ -200,9 +200,12 @@ The `iohid`, `cmio`, `tunnel`, `dext` and `usb` backends need entitlements. So t
 `AgentHardware.app`, which [packaging/macos/build-app.sh](packaging/macos/build-app.sh) builds.
 It can build the app in two ways:
 
-- With a development profile for your Mac. This gives `iohid` and `cmio`.
-- With Developer ID profiles and `--notarize`, for any Mac. This gives cameras only, because
-  Apple grants HID Virtual Device for development only.
+- With a development profile for your Mac.
+- With Developer ID profiles and `--notarize`, for any Mac.
+
+Either gives `iohid` and `cmio`, where the app's profile grants HID Virtual Device and System
+Extensions. Any team's development profile can have HID Virtual Device. For Developer ID,
+Apple grants it on request, and has granted it to agent-hardware's app id.
 
 `tunnel` needs Network Extensions as well, either way. Give the app's id the Network
 Extensions capability, register its id + `.tunnel` with Network Extensions too, and make a

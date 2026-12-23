@@ -232,7 +232,7 @@ driver from earlier tests.
   the glass and the feeder. It converts pages into Generic RGB, so the scenario allows 60 a
   colour channel. The probe drives ImageCaptureCore from JavaScript for Automation.
 - headset (hal) passes. The microphone and speaker of the headset's name pass both ways. The
-  scenario presses no call button, which the macOS headset lacks.
+  scenario presses no call button.
 - gamepad-dualsense (iohid) passes, run with `--cli` pointing at an entitled
   `AgentHardware.app`. Chrome on macOS names the pad without its vendor and product ids, so
   the scenario matches "DualSense Wireless Controller".

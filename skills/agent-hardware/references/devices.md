@@ -113,8 +113,9 @@ the controller's own driver and games see what they expect:
 - The Switch pad streams a report every 15 ms once hid-nintendo starts it. A change goes out
   in the next report, and changes quicker than that each get a report of their own, so a
   short tap is still seen.
-- On macOS, a release has no gamepad. A development build has them, the models too: see
-  development-builds.md.
+- On macOS (`--via iohid`), the gamepad is a HID device, and so is every model but `xbox360`
+  and `switch2-pro`, which need a VM. The Xbox Series and Elite 2 pads are what they are over
+  Bluetooth. See `iohid` in backends.md.
 
 ## Touchscreen and pen
 
@@ -178,13 +179,15 @@ result's `silent` and `duration_ms` say whether there was a sound and how long i
 
 A headset is one USB device with a speaker, a microphone and call buttons, as a wired USB
 headset is. Apps such as Teams, Zoom and Meet treat it as a headset, and pair its microphone
-with its earphones. It works over `usb` and `--vm`, and on macOS over `hal`, as its sound only:
+with its earphones. It works over `usb` and `--vm`, and on macOS over `hal`:
 
 - On macOS (`--via hal`), it is a microphone and a speaker of the audio plug-in, both with the
-  headset's name. Apps list it among inputs and outputs. It has no call buttons and no
-  battery, which are HID, and macOS makes HID devices only for an entitled process. `plug`
-  warns of it, `get` says it in `os.note`, and `press` fails with `UNSUPPORTED`.
-  `os.microphone` and `os.speaker` give each half's CoreAudio UID.
+  headset's name, and a HID device of that name with its call buttons and battery. macOS does
+  not tie the three together. `volume-up` and `volume-down` change the Mac's volume. `hook`,
+  `flash` and `mute` reach apps that read the HID device. `os.microphone` and `os.speaker`
+  give each half's CoreAudio UID, `os.buttons` the HID device, and `observed.reports_sent`
+  counts its reports. A build without the HID entitlement has the sound only: `plug` warns
+  of it, `get` says it in `os.note`, and `press` fails with `UNSUPPORTED`.
 
 - `feed hs1` and `record hs1` work as they do on a microphone and a speaker. `get hs1` shows
   both halves under `observed.microphone` and `observed.speaker`.

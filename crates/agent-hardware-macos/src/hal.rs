@@ -9,10 +9,13 @@
 //!
 //! A headset is the sound half of one: a microphone and a speaker of the same name, which
 //! apps list among inputs and outputs as they list a USB headset's two sides. Its call
-//! buttons and battery are HID, which macOS makes only for an entitled process, so it has
-//! none; `plug` says so (the backend's caveat), and `get` too.
+//! buttons and battery are HID: a HID device of the same name beside them, with the USB
+//! headset's reports ([`crate::iohid::HidSide`]). macOS makes one only for an entitled
+//! process, so without the entitlement the headset is its sound alone; `plug` says so (the
+//! backend's caveat), and `get` too.
 
 use crate::coreaudio::{self, AudioObjectID, PLUGIN_VERSION};
+use crate::iohid::{self, HidSide};
 use agent_hardware_core::{
     dbfs, AudioSink, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent,
     Player, PlugSpec, Recorder, Recording, Result, Sound, State, Tape, Via, SAMPLE_RATE,
@@ -87,7 +90,12 @@ impl Backend for HalBackend {
     }
 
     fn caveat(&self, kind: DeviceKind) -> Option<String> {
-        (kind == DeviceKind::Headset).then(|| HEADSET_HALF.to_string())
+        (kind == DeviceKind::Headset && !iohid::entitled()).then(|| HEADSET_HALF.to_string())
+    }
+
+    /// The headset's HID device reports it, where macOS makes one.
+    fn battery(&self, kind: DeviceKind) -> bool {
+        kind == DeviceKind::Headset && iohid::entitled()
     }
 
     fn status(&self) -> BackendStatus {
@@ -110,9 +118,11 @@ impl Backend for HalBackend {
                 // The microphone first: if the speaker fails, the microphone drops with it.
                 let microphone = self.make(spec, DeviceKind::Microphone, ".mic")?;
                 let speaker = self.make(spec, DeviceKind::Speaker, ".spk")?;
+                let controls = iohid::entitled().then(|| HidSide::new(spec)).transpose()?;
                 Ok(Box::new(HalHeadset {
                     microphone,
                     speaker,
+                    controls,
                 }))
             }
             DeviceKind::Keyboard
@@ -185,27 +195,58 @@ impl HalBackend {
     }
 }
 
-/// What a `hal` headset lacks, which `plug` warns of and `get` repeats.
+/// What a `hal` headset lacks without the HID entitlement, which `plug` warns of and `get`
+/// repeats.
 const HEADSET_HALF: &str = "on macOS a headset is its sound only, a microphone and a speaker of its name: its call buttons and battery are HID, \
-     which macOS makes only for a process signed with the HID entitlement, so it has neither, and `press` on it fails";
+     which macOS makes only for a process signed with the HID entitlement, as a release is, so it has neither, and `press` on it fails";
+/// What sets a `hal` headset apart from a USB one, for `get`.
+const HEADSET_APART: &str = "on macOS a headset is three devices of its name: a microphone, a speaker, and a HID device with its call buttons and battery";
 
-/// A headset's sound: a microphone and a speaker of one name.
+/// A headset: a microphone and a speaker of one name, and where macOS makes HID devices, one
+/// with its call buttons and battery.
 pub struct HalHeadset {
     microphone: HalDevice,
     speaker: HalDevice,
+    controls: Option<HidSide>,
+}
+
+impl HalHeadset {
+    fn controls(&self) -> Result<&HidSide> {
+        self.controls
+            .as_ref()
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, HEADSET_HALF))
+    }
 }
 
 impl Device for HalHeadset {
-    fn send(&self, _event: &InputEvent, _state: &State) -> Result<()> {
-        Err(Error::new(ErrorCode::Unsupported, HEADSET_HALF))
+    fn send(&self, event: &InputEvent, state: &State) -> Result<()> {
+        self.controls()?.function.send(event, state)
+    }
+
+    fn report(&self, state: &State) -> Result<()> {
+        self.controls()?.function.report(state)
     }
 
     fn details(&self) -> Value {
-        json!({ "microphone": self.microphone.details(), "speaker": self.speaker.details(), "buttons": null, "note": HEADSET_HALF })
+        let (buttons, note) = match &self.controls {
+            Some(c) => {
+                let mut d = c.function.details();
+                d["transport"] = json!("IOHIDUserDevice");
+                (d, HEADSET_APART)
+            }
+            None => (Value::Null, HEADSET_HALF),
+        };
+        json!({ "microphone": self.microphone.details(), "speaker": self.speaker.details(), "buttons": buttons, "note": note })
     }
 
     fn observed(&self) -> Value {
-        json!({ "microphone": self.microphone.observed(), "speaker": self.speaker.observed() })
+        let mut o =
+            json!({ "microphone": self.microphone.observed(), "speaker": self.speaker.observed() });
+        if let Some(c) = &self.controls {
+            o["leds"] = c.function.observed()["leds"].take();
+            o["reports_sent"] = json!(c.sent());
+        }
+        o
     }
 
     fn audio(&self) -> Option<&dyn AudioSink> {
@@ -217,6 +258,9 @@ impl Device for HalHeadset {
     }
 
     fn unplug(&self) -> Result<()> {
+        if let Some(controls) = &self.controls {
+            controls.unplug();
+        }
         let microphone = self.microphone.unplug();
         self.speaker.unplug().and(microphone)
     }

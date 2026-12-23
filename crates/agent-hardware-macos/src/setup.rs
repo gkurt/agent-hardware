@@ -66,6 +66,17 @@ pub fn requirements() -> Vec<Requirement> {
             note: Some(format!("adds {CARD_READERS} smart card readers, empty until a card is plugged")),
         },
         Requirement {
+            name: "hid-entitlement",
+            purpose: "--via iohid: keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and batteries as HID devices, and a headset's call buttons and battery",
+            needs: "AgentHardware.app, signed with a provisioning profile granting HID Virtual Device, as a release is".into(),
+            installed: Some(crate::iohid::entitled()),
+            install: Install::Manual {
+                url: "https://github.com/gkurt/agent-hardware/releases",
+                steps: "use a release (npm, Homebrew or AgentHardware.app from GitHub), or build AgentHardware.app with `packaging/macos/build-app.sh --identity ... --profile ...` and a profile that grants it",
+            },
+            note: Some("without it keyboards and mice are posted input (--via cgevent), and the other kinds need a VM".into()),
+        },
+        Requirement {
             name: "camera-extension",
             purpose: "--via cmio: cameras",
             needs: "agent-hardware's camera extension, active: AgentHardware.app (packaging/macos/build-app.sh), signed with a provisioning profile granting System Extensions, its setup run (which copies it to /Applications)".into(),

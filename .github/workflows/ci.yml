@@ -153,8 +153,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p agent-hardware-core -p agent-hardware-usb -p agent-hardware-probe -p agent-hardware-macos
       # The app bundle, ad hoc and universal as releases are: its layout and seal, and that its
-      # CLI finds its camera extension unactivated (cmio unavailable, saying why). Activating
-      # needs a provisioning profile. The Intel slice runs under Rosetta where the runner has it.
+      # CLI finds its camera extension unactivated and itself without the HID entitlement
+      # (cmio and iohid unavailable, saying why). Both need a provisioning profile. The Intel slice runs under Rosetta where the runner has it.
       - name: AgentHardware.app (ad hoc)
         run: |
           packaging/macos/build-app.sh --universal
@@ -169,8 +169,9 @@ jobs:
           import json, sys
           b = {x['via']: x for x in json.load(sys.stdin)['data']['backends']}
           assert not b['cmio']['available'] and 'camera extension' in b['cmio']['reason'], b['cmio']
-          # Developer backends (iohid, dext, usb) are not there at all without their entitlements.
-          assert not {'iohid', 'dext', 'usb'} & set(b), sorted(b)
+          assert not b['iohid']['available'] and 'hid.virtual.device' in b['iohid']['reason'], b['iohid']
+          # Developer backends (dext, usb) are not there at all without their entitlements.
+          assert not {'dext', 'usb'} & set(b), sorted(b)
           "
           "$app/Contents/MacOS/agent-hardware" stop
 

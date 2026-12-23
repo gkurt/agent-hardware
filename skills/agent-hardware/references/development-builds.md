@@ -7,51 +7,11 @@ not use them. A development build of `AgentHardware.app` has them. CONTRIBUTING.
 
 | `--via` | Kinds | Needs |
 |---|---|---|
-| `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery | HID Virtual Device, which Apple grants to development profiles |
 | `dext` | network | DriverKit, DriverKit Family Networking and Allow Any UserClient on the Ethernet driver's own profile, development only (`build-app.sh --ethernet-profile`) |
 | `usb` | gamepad, storage | USB Host Controller Interface, which Apple has not granted yet. Untested |
 
-Without them, a release has these on macOS:
-
-- keyboards and mice as posted input (`cgevent`), not as devices;
-- the headset's sound only (`hal`), without call buttons or battery;
-- no gamepad, touchscreen, pen, security key, sensors or battery;
-- network adapters as a packet tunnel (`tunnel`).
-
-## `iohid`
-
-Keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and batteries as HID
-devices. They send the same reports as over USB. `auto` picks it over `cgevent` for keyboards
-and mice.
-
-- `observed.reports_sent` counts the reports IOKit accepted.
-- macOS has no touchscreen support and no sensor API. A touchscreen or sensor hub reaches only
-  apps that read HID devices directly.
-- macOS treats a battery as a UPS (see `pmset -g ps`). Chrome's Battery Status API ignores
-  it.
-- An unplugged UPS becomes the Mac's power source. macOS alerts that it runs on UPS power and
-  applies its UPS settings. These often include sleeping after a minute idle (see
-  `pmset -g ups`).
-- A pen points, hovers and draws on the main display. But apps read its pressure and tilt as
-  0.
-
-Gamepad models:
-
-- `auto` picks `iohid` for a `--model` with a HID form. `xbox360` and `switch2-pro` have
-  none, so they need a VM (or `usb`, below).
-- The PlayStation and Switch pads: the GameController framework, which Chrome and games use,
-  takes each for the real controller (`GCDualSenseGamepad`, `GCDualShockGamepad`, a Switch
-  Pro Controller). It names buttons by place, so `b` on the Switch pad is its "A Button".
-  macOS sets the lightbar and player LEDs when the pad connects, and `get` shows them. The
-  Switch pad's sticks have a real one's dead zone: half a push reads about 0.44. The
-  DualSense Edge and the Steam Controller are untested.
-- The Xbox Series and Elite 2 pads are what they are over Bluetooth, since their wired
-  protocol is not HID: 045e:0b13 and 045e:0b05, unless `--vendor-id` and `--product-id` say
-  otherwise, and `get` shows `protocol` `xbox-bluetooth-hid`. GameController takes each for
-  the real controller, with every control (the Series' `share` and the Elite's paddles too),
-  and drives the rumble of both grips and both triggers, which `get` shows. Their sticks have
-  a dead zone: half a push reads about 0.44. The Xbox button opens the Games app, as a real
-  one's does, and apps do not see it.
+Without them, a release has network adapters as a packet tunnel (`tunnel`), and no `xbox360` or
+`switch2-pro` gamepad outside a VM.
 
 ## `dext`
 

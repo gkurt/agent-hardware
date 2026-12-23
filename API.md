@@ -768,9 +768,10 @@ differs from a real device's.
 
 | `--via` | Kinds | What it is |
 |---|---|---|
-| `cgevent` | keyboard, mouse | input posted into the event stream. Needs the Accessibility permission |
+| `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery | a HID device. Needs a signed `AgentHardware.app`, which releases are |
+| `cgevent` | keyboard, mouse | input posted into the event stream, where `iohid` is unavailable. Needs the Accessibility permission |
 | `cmio` | camera | a camera extension. Needs a signed `AgentHardware.app` |
-| `hal` | microphone, speaker, headset | an Audio Server Plug-in that `setup` installs. A headset is its sound only, without call buttons or battery |
+| `hal` | microphone, speaker, headset | an Audio Server Plug-in that `setup` installs. A headset's call buttons and battery are a HID device beside it, as `iohid` makes |
 | `ifd` | smartcard | a reader of a reader driver that `setup` installs |
 | `diskimage` | storage | a disk image attached as a removable disk |
 | `cgvirtual` | display | a CoreGraphics virtual display. Needs the Screen Recording permission |
@@ -868,16 +869,18 @@ ipp-usb and sane-airscan's `scanimage`.
   radio of its own.
 - QEMU guests are verified on Linux hosts and on Windows hosts (WHPX).
 
-**macOS**: every device works except these:
+**macOS**: every device works, with these limits:
 
-- the headset's call buttons and battery: its microphone and speaker work (`hal`),
-- the gamepad (the generic one, and the PlayStation and Switch models), touchscreen, pen,
-  security key, sensors and battery,
-- keyboards and mice that are devices rather than posted input.
-
-Those wait on an entitlement Apple grants only to development builds. A development build
-has them, if you need them:
-[development builds](skills/agent-hardware/references/development-builds.md).
+- Keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and batteries are HID
+  devices (`iohid`), which macOS makes only for an app Apple has entitled. Releases are
+  (npm, Homebrew and `AgentHardware.app`). A build of your own without the entitlement has
+  only keyboards and mice, as posted input (`cgevent`).
+- macOS has no touchscreen support and no sensor API, so a touchscreen or a sensor hub
+  reaches only apps that read HID devices directly. It passes on no pen pressure or tilt. It
+  takes the battery for a UPS.
+- The `xbox360` and `switch2-pro` gamepad models are not HID devices, so they need a VM.
+- A headset is a microphone, a speaker and a HID device with its call buttons and battery,
+  all of one name.
 
 The Bluetooth adapter and BLE peripherals do not work on a Mac itself. macOS has no USB/IP
 client to plug the adapter into, and its Bluetooth stack takes no other controller. A guest

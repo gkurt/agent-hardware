@@ -270,6 +270,11 @@ jobs:
           packaging/macos/build-app.sh --universal --identity "$identity" \
             --profile "$RUNNER_TEMP/app.provisionprofile" --extension-profile "$RUNNER_TEMP/camera.provisionprofile" \
             ${tunnel[@]+"${tunnel[@]}"} --notarize agent-hardware-notary --out target/macos-dist
+          # build-app.sh claims what the profile grants, so an old profile would quietly ship an
+          # app with no keyboards, gamepads or security keys.
+          codesign -d --entitlements - --xml target/macos-dist/AgentHardware.app > "$RUNNER_TEMP/entitlements.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.hid.virtual.device' "$RUNNER_TEMP/entitlements.plist")" = true ||
+            { echo "::error::MACOS_PROFILE_APP grants no HID Virtual Device (docs/RELEASING.md)"; exit 1; }
           mkdir -p dist
           mv target/macos-dist/AgentHardware-*.zip "dist/AgentHardware-${GITHUB_REF_NAME}-universal-apple-darwin.zip"
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19

@@ -24,7 +24,8 @@ administrator has to install.
 - On Linux and Windows a headset is USB only, because it is one device: no other backend can
   give apps a speaker, a microphone and call buttons that belong together. On Windows,
   usbaudio and HidUsb take it under usbccgp, and Windows names its endpoints "Headset
-  Earphone" and "Headset Microphone". On macOS `hal` makes its sound half.
+  Earphone" and "Headset Microphone". On macOS `hal` makes its
+  sound, and a HID device its buttons and battery.
 - A network adapter is USB on Linux and Windows. Linux's `cdc_ncm` and Windows' `UsbNcm`
   bind it. On macOS it is `tunnel`, below.
 - A Bluetooth adapter is USB only. Linux's `btusb` and Windows' BthUSB bind it. On Windows it
@@ -189,8 +190,8 @@ A display as a monitor on agent-hardware's Indirect Display driver.
 
 ## macOS
 
-A development build of `AgentHardware.app` has three more backends (`iohid`, `dext` and
-`usb`), which wait on entitlements Apple has not granted to releases. If you need them, see
+A development build of `AgentHardware.app` has two more backends (`dext` and `usb`), which
+wait on entitlements Apple has not granted to releases. If you need them, see
 development-builds.md.
 
 ### `pty`
@@ -218,10 +219,49 @@ It never becomes the main display unless you ask.
 - These need the Screen Recording permission for the terminal or app that runs
   agent-hardware. `status` warns if it is missing.
 
+### `iohid`
+
+Keyboards, mice, gamepads, touchscreens, pens, security keys, sensors and batteries as HID
+devices. They send the same reports as over USB. `auto` picks it over `cgevent` for keyboards
+and mice.
+
+macOS makes them only for an app Apple has entitled. Releases are (npm, Homebrew,
+`AgentHardware.app`). In a build without the entitlement, `status` says so.
+
+- `observed.reports_sent` counts the reports IOKit accepted.
+- macOS has no touchscreen support and no sensor API. A touchscreen or sensor hub reaches only
+  apps that read HID devices directly.
+- macOS treats a battery as a UPS (see `pmset -g ps`). Chrome's Battery Status API ignores
+  it.
+- An unplugged UPS becomes the Mac's power source. macOS alerts that it runs on UPS power and
+  applies its UPS settings. These often include sleeping after a minute idle (see
+  `pmset -g ups`).
+- A pen points, hovers and draws on the main display. But apps read its pressure and tilt as
+  0.
+
+Gamepad models:
+
+- `auto` picks `iohid` for a `--model` with a HID form. `xbox360` and `switch2-pro` have
+  none, so they need a VM.
+- The PlayStation and Switch pads: the GameController framework, which Chrome and games use,
+  takes each for the real controller (`GCDualSenseGamepad`, `GCDualShockGamepad`, a Switch
+  Pro Controller). It names buttons by place, so `b` on the Switch pad is its "A Button".
+  macOS sets the lightbar and player LEDs when the pad connects, and `get` shows them. The
+  Switch pad's sticks have a real one's dead zone: half a push reads about 0.44. The
+  DualSense Edge and the Steam Controller are untested.
+- The Xbox Series and Elite 2 pads are what they are over Bluetooth, since their wired
+  protocol is not HID: 045e:0b13 and 045e:0b05, unless `--vendor-id` and `--product-id` say
+  otherwise, and `get` shows `protocol` `xbox-bluetooth-hid`. GameController takes each for
+  the real controller, with every control (the Series' `share` and the Elite's paddles too),
+  and drives the rumble of both grips and both triggers, which `get` shows. Their sticks have
+  a dead zone: half a push reads about 0.44. The Xbox button opens the Games app, as a real
+  one's does, and apps do not see it.
+
 ### `cgevent`
 
 A keyboard or mouse as events posted into the system's event stream. It needs the
-Accessibility permission, and `status` says where to grant it.
+Accessibility permission, and `status` says where to grant it. `auto` takes it only where
+`iohid` is unavailable.
 
 - It is not a device. `plug` warns that apps reading devices directly see nothing. That
   includes Chrome's raw pointer lock (`unadjustedMovement`).
@@ -234,8 +274,9 @@ Accessibility permission, and `status` says where to grant it.
 A microphone or speaker from agent-hardware's audio plug-in. `sudo agent-hardware setup`
 installs the plug-in. That restarts coreaudiod, so sound stops for a moment.
 
-A headset is a microphone and a speaker of the plug-in, of one name. It has no call buttons
-and no battery: `plug` warns, and `press` fails with `UNSUPPORTED`.
+A headset is a microphone and a speaker of the plug-in, of one name. Its call buttons and
+battery are a HID device beside them, made as `iohid` makes its own. Where `iohid` is
+unavailable it has neither: `plug` warns, and `press` fails with `UNSUPPORTED`.
 
 - Apps list the device by the name it was plugged with.
 - `os.uid` is its CoreAudio UID. `host audio` and `--default` use it as the endpoint id.
