@@ -1,10 +1,10 @@
 core:changelogs:
-  - content: "---\npackages:\n  agent-hardware:\n    type: minor\n---\n\n### Homebrew on macOS and Linux\n\n`brew install gkurt/tap/agent-hardware` installs the release with no Node: on macOS the notarized `AgentHardware.app` in /Applications with the CLI linked from inside it, on Linux the static binary. Each release updates the tap.\n"
-    filename: homebrew-tap.md
+  - content: "---\npackages:\n  agent-hardware:\n    type: minor\n---\n\n### Gamepads, security keys and the other HID devices on macOS\n\nReleases now make HID devices on macOS (`--via iohid`), with the entitlement Apple granted for them: gamepads (the PlayStation, Switch Pro, Xbox Series and Elite 2 models too), security keys, pens, touchscreens, sensors and batteries. macOS itself does nothing with a touchscreen or a sensor hub, so those reach only apps that read HID devices.\n\nKeyboards and mice are now devices too, rather than posted input, so apps that read devices directly see them. `--via cgevent` still posts input.\n\n### The macOS headset has call buttons and a battery\n\n`plug headset` on macOS now takes `press`, `hold` and `--battery`. Its buttons and battery are a HID device beside its microphone and speaker.\n"
+    filename: macos-hid.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - homebrew-tap.md
+      - macos-hid.md
     id: npm:agent-hardware
     updated: true
   - id: npm:agent-hardware-site
