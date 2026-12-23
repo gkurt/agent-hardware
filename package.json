@@ -28,7 +28,7 @@
     "lint": "oxlint && bun fmt --check && cargo fmt --all --check",
     "fix": "oxlint --fix && bun fmt && cargo fmt --all",
     "test": "bun test scripts",
-    "audit-deps": "bun audit --ignore=GHSA-4x64-245j-54h4 --ignore=GHSA-2xp8-p559-r942 --ignore=GHSA-9j36-46c5-8qff",
+    "audit-deps": "bun audit --ignore=GHSA-4x64-245j-54h4 --ignore=GHSA-2xp8-p559-r942 --ignore=GHSA-9j36-46c5-8qff --ignore=GHSA-42h4-gpjh-8xhf --ignore=GHSA-qx47-vpjg-465w --ignore=GHSA-f3vc-4w2g-4762 --ignore=GHSA-5pwf-qwq7-cwxj --ignore=GHSA-pvqx-4ghw-x6gp --ignore=GHSA-67qx-9g9r-35qr",
     "checks": "bun run lint && bun check && bun run test && bun run --cwd site typecheck && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p agent-hardware-core -p agent-hardware-usb",
     "site": "bun run --cwd site dev",
     "prepare": "git config core.hooksPath .githooks || true",

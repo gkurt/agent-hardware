@@ -57,6 +57,11 @@ beside it in `deny.toml`, or here for bun:
   SVG optimiser pulls it in at build time (astro, svgo, css-select), and both css-select and
   svgo still require css-what 7, while the fix is in 8.1. It reads only our own SVGs and does
   not ship in the npm package. Drop the ignores once svgo moves to css-what 8.
+- `domutils` (GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762,
+  GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp, GHSA-67qx-9g9r-35qr): the same optimiser pulls it
+  in (astro, svgo, css-select). svgo requires css-select 6, which requires domutils 3, while
+  the fixes are in 4.1. They are about slow or deep documents, and it reads only our own SVGs.
+  Drop the ignores once svgo moves to css-select 7.
 
 Before you finish, run `bun run fix`, then `bun run checks`. Run `bun install` once to set up
 the pre-commit hook.
