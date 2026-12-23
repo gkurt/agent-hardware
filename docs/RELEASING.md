@@ -150,9 +150,11 @@ The job imports the secrets into a keychain of its own, and deletes that keychai
 end.
 
 The app's profile must grant HID Virtual Device as well as System Extensions. Apple grants it
-for Developer ID on request, and has granted it to the app's id. A profile made before the
-grant, or without choosing it, lacks it, and the app would have no HID devices. So the job
-fails if the built app is not signed with it.
+for Developer ID on request, and has granted it to the app's id. The App ID must have the
+"HID Virtual Device" capability ticked, not only "HID Virtual Device (development)", and the
+profile must be made after that. Otherwise the app would have no HID devices, so the job fails
+if the built app is not signed with it. Changing the App ID's capabilities invalidates its
+profiles in the portal: regenerate each one before downloading it again.
 
 The profiles expire. The app's Developer ID profile expires in February 2027, with the
 certificate. Renew them in the developer portal, and update their secrets.

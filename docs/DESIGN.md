@@ -1847,6 +1847,8 @@ the skill's references/development-builds.md, where their notes are.
     the keyboard and mouse are `cgevent`, and the other HID kinds have no backend.
   - A development profile grants the entitlement with no request to Apple. For Developer ID
     Apple grants it on request, and did for the app's id in December 2026.
+  - Verified with Developer ID on macOS 27.3: such a build makes every HID kind, and the
+    probe's gamepad, security-key and headset scenarios pass in Chrome.
   - Verified entitled. The probe's keyboard-text, keyboard-modifiers, mouse, gamepad and security-key
     scenarios pass in Chrome. battery-native reads the battery where macOS lists it, as a
     UPS (`pmset -g ps`).
