@@ -95,7 +95,7 @@ impl Header {
 
     /// The refresh rate in Hz, if a mode is set.
     pub fn refresh_hz(&self) -> Option<f64> {
-        (self.refresh.1 != 0).then(|| self.refresh.0 as f64 / self.refresh.1 as f64)
+        (self.refresh.1 != 0).then_some(self.refresh.0 as f64 / self.refresh.1 as f64)
     }
 }
 
