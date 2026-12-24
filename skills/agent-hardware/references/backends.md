@@ -317,6 +317,8 @@ readers in /etc/reader.conf. The readers stay there, empty, while no card is plu
 - `card insert` and `card remove` work.
 - When the daemon exits, it takes its cards out.
 - A third card fails with `BACKEND_UNAVAILABLE`.
+- If a plug says that no reader is listening, the user runs `sudo agent-hardware setup`, which
+  restarts macOS's reader service.
 
 ### `network`
 

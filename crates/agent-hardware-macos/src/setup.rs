@@ -14,6 +14,7 @@
 use crate::hal::BUNDLE;
 use agent_hardware_core::{Install, Requirement};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The plug-in's executable, universal; empty when the build had no macOS SDK.
 pub static PLUGIN_BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/AgentHardwareAudio"));
@@ -35,9 +36,9 @@ pub const READER_CONF: &str = "/etc/reader.conf";
 pub const CARD_READERS: u16 = 2;
 /// The first reader's port; the others follow it.
 pub const CARD_PORT: u16 = 35990;
-/// macOS's reader service, which reads /etc/reader.conf and loads the drivers it lists.
-const IFDREADER: &str =
-    "/System/Library/CryptoTokenKit/com.apple.ifdreader.slotd/Contents/MacOS/com.apple.ifdreader";
+/// macOS's reader service, which reads /etc/reader.conf and loads the drivers it lists: its
+/// own process, and com.apple.ifdbundle, which has the drivers in it.
+const IFDREADER: &str = "/System/Library/CryptoTokenKit/com.apple.ifdreader.slotd/";
 const CONF_BEGIN: &str =
     "# agent-hardware: begin (added by `agent-hardware setup`, removed by `teardown`)";
 const CONF_END: &str = "# agent-hardware: end";
@@ -193,10 +194,45 @@ pub fn stage(dir: &Path) -> std::io::Result<()> {
     std::fs::write(dir.join("readers"), reader_entries())
 }
 
+/// A shell command that succeeds when every port in `ports` has a listener on localhost, for
+/// root: anyone else's lsof does not see the reader service's sockets. It does not connect,
+/// as that would put a card in the reader. Not netstat, which on macOS 27 leaves some
+/// listeners out.
+fn listening_check(ports: impl IntoIterator<Item = u16>) -> String {
+    ports
+        .into_iter()
+        .map(|port| format!("lsof -nP -iTCP@127.0.0.1:{port} -sTCP:LISTEN >/dev/null 2>&1"))
+        .collect::<Vec<_>>()
+        .join(" && ")
+}
+
+fn reader_ports() -> std::ops::Range<u16> {
+    CARD_PORT..CARD_PORT + CARD_READERS
+}
+
+/// Wait for the readers to listen, up to `patience`: whether they do. Only for root. The
+/// reader service takes a few seconds to load the driver after setup restarts it.
+pub fn wait_for_readers(patience: Duration) -> bool {
+    let check = listening_check(reader_ports());
+    let deadline = Instant::now() + patience;
+    loop {
+        let listening = std::process::Command::new("sh")
+            .args(["-c", &check])
+            .status()
+            .is_ok_and(|s| s.success());
+        if listening || Instant::now() >= deadline {
+            return listening;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// The script that installs the drivers staged in `staged` (see [`stage`]). A driver already
 /// in place from this build is left alone, so running setup again does not restart
-/// coreaudiod for nothing.
+/// coreaudiod for nothing. The reader service restarts for a change too, and when its readers
+/// do not listen, so that setup mends a service that is up without them.
 pub fn setup_script(staged: &str) -> String {
+    let listening = listening_check(reader_ports());
     format!(
         r#"set -e
 S='{staged}'
@@ -241,8 +277,9 @@ fi
 # The reader service reads reader.conf and loads drivers when it starts, and launchd starts
 # it again at once while reader.conf exists. By its path: killall would miss it, as a
 # process name is cut to 16 characters, and SIP refuses `launchctl kickstart` for it. KILL:
-# it lets a TERM wait, and holds nothing but the readers it makes again.
-if [ -n "$CHANGED" ]; then pkill -KILL -f '^{IFDREADER}' || true; fi
+# it lets a TERM wait, and holds nothing but the readers it makes again. Also when a reader
+# does not listen: the service can be running, and list the readers, without that.
+if [ -n "$CHANGED" ] || ! {{ {listening}; }}; then pkill -KILL -f '^{IFDREADER}' || true; fi
 "#
     )
 }
@@ -299,5 +336,36 @@ mod tests {
         for m in [CONF_BEGIN, CONF_END] {
             assert!(!m.contains(['[', '*', '.', '^', '$', '\\', '/']), "{m}");
         }
+    }
+
+    #[test]
+    fn the_listening_check_needs_every_port_and_takes_no_connection() {
+        use std::net::TcpListener;
+        let listening = |ports: &[u16]| {
+            std::process::Command::new("sh")
+                .args(["-c", &listening_check(ports.iter().copied())])
+                .status()
+                .unwrap()
+                .success()
+        };
+        let a = TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ports = [&a, &b].map(|l| l.local_addr().unwrap().port());
+        assert!(listening(&ports));
+        a.set_nonblocking(true).unwrap();
+        assert!(a.accept().is_err(), "the check connected");
+        drop(b);
+        assert!(!listening(&ports));
+        assert!(listening(&ports[..1]));
+    }
+
+    #[test]
+    fn the_setup_script_is_valid_shell() {
+        let ok = std::process::Command::new("sh")
+            .args(["-n", "-c", &setup_script("/tmp/staged")])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
     }
 }

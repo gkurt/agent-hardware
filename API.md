@@ -1200,6 +1200,9 @@ Rerun `setup` after upgrading, so that the service runs the new build.
   `network_extension`, `ethernet_driver`). A new build of the Ethernet driver takes over
   from a running one at the next restart.
 - It installs the audio plug-in and the smart card reader driver.
+- It restarts macOS's smart card reader service if the driver changed, or if a reader is not
+  listening. `card_readers_listening` says whether the readers listen afterwards. While they
+  do not, `plug smartcard` fails with `BACKEND_UNAVAILABLE`.
 
 Installing the audio plug-in restarts coreaudiod. That interrupts sound for a moment.
 

@@ -139,7 +139,7 @@ fn take_reader() -> Result<(TcpStream, u16)> {
         .with_fix("unplug a smart card, in this session or another")
     } else {
         Error::new(ErrorCode::BackendUnavailable, "no agent-hardware smart card reader is listening: macOS's reader service has not loaded the driver")
-            .with_fix("sudo pkill -9 -f com.apple.ifdreader.slotd  (launchd starts it again, and it reads /etc/reader.conf), or sudo agent-hardware setup")
+            .with_fix("sudo agent-hardware setup  (it restarts the reader service when its readers are not listening)")
     })
 }
 

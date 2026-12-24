@@ -131,10 +131,14 @@ impl PtyPort {
         // SAFETY: plain libc calls on fds this function owns; TIOCPTYGNAME writes at most 128
         // bytes, NUL included (sys/ttycom.h), into a buffer of that size.
         unsafe {
-            // macOS's posix_openpt takes only O_RDWR and O_NOCTTY; the rest is set after.
+            // Not posix_openpt: macOS's takes only O_RDWR and O_NOCTTY, and a process started
+            // before close-on-exec is set would hold the port open after unplug.
             let fd = check(
                 "opening /dev/ptmx",
-                libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY),
+                libc::open(
+                    c"/dev/ptmx".as_ptr(),
+                    libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+                ),
             )?;
             let master = OwnedFd::from_raw_fd(fd);
             cloexec_nonblock(fd)?;
@@ -148,11 +152,16 @@ impl PtyPort {
             let path = CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned();
             // Open and close the slave once, so the master reports a hangup until a program
             // opens it: before the first close it does not, and `open` could not be told.
+            // Close-on-exec from the start: a process started meanwhile would inherit it, and
+            // the port would look open.
             let c = std::ffi::CString::new(path.clone())
                 .map_err(|_| Error::internal("a pty name with a NUL"))?;
             let slave = check(
                 &format!("opening {path}"),
-                libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK),
+                libc::open(
+                    c.as_ptr(),
+                    libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC,
+                ),
             )?;
             libc::close(slave);
             let mut pipe = [0; 2];
@@ -510,8 +519,12 @@ mod tests {
     fn open_slave(path: &str) -> OwnedFd {
         let c = std::ffi::CString::new(path).unwrap();
         // SAFETY: opening a path; the fd is owned by the result.
-        let fd =
-            unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
+        let fd = unsafe {
+            libc::open(
+                c.as_ptr(),
+                libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
         assert!(fd >= 0, "open {path}: {}", std::io::Error::last_os_error());
         // SAFETY: a fresh fd from open.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
@@ -585,9 +598,11 @@ mod tests {
         spec_dev.unplug().unwrap();
         drop(spec_dev);
         let mut buf = [0u8; 8];
-        // SAFETY: reading into a buffer of the length given.
-        let n = unsafe { libc::read(held.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-        assert_eq!(n, 0, "a held port reads EOF once the device is gone");
+        // Not at once: a process another test is starting has the master too, until its exec.
+        wait("EOF on a held port once the device is gone", || {
+            // SAFETY: reading into a buffer of the length given.
+            unsafe { libc::read(held.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) == 0 }
+        });
         // SAFETY: writing from a slice of the length given.
         let n = unsafe { libc::write(held.as_raw_fd(), b"x".as_ptr().cast(), 1) };
         assert_eq!(n, -1, "a held port fails writes once the device is gone");

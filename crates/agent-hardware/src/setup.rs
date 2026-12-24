@@ -475,7 +475,11 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
                 &extensions["network_extension"],
                 &extensions["ethernet_driver"],
             );
-            let mut next = "coreaudiod and the smart card reader service load the drivers within a few seconds; `agent-hardware status` then shows `hal` and `ifd` available. A daemon already running picks them up without a restart.".to_string();
+            let card_readers = setup::wait_for_readers(std::time::Duration::from_secs(20));
+            let mut next = "coreaudiod loads the audio driver within a few seconds; `agent-hardware status` then shows `hal` available. A daemon already running picks the drivers up without a restart.".to_string();
+            if !card_readers {
+                next.push_str(" macOS's smart card reader service has not loaded agent-hardware's readers, so `plug smartcard` fails for now: restart the Mac if it still does in a minute.");
+            }
             if camera["outcome"] == "needs_approval" {
                 next.push_str(" Allow agent-hardware's camera extension in System Settings > General > Login Items & Extensions; its cameras appear then.");
             } else if camera["cameras"] == false {
@@ -490,8 +494,7 @@ pub fn run(print_only: bool, pcsc: bool) -> Envelope {
             if ethernet["outcome"] == "needs_approval" {
                 next.push_str(" Allow agent-hardware's Ethernet driver in System Settings > General > Login Items & Extensions > Driver Extensions; `--via dext` is available then.");
             }
-            let mut data =
-                json!({ "ran": true, "installed": setup::teardown_found(), "next": next });
+            let mut data = json!({ "ran": true, "installed": setup::teardown_found(), "card_readers_listening": card_readers, "next": next });
             for (key, value) in extensions {
                 data[key] = value;
             }

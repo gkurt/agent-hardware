@@ -1779,6 +1779,10 @@ the skill's references/development-builds.md, where their notes are.
   - Found on macOS 27: launchd keeps the reader service running while reader.conf exists.
     Setup restarts the service with SIGKILL. SIP refuses `launchctl kickstart` for it, and
     the service lets a SIGTERM wait.
+  - Found on macOS 27: the service can run, and list both readers, while neither listens. The
+    cause is not known. So setup also restarts the service when a reader does not listen,
+    even if the driver is unchanged, and `card_readers_listening` says whether they do
+    afterwards. It asks lsof, as netstat leaves some listeners out.
   - Each reader listens on a localhost port. A daemon's card is a connection to that port.
     So the reader holds a card exactly while the daemon lives (principle 7). `card remove`
     closes the connection.
