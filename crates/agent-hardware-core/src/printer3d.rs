@@ -304,6 +304,9 @@ const MAX_HOTEND: f64 = 300.0;
 const MAX_BED: f64 = 120.0;
 /// Below this nothing is extruded, °C (Marlin's EXTRUDE_MINTEMP).
 const MIN_EXTRUDE: f64 = 170.0;
+/// The progress (M73) from which a streamed print whose heaters go off is done rather than
+/// canceled: slicers say 100% only after their end G-code.
+const NEARLY_DONE: f64 = 0.9;
 /// The most filament one move may push, mm (Marlin's EXTRUDE_MAXLENGTH).
 const MAX_EXTRUDE: f64 = 200.0;
 /// Moves the planner holds before the next waits for room (Marlin's BLOCK_BUFFER_SIZE).
@@ -798,8 +801,8 @@ impl Machine {
 
     /// Stop the print, with the heaters off.
     pub fn cancel(&mut self) {
+        // What a host had sent by then still arrives, and is this print's, not a new one's.
         self.finish(PrintState::Canceled);
-        self.trailing = None;
         self.halt_motion();
         self.cool();
     }
@@ -1484,7 +1487,14 @@ impl Machine {
             .current
             .is_some_and(|j| self.jobs[j].print.source == PrintSource::Host);
         if streamed {
-            self.finish(PrintState::Completed);
+            // A host that cancels turns the heaters off as it does at the end. Where the slicer
+            // says how far the print is, that tells the two apart.
+            let short = self.host_progress.is_some_and(|p| p < NEARLY_DONE);
+            self.finish(if short {
+                PrintState::Canceled
+            } else {
+                PrintState::Completed
+            });
         }
     }
 
@@ -2202,6 +2212,27 @@ mod tests {
         assert_eq!(m.status(), "idle");
         assert_eq!(m.prints()[0].state, PrintState::Canceled);
         assert!(m.act(PrintAction::Pause).is_err(), "nothing is printing");
+    }
+
+    #[test]
+    fn a_streamed_print_that_is_cancelled_is_one_canceled_print() {
+        let start = "M190 S60\nM109 S210\nM83\nG28\nG1 X10 Y10 Z0.2 F6000\nM73 P40\nG1 X30 E1\n";
+        // By the host, as OctoPrint does.
+        let mut m = printer();
+        for line in start.lines().chain(["M84", "M104 S0", "M140 S0"]) {
+            ask(&mut m, line);
+        }
+        assert_eq!(m.prints()[0].state, PrintState::Canceled);
+        // At the printer: what the host had sent already is no print of its own.
+        let mut m = printer();
+        start.lines().for_each(|l| drop(ask(&mut m, l)));
+        set(&mut m, &["cancel"]);
+        assert_eq!(m.take_output(), b"//action:cancel\n");
+        for line in ["G1 X50 E1", "G1 X60 E1", "M84", "M104 S0", "M140 S0"] {
+            ask(&mut m, line);
+        }
+        let prints = m.prints();
+        assert_eq!((prints.len(), prints[0].state), (1, PrintState::Canceled));
     }
 
     #[test]

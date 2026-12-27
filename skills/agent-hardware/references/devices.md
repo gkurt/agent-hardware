@@ -580,6 +580,10 @@ the `files` it holds.
 - A print from a file has its name, and `progress` 0 to 1. One streamed over serial begins when
   the host waits for heat (`M109`, `M190`) and is over when both heaters are off, as Marlin's
   own print timer has it. Its `progress` is what the host says with `M73`.
+- A host that cancels a print turns the heaters off, as at the end. Such a print is `canceled`
+  where its last `M73` was under 90%, and `completed` where the G-code has no `M73`: then compare
+  `layers` with the slicer's.
+- A host that pauses a streamed print only stops sending, so `state` stays `printing`.
 - `layers` is the slicer's count from its comments, or else the number of heights laid at: a
   purge line at a height of its own adds one.
 - `size_mm` is to the middle of the outer lines. With the slicer's comments it is the model's
