@@ -190,7 +190,10 @@ jobs:
           sudo target/debug/agent-hardware setup
           for i in $(seq 1 50); do target/debug/agent-hardware status | grep -q '"available":true,"kinds":\["microphone","speaker"\]' && break; sleep 0.2; done
           target/debug/agent-hardware status
+      # It takes half a minute. A PC/SC call into a reader service that is stuck never returns,
+      # and only a step that fails, not a job out of time, gets the log below.
       - name: Probe
+        timeout-minutes: 5
         run: |
           target/debug/agent-hardware-probe run --cli target/debug/agent-hardware --no-browser \
             --only serial --only gps --only printer3d --only printer3d-network --only storage --only display --only smartcard --verbose > "$RUNNER_TEMP/probe-report.json"
