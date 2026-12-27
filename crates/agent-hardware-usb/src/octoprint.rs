@@ -462,6 +462,14 @@ fn upload(m: &mut Machine, req: &HttpRequest) -> Reply {
     let Some(name) = file_name(&folder, given) else {
         return error(400, format!("{given:?} is not a file name"));
     };
+    // Prusa's binary G-code, by its magic number (libbgcode's file header): a printer that reads
+    // text would find no command in it and be done at once. Slicers may name it .gcode too.
+    if part.data.starts_with(b"GCDE") {
+        return error(
+            415,
+            format!("Could not upload {name}, invalid type: it is binary G-code, and this printer takes text. Turn off \"Supports binary G-code\" in the slicer's printer settings"),
+        );
+    }
     let kind = name.rsplit_once('.').map_or("", |(_, e)| e);
     if !EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(kind)) {
         return error(
@@ -834,6 +842,11 @@ mod tests {
         let (status, why) = put(&api(), "cube.3mf", "PK", true);
         assert_eq!(status, 415);
         assert!(why["error"].as_str().unwrap().contains("sliced G-code"));
+        for name in ["cube.bgcode", "cube.gcode"] {
+            let (status, why) = put(&api(), name, "GCDE\u{1}", true);
+            assert_eq!(status, 415);
+            assert!(why["error"].as_str().unwrap().contains("binary G-code"));
+        }
     }
 
     #[test]

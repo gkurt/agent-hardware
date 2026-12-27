@@ -604,7 +604,10 @@ The 3D printer is verified like this:
   prints over a pty, with a corrupted line and a filament runout, and a slicer's upload prints
   through the print server.
 - In unkernel, Linux enumerates the USB device byte for byte.
-- Not yet seen: `cdc_acm` or `usbser.sys` bound to it, com0com, and a real slicer or OctoPrint.
+- On macOS, PrusaSlicer 2.9.8 uploads to the print server with its own "Upload and Print", and
+  the print pauses for filament and goes on. The layers, filament and size `jobs` gives match
+  the slicer's, and so they do for a print streamed over the pty.
+- Not yet seen: `cdc_acm` or `usbser.sys` bound to it, com0com, OctoPrint, and other slicers.
 
 A scanner is the same Printer Class device (1209:0013) with only the two 7/1/4 interfaces.
 A raw interface would carry nothing for a scanner, and leaving it out keeps usblp off it.

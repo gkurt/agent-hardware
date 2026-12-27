@@ -589,7 +589,10 @@ the `files` it holds.
   the slicer has another printer's profile.
 - `--out` saves `print-<id>.gcode` and `print-<id>.png`.
 
-To print a model (STL, 3MF, STEP), slice it first, for a Marlin printer of the same volume.
+To print a model (STL, 3MF, STEP), slice it first, for a Marlin printer of the same volume, to
+text G-code: binary G-code (`.bgcode`) is refused. PrusaSlicer does it with no window:
+`PrusaSlicer --export-gcode --gcode-flavor marlin2 --bed-shape 0x0,220x0,220x220,0x220 --center
+110,110 --bed-temperature 60 --first-layer-bed-temperature 60 --output part.gcode part.3mf`.
 
 ## MIDI
 

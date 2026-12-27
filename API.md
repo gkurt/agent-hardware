@@ -200,7 +200,9 @@ Print to it in one of two ways:
 - **Over the network**, as PrusaSlicer and OrcaSlicer do. Add a physical printer of host type
   OctoPrint, with the `url` and `api_key` that `get` shows. The server is on 127.0.0.1 only. It
   takes sliced G-code (`.gcode`, `.gco`, `.g`), and refuses a model such as a `.3mf` or `.stl`
-  with status 415, as OctoPrint does. A slicer turns a model into G-code.
+  with status 415, as OctoPrint does. A slicer turns a model into G-code. Binary G-code
+  (`.bgcode`), which Prusa's own profiles export, is refused too: turn off "Supports binary
+  G-code" in the slicer's printer settings.
 
 `jobs` lists every print: its name, state, lines, layers, size, filament and printer time.
 `size_mm` is measured to the middle of the outer lines, so a part is about a line's width larger.
@@ -217,8 +219,8 @@ whole. `--out` saves each print as `print-<id>.gcode`, and draws what it laid as
   `ready` starts the printer again. It also does after a host's emergency stop (M112).
 
 The print space is 220 x 220 x 250 mm. `printer3d p3d1 volume=256x256x256` changes it. The
-simulation has no acceleration, so prints take somewhat less printer time than on a real one,
-and it does not know if a part would warp, sag or come loose.
+simulation has no acceleration, so prints take somewhat less printer time than a slicer
+estimates (3 to 6% in PrusaSlicer), and it does not know if a part would warp, sag or come loose.
 
 Scanning:
 
