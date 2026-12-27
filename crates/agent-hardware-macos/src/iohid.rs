@@ -179,6 +179,7 @@ impl Backend for IoHidBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
+            | DeviceKind::Printer3d
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => None,
@@ -300,6 +301,7 @@ fn through_event_system(kind: DeviceKind) -> bool {
         | DeviceKind::Printer
         | DeviceKind::Midi
         | DeviceKind::Scanner
+        | DeviceKind::Printer3d
         | DeviceKind::Network
         | DeviceKind::Bluetooth
         | DeviceKind::Ble => false,

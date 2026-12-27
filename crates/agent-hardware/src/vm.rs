@@ -1125,6 +1125,10 @@ impl Device for VmDevice {
         self.func.midi()
     }
 
+    fn printer3d(&self) -> Option<&dyn agent_hardware_core::Printer3d> {
+        self.func.printer3d()
+    }
+
     fn scanner(&self) -> Option<&dyn agent_hardware_core::Scanner> {
         self.func.scanner()
     }

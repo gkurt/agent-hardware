@@ -35,6 +35,7 @@ import PenApp from '#devices/pen/App.astro';
 import PenGraphic from '#devices/pen/Graphic.astro';
 import SecurityKeyApp from '#devices/security-key/App.astro';
 import PrinterGraphic from '#devices/printer/Graphic.astro';
+import Printer3dGraphic from '#devices/printer3d/Graphic.astro';
 import ScannerGraphic from '#devices/scanner/Graphic.astro';
 import SecurityKeyGraphic from '#devices/security-key/Graphic.astro';
 import SensorsGraphic from '#devices/sensors/Graphic.astro';
@@ -73,6 +74,7 @@ const graphics: Record<string, (props: Record<string, never>) => unknown> = {
   network: NetworkGraphic,
   pen: PenGraphic,
   printer: PrinterGraphic,
+  printer3d: Printer3dGraphic,
   scanner: ScannerGraphic,
   'security-key': SecurityKeyGraphic,
   sensors: SensorsGraphic,

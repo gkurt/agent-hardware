@@ -139,6 +139,7 @@ impl Backend for PulseBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
+            | DeviceKind::Printer3d
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => Err(Error::new(ErrorCode::Unsupported, format!("a sound server cannot make a {}", spec.kind.name()))),

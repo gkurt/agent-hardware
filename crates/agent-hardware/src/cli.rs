@@ -40,7 +40,7 @@ pub enum Command {
     /// reader with a PIV card), display (a monitor), printer, scanner or midi (a USB MIDI
     /// interface).
     Plug {
-        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | scanner | midi | network | bluetooth | ble
+        /// keyboard | mouse | gamepad | touchscreen | pen | camera | microphone | speaker | headset | storage | serial | security-key | gps | sensors | battery | smartcard | display | printer | scanner | midi | network | bluetooth | ble | printer3d
         kind: String,
         /// auto | usb | uinput | pty | pulse | dshow | mf | cable | com0com | idd | sendinput |
         /// pointer | diskimage | cgvirtual | hal | cgevent | coremidi | dext | tunnel | vm. `usb` is an emulated USB device the OS's own driver binds to;
@@ -494,9 +494,24 @@ pub enum Command {
         conditions: Vec<String>,
     },
 
+    /// Set a 3D printer's conditions, or press a button on it. out-of-filament and door-open
+    /// pause a print until cleared; jam lays nothing, and the printer does not notice;
+    /// thermal-runaway halts it and offline cuts its power, and either loses the print. Each as
+    /// a name, or name=off; ready clears them all and restarts a halted printer. pause, resume
+    /// and cancel are its buttons; resume also answers a filament change (M600). speed=<n>
+    /// runs it n times as fast (0.1 to 10000; 1 is real time), and volume=<x>x<y>x<z> sets the
+    /// space it prints in, mm (220x220x250).
+    Printer3d {
+        device: String,
+        #[arg(required = true)]
+        words: Vec<String>,
+    },
+
     /// List the jobs a printer received: name, format, pages, size and state. --out saves each
     /// one's document as received, and each page of a raster job (PWG Raster, Apple Raster)
-    /// as a PNG; PDF is saved as the PDF it is, not rendered.
+    /// as a PNG; PDF is saved as the PDF it is, not rendered. For a 3D printer, list its prints:
+    /// state, layers, size, filament and time. --out saves each one's G-code, and a picture of
+    /// what it laid on the bed.
     Jobs {
         device: String,
         /// Save into this directory (created if missing).
@@ -1227,6 +1242,10 @@ impl Command {
             Command::Printer { device, conditions } => Request::Printer {
                 device: device.clone(),
                 conditions: conditions.clone(),
+            },
+            Command::Printer3d { device, words } => Request::Printer3d {
+                device: device.clone(),
+                words: words.clone(),
             },
             Command::Jobs { device, out, job } => Request::Jobs {
                 device: device.clone(),

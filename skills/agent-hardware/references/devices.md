@@ -537,6 +537,60 @@ A scanner keeps up to 256 MiB of scanned pages. When it has more, it drops the o
 marks them `kept: false`. A job left processing for 30 s with no request from the host, as
 when an app quits mid-scan, no longer keeps the scanner busy.
 
+## 3D printer
+
+A filament printer with a heated bed, simulated: it takes G-code in Marlin's dialect, heats,
+moves, and keeps what it laid. It is a USB serial port (1209:0018), a pseudo-terminal or com0com
+port, or a print server (`--via network`).
+
+- It runs in real time until told otherwise. `printer3d p3d1 speed=1000` makes a one-hour print
+  take under four seconds from a file. Over serial, the host's own pace is the limit: some
+  hundreds of lines a second.
+- A native USB port does not reset the printer when a program opens it, and there is no `start`
+  banner then. Ask with `M115`.
+- `M115` says `FIRMWARE_NAME:Marlin-compatible (agent-hardware ...)`, because hosts choose how
+  to talk by that name.
+- Lines may be numbered and checksummed. A bad one gets `Error:`, `Resend: <n>` and `ok`;
+  `observed.resends` counts them.
+- `M155 S<n>` and `M27 S<n>` report temperatures and progress on their own. `M108`, `M112` and
+  `M410` act at once.
+- `M20` to `M30` work on its SD card, which holds files a host wrote with `M28` or uploaded.
+- `M600`, `M0` and `M1` wait for a person: `observed.waiting_for_person`. `printer3d p3d1 resume`
+  or the host's `M108` answers.
+- It has one extruder. Bambu's network protocol and Klipper are not supported.
+
+`printer3d p3d1 <word>...` sets conditions, and `name=off` clears one:
+
+| word | what happens |
+|---|---|
+| `out-of-filament`, `door-open` | a print pauses; the host reads `//action:paused` and, once cleared, `//action:resumed` |
+| `jam` | the print goes on and lays nothing. Nothing tells the host: `jobs` has `not_laid.jammed_mm` |
+| `thermal-runaway` | the firmware halts with the heaters off, and answers nothing. The print is lost |
+| `offline` | no power. The print is lost; the print server says `Printer is not operational` |
+| `ready` | clears them all, and restarts a printer that halted, also by `M112` |
+| `pause`, `resume`, `cancel` | the printer's own buttons. A print streamed over serial is the host's, so the printer asks it with `//action:pause`, `resume` or `cancel` |
+| `speed=<n>`, `volume=<x>x<y>x<z>` | how fast it runs, 0.1 to 10000; its print space, mm |
+
+`get` shows under `observed`: `state` (`idle`, `printing`, `paused`, `halted`, `offline`), the
+`hotend` and `bed` in Celsius with their targets, the `head`, the current or last `print`, and
+the `files` it holds.
+
+`jobs p3d1` lists the prints:
+
+- A print from a file has its name, and `progress` 0 to 1. One streamed over serial begins when
+  the host waits for heat (`M109`, `M190`) and is over when both heaters are off, as Marlin's
+  own print timer has it. Its `progress` is what the host says with `M73`.
+- `layers` is the slicer's count from its comments, or else the number of heights laid at: a
+  purge line at a height of its own adds one.
+- `size_mm` is to the middle of the outer lines. With the slicer's comments it is the model's
+  alone (`size_of: "model"`).
+- `not_laid.cold_mm` is filament asked for below 170 °C, which Marlin refuses to push.
+- `clipped_moves` counts moves cut short at the edge of the volume: the model does not fit, or
+  the slicer has another printer's profile.
+- `--out` saves `print-<id>.gcode` and `print-<id>.png`.
+
+To print a model (STL, 3MF, STEP), slice it first, for a Marlin printer of the same volume.
+
 ## MIDI
 
 A MIDI device is a USB MIDI 1.0 interface, or on macOS CoreMIDI virtual ports. `--ports N`

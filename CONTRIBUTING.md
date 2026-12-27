@@ -310,8 +310,8 @@ on every OS.
 - It checks what a browser page sees: keys, pointers, touch and pen, gamepads, camera,
   microphone, speaker, headset audio, sensors, battery, WebAuthn and Web MIDI.
 - It checks what a native app sees through the OS's own interfaces: a COM port or tty, NMEA
-  from a GPS, files on a stick, PC/SC and PIV, a print queue, a scan through WIA or SANE, and
-  display modes.
+  from a GPS, files on a stick, PC/SC and PIV, a print queue, a 3D printer's port and print server, a
+  scan through WIA or SANE, and display modes.
 
 The keyboard, mouse, touch and pen scenarios send real input. The display scenario extends the
 desktop. The printer and scanner scenarios leave a print queue on Windows. The network

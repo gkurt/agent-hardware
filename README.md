@@ -28,7 +28,7 @@
 
 agent-hardware plugs emulated keyboards, mice, gamepads, touchscreens, pens, webcams,
 microphones, speakers, headsets, USB sticks, serial ports, security keys, GPS receivers, motion
-and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards, network
+and light sensors, batteries, smart card readers, printers, 3D printers, scanners, MIDI keyboards, network
 adapters, Bluetooth adapters and monitors into a computer, or into a virtual machine. In range
 of a Bluetooth adapter, it puts BLE peripherals and Bluetooth keyboards, mice, serial ports and
 earbuds, which the OS's own Bluetooth stack finds and pairs with.
@@ -138,7 +138,7 @@ work there and others don't.
 [API.md](https://github.com/gkurt/agent-hardware/blob/main/API.md#cloud-sandboxes) has a
 matrix of what works in which.
 
-![Which devices agent-hardware supports, by platform: how many of its 23 kinds plug in on the computer itself, and how many only in a VM](https://raw.githubusercontent.com/gkurt/agent-hardware/main/docs/images/platform-support.svg)
+![Which devices agent-hardware supports, by platform: how many of its 24 kinds plug in on the computer itself, and how many only in a VM](https://raw.githubusercontent.com/gkurt/agent-hardware/main/docs/images/platform-support.svg)
 
 ## For AI agents
 
@@ -177,7 +177,7 @@ arguments and returning its envelope:
 | Devices | `plug`, `unplug`, `list`, `get`, `configure` |
 | Input | `press`, `hold`, `release`, `type`, `move`, `click`, `scroll`, `stick`, `trigger`, `tap`, `swipe`, `pinch`, `touch`, `pen` |
 | Media | `feed`, `record`, `screenshot` |
-| Storage, serial, printing and scanning | `files`, `send`, `read`, `expect`, `signal`, `jobs`, `printer`, `load`, `scans`, `scanner` |
+| Storage, serial, printing and scanning | `files`, `send`, `read`, `expect`, `signal`, `jobs`, `printer`, `printer3d`, `load`, `scans`, `scanner` |
 | MIDI | `midi`, `play` |
 | Network | `network`, `record` |
 | Bluetooth | `ble`, `wear` |

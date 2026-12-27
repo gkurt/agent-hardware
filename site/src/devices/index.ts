@@ -18,6 +18,7 @@ import mouse from './mouse/device.ts';
 import network from './network/device.ts';
 import pen from './pen/device.ts';
 import printer from './printer/device.ts';
+import printer3d from './printer3d/device.ts';
 import scanner from './scanner/device.ts';
 import securityKey from './security-key/device.ts';
 import sensors from './sensors/device.ts';
@@ -47,6 +48,7 @@ export const devices: Device[] = [
   printer,
   midi,
   scanner,
+  printer3d,
   network,
   bluetooth,
   ble,

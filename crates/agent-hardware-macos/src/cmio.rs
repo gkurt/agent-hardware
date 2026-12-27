@@ -984,6 +984,7 @@ impl Backend for CmioBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
+            | DeviceKind::Printer3d
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => Err(Error::new(

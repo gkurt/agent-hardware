@@ -13,9 +13,10 @@ use agent_hardware_core::{
     GamepadButton, GamepadModel, GpsState, HeadsetButton, HostSettings, InputEvent, Internet, Io,
     IpMode, JobState, Key, KeySpec, Keymap, Layout, Mac, MidiMessage, MidiPort, MidiState, Motion,
     MouseButton, NetworkArgs, NetworkSpec, NetworkState, PairingConfig, Pattern, PenState,
-    Peripheral, PlacementArgs, PlugSpec, Point, PresenceMode, PrinterState, Readings, Request,
-    Restore, Result, RouteMode, ScannerState, Sensor, Sound, State, Stick, Subnet, Tray, Trigger,
-    Via, VideoFormat, VideoSink, Wear, DEFAULT_CARD_PIN, MAX_TOUCHES, PAD_TOUCHES, VERSION,
+    Peripheral, PlacementArgs, PlugSpec, Point, PresenceMode, Printer3d, PrinterState, Readings,
+    Request, Restore, Result, RouteMode, ScannerState, Sensor, Sound, State, Stick, Subnet, Tray,
+    Trigger, Via, VideoFormat, VideoSink, Wear, DEFAULT_CARD_PIN, MAX_TOUCHES, PAD_TOUCHES,
+    VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -1443,6 +1444,21 @@ impl Hub {
                     return Err(wrong_kind(&slot, "printer takes a printer"));
                 };
                 report(&slot, State::Printer(now.with(&conditions)?))?;
+                Ok(describe(&slot))
+            }
+            Request::Printer3d { device, words } => {
+                let slot = self.slot(&device)?;
+                let _seq = slot.sequence.lock().await;
+                let (State::Printer3d(now), Some(printer)) =
+                    (current(&slot), slot.device.printer3d())
+                else {
+                    return Err(wrong_kind(&slot, "printer3d takes a 3D printer"));
+                };
+                let (next, actions) = now.with(&words)?;
+                report(&slot, State::Printer3d(next))?;
+                for action in actions {
+                    printer.act(action)?;
+                }
                 Ok(describe(&slot))
             }
             Request::Network { device, words } => {
@@ -3446,10 +3462,13 @@ async fn files(slot: &Slot, out: Option<String>) -> Result<Value> {
 /// a raster job (PWG Raster, Apple Raster) as a PNG. PDF and the other formats are saved as
 /// they came: nothing here renders them.
 async fn jobs(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result<Value> {
+    if let Some(printer) = slot.device.printer3d() {
+        return prints(&slot.id, printer, out, job).await;
+    }
     let printer = slot
         .device
         .printer()
-        .ok_or_else(|| wrong_kind(slot, "jobs takes a printer"))?;
+        .ok_or_else(|| wrong_kind(slot, "jobs takes a printer or a 3D printer"))?;
     let mut jobs = printer.jobs();
     if let Some(id) = job {
         let ids: Vec<u32> = jobs.iter().map(|j| j.id).collect();
@@ -3498,6 +3517,68 @@ async fn jobs(slot: &Arc<Slot>, out: Option<String>, job: Option<u32>) -> Result
                 if let Err(e) = decoded {
                     entry["not_converted"] = json!(e.message);
                 }
+            }
+            entry["files"] = json!(files);
+            listed.push(entry);
+        }
+        Ok(listed)
+    })
+    .await
+    .map_err(|e| Error::internal(format!("saving task failed: {e}")))??;
+    Ok(json!({ "jobs": saved, "saved_to": out }))
+}
+
+/// A 3D printer's prints; with `out`, each one's G-code as the printer ran it, and a picture of
+/// what it laid on the bed.
+async fn prints(
+    id: &str,
+    printer: &dyn Printer3d,
+    out: Option<String>,
+    job: Option<u32>,
+) -> Result<Value> {
+    let mut prints = printer.prints();
+    if let Some(n) = job {
+        let ids: Vec<u32> = prints.iter().map(|p| p.id).collect();
+        prints.retain(|p| p.id == n);
+        if prints.is_empty() {
+            return Err(
+                Error::invalid(format!("{id} has no job {n}")).with_details(json!({ "jobs": ids }))
+            );
+        }
+    }
+    let Some(out) = out else {
+        return Ok(json!({ "jobs": prints }));
+    };
+    let dir = std::path::PathBuf::from(&out);
+    if !dir.is_absolute() {
+        return Err(Error::invalid(format!("{out} is not an absolute path")));
+    }
+    let held: Vec<_> = prints
+        .iter()
+        .map(|p| (printer.gcode(p.id), printer.laid(p.id)))
+        .collect();
+    let saved = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Error::from_io(&format!("creating {}", dir.display()), &e))?;
+        let mut listed = Vec::new();
+        for (p, (gcode, laid)) in prints.iter().zip(held) {
+            let mut entry = json!(p);
+            let mut files = Vec::new();
+            match gcode {
+                Some(gcode) => {
+                    let path = dir.join(format!("print-{}.gcode", p.id));
+                    std::fs::write(&path, gcode.as_slice())
+                        .map_err(|e| Error::from_io(&format!("writing {}", path.display()), &e))?;
+                    files.push(path.display().to_string());
+                }
+                None => {
+                    entry["not_saved"] = json!("the printer no longer holds this print's G-code: it keeps 1 GiB, and drops the oldest");
+                }
+            }
+            if let Some(picture) = laid.and_then(|l| l.picture()) {
+                let path = dir.join(format!("print-{}.png", p.id)).display().to_string();
+                write_png(&path, picture.width, picture.height, &picture.rgb)?;
+                files.push(path);
             }
             entry["files"] = json!(files);
             listed.push(entry);
@@ -3721,6 +3802,7 @@ fn targets(kind: DeviceKind, input: &str) -> Result<Vec<Pressable>> {
         DeviceKind::Printer => Err(Error::new(ErrorCode::WrongKind, "a printer has nothing to press; use printer to set its conditions, jobs to read what it printed")),
         DeviceKind::Midi => Err(Error::new(ErrorCode::WrongKind, "a MIDI device plays with midi (note-on C4, cc 7 100, ...) or play (a score); release lets go of held notes")),
         DeviceKind::Scanner => Err(Error::new(ErrorCode::WrongKind, "a scanner has nothing to press; use load to put paper in it, scanner to set its conditions, scans to read what it scanned")),
+        DeviceKind::Printer3d => Err(Error::new(ErrorCode::WrongKind, "a 3D printer is worked with printer3d (pause, resume, cancel, and its conditions); jobs reads what it printed")),
         DeviceKind::Network => Err(Error::new(ErrorCode::WrongKind, "a network adapter has nothing to press; use network to set its hosts, DNS, flows and link, record for a capture")),
         DeviceKind::Bluetooth => Err(Error::new(ErrorCode::WrongKind, "a Bluetooth adapter has nothing to press; get shows what the host set its controller to")),
         DeviceKind::Ble => Err(Error::new(ErrorCode::WrongKind, "a BLE peripheral has no keys or buttons; get shows what the host's scans had of it")),

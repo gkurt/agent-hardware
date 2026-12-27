@@ -2522,9 +2522,32 @@ mod net {
         }
     }
 
+    /// A multipart form's Content-Type header and body (RFC 7578); neither for no form.
+    fn form(fields: &Value) -> (String, String) {
+        const BOUNDARY: &str = "agent-hardware-probe-form";
+        let Some(fields) = fields.as_object() else {
+            return Default::default();
+        };
+        let mut body = String::new();
+        for (name, value) in fields {
+            let (file, text) = match value["filename"].as_str() {
+                Some(f) => (format!("; filename=\"{f}\""), &value["text"]),
+                None => (String::new(), value),
+            };
+            let text = text.as_str().unwrap_or_default();
+            body.push_str(&format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"{file}\r\n\r\n{text}\r\n"));
+        }
+        body.push_str(&format!("--{BOUNDARY}--\r\n"));
+        (
+            format!("Content-Type: multipart/form-data; boundary={BOUNDARY}\r\n"),
+            body,
+        )
+    }
+
     /// A plain-HTTP request to `address` (an IP address, or a name the OS resolves; `port`,
     /// default 80), with `host` as its Host header (default the address): `method` (default
-    /// GET) and `path` (default /). Returns the `status`, the `location` header, and the `body`
+    /// GET) and `path` (default /), and `headers` beside. `form` is sent as a multipart form:
+    /// each field its text, or `{"filename", "text"}` for a file. Returns the `status`, the `location` header, and the `body`
     /// as text, read until the server closes.
     pub fn http(cmd: &Value, timeout: Duration) -> Result<Value, String> {
         use std::io::{Read, Write};
@@ -2544,7 +2567,15 @@ mod net {
         stream
             .set_read_timeout(Some(timeout))
             .map_err(|e| e.to_string())?;
-        let request = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let (kind, body) = form(&cmd["form"]);
+        let headers: String = cmd["headers"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some(format!("{k}: {}\r\n", v.as_str()?)))
+            .chain([kind])
+            .collect();
+        let request = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         stream
             .write_all(request.as_bytes())
             .map_err(|e| format!("send: {e}"))?;

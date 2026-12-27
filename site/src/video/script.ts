@@ -56,6 +56,7 @@ const ROUND = [
   'ble',
   'smartcard',
   'scanner',
+  'printer3d',
   'pen',
   'mouse',
   'keyboard',

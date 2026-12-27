@@ -49,6 +49,7 @@ pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
     // After usb, so a machine with usbip-win2 keeps real USB input devices.
     all.push(Box::new(sendinput::SendInputBackend));
     all.push(Box::new(pointer::PointerBackend));
+    all.push(Box::new(agent_hardware_usb::octoprint::PrintServerBackend));
     let _ = rt;
     all
 }

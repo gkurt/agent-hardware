@@ -150,6 +150,7 @@ impl Backend for UsbBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
+            | DeviceKind::Printer3d
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => None,
@@ -512,7 +513,7 @@ fn bound(kind: DeviceKind, tree: &Node) -> bool {
         // endpoints, the earphones and the microphone.
         DeviceKind::Headset => has("usbaudio") && has("HidUsb") && endpoints() >= 2,
         DeviceKind::Storage => has("disk"),
-        DeviceKind::Serial | DeviceKind::Gps => has("usbser"),
+        DeviceKind::Serial | DeviceKind::Gps | DeviceKind::Printer3d => has("usbser"),
         // The in-box CCID driver is a UMDF driver, so its service is the reflector.
         DeviceKind::Smartcard => has("WUDFRd"),
         // No driver binds a GUD device on Windows.
@@ -591,7 +592,7 @@ fn describe(kind: DeviceKind, id: &str, plugged: SystemTime, d: &mut Value) {
     let Some(tree) = sys::node(id) else { return };
     let nodes = tree.walk();
     match kind {
-        DeviceKind::Serial | DeviceKind::Gps => {
+        DeviceKind::Serial | DeviceKind::Gps | DeviceKind::Printer3d => {
             let ports: Vec<String> = nodes
                 .iter()
                 .filter_map(|n| sys::device_parameter(&n.instance_id, "PortName"))
@@ -731,6 +732,10 @@ impl Device for UsbDevice {
 
     fn midi(&self) -> Option<&dyn agent_hardware_core::MidiPort> {
         self.func.midi()
+    }
+
+    fn printer3d(&self) -> Option<&dyn agent_hardware_core::Printer3d> {
+        self.func.printer3d()
     }
 
     fn scanner(&self) -> Option<&dyn Scanner> {

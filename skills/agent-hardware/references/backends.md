@@ -47,12 +47,25 @@ On Windows hosts, QEMU uses WHPX when the Windows Hypervisor Platform is on (`--
 Otherwise the guest is emulated, and `vm start` gives a `warning`. Under WHPX the guest's CPU
 has no VMX or SVM, because WHPX offers guests no nested virtualization.
 
+### `network`
+
+A 3D printer as a print server on a localhost port, with OctoPrint's REST API: what slicers
+upload to. Nothing off the computer can reach it, and it needs no setup.
+
+- `os.url` and `os.api_key` are what a slicer asks for, with the host type OctoPrint. Every
+  request needs the key, in `X-Api-Key`, as a bearer token or as `?apikey=`.
+- It answers `/api/version`, `/api/files/local`, `/api/job`, `/api/printer` and its `tool`,
+  `bed`, `printhead` and `command`, `/api/connection` and `/api/printerprofiles`. It has no web
+  interface and no push updates.
+- `observed.connections` counts the HTTP connections.
+- On macOS, `network` is the backend of printers and scanners too: see below.
+
 ## Linux
 
 ### `pty`
 
-A serial port or GPS receiver as a pseudo-terminal, the same kind socat makes. Its path,
-`/dev/pts/N`, is in `os.tty_nodes`. A GPS receiver on it sends NMEA once a second.
+A serial port, GPS receiver or 3D printer as a pseudo-terminal, the same kind socat makes. Its
+path, `/dev/pts/N`, is in `os.tty_nodes`. A GPS receiver on it sends NMEA once a second.
 
 - It needs no setup and no kernel module, so it works in containers.
 - It has no modem lines, so `signal` fails with `UNSUPPORTED`.
@@ -123,8 +136,8 @@ fallback without a driver for those two kinds.
 
 ### `com0com`
 
-A serial port or GPS receiver as one end of a com0com null-modem pair. Apps open the other
-end, which `os.com_ports` names.
+A serial port, GPS receiver or 3D printer as one end of a com0com null-modem pair. Apps open
+the other end, which `os.com_ports` names.
 
 - Bytes and breaks go through. So do the app's DTR and RTS, shown in `observed.dtr` and
   `observed.rts`.
@@ -196,7 +209,8 @@ development-builds.md.
 
 ### `pty`
 
-The only backend for serial ports and GPS receivers. It works as on Linux, except that
+The only backend for serial ports and GPS receivers, and the one for a 3D printer's serial
+port. It works as on Linux, except that
 `observed.line` shows what the app set. `signal` fails with `UNSUPPORTED`.
 
 ### `diskimage`

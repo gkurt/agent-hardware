@@ -1,0 +1,84 @@
+{
+  "name": "printer3d-network",
+  "about": "A slicer sends a print to the 3D printer's print server through OctoPrint's API: the connection test, an upload that starts printing, and the job's progress. Without the key it gets nothing, and a model that is not sliced is refused.",
+  "kind": "printer3d",
+  "via": ["network"],
+  "skip": {
+    "guest": "the print server is on the VM host's localhost, not in the guest"
+  },
+  "steps": [
+    { "plug": "printer3d", "as": "p3d" },
+    { "run": ["printer3d", "$p3d", "speed=1000"] },
+    { "native": { "do": "http", "address": "127.0.0.1", "port": "$p3d.os.port", "path": "/api/version" }, "check": { "status": 403 } },
+    {
+      "native": {
+        "do": "http",
+        "address": "127.0.0.1",
+        "port": "$p3d.os.port",
+        "path": "/api/version",
+        "headers": { "X-Api-Key": "$p3d.os.api_key" }
+      },
+      "check": { "status": 200, "body": { "$contains": "OctoPrint" } }
+    },
+    {
+      "native": {
+        "do": "http",
+        "address": "127.0.0.1",
+        "port": "$p3d.os.port",
+        "method": "POST",
+        "path": "/api/files/local",
+        "headers": { "X-Api-Key": "$p3d.os.api_key" },
+        "form": { "file": { "filename": "cube.3mf", "text": "PK" } }
+      },
+      "check": { "status": 415 }
+    },
+    {
+      "native": {
+        "do": "http",
+        "address": "127.0.0.1",
+        "port": "$p3d.os.port",
+        "method": "POST",
+        "path": "/api/files/local",
+        "headers": { "X-Api-Key": "$p3d.os.api_key" },
+        "form": {
+          "print": "true",
+          "file": {
+            "filename": "square.gcode",
+            "text": "G28\nM190 S60\nM109 S210\nG90\nM83\n;LAYER_CHANGE\n;TYPE:Skirt\nG1 X5 Y5 Z0.2 F6000\nG1 X95 E3\n;TYPE:External perimeter\nG1 X10 Y10\nG1 X30 E1\nG1 Y30 E1\nG1 X10 E1\nG1 Y10 E1\nM104 S0\nM140 S0\nM84\n"
+          }
+        }
+      },
+      "check": { "status": 201, "body": { "$contains": "\"effectivePrint\":true" } }
+    },
+    { "run": ["wait", "$p3d", "--until", "observed.print.state=completed", "--timeout-ms", "10000"] },
+    {
+      "run": ["jobs", "$p3d"],
+      "check": {
+        "jobs": {
+          "$contains": { "name": "square.gcode", "state": "completed", "layers": 1, "size_mm": [20.0, 20.0, 0.2], "size_of": "model" }
+        }
+      }
+    },
+    {
+      "native": {
+        "do": "http",
+        "address": "127.0.0.1",
+        "port": "$p3d.os.port",
+        "path": "/api/job",
+        "headers": { "X-Api-Key": "$p3d.os.api_key" }
+      },
+      "check": { "status": 200, "body": { "$contains": "\"completion\":100.0" } }
+    },
+    { "run": ["printer3d", "$p3d", "offline"] },
+    {
+      "native": {
+        "do": "http",
+        "address": "127.0.0.1",
+        "port": "$p3d.os.port",
+        "path": "/api/printer",
+        "headers": { "X-Api-Key": "$p3d.os.api_key" }
+      },
+      "check": { "status": 409 }
+    }
+  ]
+}

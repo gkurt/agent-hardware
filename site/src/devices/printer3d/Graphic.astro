@@ -1,0 +1,21 @@
+---
+// A 3D printer, 120 × 112: a gantry over a bed, a nozzle that sweeps along it and climbs, and a vase that grows under
+// the nozzle. The light blinks while the printer is out of filament. The cord goes in at its left side.
+---
+
+<path class="sh" d="M10 0 H110 Q116 0 116 6 V92 H102 V14 H18 V92 H4 V6 Q4 0 10 0 Z"></path>
+<rect class="tn thin" x="24" y="82" width="72" height="6" rx="2"></rect>
+<!-- The vase shows only up to the nozzle's height: device.ts moves the clip's top edge. -->
+<clipPath id="p3dClip"><rect id="p3dGrown" x="24" y="82" width="72" height="0"></rect></clipPath>
+<g clip-path="url(#p3dClip)">
+  <path class="tn thin" d="M48 82 C38 70 44 62 50 54 C54 48 52 44 48 40 H72 C68 44 66 48 70 54 C76 62 82 70 72 82 Z"></path>
+  <path class="ln hair mu" d="M44 74 H76 M45 66 H75 M50 58 H70 M52 50 H68"></path>
+</g>
+<g id="p3dGantry">
+  <rect class="dk ns" x="18" y="66" width="84" height="4"></rect>
+  <g id="p3dHead">
+    <path class="gl thin" d="M52 58 H68 V73 L62 80 H58 L52 73 Z"></path>
+  </g>
+</g>
+<path class="tn body" d="M0 92 H120 V104 Q120 112 112 112 H8 Q0 112 0 104 Z"></path>
+<circle id="p3dLed" class="led" cx="104" cy="102" r="4"></circle>

@@ -1,6 +1,6 @@
 ---
 name: agent-hardware
-description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers, scanners, MIDI keyboards, network and Bluetooth adapters and monitors into the computer and drive them, with BLE peripherals and Bluetooth keyboards, mice, serial ports and earbuds in range, to test or operate software that reads real input devices, draws on a second screen, plays sound, uses removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints or scans a document, plays or listens to MIDI, talks to a device over a serial port or Bluetooth, joins a network the agent controls, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use it when an app needs real devices, hotplug, or hardware with no injection API.
+description: Plug emulated keyboards, mice, gamepads, touchscreens, pens, webcams, microphones, speakers, headsets, USB sticks, serial ports, FIDO2 security keys, GPS receivers, motion and light sensors, batteries, smart card readers, printers, 3D printers, scanners, MIDI keyboards, network and Bluetooth adapters and monitors into the computer and drive them, with BLE peripherals and Bluetooth keyboards, mice, serial ports and earbuds in range, to test or operate software that reads real input devices, draws on a second screen, plays sound, uses removable drives, takes touch or stylus input, signs in with a passkey, security key or smart card (PIV), prints or scans a document, slices or sends G-code to a 3D printer, plays or listens to MIDI, talks to a device over a serial port or Bluetooth, joins a network the agent controls, follows a location, reacts to rotation or ambient light, or handles low battery and power loss; or boot a QEMU virtual machine and plug the same devices into it. Use it when an app needs real devices, hotplug, or hardware with no injection API.
 ---
 
 # agent-hardware
@@ -123,6 +123,13 @@ printer                          # IPP Everywhere over USB; Linux and Windows
   jobs prn1 --out ./printed      # what apps printed, as received; raster pages also as PNG
   printer prn1 out-of-paper      # jam, offline, toner-low; ready clears them all
 
+3D printer                       # Marlin G-code on a serial port; --via network for slicers
+  plug printer3d                 # os.tty_nodes or os.com_ports; network: os.url, os.api_key (OctoPrint)
+  printer3d p3d1 speed=1000      # 1 is real time; volume=256x256x256
+  jobs p3d1 --out ./printed      # each print's layers, size, filament; its G-code and a picture
+  printer3d p3d1 out-of-filament # door-open, jam, thermal-runaway, offline; ready clears them all
+  printer3d p3d1 pause           # resume, cancel
+
 scanner                          # eSCL over USB; Linux and Windows; plug printer --scanner for both
   plug scanner
   load scan1 ./letter.pdf        # on the glass; --adf stacks pages in the feeder; test-page, blank
@@ -198,15 +205,16 @@ that works on the host.
 |---|---|---|
 | all | `usb` (default) | every kind: a USB device the OS binds its own driver to |
 | all | `vm` (`--vm <name>`) | every kind, into a QEMU guest |
+| all | `network` | printer3d (a print server on localhost, for slicers) |
 | Linux | `uinput` | keyboard, mouse, gamepad, touchscreen, pen (reports itself as virtual) |
-| Linux | `pty`, `pulse` | serial, gps; microphone, speaker (no setup: containers, WSLg) |
+| Linux | `pty`, `pulse` | serial, gps, printer3d; microphone, speaker (no setup: containers, WSLg) |
 | Windows | `sendinput`, `pointer` | keyboard, mouse; touchscreen, pen (injected, no driver) |
 | Windows | `dshow`, `mf` | camera |
-| Windows | `cable`, `com0com`, `idd` | microphone, speaker; serial, gps; display |
+| Windows | `cable`, `com0com`, `idd` | microphone, speaker; serial, gps, printer3d; display |
 | macOS | `iohid` | keyboard, mouse, gamepad, touchscreen, pen, security-key, sensors, battery |
 | macOS | `cgevent` | keyboard, mouse (posted input, where `iohid` is unavailable) |
 | macOS | `hal`, `cmio`, `ifd` | microphone, speaker, headset; camera; smart card |
-| macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi`, `network` | serial, gps; storage; display; midi; printer, scanner |
+| macOS | `pty`, `diskimage`, `cgvirtual`, `coremidi`, `network` | serial, gps, printer3d; storage; display; midi; printer, scanner |
 | macOS | `tunnel` | network (a packet tunnel, a VPN, with Network Extensions) |
 
 `install`, `setup`, `uninstall` and `teardown` change the host. Run them only when the user

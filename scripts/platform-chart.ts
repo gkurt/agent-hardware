@@ -1,4 +1,4 @@
-// Draws docs/images/platform-support.svg: how many of the 23 device kinds each platform can
+// Draws docs/images/platform-support.svg: how many of the 24 device kinds each platform can
 // plug, from API.md's "Platform status" and "Cloud sandboxes". It is for people to read at a
 // glance, so it shows counts and nothing else: the details are in API.md. Rerun it when either
 // section changes:
@@ -8,37 +8,37 @@
 type Guest = 'kvm' | 'emulated' | null;
 type Row = { name: string; host: number; guestOnly: number; guest: Guest };
 
-const KINDS = 23;
+const KINDS = 24;
 
 const OWN: Row[] = [
-  { name: 'Linux PC', host: 23, guestOnly: 0, guest: null },
+  { name: 'Linux PC', host: 24, guestOnly: 0, guest: null },
   // the Bluetooth adapter only where the PC has no radio of its own, which the README notes
-  { name: 'Windows 11', host: 23, guestOnly: 0, guest: null },
+  { name: 'Windows 11', host: 24, guestOnly: 0, guest: null },
   // WSL's kernel lacks gud, so displays go in a guest. Its cdc_ncm binds the network
   // adapter, but WSL leaves the interface down, so that is checked in a guest too.
-  { name: 'WSL2', host: 21, guestOnly: 2, guest: 'kvm' },
+  { name: 'WSL2', host: 22, guestOnly: 2, guest: 'kvm' },
   // Every kind but the Bluetooth adapter and BLE peripherals: macOS takes no Bluetooth
   // controller. The touchscreen and sensors count, though only apps that read HID devices see
   // them. Guests on a Mac are untested, so none count.
-  { name: 'macOS (released app)', host: 21, guestOnly: 0, guest: null },
+  { name: 'macOS (released app)', host: 22, guestOnly: 0, guest: null },
 ];
 
-// pty is serial and gps, pulse is microphone and speaker, and uinput adds keyboard, mouse,
+// pty is serial, gps and the 3D printer, pulse is microphone and speaker, and uinput adds keyboard, mouse,
 // gamepad, touchscreen and pen. linux-azure has no sound, so headset and midi go in a guest.
 // The network adapter is checked only in a guest so far, and no sandbox kernel has btusb, so
 // the Bluetooth adapter and BLE peripherals go in a guest too.
 const CLOUD: Row[] = [
-  { name: 'GitHub Actions (Ubuntu)', host: 18, guestOnly: 5, guest: 'kvm' },
-  { name: 'Cloud VM, stock Ubuntu kernel', host: 18, guestOnly: 5, guest: 'emulated' },
-  { name: 'Cloudflare Sandbox', host: 4, guestOnly: 19, guest: 'kvm' },
-  { name: 'E2B', host: 9, guestOnly: 14, guest: 'emulated' },
-  { name: 'Modal, VM runtime', host: 9, guestOnly: 14, guest: 'emulated' },
-  { name: 'Fly.io Machines', host: 4, guestOnly: 19, guest: 'emulated' },
-  { name: 'Fly.io Sprites', host: 4, guestOnly: 19, guest: 'emulated' },
-  { name: 'Vercel Sandbox', host: 4, guestOnly: 19, guest: 'emulated' },
-  { name: 'Modal, gVisor', host: 4, guestOnly: 19, guest: 'emulated' },
-  { name: 'Claude Code on the web', host: 4, guestOnly: 19, guest: 'emulated' },
-  { name: 'Codex, Replit, CodeSandbox, Cloud Shell', host: 4, guestOnly: 19, guest: 'emulated' },
+  { name: 'GitHub Actions (Ubuntu)', host: 19, guestOnly: 5, guest: 'kvm' },
+  { name: 'Cloud VM, stock Ubuntu kernel', host: 19, guestOnly: 5, guest: 'emulated' },
+  { name: 'Cloudflare Sandbox', host: 5, guestOnly: 19, guest: 'kvm' },
+  { name: 'E2B', host: 10, guestOnly: 14, guest: 'emulated' },
+  { name: 'Modal, VM runtime', host: 10, guestOnly: 14, guest: 'emulated' },
+  { name: 'Fly.io Machines', host: 5, guestOnly: 19, guest: 'emulated' },
+  { name: 'Fly.io Sprites', host: 5, guestOnly: 19, guest: 'emulated' },
+  { name: 'Vercel Sandbox', host: 5, guestOnly: 19, guest: 'emulated' },
+  { name: 'Modal, gVisor', host: 5, guestOnly: 19, guest: 'emulated' },
+  { name: 'Claude Code on the web', host: 5, guestOnly: 19, guest: 'emulated' },
+  { name: 'Codex, Replit, CodeSandbox, Cloud Shell', host: 5, guestOnly: 19, guest: 'emulated' },
 ];
 
 // most on the computer itself first, then the faster guests

@@ -25,6 +25,7 @@ export const tour: Step[] = [
   ...steps('printer', 0, 1, 0, 1),
   ...steps('midi', 0, 1),
   ...steps('scanner', 0, 1, 2, 1, 2),
+  ...steps('printer3d', 0, 1, 0, 1),
   ...steps('network', 0, 1),
   ...steps('bluetooth', 0),
   ...steps('ble', 0, 1),

@@ -5,8 +5,8 @@
 //! Bonjour finds, and ImageCaptureCore (Image Capture, Preview) scans from the eSCL scanners
 //! it finds (AirScan).
 //!
-//! - The server listens on 127.0.0.1 only, on a port the OS picks. Nothing off this Mac can
-//!   reach it.
+//! - The server ([`LoopbackServer`]) listens on 127.0.0.1 only, on a port the OS picks.
+//!   Nothing off this Mac can reach it.
 //! - Bonjour announces it on this Mac only (`kDNSServiceInterfaceIndexLocalOnly`), as
 //!   `_ipp._tcp` with AirPrint's `_universal` subtype (a printer) and as `_uscan._tcp` (a
 //!   scanner, or a printer plugged with `--scanner`, under the printer's name), with
@@ -22,19 +22,16 @@
 //!   deletes the queues of daemons that are gone. Without the right, the printer is still
 //!   announced, and `get` says why there is no queue.
 
-use agent_hardware_core::http::{self, HttpConnection, HttpEvent};
 use agent_hardware_core::{
     Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, InputEvent, PlugSpec, Printer,
     Result, Scanner, State, Via,
 };
+use agent_hardware_usb::loopback::LoopbackServer;
 use agent_hardware_usb::printer::MAX_DOCUMENT;
 use agent_hardware_usb::PrinterServices;
 use serde_json::{json, Value};
 use std::ffi::{c_char, c_void, CString};
-use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 type DNSServiceRef = *mut c_void;
@@ -477,7 +474,7 @@ impl Backend for NetworkBackend {
             }
         };
         let server = Server::start(Arc::new(services), &spec.id)?;
-        let port = server.port;
+        let port = server.http.port();
         let mut registrations = Vec::new();
         if let Some(printer) = server.services.service() {
             let uuid = printer.uuid();
@@ -564,107 +561,23 @@ impl Backend for NetworkBackend {
     }
 }
 
-/// The HTTP server on a loopback port: a thread accepting, and one per connection.
+/// The printer's and scanner's services on a loopback port.
 struct Server {
     services: Arc<PrinterServices>,
-    port: u16,
-    stop: Arc<AtomicBool>,
-    /// Every open connection, so unplug can close them.
-    open: Arc<Mutex<Vec<TcpStream>>>,
-    connections: Arc<AtomicU64>,
+    http: LoopbackServer,
 }
 
 impl Server {
     fn start(services: Arc<PrinterServices>, id: &str) -> Result<Server> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .map_err(|e| Error::from_io("listening on a localhost port", &e))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| Error::from_io("reading the port", &e))?
-            .port();
-        let server = Server {
-            services,
-            port,
-            stop: Arc::new(AtomicBool::new(false)),
-            open: Arc::default(),
-            connections: Arc::default(),
-        };
-        let (services, stop, open, connections) = (
-            server.services.clone(),
-            server.stop.clone(),
-            server.open.clone(),
-            server.connections.clone(),
-        );
-        let id = id.to_string();
-        std::thread::Builder::new()
-            .name(format!("ipp {id}"))
-            .spawn(move || {
-                for stream in listener.incoming() {
-                    if stop.load(Ordering::Acquire) {
-                        return;
-                    }
-                    let Ok(stream) = stream else { continue };
-                    connections.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(clone) = stream.try_clone() {
-                        let mut open = open.lock().unwrap_or_else(|e| e.into_inner());
-                        open.retain(|s| s.peer_addr().is_ok());
-                        open.push(clone);
-                    }
-                    let services = services.clone();
-                    let _ = std::thread::Builder::new()
-                        .name(format!("ipp {id} client"))
-                        .spawn(move || serve(stream, &services));
-                }
-            })
-            .map_err(|e| Error::from_io("starting the server thread", &e))?;
-        Ok(server)
-    }
-
-    fn stop(&self) {
-        self.stop.store(true, Ordering::Release);
-        // Wake the accept loop to see `stop`.
-        let _ = TcpStream::connect(("127.0.0.1", self.port));
-        for stream in self
-            .open
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .drain(..)
-        {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
-    }
-}
-
-/// Answer one client's requests until it closes, asks to close, or sends what is not HTTP.
-fn serve(mut stream: TcpStream, services: &PrinterServices) {
-    // A request's body may be a whole document; past that the request is answered as
-    // truncated, as over IPP-USB.
-    let mut connection = HttpConnection::new(MAX_DOCUMENT + 64 * 1024);
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = match stream.read(&mut buf) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => n,
-        };
-        for event in connection.push(&buf[..n]) {
-            let (reply, close) = match event {
-                HttpEvent::Continue => (b"HTTP/1.1 100 Continue\r\n\r\n".to_vec(), false),
-                HttpEvent::Request(req) => {
-                    let close = req
-                        .header("connection")
-                        .is_some_and(|c| c.eq_ignore_ascii_case("close"));
-                    (services.answer(req).now(), close)
-                }
-                HttpEvent::Malformed => (
-                    http::response(400, "Bad Request", "text/plain", b"malformed request\n"),
-                    true,
-                ),
-            };
-            if stream.write_all(&reply).is_err() || close {
-                let _ = stream.shutdown(Shutdown::Both);
-                return;
-            }
-        }
+        let answering = services.clone();
+        // A request's body may be a whole document; past that the request is answered as
+        // truncated, as over IPP-USB.
+        let http = LoopbackServer::start(
+            &format!("ipp {id}"),
+            MAX_DOCUMENT + 64 * 1024,
+            Arc::new(move |req| answering.answer(req).now()),
+        )?;
+        Ok(Server { services, http })
     }
 }
 
@@ -689,7 +602,7 @@ impl Device for NetworkDevice {
     }
 
     fn details(&self) -> Value {
-        let port = self.server.port;
+        let port = self.server.http.port();
         let mut d = json!({ "name": self.name, "port": port, "bonjour": self.announced });
         if self.server.services.service().is_some() {
             d["uri"] = json!(format!("ipp://localhost:{port}/ipp/print"));
@@ -711,7 +624,7 @@ impl Device for NetworkDevice {
 
     fn observed(&self) -> Value {
         let mut v = self.server.services.view();
-        v["connections"] = json!(self.server.connections.load(Ordering::Relaxed));
+        v["connections"] = json!(self.server.http.connections());
         v
     }
 
@@ -752,7 +665,7 @@ impl Drop for NetworkDevice {
     fn drop(&mut self) {
         self.queue.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.registrations.clear();
-        self.server.stop();
+        self.server.http.stop();
     }
 }
 

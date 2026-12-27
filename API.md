@@ -45,6 +45,7 @@ also read it with `agent-hardware skills get`. Its details are in
 | `smartcard` | `card1` | a CCID reader with a PIV card in it |
 | `printer` | `prn1` | an IPP Everywhere printer over USB. `jobs` reads back what apps printed. With `--scanner`, it scans too |
 | `scanner` | `scan1` | an eSCL scanner over USB, with a glass and a document feeder. `load` puts paper in, and `scans` reads back what apps scanned |
+| `printer3d` | `p3d1` | a filament 3D printer that speaks Marlin's G-code over a serial port. `--via network`, it is a print server that slicers upload to, with OctoPrint's API. `jobs` reads back what was printed |
 | `midi` | `midi1` | a USB MIDI interface. Apps see a MIDI port both ways: `midi` and `play` send to them, and `read` and `expect` take what they send |
 | `network` | `net1` | a USB Ethernet adapter. Its cable leads to a small network the agent controls: DHCP, DNS, fake hosts, flow rules and link conditions. `record` captures it as pcapng. Linux and Windows |
 | `bluetooth` | `bt1` | a USB Bluetooth adapter, Bluetooth 4.2, which the OS's own Bluetooth stack drives. `get` shows what the host set it to. BLE peripherals plugged with `plug ble` are in range of it. Linux, and Windows without a radio of its own |
@@ -178,6 +179,46 @@ converts:
 While the printer is stopped (out of paper, jammed or offline), a job it gets waits as
 `processing-stopped`. It completes when `printer prn1 ready` clears the condition. The host
 sees the conditions as IPP's `printer-state-reasons` and the USB port status.
+
+3D printing:
+
+```sh
+agent-hardware plug printer3d                   # a Marlin printer on a serial port: os.tty_nodes, os.com_ports
+agent-hardware plug printer3d --via network     # a print server for slicers: os.url and os.api_key
+agent-hardware printer3d p3d1 speed=1000        # 1000 printer seconds in one; 1 is real time
+agent-hardware wait p3d1 --until observed.print.state=completed --timeout-ms 600000
+agent-hardware jobs p3d1 --out ./printed        # each print's G-code, and a picture of what it laid
+agent-hardware printer3d p3d1 out-of-filament   # door-open, jam, thermal-runaway, offline; ready clears them
+agent-hardware printer3d p3d1 pause             # resume, cancel: the printer's own buttons
+```
+
+Print to it in one of two ways:
+
+- **Over the serial port**, as Pronterface, Cura and OctoPrint do. The printer answers as Marlin
+  does: `ok` for each line, temperatures, checksums and resends, pauses, and printing from its
+  SD card. Any baud rate works over USB; use 115200 on macOS.
+- **Over the network**, as PrusaSlicer and OrcaSlicer do. Add a physical printer of host type
+  OctoPrint, with the `url` and `api_key` that `get` shows. The server is on 127.0.0.1 only. It
+  takes sliced G-code (`.gcode`, `.gco`, `.g`), and refuses a model such as a `.3mf` or `.stl`
+  with status 415, as OctoPrint does. A slicer turns a model into G-code.
+
+`jobs` lists every print: its name, state, lines, layers, size, filament and printer time.
+`size_mm` is measured to the middle of the outer lines, so a part is about a line's width larger.
+It is the model's alone where the slicer's comments tell it from the skirt and supports
+(`size_of` says `model`). Hosts strip comments as they send, so a print over serial is measured
+whole. `--out` saves each print as `print-<id>.gcode`, and draws what it laid as
+`print-<id>.png`: from the front and above, and straight down on the bed.
+
+- Out of filament or with the door open, a print pauses until the condition is cleared, and the
+  host is told.
+- A jam is not noticed, as on most printers: the print goes on and lays nothing.
+  `not_laid.jammed_mm` counts what is missing.
+- `thermal-runaway` halts the printer and `offline` cuts its power. Either loses the print.
+  `ready` starts the printer again. It also does after a host's emergency stop (M112).
+
+The print space is 220 x 220 x 250 mm. `printer3d p3d1 volume=256x256x256` changes it. The
+simulation has no acceleration, so prints take somewhat less printer time than on a real one,
+and it does not know if a part would warp, sag or come loose.
 
 Scanning:
 
@@ -740,10 +781,11 @@ Lighter backends need less setup, or none:
 | `--via` | Kinds | What it is |
 |---|---|---|
 | `uinput` | keyboard, mouse, gamepad, touchscreen, pen | a kernel input device. It reports itself as virtual |
-| `pty` | serial, gps | a pseudo-terminal, `/dev/pts/N`, like the ones socat makes. It has no modem lines |
+| `pty` | serial, gps, printer3d | a pseudo-terminal, `/dev/pts/N`, like the ones socat makes. It has no modem lines |
 | `pulse` | microphone, speaker | a virtual device in PipeWire or PulseAudio |
+| `network` | printer3d | a print server on a localhost port, with OctoPrint's API |
 
-`pty` and `pulse` need no setup, so they work in containers and under WSLg.
+`pty`, `pulse` and `network` need no setup, so they work in containers and under WSLg.
 
 ### Windows
 
@@ -757,8 +799,9 @@ its in-box class drivers. The lighter backends need nothing signed:
 | `dshow` | camera | a DirectShow camera registered for the current user |
 | `mf` | camera | a Windows 11 virtual camera every app sees |
 | `cable` | microphone, speaker | an endpoint of an installed virtual audio cable such as VB-CABLE |
-| `com0com` | serial, gps | one end of a com0com null-modem pair |
+| `com0com` | serial, gps, printer3d | one end of a com0com null-modem pair |
 | `idd` | display | a monitor on agent-hardware's own Indirect Display driver |
+| `network` | printer3d | a print server on a localhost port, with OctoPrint's API |
 
 Without usbip-win2, keyboards and mice fall back to `sendinput`, and touchscreens and pens
 fall back to `pointer`. This is like Linux falling back to uinput. `plug` warns how their input
@@ -775,9 +818,10 @@ differs from a real device's.
 | `ifd` | smartcard | a reader of a reader driver that `setup` installs |
 | `diskimage` | storage | a disk image attached as a removable disk |
 | `cgvirtual` | display | a CoreGraphics virtual display. Needs the Screen Recording permission |
-| `pty` | serial, gps | a pseudo-terminal, `/dev/ttysNNN` |
+| `pty` | serial, gps, printer3d | a pseudo-terminal, `/dev/ttysNNN` |
 | `coremidi` | midi | a CoreMIDI virtual source and destination for each port |
 | `network` | printer, scanner | an IPP Everywhere printer or eSCL scanner on a localhost port, announced with Bonjour. Adding a printer's queue takes the `_lpadmin` group |
+| `network` | printer3d | a print server on a localhost port, with OctoPrint's API |
 | `tunnel` | network | a packet tunnel (a VPN, `utunN`) of agent-hardware's network extension. Needs a signed `AgentHardware.app` with Network Extensions |
 
 [references/backends.md](skills/agent-hardware/references/backends.md) says what each
@@ -909,6 +953,11 @@ printer, `plug` adds a print queue for it, which takes the `_lpadmin` group that
 admin has. Without it, the printer is announced with Bonjour, and `lp` prints to it, but apps
 list no queue.
 
+The 3D printer's serial port is a pseudo-terminal, which programs that look for USB serial ports
+do not list: name its path (`os.tty_nodes`) instead. In OctoPrint that is "Additional serial
+ports". Programs that set non-standard baud rates with macOS's own call (IOSSIOSPEED), as
+pyserial does for 250000, fail on it, so use 115200. Slicers upload to it `--via network`.
+
 The MIDI device is CoreMIDI virtual ports (`coremidi`), not a USB device. Apps list them as
 they list an instrument's ports. A message sent while no app has the port open is lost, as
 on a cable with nothing at its other end: there is no USB buffer to hold it.
@@ -922,14 +971,15 @@ Cloud sandboxes for agents run your code on a kernel you can't change. Some are 
 whose kernel is built without module support, and others are containers or gVisor, where no
 device module can be loaded at all. So what works depends on what the provider built in.
 
-The chart sums the matrix up, with your own computer for comparison: how many of the 23 kinds
+The chart sums the matrix up, with your own computer for comparison: how many of the 24 kinds
 plug in on the computer itself, and how many only in a QEMU guest, with KVM or emulated.
 
-![Which devices agent-hardware supports, by platform: how many of its 23 kinds plug in on the computer itself, and how many only in a VM](docs/images/platform-support.svg)
+![Which devices agent-hardware supports, by platform: how many of its 24 kinds plug in on the computer itself, and how many only in a VM](docs/images/platform-support.svg)
 
 Each column is a group of features, by the kernel support it needs:
 
-- **pty**: `serial` and `gps` as a pseudo-terminal. It needs nothing from the kernel.
+- **pty**: `serial`, `gps` and `printer3d` as a pseudo-terminal. It needs nothing from the
+  kernel. The 3D printer's print server (`network`) works wherever `pty` does.
 - **pulse**: `microphone` and `speaker` in PipeWire or PulseAudio. It needs no sound card,
   so it works on a kernel without sound support.
 - **uinput**: `keyboard`, `mouse`, `gamepad`, `touchscreen` and `pen` as kernel input

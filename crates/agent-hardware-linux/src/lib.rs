@@ -38,6 +38,7 @@ pub fn backends(rt: tokio::runtime::Handle) -> Vec<Box<dyn Backend>> {
         Box::new(pty::PtyBackend),
         Box::new(pulse::PulseBackend),
         Box::new(uinput::UinputBackend),
+        Box::new(agent_hardware_usb::octoprint::PrintServerBackend),
     ]
 }
 

@@ -139,6 +139,7 @@ impl Device {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
+            | DeviceKind::Printer3d
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => UsbFunction::new(&spec).map_err(js_error)?,
@@ -310,6 +311,7 @@ impl Device {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
+            | DeviceKind::Printer3d
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => {
@@ -489,7 +491,8 @@ impl Device {
 
     /// What a device with its own clock does when it is due (a page has no threads): a GPS
     /// receiver writes its epoch, a sensor hub reports the sensors due, a printer ends a raw
-    /// job whose bytes stopped, a Bluetooth adapter ends an inquiry. Returns the
+    /// job whose bytes stopped, a 3D printer prints on and answers, a Bluetooth adapter ends an
+    /// inquiry. Returns the
     /// milliseconds until it is due again, or `undefined` for a device without a clock.
     pub fn tick(&self) -> Option<u32> {
         match &self.usb {
@@ -526,6 +529,10 @@ impl Device {
             | UsbFunction::Midi(_) => None,
             // The guest has no cdc_ncm, so no frames cross the cable to come due later.
             UsbFunction::Network(_) => None,
+            UsbFunction::Printer3d(printer) => {
+                printer.tick();
+                Some(10)
+            }
             // An inquiry ends when its time is up.
             UsbFunction::Bluetooth(adapter) => {
                 agent_hardware_usb::Function::tick(adapter.as_ref());

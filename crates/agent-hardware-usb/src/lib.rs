@@ -28,6 +28,8 @@
 //!   daemon runs.
 //! - [`printer`] and [`UsbPrinter`]: a printer (Printer Class, IPP over USB), with [`ipp`] its
 //!   protocol; and a scanner, alone or in the same device, with [`escl`] its protocol.
+//! - [`printer3d`] and [`UsbPrinter3d`]: a 3D printer (Marlin's G-code over CDC-ACM), and
+//!   [`octoprint`]: the same printer as a print server on a localhost port.
 //! - [`pad`]: game controllers that speak their own protocol: [`xbox`] (Xbox 360, XInput),
 //!   [`gip`] (Xbox One, Series and Elite 2), [`playstation`] (DualSense, DualSense Edge,
 //!   DualShock 4), [`switch`] (Switch Pro Controller), [`switch2`] (Switch 2 Pro Controller)
@@ -56,13 +58,18 @@ pub mod hid;
 pub mod hid_bridge;
 pub mod hid_reports;
 pub mod ipp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod loopback;
 pub mod midi;
 pub mod msc;
 pub mod ncm;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod octoprint;
 pub mod pad;
 pub mod piv;
 pub mod playstation;
 pub mod printer;
+pub mod printer3d;
 pub mod sensors;
 pub mod speaker;
 pub mod steam;
@@ -98,6 +105,7 @@ pub use ncm::UsbNcm;
 pub use pad::Controller;
 pub use playstation::{PlayStationPad, Sony};
 pub use printer::{PrintService, PrinterServices, UsbPrinter};
+pub use printer3d::{SerialPrinter, SharedMachine, UsbPrinter3d};
 pub use sensors::SensorHub;
 pub use server::{serve, standard, ControlReply, Function, Setup};
 pub use speaker::{SpeakerView, UacSpeaker};

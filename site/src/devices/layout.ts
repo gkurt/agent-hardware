@@ -234,6 +234,22 @@ export const layout: Record<string, Placement> = {
     port: { at: [2, 74], dir: 'right' },
     arm: { from: [940, 512], dir: 'right' },
   },
+  // in the corner under the scanner: its cord runs between the card reader's label and the pen
+  printer3d: {
+    at: [1286, 632],
+    size: [120, 112],
+    tone: 'lilac',
+    label: 'below',
+    port: { at: [2, 100], dir: 'right' },
+    arm: {
+      from: [936, 526],
+      dir: [0.86, 0.5],
+      via: [
+        [1036, 592],
+        [1190, 634],
+      ],
+    },
+  },
 };
 
 /** Where the label's text starts, in the graphic's coordinates, and which end of the text that is. */

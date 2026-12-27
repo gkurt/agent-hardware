@@ -359,6 +359,7 @@ pub fn report_descriptor(kind: DeviceKind) -> Option<&'static [u8]> {
         | DeviceKind::Display
         | DeviceKind::Printer
         | DeviceKind::Scanner
+        | DeviceKind::Printer3d
         | DeviceKind::Midi
         | DeviceKind::Network
         | DeviceKind::Bluetooth
@@ -508,6 +509,7 @@ pub fn interface(kind: DeviceKind) -> Option<HidInterface> {
         | DeviceKind::Headset
         | DeviceKind::Printer
         | DeviceKind::Scanner
+        | DeviceKind::Printer3d
         | DeviceKind::Midi
         | DeviceKind::Network
         | DeviceKind::Bluetooth
@@ -698,6 +700,7 @@ pub fn report(state: &State) -> Vec<u8> {
         | State::Display { .. }
         | State::Printer(_)
         | State::Scanner(_)
+        | State::Printer3d(_)
         | State::Midi(_)
         | State::Network(_)
         | State::Bluetooth { .. }

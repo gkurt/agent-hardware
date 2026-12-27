@@ -237,7 +237,7 @@ impl Backend for Com0comBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        &[DeviceKind::Serial, DeviceKind::Gps]
+        &[DeviceKind::Serial, DeviceKind::Gps, DeviceKind::Printer3d]
     }
 
     fn status(&self) -> BackendStatus {
@@ -254,7 +254,7 @@ impl Backend for Com0comBackend {
     }
 
     fn plug(&self, spec: &PlugSpec) -> Result<Box<dyn Device>> {
-        if !matches!(spec.kind, DeviceKind::Serial | DeviceKind::Gps) {
+        if !self.kinds().contains(&spec.kind) {
             return Err(Error::new(
                 ErrorCode::Unsupported,
                 format!("a com0com port cannot be a {}", spec.kind.name()),
@@ -300,6 +300,13 @@ impl Backend for Com0comBackend {
                     };
                     if spec.kind == DeviceKind::Gps {
                         return Ok(Box::new(Receiver::start(device, &spec.id)?));
+                    }
+                    if spec.kind == DeviceKind::Printer3d {
+                        return Ok(Box::new(agent_hardware_usb::SerialPrinter::start(
+                            Box::new(device),
+                            &spec.name,
+                            &spec.serial,
+                        )?));
                     }
                     return Ok(Box::new(device));
                 }
@@ -537,6 +544,10 @@ impl SerialPort for Port {
 
     fn inbox(&self) -> MutexGuard<'_, Inbox> {
         self.inbox.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn open(&self) -> Option<bool> {
+        self.program_open(self.lock().modem)
     }
 
     fn signal(&self, lines: ModemLines, events: &[LineEvent]) -> Result<()> {

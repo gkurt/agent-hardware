@@ -7,12 +7,12 @@ use crate::{
     hid, BatteryDevice, CardReader, CdcAcm, Controller, FidoKey, FileStore, Function, GipPad,
     GpsDevice, GudDisplay, HidDevice, MscDevice, PlayStationPad, SensorHub, Sony, Speed,
     SteamController, Switch2Pro, SwitchPro, UacDevice, UacHeadset, UacSpeaker, UsbBluetooth,
-    UsbMidi, UsbNcm, UsbPrinter, UvcDevice, XboxBluetoothPad, XboxPad,
+    UsbMidi, UsbNcm, UsbPrinter, UsbPrinter3d, UvcDevice, XboxBluetoothPad, XboxPad,
 };
 use agent_hardware_core::{
     AudioSink, DeviceKind, Error, ErrorCode, GamepadModel, InputEvent, MidiPort, Monitor,
-    NetworkPort, PadBattery, PlugSpec, Printer, Radio, Recorder, Result, Scanner, SecurityKey,
-    SerialPort, State, VideoSink,
+    NetworkPort, PadBattery, PlugSpec, Printer, Printer3d, Radio, Recorder, Result, Scanner,
+    SecurityKey, SerialPort, State, VideoSink,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -40,6 +40,7 @@ pub enum UsbFunction {
     Midi(Arc<UsbMidi>),
     Network(Arc<UsbNcm>),
     Bluetooth(Arc<UsbBluetooth>),
+    Printer3d(Arc<UsbPrinter3d>),
 }
 
 /// The iProduct string. Linux names a HID device "<iManufacturer> <iProduct>", so a HID
@@ -73,6 +74,7 @@ fn product_string(spec: &PlugSpec) -> String {
         | DeviceKind::Display
         | DeviceKind::Printer
         | DeviceKind::Scanner
+        | DeviceKind::Printer3d
         // Windows describes a network adapter as "<iManufacturer> <iProduct>" too.
         | DeviceKind::Network
         | DeviceKind::Bluetooth
@@ -230,6 +232,11 @@ impl UsbFunction {
                 UsbFunction::Bluetooth(UsbBluetooth::new(identity, &spec.name)),
                 Speed::Full,
             ),
+            // Full speed, as the microcontrollers on printers' boards are.
+            DeviceKind::Printer3d => (
+                UsbFunction::Printer3d(UsbPrinter3d::new(identity, &spec.name)?),
+                Speed::Full,
+            ),
             DeviceKind::Ble => {
                 return Err(Error::internal(
                     "a BLE peripheral is on the air, in range of an adapter, not a USB device",
@@ -290,6 +297,7 @@ impl UsbFunction {
             UsbFunction::Midi(m) => m.view().configured,
             UsbFunction::Network(n) => n.configured(),
             UsbFunction::Bluetooth(b) => b.configured(),
+            UsbFunction::Printer3d(p) => p.port().view().configured,
         }
     }
 
@@ -313,6 +321,7 @@ impl UsbFunction {
             UsbFunction::Midi(m) => m.identity(),
             UsbFunction::Network(n) => n.identity(),
             UsbFunction::Bluetooth(b) => b.identity(),
+            UsbFunction::Printer3d(p) => p.identity(),
         }
     }
 
@@ -337,6 +346,7 @@ impl UsbFunction {
             UsbFunction::Midi(m) => m.clone(),
             UsbFunction::Network(n) => n.clone(),
             UsbFunction::Bluetooth(b) => b.clone(),
+            UsbFunction::Printer3d(p) => p.port().clone(),
         }
     }
 
@@ -513,6 +523,7 @@ impl UsbFunction {
             }
             UsbFunction::Network(n) => n.observed(),
             UsbFunction::Bluetooth(b) => b.observed(),
+            UsbFunction::Printer3d(p) => p.view(),
         }
     }
 
@@ -535,7 +546,8 @@ impl UsbFunction {
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_)
             | UsbFunction::Network(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -558,7 +570,8 @@ impl UsbFunction {
             | UsbFunction::Printer(_)
             | UsbFunction::Midi(_)
             | UsbFunction::Network(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -581,7 +594,8 @@ impl UsbFunction {
             | UsbFunction::Printer(_)
             | UsbFunction::Midi(_)
             | UsbFunction::Network(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -604,7 +618,8 @@ impl UsbFunction {
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_)
             | UsbFunction::Network(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -619,6 +634,9 @@ impl UsbFunction {
             (UsbFunction::Printer(p), State::Printer(state)) => p.services().set_state(*state),
             (UsbFunction::Printer(p), State::Scanner(state)) => {
                 p.services().set_scanner_state(*state)
+            }
+            (UsbFunction::Printer3d(p), state @ State::Printer3d(_)) => {
+                p.printer().report(state)?
             }
             (UsbFunction::Network(n), state @ State::Network(_)) => n.report(state)?,
             // A controller's battery is in its input report, with the rest of the pad.
@@ -668,7 +686,8 @@ impl UsbFunction {
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_)
             | UsbFunction::Network(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -691,7 +710,8 @@ impl UsbFunction {
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_)
             | UsbFunction::Network(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -714,7 +734,8 @@ impl UsbFunction {
             | UsbFunction::Printer(_)
             | UsbFunction::Headset(_)
             | UsbFunction::Network(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -734,6 +755,31 @@ impl UsbFunction {
             | UsbFunction::Smartcard(_)
             | UsbFunction::Display(_)
             | UsbFunction::Pad(_)
+            | UsbFunction::Headset(_)
+            | UsbFunction::Midi(_)
+            | UsbFunction::Network(_)
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
+        }
+    }
+
+    pub fn printer3d(&self) -> Option<&dyn Printer3d> {
+        match self {
+            UsbFunction::Printer3d(p) => Some(p.printer().as_ref()),
+            UsbFunction::Hid(_)
+            | UsbFunction::Uvc(_)
+            | UsbFunction::Uac(_)
+            | UsbFunction::Speaker(_)
+            | UsbFunction::Msc(_)
+            | UsbFunction::Serial(_)
+            | UsbFunction::Fido(_)
+            | UsbFunction::Gps(_)
+            | UsbFunction::Sensors(_)
+            | UsbFunction::Battery(_)
+            | UsbFunction::Smartcard(_)
+            | UsbFunction::Display(_)
+            | UsbFunction::Pad(_)
+            | UsbFunction::Printer(_)
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_)
             | UsbFunction::Network(_)
@@ -760,7 +806,8 @@ impl UsbFunction {
             | UsbFunction::Printer(_)
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -784,7 +831,8 @@ impl UsbFunction {
             | UsbFunction::Printer(_)
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_)
-            | UsbFunction::Network(_) => None,
+            | UsbFunction::Network(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 
@@ -808,7 +856,8 @@ impl UsbFunction {
             | UsbFunction::Headset(_)
             | UsbFunction::Midi(_)
             | UsbFunction::Network(_)
-            | UsbFunction::Bluetooth(_) => None,
+            | UsbFunction::Bluetooth(_)
+            | UsbFunction::Printer3d(_) => None,
         }
     }
 }

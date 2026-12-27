@@ -299,6 +299,12 @@ pub enum Request {
         device: String,
         conditions: Vec<String>,
     },
+    /// Set a 3D printer's conditions, its speed or its volume, or press pause, resume or
+    /// cancel on it (`Printer3dState::with`'s words).
+    Printer3d {
+        device: String,
+        words: Vec<String>,
+    },
     /// The jobs a printer received; with `out` (an absolute directory), each one's document,
     /// and a PNG of each raster page, saved there. `job` keeps to one job.
     Jobs {
@@ -551,6 +557,7 @@ impl Request {
             Request::Play { .. } => "play",
             Request::Printer { .. } => "printer",
             Request::Jobs { .. } => "jobs",
+            Request::Printer3d { .. } => "printer3d",
             Request::Scanner { .. } => "scanner",
             Request::Network { .. } => "network",
             Request::Ble { .. } => "ble",

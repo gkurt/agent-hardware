@@ -76,6 +76,7 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(cmio::CmioBackend),
         Box::new(coremidi::CoreMidiBackend),
         Box::new(network::NetworkBackend),
+        Box::new(agent_hardware_usb::octoprint::PrintServerBackend),
         Box::new(tunnel::TunnelBackend),
     ];
     // Developer backends: each needs what Apple grants to development builds only, or not

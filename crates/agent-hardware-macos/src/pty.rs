@@ -15,12 +15,18 @@
 //! A GPS receiver is the same port with the USB receiver's NMEA epochs
 //! ([`agent_hardware_usb::gps::sentences`]) written at the top of each second, what the
 //! program has not read of the last epoch dropped first, as on the USB receiver.
+//!
+//! A 3D printer is the same port with [`agent_hardware_usb::SerialPrinter`] behind it. macOS
+//! takes a non-standard rate (250000, as some printers use) on a pty through termios but not
+//! through IOSSIOSPEED, which pyserial and so OctoPrint use for one: the standard 115200 works
+//! everywhere.
 
 use agent_hardware_core::{
     travel, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Fix, GpsState, Inbox,
     InputEvent, LineCoding, LineEvent, ModemLines, PlugSpec, Result, SerialPort, State, Via,
     MAX_UNREAD,
 };
+use agent_hardware_usb::SerialPrinter;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::ffi::CStr;
@@ -41,7 +47,7 @@ impl Backend for PtyBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        &[DeviceKind::Serial, DeviceKind::Gps]
+        &[DeviceKind::Serial, DeviceKind::Gps, DeviceKind::Printer3d]
     }
 
     fn status(&self) -> BackendStatus {
@@ -71,6 +77,11 @@ impl Backend for PtyBackend {
         match spec.kind {
             DeviceKind::Serial => Ok(Box::new(device)),
             DeviceKind::Gps => Ok(Box::new(Receiver::start(device, &spec.id)?)),
+            DeviceKind::Printer3d => Ok(Box::new(SerialPrinter::start(
+                Box::new(device),
+                &spec.name,
+                &spec.serial,
+            )?)),
             other => {
                 let _ = device.unplug();
                 Err(Error::new(
@@ -325,6 +336,10 @@ impl SerialPort for PtyPort {
             ErrorCode::Unsupported,
             "a pseudo-terminal has no modem lines or line events",
         ))
+    }
+
+    fn open(&self) -> Option<bool> {
+        Some(self.lock().open)
     }
 
     fn has_lines(&self) -> bool {
@@ -636,6 +651,31 @@ mod tests {
         );
         assert!(gps.observed()["epochs"].as_u64().unwrap() >= 1);
         gps.unplug().unwrap();
+    }
+
+    #[test]
+    fn a_3d_printer_answers_a_host() {
+        let dev = PtyBackend.plug(&spec(DeviceKind::Printer3d)).unwrap();
+        let path = dev.details()["tty_nodes"][0].as_str().unwrap().to_string();
+        let slave = open_slave(&path);
+        // SAFETY: writing from a slice of the length given.
+        unsafe { libc::write(slave.as_raw_fd(), b"M115\n".as_ptr().cast(), 5) };
+        let mut said = String::new();
+        wait("the firmware's name and an ok", || {
+            let mut buf = [0u8; 1024];
+            // SAFETY: reading into a buffer of the length given.
+            let n = unsafe { libc::read(slave.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            if n > 0 {
+                said.push_str(&String::from_utf8_lossy(&buf[..n as usize]));
+            }
+            said.starts_with("FIRMWARE_NAME:Marlin") && said.ends_with("\nok\n")
+        });
+        assert!(dev.printer3d().unwrap().prints().is_empty());
+        assert!(
+            dev.serial().is_none(),
+            "the printer reads the port, not the agent"
+        );
+        dev.unplug().unwrap();
     }
 
     fn spec(kind: DeviceKind) -> PlugSpec {

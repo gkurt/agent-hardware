@@ -244,6 +244,7 @@ timer.
 | smartcard | usb (CCID reader, PIV card) | usb (in-box CCID and PIV drivers; CNG takes the RSA card) | ifd (a reader of agent-hardware's reader driver; pivtoken takes the card) |
 | printer | usb (Printer Class, IPP over USB; usblp, ipp-usb and CUPS) | usb (usbprint and the Microsoft IPP Class Driver) | network (the same IPP printer on a localhost port, announced with Bonjour; CUPS) |
 | scanner | usb (eSCL over IPP-USB; ipp-usb and sane-airscan) | usb (usbprint and Windows' eSCL-over-USB WIA driver) | network (the same eSCL scanner on a localhost port, announced with Bonjour; ImageCaptureCore) |
+| 3D printer | usb (CDC-ACM, Marlin's protocol), pty, network (OctoPrint's REST API on a localhost port) | usb, com0com, network | pty, network |
 | midi | usb (USB MIDI 1.0; snd-usb-audio's rawmidi) | usb (usbaudio.sys; WinMM and Web MIDI) | coremidi (a CoreMIDI virtual source and destination per port) |
 | network | usb (CDC-NCM; cdc_ncm) | usb (UsbNcm.sys) | dext (an Ethernet adapter of agent-hardware's DriverKit driver; development builds only), tunnel (agent-hardware's network extension, a packet tunnel; activated from a signed app only) |
 | display | usb (GUD, where the kernel has `gud`) | idd (agent-hardware's IddCx driver, test-signed) | cgvirtual (a CoreGraphics virtual display) |
@@ -569,6 +570,41 @@ The printer is verified end to end like this:
   real one, so `/dev/usb/lp0` lasts only until ipp-usb starts.
 - Windows 11 binds usbprint and makes a queue with the Microsoft IPP Class Driver. Apps print
   PDF to it, and a paper-out condition shows as the printer's status.
+
+A 3D printer is a simulated machine, `Machine` in core's `printer3d.rs`, with G-code's own
+rules beside it in `gcode.rs`. No USB class exists for 3D printers. They are serial ports that
+speak G-code, or print servers on the network, so those are the two ways in:
+
+- **Serial.** The printer is behind a CDC-ACM port over USB, and behind any other backend's
+  serial port (`SerialPrinter` wraps a pty or a com0com pair). It speaks Marlin's protocol,
+  which most hosts and slicers call their default.
+- **Network.** `PrintServerBackend` serves OctoPrint's REST API on 127.0.0.1, because every
+  slicer with a "send to printer" button has OctoPrint among its host types. It is the same
+  code on every OS, in `agent-hardware-usb`. It shares `LoopbackServer` with macOS's printers
+  and scanners. It wants its API key with every request, as OctoPrint does. Without that, any
+  web page in the computer's browser could post a print to a localhost port.
+
+The machine has no thread and no clock. Its holder says how much time passed, and gives and
+takes bytes. So tests are exact, a web page can run it, and `speed` is a multiplication. A tick
+runs from one event to the next (a move ends, a heater arrives), so a sped-up print comes out as
+a slow one does. Commands take effect in Marlin's order: a move is answered once the planner has
+room for it, and `M109`, `G4` or `M400` once it is over.
+
+What it does not do is part of the design. It has no acceleration, and it judges no print: it
+says what was laid, and the agent compares. A jam is silent, because most printers have no sensor
+for one. `jobs` measures the part from the G-code as it ran, with the slicer's comments telling
+the model from its skirt where a file has them, and draws it by running the G-code again.
+
+A streamed print has no name, start or end on the wire. Marlin's print timer has the same
+problem, and its answer is used: waiting for heat starts a print, and both heaters off ends one.
+
+The 3D printer is verified like this:
+
+- On macOS 27.3 and on Linux (a container, kernel 7.0), the probe's two scenarios pass: a host
+  prints over a pty, with a corrupted line and a filament runout, and a slicer's upload prints
+  through the print server.
+- In unkernel, Linux enumerates the USB device byte for byte.
+- Not yet seen: `cdc_acm` or `usbser.sys` bound to it, com0com, and a real slicer or OctoPrint.
 
 A scanner is the same Printer Class device (1209:0013) with only the two 7/1/4 interfaces.
 A raw interface would carry nothing for a scanner, and leaving it out keeps usblp off it.
@@ -1419,7 +1455,7 @@ Both backends give some things up, and `plug`'s warning says so:
 `unplug` releases what the device held. Gamepads stay USB-only, because no driver-free API
 feeds XInput or the browser's Gamepad API.
 
-**`com0com`.** A serial port or GPS receiver is the B end (CNCB<n>) of a com0com pair. Apps
+**`com0com`.** A serial port, GPS receiver or 3D printer is the B end (CNCB<n>) of a com0com pair. Apps
 open the A end, which has the COM name. com0com's default wiring ties DCD and DSR to the
 other end's DTR. So the daemon could not raise DCD alone. `setup` rewires the pair it
 creates:
@@ -1701,7 +1737,7 @@ release's `status`, `plug` errors and `auto` do not know them, and `install` doe
 what they need, which no user can get. The user documents give them a short hint, pointing to
 the skill's references/development-builds.md, where their notes are.
 
-- **`pty`**: serial ports and GPS receivers are pseudo-terminals (`/dev/ttysNNN` in
+- **`pty`**: serial ports, GPS receivers and 3D printers are pseudo-terminals (`/dev/ttysNNN` in
   `os.tty_nodes`), as on Linux. A macOS pty refuses `tcgetattr` on the agent's end until an
   app has opened the other end. It resets its settings on every fresh open, as a real
   port's driver does. `observed.open` comes from `POLLHUP`, which a pty reports while no app

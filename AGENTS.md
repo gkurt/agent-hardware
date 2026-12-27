@@ -67,7 +67,7 @@ parent directories through its own `#` alias, as in `#demo/dom.ts`. The alias ma
   Ubuntu 24.04's. CONTRIBUTING.md says how.
 - Check what apps see with `agent-hardware-probe run`. Its README explains it. It drives the
   CLI and checks the reports of a browser page, Web MIDI included. It also checks what a
-  native app sees: serial, GPS, storage, smart card, printer, scanner, display and network. It
+  native app sees: serial, GPS, storage, smart card, printer, 3D printer, scanner, display and network. It
   runs the same scenarios on every OS.
 - `agent-hardware-probe guest <image>` runs those scenarios in a throwaway Windows guest, so
   nothing touches this computer. Prefer it for what Windows sees. CONTRIBUTING.md says what it

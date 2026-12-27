@@ -2,9 +2,9 @@ use crate::{
     BatteryState, Capture, CardSpec, DiskSpec, DisplayMode, EarSide, EarState, Error, ErrorCode,
     Frame, GamepadButton, GamepadModel, GpsState, HeadsetButton, Inbox, InputEvent, Key, LineEvent,
     MidiPort, MidiState, ModemLines, Monitor, Motion, MouseButton, NetworkSpec, NetworkState,
-    PadBattery, Pattern, PenState, PeripheralBattery, Point, Printer, PrinterState, Readings,
-    Recording, Result, Scanner, ScannerState, Sound, Stick, Trigger, VideoFormat, Wear,
-    MAX_TOUCHES, PAD_TOUCHES,
+    PadBattery, Pattern, PenState, PeripheralBattery, Point, Printer, Printer3d, Printer3dState,
+    PrinterState, Readings, Recording, Result, Scanner, ScannerState, Sound, Stick, Trigger,
+    VideoFormat, Wear, MAX_TOUCHES, PAD_TOUCHES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -39,6 +39,8 @@ pub enum DeviceKind {
     Network,
     Bluetooth,
     Ble,
+    /// A filament 3D printer.
+    Printer3d,
 }
 
 impl DeviceKind {
@@ -66,6 +68,7 @@ impl DeviceKind {
         DeviceKind::Network,
         DeviceKind::Bluetooth,
         DeviceKind::Ble,
+        DeviceKind::Printer3d,
     ];
     /// The product name the OS shows when the agent gives none: each gamepad model and an
     /// absolute mouse have their own.
@@ -97,6 +100,7 @@ impl DeviceKind {
             DeviceKind::Network => "agent-hardware Ethernet",
             DeviceKind::Bluetooth => "agent-hardware Bluetooth",
             DeviceKind::Ble => "agent-hardware BLE",
+            DeviceKind::Printer3d => "agent-hardware 3D Printer",
         }
     }
 
@@ -135,6 +139,8 @@ impl DeviceKind {
             DeviceKind::Scanner => 0x0013,
             DeviceKind::Network => 0x0015,
             DeviceKind::Bluetooth => 0x0016,
+            // 0x0017 is the Xbox 360 controller's (`GamepadModel::ids`).
+            DeviceKind::Printer3d => 0x0018,
             // Not a USB device: it is on the air, in range of an adapter, and has no USB ids.
             DeviceKind::Ble => 0x0000,
         };
@@ -167,6 +173,7 @@ impl DeviceKind {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
+            | DeviceKind::Printer3d
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => false,
@@ -207,6 +214,7 @@ impl DeviceKind {
             DeviceKind::Network => "network",
             DeviceKind::Bluetooth => "bluetooth",
             DeviceKind::Ble => "ble",
+            DeviceKind::Printer3d => "printer3d",
         }
     }
 
@@ -236,6 +244,7 @@ impl DeviceKind {
             DeviceKind::Network => "net",
             DeviceKind::Bluetooth => "bt",
             DeviceKind::Ble => "ble",
+            DeviceKind::Printer3d => "p3d",
         }
     }
 
@@ -264,6 +273,7 @@ impl DeviceKind {
             "network" | "net" | "nic" | "ethernet" | "eth" | "network-adapter" => Ok(DeviceKind::Network),
             "bluetooth" | "bt" | "bluetooth-adapter" | "hci" => Ok(DeviceKind::Bluetooth),
             "ble" | "ble-peripheral" | "peripheral" | "gatt" => Ok(DeviceKind::Ble),
+            "printer3d" | "3d-printer" | "3dprinter" | "printer-3d" | "p3d" | "marlin" => Ok(DeviceKind::Printer3d),
             other => Err(Error::invalid(format!("unknown device kind '{other}'"))
                 .with_details(json!({ "valid": DeviceKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>() }))),
         }
@@ -338,7 +348,8 @@ pub enum Via {
     CoreMidi,
     /// macOS: a printer or scanner as a network one on a localhost port, announced with
     /// Bonjour on this Mac only, which macOS prints to and scans from driverless (IPP
-    /// Everywhere and AirPrint; eSCL, which ImageCaptureCore calls AirScan).
+    /// Everywhere and AirPrint; eSCL, which ImageCaptureCore calls AirScan). Every OS: a 3D
+    /// printer as a print server on a localhost port, with OctoPrint's REST API.
     Network,
     /// macOS: a network adapter as a packet tunnel (a VPN, `utunN`) of agent-hardware's
     /// NetworkExtension system extension, activated from an app signed with a provisioning
@@ -551,6 +562,10 @@ pub trait SerialPort: Send + Sync {
     /// Set the status lines, then report each event once, as the device's UART would. A port
     /// that cannot drive one of them refuses with `UNSUPPORTED` and changes nothing.
     fn signal(&self, lines: ModemLines, events: &[LineEvent]) -> Result<()>;
+    /// Whether a program has the port open, where the port can tell.
+    fn open(&self) -> Option<bool> {
+        None
+    }
     /// Whether the port has status lines to set. A pseudo-terminal has none.
     fn has_lines(&self) -> bool {
         true
@@ -603,6 +618,11 @@ pub trait Device: Send + Sync {
 
     /// The jobs the host printed, if it is a printer.
     fn printer(&self) -> Option<&dyn Printer> {
+        None
+    }
+
+    /// What the host printed, if it is a 3D printer.
+    fn printer3d(&self) -> Option<&dyn Printer3d> {
         None
     }
 
@@ -819,6 +839,9 @@ pub enum State {
     Ble {
         gatt: String,
     },
+    /// The conditions the agent put the 3D printer in, and how fast it runs; its temperatures
+    /// and prints are in `observed`, and `jobs` lists the prints.
+    Printer3d(Printer3dState),
 }
 
 /// Contacts as `{"0": [x, y], ...}`: only the fingers that are down.
@@ -921,6 +944,7 @@ impl State {
             DeviceKind::Ble => State::Ble {
                 gatt: String::new(),
             },
+            DeviceKind::Printer3d => State::Printer3d(Printer3dState::default()),
         }
     }
 
@@ -949,6 +973,7 @@ impl State {
             State::Network(_) => DeviceKind::Network,
             State::Bluetooth { .. } => DeviceKind::Bluetooth,
             State::Ble { .. } => DeviceKind::Ble,
+            State::Printer3d(_) => DeviceKind::Printer3d,
         }
     }
 
@@ -1024,6 +1049,7 @@ impl State {
             | State::Printer(_)
             | State::Midi(_)
             | State::Scanner(_)
+            | State::Printer3d(_)
             | State::Network(_)
             | State::Bluetooth { .. }
             | State::Ble { .. } => None,
@@ -1115,6 +1141,7 @@ impl State {
             | State::Printer(_)
             | State::Midi(_)
             | State::Scanner(_)
+            | State::Printer3d(_)
             | State::Network(_)
             | State::Bluetooth { .. }
             | State::Ble { .. } => None,
@@ -1355,6 +1382,7 @@ impl State {
             | State::Printer(_)
             | State::Midi(_)
             | State::Scanner(_)
+            | State::Printer3d(_)
             | State::Network(_)
             | State::Bluetooth { .. }
             | State::Ble { .. } => Vec::new(),

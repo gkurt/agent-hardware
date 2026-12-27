@@ -121,6 +121,7 @@ impl Backend for UsbBackend {
             | DeviceKind::Printer
             | DeviceKind::Midi
             | DeviceKind::Scanner
+            | DeviceKind::Printer3d
             | DeviceKind::Network
             | DeviceKind::Bluetooth
             | DeviceKind::Ble => None,
@@ -286,7 +287,9 @@ impl UsbDevice {
                 DeviceKind::Camera => !nodes.video.is_empty(),
                 DeviceKind::Microphone | DeviceKind::Speaker => !nodes.pcm.is_empty(),
                 DeviceKind::Storage => !nodes.block.is_empty(),
-                DeviceKind::Serial | DeviceKind::Gps => !nodes.tty.is_empty(),
+                DeviceKind::Serial | DeviceKind::Gps | DeviceKind::Printer3d => {
+                    !nodes.tty.is_empty()
+                }
                 // hid-generic gives a sensor hub a hidraw node; hid-sensor-hub, IIO devices.
                 DeviceKind::Sensors => !nodes.hidraw.is_empty() || !nodes.iio.is_empty(),
                 DeviceKind::Battery => !nodes.hidraw.is_empty() || !nodes.hiddev.is_empty(),
@@ -447,7 +450,9 @@ impl Device for UsbDevice {
                 DeviceKind::Bluetooth => d["controllers"] = json!(f.nodes.bluetooth),
                 // Never a USB device: the USB function refuses it before it is attached.
                 DeviceKind::Ble => {}
-                DeviceKind::Serial | DeviceKind::Gps => d["tty_nodes"] = json!(f.nodes.tty),
+                DeviceKind::Serial | DeviceKind::Gps | DeviceKind::Printer3d => {
+                    d["tty_nodes"] = json!(f.nodes.tty)
+                }
                 DeviceKind::SecurityKey => d["hidraw_nodes"] = json!(f.nodes.hidraw),
                 DeviceKind::Sensors => {
                     d["iio_nodes"] = json!(f.nodes.iio);
@@ -524,6 +529,10 @@ impl Device for UsbDevice {
 
     fn midi(&self) -> Option<&dyn agent_hardware_core::MidiPort> {
         self.func.midi()
+    }
+
+    fn printer3d(&self) -> Option<&dyn agent_hardware_core::Printer3d> {
+        self.func.printer3d()
     }
 
     fn scanner(&self) -> Option<&dyn Scanner> {

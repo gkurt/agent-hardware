@@ -293,6 +293,10 @@ impl SerialPort for CdcAcm {
         self.ready.notify_one();
         Ok(())
     }
+
+    fn open(&self) -> Option<bool> {
+        Some(self.lock().dtr)
+    }
 }
 
 impl Function for CdcAcm {

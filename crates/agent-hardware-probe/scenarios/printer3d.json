@@ -1,0 +1,39 @@
+{
+  "name": "printer3d",
+  "about": "A print host opens the 3D printer's port and prints on it line by line, as Pronterface and Cura do over USB: the firmware answers as Marlin does, a corrupted line is asked for again, running out of filament pauses the print until there is some, and jobs has the finished print's layers and size.",
+  "kind": "printer3d",
+  "via": ["usb", "pty", "com0com"],
+  "steps": [
+    { "plug": "printer3d", "as": "p3d" },
+    { "run": ["printer3d", "$p3d", "speed=1000"] },
+    { "native": { "do": "serial-open", "os": "$p3d.os", "baud": 115200 } },
+    { "native": { "do": "serial-write", "os": "$p3d.os", "text": "M115\n" } },
+    { "native": { "do": "serial-read", "os": "$p3d.os", "until": "\nok\n" }, "check": { "text": { "$contains": "FIRMWARE_NAME:Marlin" } } },
+    { "native": { "do": "serial-write", "os": "$p3d.os", "text": "M110 N0\nN1 M105*38\n" } },
+    { "native": { "do": "serial-read", "os": "$p3d.os", "until": "B@:0\n" }, "check": { "text": { "$contains": "ok T:22" } } },
+    { "native": { "do": "serial-write", "os": "$p3d.os", "text": "N2 M105*1\n" } },
+    { "native": { "do": "serial-read", "os": "$p3d.os", "until": "Resend: 2\nok\n" } },
+    { "native": { "do": "serial-write", "os": "$p3d.os", "text": "G28\nM140 S60\nM104 S210\nM190 S60\nM109 S210\nG90\nM83\nM400\n" } },
+    {
+      "run": ["wait", "$p3d", "--until", "observed.hotend.celsius=210.0", "--timeout-ms", "10000"],
+      "hint": "at speed=1000 the nozzle heats in well under a second"
+    },
+    { "run": ["get", "$p3d"], "check": { "observed": { "open": true, "state": "printing", "print": { "source": "host" } } } },
+    { "run": ["printer3d", "$p3d", "out-of-filament"], "check": { "observed": { "state": "paused" } } },
+    { "native": { "do": "serial-read", "os": "$p3d.os", "until": "//action:paused filament_runout 0\n" } },
+    { "run": ["printer3d", "$p3d", "ready"], "check": { "observed": { "state": "printing" } } },
+    { "native": { "do": "serial-read", "os": "$p3d.os", "until": "//action:resumed\n" } },
+    {
+      "native": {
+        "do": "serial-write",
+        "os": "$p3d.os",
+        "text": "G1 X10 Y10 Z0.2 F6000\nG1 X30 E1\nG1 Y30 E1\nG1 X10 E1\nG1 Y10 E1\nG1 Z0.4\nG1 X30 E1\nG1 Y30 E1\nG1 X10 E1\nG1 Y10 E1\nM400\nM104 S0\nM140 S0\nM84\n"
+      }
+    },
+    { "run": ["wait", "$p3d", "--until", "observed.print.state=completed", "--timeout-ms", "10000"] },
+    {
+      "run": ["jobs", "$p3d"],
+      "check": { "jobs": { "$contains": { "id": 1, "state": "completed", "layers": 2, "size_mm": [20.0, 20.0, 0.4], "filament_mm": 8.0 } } }
+    }
+  ]
+}

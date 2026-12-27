@@ -6,13 +6,15 @@
 //! A GPS receiver is the same port with the USB receiver's NMEA epochs
 //! ([`agent_hardware_usb::gps::sentences`]) written at the top of each second, what the
 //! program has not read of the last epoch dropped first, as on the USB receiver and on
-//! macOS's pty. gpsd reads it as any NMEA receiver: `gpsd -N /dev/pts/N`.
+//! macOS's pty. gpsd reads it as any NMEA receiver: `gpsd -N /dev/pts/N`. A 3D printer is the
+//! same port with [`agent_hardware_usb::SerialPrinter`] behind it.
 
 use agent_hardware_core::{
     travel, Backend, BackendStatus, Device, DeviceKind, Error, ErrorCode, Fix, GpsState, Inbox,
     InputEvent, LineCoding, LineEvent, ModemLines, PlugSpec, Result, SerialPort, State, Via,
     MAX_UNREAD,
 };
+use agent_hardware_usb::SerialPrinter;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::ffi::CStr;
@@ -34,7 +36,7 @@ impl Backend for PtyBackend {
     }
 
     fn kinds(&self) -> &'static [DeviceKind] {
-        &[DeviceKind::Serial, DeviceKind::Gps]
+        &[DeviceKind::Serial, DeviceKind::Gps, DeviceKind::Printer3d]
     }
 
     fn status(&self) -> BackendStatus {
@@ -67,10 +69,14 @@ impl Backend for PtyBackend {
             port,
             pump: Mutex::new(Some(pump)),
         };
-        if spec.kind == DeviceKind::Gps {
-            Ok(Box::new(Receiver::start(device, &spec.id)?))
-        } else {
-            Ok(Box::new(device))
+        match spec.kind {
+            DeviceKind::Gps => Ok(Box::new(Receiver::start(device, &spec.id)?)),
+            DeviceKind::Printer3d => Ok(Box::new(SerialPrinter::start(
+                Box::new(device),
+                &spec.name,
+                &spec.serial,
+            )?)),
+            _ => Ok(Box::new(device)),
         }
     }
 }
@@ -344,6 +350,10 @@ impl SerialPort for PtyPort {
             ErrorCode::Unsupported,
             "a pseudo-terminal has no modem lines or line events",
         ))
+    }
+
+    fn open(&self) -> Option<bool> {
+        Some(self.lock().open)
     }
 
     fn has_lines(&self) -> bool {

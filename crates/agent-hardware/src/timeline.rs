@@ -58,6 +58,18 @@ const LEFT_OUT: &[&str] = &[
     "connections",
     // A Bluetooth adapter's count of HCI commands.
     "commands",
+    // A 3D printer's temperatures, head and what its print has come to: they move all the time
+    // it works. Its states and targets are logged.
+    "celsius",
+    "head",
+    "progress",
+    "lines",
+    "layers",
+    "size_mm",
+    "filament_mm",
+    "seconds",
+    "not_laid",
+    "clipped_moves",
 ];
 
 pub struct Timeline {
@@ -154,6 +166,7 @@ pub fn acts_on(request: &Request) -> Option<&str> {
         | Request::Wear { device, .. }
         | Request::Card { device, .. }
         | Request::Printer { device, .. }
+        | Request::Printer3d { device, .. }
         | Request::Midi { device, .. }
         | Request::Play { device, .. }
         | Request::Scanner { device, .. }
