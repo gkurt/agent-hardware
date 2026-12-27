@@ -220,7 +220,7 @@ whole. `--out` saves each print as `print-<id>.gcode`, and draws what it laid as
 
 The print space is 220 x 220 x 250 mm. `printer3d p3d1 volume=256x256x256` changes it. The
 simulation has no acceleration, so prints take somewhat less printer time than a slicer
-estimates (3 to 6% in PrusaSlicer), and it does not know if a part would warp, sag or come loose.
+estimates (3 to 9% in PrusaSlicer), and it does not know if a part would warp, sag or come loose.
 
 Scanning:
 
